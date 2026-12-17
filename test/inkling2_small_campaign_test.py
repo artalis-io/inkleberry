@@ -1136,6 +1136,51 @@ class Campaign(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(**change)
 
+    def check_matched_mtp(self, native, striped, separate, stage):
+        baseline = json.loads(native.read_text())
+        ref = dict(baseline, layer_cut=24, continuation="scalar-layer-owner-v1",
+                   decode_eviction="remote-layers-first-v1", prompt_turnover=False)
+        native.write_text(json.dumps(ref))
+        trial = json.loads(striped.read_text())
+        for r in trial["runs"]:
+            r.update(prefill=1)
+        striped.write_text(json.dumps(trial))
+        tiers = [dict(gpu=i, hits=127*192-1, misses=1, staged_upload_bytes=100,
+                      expert_upload_bytes=100, pinned_upload_bytes=0) for i in range(2)]
+        runs = [dict(r, prefill_seconds=2, prompt_body_seconds=1, solo_remote=127*192, solo_parallel=1,
+                     prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0], decode_expert_tiers=tiers,
+                     expert_tiers=[dict(hits=255*384-2, misses=2, expert_upload_bytes=200)],
+                     prefill_ram=dict(process_storage_read_bytes=0), decode_ram=dict(process_storage_read_bytes=0))
+                for r in ref["runs"]]
+        scalar = dict(ref, continuation="scalar-stripe-v1", decode_eviction="stripe-lru-v1",
+                      scan_keep_rows=4, decode_stage=stage, runs=runs)
+        before, after = [self.path.with_name(name) for name in ("before.json", "after.json")]
+        before.write_text(json.dumps(scalar))
+
+        def compare(**changes):
+            after.write_text(json.dumps(dict(scalar, **changes)))
+            report = compare_mtp(native, striped, separate=separate, matched=[before, after])
+            self.assertEqual(report["prefill"]["prefill_profile"], "native-nvfp4x4-f32-v1")
+            self.assertEqual(report["decode"]["verifier"], "temporal-stripe-keep4-v1")
+            return report["runs"][0]
+
+        row = compare()
+        self.assertEqual(row["before_scalar_tps"], 1)
+        self.assertEqual(row["before_hit_scalar_ms"], 126000)
+        self.assertEqual(row["after_tail_scalar_ms"], 1000)
+        self.assertEqual(row["after_miss_scalar_ms"], 0)
+        self.assertEqual(row["after_decode_speedup"], 127 / 2)
+        self.assertEqual(row["before_wall_speedup"], 129 / 3)
+        for override in (dict(scan_keep_rows=32), dict(decode_stage=dict(stage, cpus=list(range(1, 15)))),
+                         dict(decode_eviction="stripe-prompt-sqrt-lfu7-match32-v1")):
+            with self.assertRaisesRegex(ValueError, "scalar placement"):
+                compare(**override)
+        with self.assertRaisesRegex(ValueError, "scalar evidence"):
+            compare(runs=[dict(r, tc_picks=[0, 1]) for r in runs])
+        with self.assertRaisesRegex(ValueError, "distinct staged"):
+            compare_mtp(native, striped, separate=separate, matched=[before, before])
+        native.write_text(json.dumps(baseline))
+
     def test_extended_verification_crosses_old_limit_and_counts_tail(self):
         prompts = [[x]*128 for x in range(2)]
         sig = dict(tokens=list(range(128)), logits_sha256="ab"*32)
@@ -1218,6 +1263,7 @@ class Campaign(unittest.TestCase):
             compare_mtp(native, striped, separate=separate)
 
         check_stage(target_stage=target_stage)
+        self.check_matched_mtp(native, striped, separate, target_stage)
         with self.assertRaisesRegex(ValueError, "Missing verifier staging"):
             check_stage()
         for bad in (None, dict(target_stage, cpus=[1]*14), dict(target_stage, pinned_mib=6),

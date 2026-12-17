@@ -96,6 +96,8 @@ case ${SOLO_STRIPE:-0} in
        common+=(--solo-stripe) ;;
     *) exit 2 ;;
 esac
+[[ ${MTP_MATCHED:-0} = 0 || ( ${MTP_MATCHED:-0} = 1 && ${TC_VERIFY:-0} = 1 &&
+   ${MTP_STRIPED:-0} = 1 && ${MTP_GROUPED:-0} = 1 && -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} ) ]]
 verify_stage=()
 if [[ -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} || -n ${INKLEBERRY_SMALL_STAGE_CPUS:-} ]]; then
     [[ ( ${1:-} = extended || ${1:-} = profile-extended ) && $pins -le 61426 && -f ${INKLEBERRY_SMALL_DECODE_STAGE:-} ]]
@@ -379,6 +381,7 @@ if [[ ${1:-} = extended && ${TC_VERIFY:-0} = 1 ]]; then
     sha256sum "${DRAFT:?}" >>"$OUT/hashes"
     panel=(--generate 128 --long-prefill --prefill-width "$width" --repeat 14
            --prompt-ids "${a[@]:0:n}" --alternate-prompt-ids "${b[@]:0:n}")
+    greedy_proof=("${proof[@]}")
     run greedy "${panel[@]}"
     [[ ${proof[0]} = --logit-digest ]]
     proof=("${proof[@]:1}")
@@ -394,10 +397,26 @@ if [[ ${1:-} = extended && ${TC_VERIFY:-0} = 1 ]]; then
             --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_grouped.json"
     fi
     if [[ ${MTP_STRIPED:-0} = 1 ]]; then
+        if [[ ${MTP_MATCHED:-0} = 1 ]]; then
+            # The verifier uses the independent layer-owner reference above.
+            # Only these two controls use its four-pick striped LRU placement.
+            matched_scalar() (
+                proof=("${greedy_proof[@]}")
+                run "$1" "${panel[@]}" --solo-stripe --scan-keep-rows 4 "${verify_stage[@]}"
+            )
+            matched_scalar scalar_before
+        fi
         run mtp_striped "${panel[@]}" --verify-grouped --verify-striped "${verify_stage[@]}"
         python3 -B tools/benchmark_small_campaign.py compare-mtp \
             "$OUT/greedy/generation.json" "$OUT/mtp_striped/verification.json" \
             --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_striped.json"
+        if [[ ${MTP_MATCHED:-0} = 1 ]]; then
+            matched_scalar scalar_after
+            python3 -B tools/benchmark_small_campaign.py compare-mtp \
+                "$OUT/greedy/generation.json" "$OUT/mtp_striped/verification.json" \
+                --separate "$OUT/mtp_token/verification.json" \
+                --matched "$OUT"/{scalar_before,scalar_after}/generation.json >"$OUT/matched.json"
+        fi
     fi
     exit 0
 fi

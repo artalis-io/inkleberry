@@ -2366,6 +2366,8 @@ def generate(args, library, loader, profile, caches, refill=None):
         raise ValueError("Expert capture requires prompt post and a single digested prediction")
     continuation_trace = os.getenv("INKLEBERRY_SMALL_TRACE_CONTINUATION") == "1"
     solo_stripe = getattr(args, "solo_stripe", False)
+    if continuation_trace and solo_stripe and not args.tc_rank_prompt:
+        raise ValueError("Solo stripe replay requires ranked prompt demand")
     if continuation_trace and not (args.continue_tc and args.decode_post and len(caches) == 2):
         raise ValueError("Continuation trace requires dual-device TC and decode post")
     decode_capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_DECODE") == "1"
@@ -2481,7 +2483,8 @@ def generate(args, library, loader, profile, caches, refill=None):
                             if args.tc_rank_prompt:
                                 rank_prompt(cache.entries, loader.prompt_demand)
                             if solo_stripe:
-                                scoped.enter_context(cache.prompt_frequency(loader.prompt_demand, match_slots=True))
+                                if args.tc_prompt_frequency:
+                                    scoped.enter_context(cache.prompt_frequency(loader.prompt_demand, match_slots=True))
                                 continue
                             cache.prefer_decode_layers(args.layer_cut)
                             if args.tc_protect_hits:
@@ -2798,7 +2801,8 @@ def numerical_settings(args, library, loader):
                                          else "local-prompt-count-slru95-v1")
     if getattr(args, "solo_stripe", False):
         numerical["continuation"] = "scalar-stripe-v1"
-        numerical["decode_eviction"] = "stripe-prompt-sqrt-lfu7-match32-v1"
+        numerical["decode_eviction"] = ("stripe-prompt-sqrt-lfu7-match32-v1" if args.tc_prompt_frequency
+                                         else "stripe-lru-v1")
     elif args.tc_match_slots and args.tc_interleave is None:
         numerical["decode_eviction"] = "local-prompt-sqrt-lfu7-match32-v1"
     elif args.tc_match_slots:
@@ -3523,7 +3527,7 @@ if __name__ == "__main__":
         if args.verify_mtp:
             if not args.verify_striped or args.expert_pinned_mib != 0:
                 parser.error("Staged MTP needs striped verification and zero permanently pinned experts")
-        elif not (args.tc_rank_prompt and args.logit_digest):
+        elif not ((args.tc_rank_prompt or args.solo_stripe) and args.logit_digest):
             parser.error("Staged generation requires ranked decode and logit digests")
         if not (args.continue_tc and args.no_peer_access
                 and not (args.decode_peer or args.expert_lookahead or args.pipeline)
@@ -3765,8 +3769,15 @@ if __name__ == "__main__":
                                                and args.prompt_turnover and args.repeat >= 2):
         parser.error("--mixed-workers requires repeated four-lane mixed turnover")
     solo_frequency = args.tc_prompt_frequency and args.tc_interleave is None
-    if args.solo_stripe and not (solo_frequency and args.decode_post and args.decode_stage):
-        parser.error("--solo-stripe needs solo staged frequency decode with decode post")
+    # Match the striped temporal verifier's plain LRU and four-pick
+    # retention without collecting demand or moving any slots at handoff.
+    solo_control = (not args.tc_rank_prompt and not args.tc_interleave and args.decode_local_lru
+                    and not args.verify_mtp and args.scan_keep_rows == 4 and args.layer_cut == 24
+                    and args.expert_pinned_mib == 0 and args.reuse_slots and not args.prompt_prefetch
+                    and not args.scan_recycle and not args.scan_rank_tail and args.generate == 128
+                    and args.prefill_width in (128, 1024, 2048) and args.maya_tc == NATIVE_FP4)
+    if args.solo_stripe and not ((solo_frequency or solo_control) and args.decode_post and args.decode_stage):
+        parser.error("--solo-stripe needs staged frequency decode or the staged keep4 MTP control")
     if solo_frequency and not (args.tc_match_slots and args.decode_stage and args.layer_cut == 24):
         parser.error("Solo frequency requires matched slots and staged 24/24 decode")
     if args.tc_prompt_frequency and not (args.tc_rank_prompt and args.slot_window == 1 and not args.tc_protect_hits):

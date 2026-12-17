@@ -192,7 +192,11 @@ def check_solo_stripe(report, run, useful):
     remote, parallel = run.get("solo_remote"), run.get("solo_parallel")
     tiers = run.get("decode_expert_tiers", [])
     visits = 48 * useful
-    if (report.get("decode_eviction") != "stripe-prompt-sqrt-lfu7-match32-v1"
+    policy = report.get("decode_eviction")
+    control = (policy == "stripe-lru-v1" and report.get("scan_keep_rows") == 4
+               and report.get("expert_pinned_mib") == 0 and not report.get("scan_rank_tail")
+               and not report.get("scan_recycle") and not report.get("prompt_prefetch"))
+    if (not (control or policy == "stripe-prompt-sqrt-lfu7-match32-v1")
             or report.get("layer_cut") != 24 or report.get("decode_peer")
             or stage.get("pinned_mib") != 12 or stage.get("chunk_mib") != 1
             or len(cpus) != 14 or any(type(cpu) is not int or cpu < 0 for cpu in cpus) or len(set(cpus)) != 14
@@ -502,7 +506,30 @@ def verification_costs(greedy, trial):
     return totals
 
 
-def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=None):
+def matched_scalar(paths, ref, trial):
+    """Bracket striped MTP with real single-row continuations using the same staged LRU."""
+    if ("target_stage" not in trial or len(paths) != 2 or paths[0].samefile(paths[1])
+            or ref.get("expert_pinned_mib") != 0 or ref.get("layer_cut") != 24):
+        raise ValueError("Expected distinct staged MTP controls")
+    expected = dict(ref, scan_keep_rows=4, continuation="scalar-stripe-v1",
+                    decode_eviction="stripe-lru-v1", decode_stage=trial["target_stage"])
+    expected.pop("runs")
+    panels = []
+    for path in paths:
+        report = json.loads(path.read_text())
+        runs = report.pop("runs")
+        if report != expected:
+            raise ValueError("Mismatched scalar placement or staging")
+        summarize(path)
+        for a, b in zip(ref["runs"], runs, strict=True):
+            if (any(a[k] != b[k] for k in ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))
+                    or any(t["pinned_upload_bytes"] for t in b["decode_expert_tiers"])):
+                raise ValueError("Mismatched staged scalar evidence")
+        panels.append(runs)
+    return panels
+
+
+def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=None, matched=None):
     """Count only committed tokens after the first prediction, including corrections."""
     ref, trial = (json.loads(path.read_text()) for path in (control, candidate))
     prompts = ref["prompts"]
@@ -599,6 +626,7 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
             for x, y in zip(a["blocks"], b["blocks"], strict=True):
                 if any(x[k] != y[k] for k in ("proposals", "accepted", "correction", "rows", "discarded")):
                     raise ValueError("Draft cache changed proposal or disposition")
+    panels = matched_scalar(matched, ref, trial) if matched is not None else []
     samples = []
     signatures = {}
     trace = {"target_seconds", "commit_seconds", "upload_bytes"}
@@ -641,12 +669,33 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
         if traced and any(not trace.issubset(block) for block in b["blocks"]):
             raise ValueError("Incomplete verifier measurements")
         costs = verification_costs(a, b) if traced else {}
+        if panels:
+            for label, panel in zip(("before", "after"), panels, strict=True):
+                scalar = panel[i]
+                seconds = sum(scalar["decode_seconds"])
+                aligned = verification_costs(scalar, b)
+                for kind in ("hit", "miss", "tail"):
+                    costs[f"{label}_{kind}_scalar_ms"] = aligned[f"{kind}_greedy_ms"]
+                costs[label + "_scalar_tps"] = useful / seconds
+                costs[label + "_decode_speedup"] = seconds / b["decode"]
+                costs[label + "_wall_speedup"] = ((scalar["prefill_seconds"] + seconds) /
+                                                  (b["prefill"] + b["decode"]))
+                costs[label + "_scalar_mib"] = sum(t["expert_upload_bytes"]
+                                                    for t in scalar["decode_expert_tiers"]) / useful / 2**20
         samples.append(dict(**costs, greedy=useful / sum(a["decode_seconds"]), mtp=useful / b["decode"],
                             draft_ms=1000 * draft_seconds,
                             useful=useful, steps=len(b["blocks"]), accepted=accepted,
                             proposed=proposed, per_step=useful / len(b["blocks"])))
-    return dict(runs=samples, warm=[{k: stats([s[k] for s in samples[2+i::2]])
-                                     for k in samples[0]} for i in range(2)])
+    result = dict(runs=samples, warm=[{k: stats([s[k] for s in samples[2+i::2]])
+                                       for k in samples[0]} for i in range(2)])
+    if panels:
+        # Keep the shared prompt arithmetic separate from continuation placement.
+        result["prefill"] = {k: native[k] for k in ("prefill_profile", "attention_profile",
+                                                    "dense_profile", "mx_gemm", "expert_gemm")}
+        result["decode"] = dict(attention=native.get("decode_attention"),
+                                scalar="scalar-stripe-v1", verifier=placement,
+                                stage=trial["target_stage"])
+    return result
 
 
 def turnover_identity(report):
@@ -1223,6 +1272,7 @@ if __name__ == "__main__":
     mtp.add_argument("reports", nargs=2, type=Path)
     mtp.add_argument("--uncached", type=Path)
     mtp.add_argument("--captured", type=Path, help="Cached full-score control for token-only verification")
+    mtp.add_argument("--matched", nargs=2, type=Path, help="Staged striped scalar controls before and after MTP")
     mtp.add_argument("--separate", type=Path, help="Separate expert rows for the grouped target comparison")
     schedule = cmd.add_parser("compare-schedule")
     schedule.add_argument("--admission", action="store_true", help="Check LRU/frequency reset/LRU cohorts")
@@ -1268,7 +1318,7 @@ if __name__ == "__main__":
         print(json.dumps(compare_peer(*args.reports)))
     elif args.action == "compare-mtp":
         print(json.dumps(compare_mtp(*args.reports, uncached=args.uncached, captured=args.captured,
-                                     separate=args.separate)))
+                                     separate=args.separate, matched=args.matched)))
     elif args.action == "compare-schedule":
         print(json.dumps(compare_schedule(args.reports, quantum=args.quantum, admission=args.admission)))
     elif args.action == "compare-prefetch-turnover":
