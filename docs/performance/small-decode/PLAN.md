@@ -5528,3 +5528,70 @@ repacking. With repeated data on GPU 0 at 21,800, the original
 return all took 248 µs. At 30,720 the medians were 346, 499, 507
 and 346 µs. GPU 1 showed the same regression. Keep the existing
 layout. Changing stride alone did not remove the long-context cliff.
+
+### How much of scalar decode is the qualification harness?
+
+At fd5fab4, use the mapped-route control, full vocabulary head and
+one independent history. Raw scripts under the campaign root are
+`dec17HostShare/run.sh` (monotonic timestamps), `dec17HostMarkers/run.sh`
+(Nsight) and `dec17MappedBackQual/check.sh` (return path screen).
+Keep these measurements separate.
+
+**Untraced.** The six fresh 21,800-token prompts yielded 3,066
+transitions. In `dec17HostShare/timing.json` mean time per transition
+was 32.234 ms. Embedding lookup and argument preparation took 0.006 ms,
+the native step including callbacks 31.715 ms, full-logit SHA-256
+0.378 ms, checked greedy selection 0.107 ms and the balance 0.029 ms.
+All seven generations including cold matched the control's tokens,
+both digests, picks and remote counts. A separate CPU build overlapped
+part of this diagnostic. Even eliminating the entire checksum cost at
+fixed other times would move 31.02 to only 31.39 tok/s. Keep hashing.
+
+**Traced.** To reproduce, apply the marker patch in a disposable copy
+before the warm profile, in place of the marker insertion in
+`dec17HostMarkers/run.sh`. Use that script's environment and guard.
+
+```sh
+git apply docs/performance/small-decode/costs.patch
+PROFILE_WARM=1 bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py --warm-continuation \
+  "$OUT/long21800.sqlite" ../dec17MapRouteLong/lanes/long21800 > costs.json
+```
+
+The marked text driver has SHA-256
+`37f183a97fd1a06b686670a3c558bf76ac7b825d41f8aed80fc4f1e2f8cc082a`.
+The optional `stripe_costs` field uses the union of both GPUs' recorded
+activity. Classify each post callback by expert DMA anywhere in that
+callback. Divide summed milliseconds by all 511 English transitions.
+Idle means neither GPU had recorded work. Intervals include waits and
+instrumentation. Their durations do not predict savings from removing
+the corresponding host instructions.
+
+| Region | Calls | Wall ms/step | Idle ms/step |
+|---|---:|---:|---:|
+| Resident dispatch | 21,069 | 2.280 | 1.005 |
+| Resident cache bookkeeping | 21,069 | 0.858 | 0.020 |
+| Resident join and finish | 21,069 | 4.080 | 1.058 |
+| Upload dispatch | 3,459 | 0.402 | 0.175 |
+| Upload cache work including refill waits | 3,459 | 5.263 | 1.327 |
+| Upload join and finish | 3,459 | 0.541 | 0.282 |
+| Hash | 511 | 0.380 | 0.380 |
+| Greedy | 511 | 0.110 | 0.110 |
+| Outside these markers | — | 20.241 | 5.176 |
+| Entire trace | 511 | 34.154 | 9.533 |
+
+Only 0.020 ms/step of resident cache work was exposed. Focus on the
+submission and completion boundaries and the refill path. The balance
+also includes other model work and gaps between steps.
+
+**Mapped return screen.** In dec17MappedBackBuild, let the peer gather
+ordered rows and the slot trailer into a portable mapped host buffer,
+synchronize its stream, then let the owner unpack directly. This adds
+147,488 pinned bytes per workspace. The isolated candidate passed
+`--check-parallel`, memcheck and initcheck. Pin `--time-parallel` to
+CPU 16 with 20 warm-ups and 200 measured calls per case. Across eight
+cases per shape, median of case medians in µs for control / mapped /
+control was 132.66 / 134.19 / 138.18 for one row and
+216.49 / 212.44 / 208.74 for two. Mapped beat both controls in only
+2/8 and 4/8 respectively. Reject the extra pinned allocation and
+lifecycle complexity. No end-to-end speedup inferred.

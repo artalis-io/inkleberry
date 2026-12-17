@@ -1021,6 +1021,40 @@ def stripe_post_windows(spans, uploads):
         raise ValueError("Unmatched expert upload")
 
 
+def stripe_cost_ranges(steps, posts, windows, markers):
+    """Match optional diagnostic ranges to their containing step and post."""
+    labels = ("dispatch", "cache", "join", "hash", "greedy")
+    ranges = {name: [] for name in labels}
+    for a, b, label in markers:
+        if label not in ranges or a is None or b is None or a >= b:
+            raise ValueError("Invalid stripe cost marker")
+        ranges[label].append((a, b))
+    if len(posts) != LAYERS * len(steps) or any(
+            len(ranges[k]) != (len(posts) if k in labels[:3] else len(steps)) for k in labels):
+        raise ValueError("Incomplete stripe cost markers")
+    resident = {a for a, _, kind in windows if kind == "no_upload"}
+    for index, (start, end) in enumerate(steps):
+        cursor = start
+        for j in range(index * LAYERS, (index + 1) * LAYERS):
+            a, b = posts[j]
+            if not cursor <= a < b <= end:
+                raise ValueError("Misplaced stripe post")
+            cursor = a
+            for name in labels[:3]:
+                left, right = ranges[name][j]
+                if not cursor <= left < right <= b:
+                    raise ValueError("Misplaced stripe cost marker")
+                yield left, right, ("resident_" if a in resident else "upload_") + name
+                cursor = right
+            cursor = b
+        for name in labels[3:]:
+            left, right = ranges[name][index]
+            if not cursor <= left < right <= end:
+                raise ValueError("Misplaced scalar cost marker")
+            yield left, right, name
+            cursor = right
+
+
 def resident_graph_shapes(steps, posts, windows, launches, cut, remote):
     """Count complete resident runs and exact scalar grid shapes on both GPUs."""
     resident = {(a, b) for a, b, kind in windows if kind == "no_upload"}
@@ -1233,6 +1267,12 @@ def continuation(path, reference, *, warm=False, refills=False):
                        if kind is not None]
                 rows = device_spans(db, interval)
                 spans = list(stripe_post_windows(posts, ((a, b) for a, b, _ in dma)))
+                markers = list(db.execute("""
+                    SELECT start,end,substr(text,10) FROM NVTX_EVENTS
+                    WHERE text GLOB 'ifn_cost_*' ORDER BY start"""))
+                if markers:
+                    costs = stripe_cost_ranges(steps, posts, spans, markers)
+                    detail["stripe_costs"] = stage_activity(costs, device_spans(db, interval), *interval)
                 detail["stripe_skew"] = stripe_start_skew(spans, dma)
                 detail["step_tail"] = warm_step_tail(
                     steps, expert_events(db, interval, staged), device_spans(db, interval),

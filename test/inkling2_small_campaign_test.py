@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import stripe_cost_ranges, warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -307,6 +307,27 @@ class Continuation(unittest.TestCase):
                     [(1, 4, 2)] + dma[1:], [(1, 12, 0)] + dma[1:]]:
             with self.assertRaises(ValueError):
                 stripe_start_skew(windows, bad)
+
+    def test_optional_stripe_costs_partition_and_reject_bad_markers(self):
+        posts = [(i, i + 8) for i in range(0, 480, 10)]
+        windows = list(stripe_post_windows(posts, [(3, 5)]))
+        marks = [(a + i, a + i + 2, k) for a, _ in posts
+                 for i, k in ((1, "dispatch"), (3, "cache"), (5, "join"))]
+        marks.extend([(480, 485, "hash"), (485, 490, "greedy")])
+
+        def analyze(markers):
+            ranges = stripe_cost_ranges([(0, 500)], posts, windows, markers)
+            return stage_activity(ranges, [(2, 5), (3, 6)], 0, 500)
+
+        result = analyze(marks)
+        self.assertEqual(result["resident_cache"]["calls"], 47)
+        self.assertEqual(result["upload_cache"]["idle_s"], 0)
+        self.assertEqual(result["hash"]["idle_s"], 5e-9)
+        self.assertAlmostEqual(sum(v["idle_s"] for v in result.values()) * 1e9, 496)
+        for bad in (marks[1:], marks + marks[-1:], marks[:-1] + [(483, 490, "greedy")],
+                    [(1, 4, "dispatch")] + marks[1:], marks[:-1] + [(485, None, "greedy")]):
+            with self.assertRaises(ValueError):
+                analyze(bad)
 
     def test_stripe_post_windows_count_concurrent_devices_once(self):
         spans = [(1, 11), (12, 14), (15, 20)]
