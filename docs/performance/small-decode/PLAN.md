@@ -1720,3 +1720,116 @@ mix at 81.0 aggregate tok/s, before computation. Even an ideal
 107.1 GiB/s balanced split yields only 88.9. The 90 target
 requires less traffic at these rates. Stronger progress than
 reordering per-token work requires changes to the execution path.
+
+### What could a grouped expert product reuse?
+
+Replay the three dec17LongTrace striped continuation recordings.
+At each decode position pair two different traces to make a virtual
+four-request group. All three combinations are estimates. These
+are other prompts than the measured FIFO panel. Count full expert
+weight bytes once per distinct ID in each layer with
+inkling2_small_blocks.resident_bytes. Each input record contains
+two ordered eight-expert routes. This estimates repeated weight
+operands only. It cannot predict PCIe misses or kernel speed.
+
+```sh
+PYTHONPATH=tools python3 -B - "$RAW/dec17LongTrace/protected/pair8192" <<'PY'
+import json, sys
+from itertools import combinations
+from pathlib import Path
+from inkling2_small_blocks import resident_bytes
+traces = [json.loads((Path(sys.argv[1]) / f"continuation-{i}.json").read_text())["routes"]
+          for i in range(3)]
+assert all(len(rows) == 511 * 48 for rows in traces)
+for a, b in combinations(traces, 2):
+    for lo, hi in [(0, 127), (127, 511)]:
+        total = unique = 0
+        for j in range(48 * lo, 48 * hi):
+            assert a[j][0] == b[j][0] == j % 48
+            ids = a[j][1] + b[j][1]
+            assert len(ids) == 32 and all(len(set(ids[k:k+8])) == 8 for k in range(0, 32, 8))
+            size = resident_bytes(j % 48)
+            total += size * len(ids)
+            unique += size * len(set(ids))
+        print(lo, hi, round(100 * (1 - unique / total), 2))
+PY
+```
+
+Repeated bytes were 6.45%, 7.04%, 8.74% over the first 127
+steps and 6.57%, 7.18%, 8.82% over the remaining 384. A grouped
+path needs additional gains from shared dense work, fewer launches
+and overlapping resident computation with refills. Same-step expert
+deduplication alone has limited leverage on these prompts.
+
+### Eight-request FIFO screen
+
+Run dec17WideOracle/run.sh after dec17ShiftSerial. It verifies
+the same serial settings and appends ten 8,192-token inputs to the
+fourteen original references, including TypeScript, JSON, agent
+text and disjoint slices of existing sources. Save the ten new
+prompt arrays alone in dec17WideOracle/prompts.json. The worker
+receives only prompt IDs. The post-run verifier reads combined.json
+(SHA-256 prefix 564c5b00edf4). Use dec17EightFifo/run.sh, driver
+7b1ed0b01d0b. The run scripts and experiment.patch in the campaign
+directories reproduce these isolated Python schedules. No new
+scheduler was installed or enabled in the library.
+
+Recheck all panels with the verifier at 0de5fa6 from the checkout.
+The raw dec17WideFinal directory contains the regenerated summaries.
+
+```bash
+panel=protected/pair8192/interleaved.json
+python3 -B - "$RAW/dec17ShiftSerial/serial/pair8192/generation.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+for key in ("runs", "prompts"):
+    s[key] = s[key][:12]
+json.dump(s, open("serial12.json", "x"))
+PY
+for d in dec17FourStages dec17FourFifo2; do
+  python3 -B test/inkling2_small_tc_pair.py serial12.json \
+    "$RAW/$d/$panel" --pipeline-width 4
+done
+python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17WideOracle/combined.json" \
+  "$RAW/dec17EightFifo/$panel" --pipeline-width 8
+```
+
+All 3,072 tokens and all per-request prefill and continuation
+logit digests matched, with complete dispatch and ownership checks.
+Decode groups including warm-up reached 20.20, 19.23 and 22.10
+aggregate tok/s. Warm figures cover 16 requests and 2,032 decode
+transitions. These inputs differ from the B=4 warm sample.
+
+| Warm metric | B=8 FIFO |
+|---|---:|
+| Aggregate prefill / decode tok/s | 2,144 / 20.56 |
+| Mean decode per history over common window | 2.57 tok/s |
+| Aggregate output/s including prefill | 12.80 |
+| Mean first / last token s | 30.25 / 79.94 |
+| ITL p50 / p95 / p99 / max ms | 365 / 589 / 756 / 1,527 |
+| Maximum lead in each group | 1, 1 tokens |
+| GPU 0 / 1 upload MiB per transition | 695 / 931 |
+| GPU 0 / 1 hit rate by count % | 78.82 / 77.70 |
+| GPU 0 / 1 sampled peak MiB | 90,694 / 91,264 |
+| Process CPU / peak RSS GiB | 568% / 400.79 |
+| GPU J per transition | 14.90 |
+
+No warm process storage reads in decode. Warm prefill read
+92,102,656 bytes. Both cards returned to idle. The second card
+alone limits this traffic mix to 59.0 tok/s at 53.6 GiB/s even
+if all computation were hidden. The 120 target at 107.1 GiB/s
+requires at most 914 MiB per transition across both devices,
+44% below the observed 1,626 MiB. This bound applies to the measured
+mix and placement. It does not predict grouped throughput.
+
+**Decision for review.** Retain FIFO as the fairness control.
+Reject widening this scalar pipeline as the throughput solution.
+Before promoting a scheduler, measure true layer-wise independent
+rows with a single dispatch per expert union, shared dense products,
+and concurrent resident work during transfers. Compare the same
+prompt IDs and cache order against these references. Measure the
+effect of reclaiming local K/V capacity separately. Keep the
+whole-tile prefill history until its last query finishes and prove
+sliding-window equivalence before considering any reclamation.
+No singleton, MTP or production performance claim follows from
+these experimental schedules.
