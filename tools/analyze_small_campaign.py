@@ -1223,7 +1223,7 @@ def tail_labels(steps):
     return [(a, b, "slowest_5pct" if (a, b) in slow else "rest") for a, b in steps]
 
 
-def stripe_link_bounds(steps, posts, dma, expected_bytes, *, service=None):
+def stripe_link_bounds(steps, posts, dma, expected_bytes, *, service=None, schedule=None):
     """Price the observed stripe and two ideal placements on the same layer misses."""
     if not steps or len(posts) != len(steps) * LAYERS:
         raise ValueError("Incomplete stripe layer visits")
@@ -1266,6 +1266,8 @@ def stripe_link_bounds(steps, posts, dma, expected_bytes, *, service=None):
             counts["balanced_whole"] += ((misses + 1) // 2) * unit
             counts["single_misses"] += misses == 1
             counts["refills"] += misses > 0
+            if schedule is not None and misses:
+                schedule.append((i, layer, pair[0] // unit, pair[1] // unit))
             if service is not None and misses:
                 # The last device to finish determines the DMA envelope.
                 # Other device work can overlap every part of this interval.

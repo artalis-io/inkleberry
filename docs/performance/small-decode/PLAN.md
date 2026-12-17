@@ -7241,3 +7241,67 @@ for control / fixed unroll 4 with two warps / control were NVFP4 gate-up
 56.67 / 54.65 / 58.46 and down 29.57 / 28.53 / 30.85, MXFP8 gate-up
 98.70 / 99.91 / 99.85 and down 46.74 / 47.71 / 48.12. Mixed results
 do not justify another kernel variant. No inference changes.
+
+### How much does pinned backing recover at fixed misses?
+
+**17 December, core-1, d81d4e8 plus this fixture.** Use the two
+dec17BlendTrace captures above. dec17LinkReplay/run.sh holds the GPU
+reservation and checks both UUIDs before each run. After the same
+guards, for each trace and its checked continuation report run
+
+```bash
+C=/usr/local/cuda-13.5
+gcc -O3 -std=c11 -pthread -Wall -Wextra -Werror -I"$C/include" \
+  test/inkling2_small_link_replay.c -L"$C/lib64" -Wl,-rpath,"$C/lib64" -lcudart -o replay
+python3 -B tools/analyze_small_link.py "$trace" "$report" >visits
+timeout 360 taskset -c 6,7 ./replay <visits >times
+python3 -B tools/analyze_small_link.py "$trace" "$report" --replay times
+```
+
+Code.txt and Long.txt contain 9,492 and 3,478 nonempty visits. Export
+reconciles all bytes and preserves step, layer, format and both miss
+counts. Use 512 MiB rotating synthetic source per card per backing,
+1 GiB total pinned plus the two 6 MiB teams. Eight 32 MiB destinations
+per GPU. Verify returned bytes before timing for both formats on both
+cards in all three modes. Launch both owners together at each layer.
+The staged arm uses ifn_stage_upload. Pinned chunks preserve 1 MiB
+tiling and event waits. Pinned banks use four copies per expert.
+Every arm drains per expert. Four rounds alternating forward/reverse.
+dec17LinkQA reran strict build and a two-layer smoke after input parser
+hardening, checked truncated input rejection and reproduced both
+summaries. Both cards idle afterward, metrics active.
+
+Median of four rounds. Time is summed first-active-owner start to
+last-active-owner return per layer divided by 511 steps, including
+zero-miss steps. Late buckets keep the original trace ranking.
+Bandwidth uses total bytes divided by summed intervals by visit type.
+
+| Trace / source | Mean ms/step (range) | Late rest / slowest ms | One / both cards GiB/s |
+|---|---:|---:|---:|
+| Code staged | 11.681 (11.678–11.684) | 9.65 / 39.57 | 43.46 / 46.11 |
+| Code pinned chunks | 8.909 (8.903–8.916) | 7.55 / 26.81 | 49.70 / 82.63 |
+| Code pinned banks | 8.434 (8.425–8.442) | 7.15 / 25.32 | 52.47 / 87.41 |
+| Long staged | 3.427 (3.425–3.444) | 2.84 / 8.82 | 43.87 / 47.40 |
+| Long pinned chunks | 2.829 (2.828–2.832) | 2.37 / 7.02 | 49.73 / 88.64 |
+| Long pinned banks | 2.679 (2.678–2.685) | 2.25 / 6.66 | 52.50 / 93.79 |
+
+Removing host staging recovered 2.77 of the 3.25 ms code difference
+and 0.60 of 0.75 ms long. Copy size alone has less leverage. No
+kernels, allocator, eviction or Python dispatch compete here. The
+barrier removes original launch skew. Pin registration and first
+touch precede timing. These measurements cannot be subtracted
+directly from observed token intervals.
+
+**Budget sensitivity.** Average staged minus pinned-bank interval per
+visit over the four rounds. Sum by layer over steps 0–127. Enumerate
+counts of NVFP4 and MXFP8 layers fitting 61,420 MiB at 384 experts
+per layer, using the best layers by summed difference for each count.
+With code training this selects 2,3,1,18,29,4,0,35,11. Credit only
+those visits in steps 128–510 and divide by 383. Estimated savings
+are 0.602 ms code and 0.073 ms long. Long training selects
+34,31,38,39,35,33,32,37,28 for 0.510 ms code and 0.177 ms long.
+Even crediting all layers recovers only 3.109 / 0.675 ms respectively
+in this replay. No whole-layer pin policy change. Prioritize reducing
+miss bytes and overlapping independent work before increasing locks
+on host RAM. Pinning alone cannot close the measured 40 tok/s gap
+under this model.

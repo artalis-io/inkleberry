@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from analyze_small_link import summarize as summarize_links
 from analyze_small_gate import gate_schedule
 from analyze_small_submit import decode_boundaries, decode_events, decode_gaps, refill_start, refill_suffix, submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
@@ -58,7 +59,9 @@ class Continuation(unittest.TestCase):
         copies = [(1, 2, 0, nv // 2), (2, 4, 0, nv + nv // 2), (401, 405, 1, mx),
                   (502, 504, 1, nv), (503, 505, 0, nv)]
         size = 4 * nv + mx
-        rows = stripe_link_bounds(steps, posts, copies, size)
+        schedule = []
+        rows = stripe_link_bounds(steps, posts, copies, size, schedule=schedule)
+        self.assertEqual(schedule, [(0, 0, 2, 0), (0, 40, 0, 1), (1, 0, 1, 1)])
         self.assertEqual(rows["slowest_5pct"], dict(steps=1, refills=2, single_misses=1,
                          fixed=2 * nv + mx, balanced_whole=nv + mx, payload=2 * nv + mx))
         self.assertEqual(rows["rest"]["fixed"], nv)
@@ -69,6 +72,20 @@ class Continuation(unittest.TestCase):
                     [(1, 2, 0, 9 * nv)], [(9, 11, 0, nv)], [(500, 502, 2, nv)]]:
             with self.assertRaises(ValueError):
                 stripe_link_bounds(steps, posts, bad, sum(row[-1] for row in bad))
+
+    def test_link_replay(self):
+        labels = ["rest"] * 129 + ["slowest_5pct"]
+        visits = [(128, 40, 1, 0), (129, 1, 1, 1)]
+        rows = [f"{r} {m} {a} {b} {c} {d} {gpu} {a * 100 + gpu} {a * 100 + 5 + gpu}"
+                for r in range(4) for m in (range(3) if r % 2 == 0 else reversed(range(3)))
+                for a, b, c, d in visits for gpu in (1, 0)]
+        result = list(summarize_links(visits, labels, iter(rows)))
+        self.assertEqual(len(result), 12)
+        self.assertEqual(result[0]["rest"], 5e-6)
+        self.assertEqual(result[0]["slowest_5pct"], 6e-6)
+        for bad in (rows[:-1], rows + rows, [rows[1]] + rows[1:], rows[::-1]):
+            with self.assertRaises(ValueError):
+                list(summarize_links(visits, labels, iter(bad)))
 
     def test_stripe_service(self):
         posts = [(i, i + 19) for i in range(0, 960, 20)]

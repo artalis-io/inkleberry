@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+// Isolated Linux dual-GPU replay. Feed one line per nonempty layer:
+// step layer gpu0_misses gpu1_misses. Times exclude trace parsing and allocation.
+#include "inkling2_small_decode_stage.c"
+#include <stdio.h>
+#include <time.h>
+
+enum { IFN_POOL = 512 << 20, IFN_MAX_BANK = 32 << 20, IFN_MAX_VISITS = 48 * 512 };
+
+typedef struct {
+    unsigned step, layer, count[2];
+} ifn_visit;
+
+typedef struct {
+    ifn_stage *stage;
+    unsigned char *source, *pinned;
+    void *target[8];
+    size_t cursor;
+    int device;
+} ifn_link;
+
+static ifn_visit ifn_visits[IFN_MAX_VISITS];
+static unsigned ifn_count;
+static pthread_barrier_t ifn_gate;
+
+static void ifn_require(int ok) {
+    if (!ok) {
+        fprintf(stderr, "link replay failed\n");
+        exit(1);
+    }
+}
+
+static void ifn_check(int status) {
+    if (status) {
+        fprintf(stderr, "CUDA failure %d\n", status);
+        exit(1);
+    }
+}
+
+static unsigned long long ifn_time(void) {
+    struct timespec now;
+    ifn_require(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+    return (unsigned long long)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
+static void ifn_transfer(ifn_link *link, unsigned layer, int slot, int mode, int verify) {
+    size_t n = 4608 * 2304;
+    size_t banks[2][4] = {{n, n / 8, n / 2, n / 16}, {2 * n, n / 16, n, n / 32}};
+    size_t *sizes = banks[layer >= 40];
+    size_t total = sizes[0] + sizes[1] + sizes[2] + sizes[3];
+    ifn_require(total <= IFN_MAX_BANK);
+    if (link->cursor + total > IFN_POOL)
+        link->cursor = 0;
+    unsigned char *src = (mode ? link->pinned : link->source) + link->cursor;
+    link->cursor += total;
+    int d = link->device;
+    unsigned char *dst = link->target[slot];
+    if (!mode) {
+        const void *parts[4] = {src, src + sizes[0], src + sizes[0] + sizes[1], src + total - sizes[3]};
+        ifn_check(ifn_stage_upload(link->stage, d, total, parts, sizes, &link->target[slot]));
+    } else {
+        ifn_ring *ring = &link->stage->gpu[d];
+        ifn_check(cudaSetDevice(d));
+        size_t offset = 0;
+        int j = 0;
+        for (int i = 0; i < 4; ++i) {
+            for (size_t left = sizes[i]; left;) {
+                size_t len = mode == 1 && left > IFN_CHUNK ? IFN_CHUNK : left;
+                if (mode == 1)
+                    ifn_check(cudaEventSynchronize(ring->ready[j]));
+                ifn_check(cudaMemcpyAsync(dst + offset, src + offset, len, cudaMemcpyHostToDevice, ring->stream));
+                if (mode == 1)
+                    ifn_check(cudaEventRecord(ring->ready[j], ring->stream));
+                j = (j + 1) % IFN_SLOTS;
+                offset += len;
+                left -= len;
+            }
+        }
+        ifn_check(cudaStreamSynchronize(ring->stream));
+    }
+    if (verify) {
+        unsigned char *back = malloc(total);
+        ifn_require(back != NULL);
+        ifn_check(cudaMemcpy(back, dst, total, cudaMemcpyDeviceToHost));
+        ifn_require(memcmp(back, src, total) == 0);
+        free(back);
+    }
+}
+
+static void *ifn_run(void *arg) {
+    ifn_link *link = arg;
+    int d = link->device;
+    ifn_check(cudaSetDevice(d));
+    ifn_check(cudaHostAlloc((void **)&link->pinned, IFN_POOL, cudaHostAllocPortable));
+    link->source = malloc(IFN_POOL);
+    ifn_require(link->source != NULL);
+    for (size_t i = 0; i < IFN_POOL; ++i)
+        link->source[i] = (unsigned char)(i ^ (i >> 11) ^ (i >> 23) ^ d);
+    memcpy(link->pinned, link->source, IFN_POOL);
+    for (int j = 0; j < 8; ++j)
+        ifn_check(cudaMalloc(&link->target[j], IFN_MAX_BANK));
+    for (int mode = 0; mode < 3; ++mode)
+        for (int j = 0; j < 8; ++j)
+            ifn_transfer(link, j % 2 ? 40 : 0, j, mode, 1);
+    for (int round = 0; round < 4; ++round) {
+        for (int arm = 0; arm < 3; ++arm) {
+            int mode = round % 2 ? 2 - arm : arm;
+            link->cursor = 0;
+            for (unsigned i = 0; i < ifn_count; ++i) {
+                ifn_visit v = ifn_visits[i];
+                pthread_barrier_wait(&ifn_gate);
+                unsigned long long start = ifn_time();
+                for (unsigned j = 0; j < v.count[d]; ++j)
+                    ifn_transfer(link, v.layer, (int)j, mode, 0);
+                unsigned long long end = ifn_time();
+                printf("%d %d %u %u %u %u %d %llu %llu\n", round, mode, v.step, v.layer,
+                       v.count[0], v.count[1], d, start, end);
+            }
+        }
+    }
+    pthread_barrier_wait(&ifn_gate);
+    for (int j = 0; j < 8; ++j)
+        ifn_check(cudaFree(link->target[j]));
+    ifn_check(cudaFreeHost(link->pinned));
+    free(link->source);
+    return NULL;
+}
+
+int main(void) {
+    int devices;
+    ifn_check(cudaGetDeviceCount(&devices));
+    ifn_require(devices == 2);
+    ifn_visit v;
+    char line[80], extra;
+    while (fgets(line, sizeof(line), stdin)) {
+        ifn_require(sscanf(line, "%5u %5u %5u %5u %c", &v.step, &v.layer,
+                           &v.count[0], &v.count[1], &extra) == 4);
+        ifn_require(ifn_count < IFN_MAX_VISITS && v.step < 512 && v.layer < 48 &&
+                    v.count[0] <= 8 && v.count[1] <= 8 && v.count[0] + v.count[1] > 0 &&
+                    v.count[0] + v.count[1] <= 8);
+        if (ifn_count) {
+            ifn_visit prev = ifn_visits[ifn_count - 1];
+            ifn_require(prev.step < v.step || (prev.step == v.step && prev.layer < v.layer));
+        }
+        ifn_visits[ifn_count++] = v;
+    }
+    ifn_require(feof(stdin) && !ferror(stdin) && ifn_count);
+    ifn_link links[2] = {{0}};
+    int cpus[2][7] = {{4, 12, 28, 36, 44, 52, 60}, {5, 13, 29, 37, 45, 53, 61}};
+    ifn_require(!pthread_barrier_init(&ifn_gate, NULL, 2));
+    for (int d = 0; d < 2; ++d) {
+        links[d].device = d;
+        ifn_require(!ifn_stage_open(&links[d].stage, cpus[d]));
+    }
+    pthread_t other;
+    ifn_require(!pthread_create(&other, NULL, ifn_run, &links[1]));
+    ifn_run(&links[0]);
+    ifn_require(!pthread_join(other, NULL));
+    for (int d = 0; d < 2; ++d)
+        ifn_require(!ifn_stage_close(links[d].stage));
+    ifn_require(!pthread_barrier_destroy(&ifn_gate));
+    return fflush(stdout) || ferror(stdout);
+}
