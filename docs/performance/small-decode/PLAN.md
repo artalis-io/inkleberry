@@ -6472,3 +6472,89 @@ the later steps show no consistent gain. The screen does not isolate
 a material benefit of format tie-breaking over frequency bands alone.
 Keep binary retention as default. Any further scheduling change
 should reduce recurring stalls after the first 128 intervals.
+
+### When is a CUDA submission outstanding during decode idle?
+
+**Decision, 17 December.** Defer graph capture around the existing
+callbacks. Test the cost of the boundary itself before changing the
+executor. On the key-first trace, even removing every idle interval
+inside attention and resident post callbacks leaves 28.58 ms/step
+(32.34 − 3.76). This sensitivity assumes unchanged work and includes
+profiler overhead. It predicts neither graph speed nor untraced rate.
+
+**Replay.** Start from 9e36f3a plus the analyzer in this commit.
+Use the previously validated staged scalar traces on core-1.
+dec17DecodeSubmit4/run.sh and check.py reproduce the reports and
+cross-checks under the campaign root. The first two scratch copies
+omitted a Python module and a reference manifest respectively.
+Neither ran inference. The third replay covered whole callbacks.
+The fourth also separates layer preparation, head and handoff.
+
+```sh
+for name in GateShiftTrace PackGateTrace ColumnsTraceCode; do
+  n=21800
+  if [ "$name" = ColumnsTraceCode ]; then n=8192; fi
+  python3 -B tools/analyze_small_submit.py --decode \
+    "$RAW/dec17$name/trial/long$n.sqlite" >"$name.json"
+done
+```
+
+Join kernels and copies to CUDA runtime calls by process and
+correlation ID. Both staged peer legs can share a call. Across both
+devices, extend each activity back to the earlier of API exit and
+device start, then back to API entry. Subtract the nested unions.
+During time with neither device active, classify each nanosecond
+exactly once by the furthest progress of any outstanding activity.
+
+- Unissued means no matching API has started for any pending kernel
+  or copy. This includes host work, waits and measurement overhead.
+- In API means a call has begun, with no pending activity whose call
+  has returned. Device execution may begin before API return.
+- Returned means at least one API returned ahead of its activity.
+  An outstanding submission may still wait on stream dependencies.
+
+Total idle and separate attention, post, head and handoff idle
+matched archived reports exactly to the nanosecond. Include gaps
+between steps. These durations do not identify runnable work,
+physical DRAM bandwidth or causal CPU scheduling delays.
+
+| Trace | Steps | Idle ms/step | Unissued | In API | Returned |
+|---|---:|---:|---:|---:|---:|
+| Packed gate, English | 511 | 9.650 | 6.048 | 1.265 | 2.337 |
+| Key first, English | 511 | 9.688 | 6.113 | 1.239 | 2.336 |
+| Earlier Columns build, code | 127 | 16.110 | 10.774 | 2.300 | 3.036 |
+
+The older code trace changes both build and generation length.
+Use it to identify pressure within that trace only. Each row below
+sums the phases over all steps, including steps without refills.
+
+| Key first, ms/step | Idle | Unissued | In API | Returned |
+|---|---:|---:|---:|---:|
+| Layer marker start to attention entry | 1.531 | 1.531 | 0 | 0 |
+| Attention exit to post entry | 1.252 | 1.252 | 0 | 0 |
+| Attention callback | 1.473 | 0.297 | 0.334 | 0.842 |
+| Resident submit | 0.549 | 0.063 | 0.222 | 0.264 |
+| Resident return | 0.755 | 0.038 | 0.082 | 0.636 |
+| Remaining resident post | 0.984 | 0.431 | 0.308 | 0.244 |
+| Post with any refill | 1.842 | 1.233 | 0.267 | 0.342 |
+| Head and handoff | 0.094 | 0.060 | 0.026 | 0.008 |
+| Other including between steps | 1.208 | 1.208 | 0 | 0 |
+
+Only 0.101 ms/step of resident submit and return had no pending
+API activity. Capturing just these phases cannot address the
+2.783 ms around host residual preparation. In the older code trace
+post callbacks with refills accumulated 6.800 ms idle, of which
+4.381 ms was unissued. Remeasure with key first and the same output
+budget before comparing across workloads.
+
+**Review boundary.** Measure a Small-only split of archived depth
+scores from the live residual. In ifn_small_attention_inputs and
+ifn_small_mlp_input, normalized archived rows are immutable once
+published. Their query products can potentially overlap prior GPU
+work. The newest block at a block transition is unavailable until
+its normalization completes. Preserve live-row dependencies,
+FP32 channel order, the final mixture and existing errors. The
+2.783 ms includes other work, so only a fraction is addressable.
+Require an isolated timing and bitwise oracle before considering
+a new callback or moving frame ownership. No executor, model,
+service or GPU state changed during this offline replay.

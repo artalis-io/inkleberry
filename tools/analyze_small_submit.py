@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Partition expert DMA wall time by progress of kernel submission on either GPU."""
+"""Attribute prompt DMA exposure or scalar decode idle to CUDA submission progress."""
 import argparse
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
 
-from analyze_small_campaign import expert_uploads
+from analyze_small_campaign import (LAYERS, expert_events, expert_uploads, resident_stripe_phases,
+                                    stage_activity, stripe_post_windows)
 
 
 def submission_gaps(span, copies, kernels):
@@ -33,6 +35,103 @@ def submission_gaps(span, copies, kernels):
     unissued = exposed(invoked)
     return dict(exposed_s=actual, no_launch_s=unissued, launching_s=pending - unissued,
                 returned_s=actual - pending)
+
+
+def decode_gaps(interval, phases, events):
+    """Classify both-device idle by the furthest outstanding CUDA submission.
+
+    Extend each activity back to API exit, then entry. A queued copy or
+    kernel on either device takes precedence over an in-progress launch.
+    This measures temporal association, not runnable work.
+    """
+    running, pending, invoked = [], [], []
+    for start, end, entry, returned in events:
+        if not (interval[0] <= entry <= start < end <= interval[1]
+                and entry <= returned <= interval[1]):
+            raise ValueError("Invalid decode submission timing")
+        running.append((start, end))
+        pending.append((min(returned, start), end))
+        invoked.append((entry, end))
+    if not running:
+        raise ValueError("No decode device activity")
+
+    def idle(rows):
+        return {k: round(v["idle_s"] * 1e9) for k, v in
+                stage_activity(phases, sorted(rows), *interval).items()}
+
+    actual, queued, entering = map(idle, (running, pending, invoked))
+    result = {}
+    for key, ns in actual.items():
+        if not 0 <= entering[key] <= queued[key] <= ns:
+            raise ValueError("Unreconciled decode idle")
+        if ns:
+            result[key] = dict(idle_ns=ns, unissued_ns=entering[key],
+                               in_api_ns=queued[key] - entering[key], returned_ns=ns - queued[key])
+    return result
+
+
+def decode_events(db, interval):
+    """Match both legs of a staged peer copy to the same runtime call."""
+    calls = {}
+    for pid, cid, a, b in db.execute("""
+            SELECT globalTid & ~16777215,correlationId,start,end FROM CUPTI_ACTIVITY_KIND_RUNTIME
+            WHERE start>=? AND end<=?""", interval):
+        if (pid, cid) in calls:
+            raise ValueError("Ambiguous decode submission")
+        calls[pid, cid] = a, b
+    for table in ("KERNEL", "MEMCPY"):
+        for pid, cid, a, b in db.execute(f"""
+                SELECT globalPid,correlationId,start,end FROM CUPTI_ACTIVITY_KIND_{table}
+                WHERE end>? AND start<?""", interval):
+            if (pid, cid) not in calls:
+                raise ValueError("Unmatched decode activity")
+            yield a, b, *calls[pid, cid]
+
+
+def decode_boundaries(steps, layers, attention, posts):
+    """Layer markers cover entry only. Pair each with its own two callbacks."""
+    if not steps or len(layers) != LAYERS * len(steps):
+        raise ValueError("Incomplete scalar layer trace")
+    cursor = steps[0][0]
+    for i, ((a, b), (c, d), (e, f)) in enumerate(zip(layers, attention, posts, strict=True)):
+        start, end = steps[i // LAYERS]
+        if not max(start, cursor) <= a <= b <= c < d <= e < f <= end:
+            raise ValueError("Invalid scalar layer sequence")
+        if a < c:
+            yield a, c, "prepare_attention"
+        yield c, d, "attention"
+        if d < e:
+            yield d, e, "prepare_post"
+        cursor = f
+
+
+def decode(path):
+    """Use a validated warm striped scalar trace with 1 MiB staging chunks."""
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        def ranges(name):
+            return list(db.execute("SELECT start,end FROM NVTX_EVENTS WHERE text=? ORDER BY start", (name,)))
+
+        steps = ranges("ifn_scalar_step")
+        posts = ranges("ifn_stage_decode_post")
+        attention = ranges("ifn_stage_device_attention")
+        if not steps or any(a >= b for a, b in steps) or any(x[1] > y[0] for x, y in zip(steps, steps[1:])):
+            raise ValueError("Incomplete scalar decode trace")
+        interval = steps[0][0], steps[-1][1]
+        uploads = ((a, b) for a, b, _, kind, _ in expert_events(db, interval, staged=True)
+                   if kind is not None)
+        spans = list(stripe_post_windows(posts, uploads))
+        kernels = db.execute("""
+            SELECT k.start,k.end,s.value FROM CUPTI_ACTIVITY_KIND_KERNEL k
+            JOIN StringIds s ON s.id=k.shortName
+            WHERE k.start>=? AND k.end<=? ORDER BY k.start""", interval)
+        phases = list(resident_stripe_phases(spans, kernels))
+        phases.extend(row for row in spans if row[2] != "no_upload")
+        phases.extend(decode_boundaries(steps, ranges("ifn_stage_layer"), attention, posts))
+        for name in ("head", "handoff"):
+            phases.extend((a, b, name) for a, b in ranges("ifn_stage_" + name))
+        phases.extend((a, b, "between_steps") for (_, a), (b, _) in zip(steps, steps[1:]) if b > a)
+        result = decode_gaps(interval, sorted(phases), decode_events(db, interval))
+        return dict(steps=len(steps), phases=result)
 
 
 def analyze(path):
@@ -63,4 +162,6 @@ def analyze(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sqlite", type=Path)
-    print(json.dumps(list(analyze(parser.parse_args().sqlite)), indent=2))
+    parser.add_argument("--decode", action="store_true", help="Classify idle in staged striped scalar decode")
+    args = parser.parse_args()
+    print(json.dumps(decode(args.sqlite) if args.decode else list(analyze(args.sqlite)), indent=2))

@@ -11,7 +11,7 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_gate import gate_schedule
-from analyze_small_submit import submission_gaps
+from analyze_small_submit import decode_boundaries, decode_events, decode_gaps, submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import stripe_link_bounds, expert_layouts, resident_balance, stripe_cost_ranges, warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
@@ -640,6 +640,47 @@ class Occupancy(unittest.TestCase):
         self.assertEqual(rows[2]["positions"], 2)
         with self.assertRaises(ValueError):
             label_uploads(rows[:-1], 16385, 8192)
+
+    def test_decode_layer_order(self):
+        steps = [(0, 480)]
+        layers = [(i, i + 1) for i in range(0, 480, 10)]
+        attention = [(i + 2, i + 5) for i, _ in layers]
+        posts = [(i + 6, i + 9) for i, _ in layers]
+        spans = list(decode_boundaries(steps, layers, attention, posts))
+        self.assertEqual(spans[-3:], [(470, 472, "prepare_attention"), (472, 475, "attention"),
+                                     (475, 476, "prepare_post")])
+        for bad in (posts[:-1], posts[1:] + posts[:1], posts[:-1] + [(476, 481)]):
+            with self.assertRaises(ValueError):
+                list(decode_boundaries(steps, layers, attention, bad))
+
+    def test_decode_submission_union(self):
+        # The second launch is inside its API while the first is queued.
+        # API exit after device start cannot extend reported idle.
+        events = [(5, 7, 1, 3), (10, 12, 4, 11), (11, 13, 10, 11)]
+        rows = decode_gaps((0, 14), [(0, 6, "a"), (6, 14, "b")], events)
+        self.assertEqual(rows["a"], dict(idle_ns=5, unissued_ns=1, in_api_ns=2, returned_ns=2))
+        self.assertEqual(rows["b"], dict(idle_ns=4, unissued_ns=1, in_api_ns=3, returned_ns=0))
+        for bad in [[], [(3, 5, 4, 5)], [(3, 5, 2, 1)], [(1, 15, 0, 2)]]:
+            with self.assertRaises(ValueError):
+                decode_gaps((0, 14), [], bad)
+
+    def test_decode_correlation_per_process_and_staged_peer_copy(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE CUPTI_ACTIVITY_KIND_RUNTIME(globalTid,correlationId,start,end);
+                CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(globalPid,correlationId,start,end);
+                CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(globalPid,correlationId,start,end);
+                INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME VALUES(1,7,0,2),(16777217,7,1,3);
+                INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES(0,7,3,7);
+                INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES(16777216,7,4,5),(16777216,7,6,8);
+            """)
+            self.assertCountEqual(decode_events(db, (0, 9)), [(3, 7, 0, 2), (4, 5, 1, 3), (6, 8, 1, 3)])
+            db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES(0,8,2,4)")
+            with self.assertRaisesRegex(ValueError, "Unmatched"):
+                list(decode_events(db, (0, 9)))
+            db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME VALUES(2,7,1,2)")
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                list(decode_events(db, (0, 9)))
 
     def test_launch_boundaries(self):
         # Overlapping copies count once. The second launch returns
