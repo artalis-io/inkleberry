@@ -1584,3 +1584,67 @@ concurrent execution across stages over further slot tuning. Keep
 the schedule experimental pending review of the first-token cost,
 per-device memory headroom and the gap to 65 aggregate tok/s.
 This experiment does not measure singleton speed or serving latency.
+
+## 17 December · Limits of the two-stage schedule
+
+### Handoff wait and service time
+
+Run dec17WaitCtl/run.sh with the matched stage driver, three corpus
+pairs and 128 outputs. Compare against dec17B2mapCtl. Add one
+monotonic timestamp per transition after the synchronous 90 KiB
+handoff returns, before acquiring stage one. The verifier at 307618f
+checks this timestamp lies inside the first stage span. All six
+requests passed the isolated reference checks. For each of the
+two warm pairs sum the following over both lanes. Divide totals
+by the 508 transitions across both pairs.
+
+| Interval | ms/transition |
+|---|---:|
+| GPU 0 ownership through copy completion | 25.22 |
+| Further GPU 0 retention awaiting GPU 1 | 1.77 |
+| GPU 1 ownership | 26.03 |
+| Waiting to reacquire GPU 0 for head | 4.82 |
+| GPU 0 head through emission preparation | 3.98 |
+
+The waits can coincide with other work. At unchanged service costs,
+even perfect overlap and zero wait give at most
+1,000 / max(25.22 + 3.98, 26.03) = 34.25 aggregate tok/s.
+Measured 32.15. Reordering locks alone has little room. The 65
+target requires a stage budget of 15.38 ms. For scale, in the
+earlier dec17OverlapNs C/docs trace the two destination upload
+durations alone were 11.41 / 10.81 ms per transition. Kernels
+occupied 10.22 / 9.72 ms on the same cards with almost no local
+copy overlap. That traced pair differs from the two-pair mean.
+Investigate movement and weight reuse within a stage.
+
+### Incremental history memory on both cards
+
+Run dec17LaneMemLimit/run.sh separately under the dual idle checks
+using dec17ValuesQual/pair.so (SHA-256 prefix 98a1d4af17a9).
+For each device warm up one CudaAttention.lane with attention post,
+then open eight at once for its 24-layer range. Read cudaMemGetInfo
+after synchronization at every width, before and after releasing
+the stack. Both cards produced identical deltas in memory.jsonl.
+This measures additional sequence allocations alone, excluding
+weights, expert cache, prefill workspaces outside the sequence and
+other model allocations. It proves no context or serving capability.
+
+| Reserved positions | B=1 MiB | B=2 MiB | B=4 MiB | B=8 MiB |
+|---:|---:|---:|---:|---:|
+| 8,320 | 1,946 | 3,892 | 7,784 | 15,570 |
+| 8,704 | 2,026 | 4,052 | 8,104 | 16,208 |
+| 10,240 | 2,350 | 4,700 | 9,400 | 18,800 |
+| 21,928 | 4,816 | 9,632 | 19,264 | 38,528 |
+| 32,769 | 7,104 | 14,208 | 28,416 | 56,832 |
+
+The first 8,320 trial retained 2 MiB per device. All later deltas
+after close were zero. First attempt dec17LaneMem stopped at
+32,896 with cudaErrorInvalidValue. The extended fixture limit in
+inkling2_small_handoff.h is 32,769 total positions, so 32,768
+input plus 128 outputs is unsupported. Keep the guard. In
+ifn_small_cuda_sequence_create_range long prompt builds allocate
+the entire FP32 K/V range per layer, even for local attention,
+to protect earlier queries during whole-tile writes. At 8,320,
+K/V alone occupies 1,560 MiB per card per lane. Moving from two
+to eight histories consumes another 11,678 MiB on each device.
+The existing free-space reserve forces the expert cache to shrink.
