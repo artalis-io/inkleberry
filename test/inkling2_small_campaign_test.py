@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -252,6 +252,16 @@ class Continuation(unittest.TestCase):
         for broken in (rows[1:], rows[:-2], rows[:8] + rows[9:], rows[:2] + rows[1:]):
             with self.assertRaises(ValueError):
                 scalar_post_spans(broken)
+
+    def test_scalar_dense_accounting_uses_unpadded_head(self):
+        grids = [(x, 1, 128, 2 * n, 2_000_000) for x, n in (
+            (1536, 96), (1152, 48), (50015, 1), (256, 96), (192, 48), (96, 48), (12, 48), (8, 16))]
+        rows = scalar_dense_traffic(grids, 2)
+        self.assertEqual(sum(r["weight_bytes_per_step"] for r in rows.values()), 11438991360)
+        self.assertEqual(rows["head"]["effective_gb_s"], 200058 * 4608 * 2 / 1e6)
+        for invalid in (grids[:-1], grids + grids[:1], grids[:-1] + [(8, 1, 128, 31, 1)]):
+            with self.assertRaises(ValueError):
+                scalar_dense_traffic(invalid, 2)
 
     def test_scalar_split_timing_requires_both_products_per_half(self):
         spans = [(100 * i, 100 * i + 99) for i in range(41)]

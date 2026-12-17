@@ -2366,3 +2366,130 @@ Removing all of that window alone cannot close the 18.25 ms gap
 between 23.119 and 40 tok/s. This bound applies to same-route overlap
 only. Profile the resident dense path and host synchronization before
 considering a schedule that starts transfers across layer boundaries.
+
+## 17 December · Scalar dense traffic and inter-layer gaps
+
+Revisit dec17MapProfile at 8,192 input and 127 subsequent transitions.
+The library hashes start with 3fbad19eb6ed (device) and e6cab98dece7
+(host). Identify the one-row BF16 path using
+[cuda/kernels_gemv.cu](../../../cuda/kernels_gemv.cu) and the
+[attention launches](../../../test/inkling2_small_cuda_attention.cu).
+A 128-thread block produces four outputs. The head has two padded
+lanes on the last block. Charge only actual checkpoint elements.
+
+```sql
+SELECT gridX, count(*), sum(end-start)
+FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+WHERE s.value='ifn_cuda_linear_bf16_nosmem_t_kernel'
+  AND blockX=128 AND gridY=1
+GROUP BY gridX ORDER BY 3 DESC;
+```
+
+| Operation | N × K | Grid X | Calls/step | ms/step | Effective GB/s |
+|---|---:|---:|---:|---:|---:|
+| Query and gate | 6144 × 4608 | 1536 | 96 | 3.529 | 1541 |
+| Attention output | 4608 × 6144 | 1152 | 48 | 1.799 | 1511 |
+| Head | 200058 × 4608 | 50015 | 1 | 1.121 | 1645 |
+| Key and value | 1024 × 4608 | 256 | 96 | 0.812 | 1116 |
+| Relative | 768 × 4608 | 192 | 48 | 0.376 | 904 |
+| Router | 384 × 4608 | 96 | 48 | 0.329 | 517 |
+| Sink | 48 × 4608 | 12 | 48 | 0.320 | 66 |
+| Dynamic taps | 32 × 4608 | 8 | 16 | 0.107 | 44 |
+
+All 50,927 launches reconcile. Effective bandwidth divides logical
+weight bytes by kernel duration. Measuring physical DRAM traffic
+would require hardware counters. Streaming 11,438,991,360 bytes once
+at the nominal 1,792 GB/s on one active GPU would take 6.38 ms
+versus the observed 8.39 ms. Even eliminating the narrow sink and
+tap launches entirely saves only 0.43 ms. Leave shared kernels alone.
+
+The trace's idle gaps before device attention and post sum to
+3.33 ms per step. The median head-end to next layer-zero callback
+is 2.50 ms. These include work outside CUDA. See the separate
+[host timers](../inkling2-small-profiling.md#inside-the-scalar-frame-and-token-gaps--16-december)
+for the breakdown on Hungarian. The 30,747 stream synchronizations
+in this trace account for just 0.28 ms/step of idle time. Counting
+every wait as recoverable would confuse concurrent work with stalls.
+
+### Host preparation · ordered independent scores
+
+Use the dec17SoloMapCheck recipe and control hashes, including the
+same CUDA library. Test the existing parallel softcap with the eight
+OpenMP threads set by the extended runner. Before scoring each
+residual mixture, compute four independent state dots together so
+the CPU can overlap their separate FP32 accumulation chains. Each
+state still consumes channels 0 through 4607 in order. Preserve
+the scalar tail, softmax, mixture order, finite checks, full logit
+hash and greedy selection.
+
+Use a separate qualification directory per arm. The [experiment
+patch](depth4.patch) generates a private translation unit for the
+Small test executable only. Leave the shared CPU sources in place.
+Start from the same raw root's dense512pair build inputs and a
+checkout of f98e0d9 with the patch available at PATCH.
+
+```bash
+cp "$RAW/dense512pair/"{frame.so,small-avx2.o} .
+sed 's/^cc /cc -DIFN_SMALL_PARALLEL_SOFTCAP /' "$RAW/dense512pair/host.sh" >host.sh
+if [ "$ARM" = four ]; then
+  patch -s -o decoder_exp.c src/cpu/decoder_math.c <"$PATCH"
+  sed -i 's|src/cpu/decoder_math.c|-Isrc/cpu decoder_exp.c|' host.sh
+fi
+ORIGIN='$ORIGIN' bash host.sh
+export HOST="$PWD/layerhost.so"
+```
+
+The first dec17HostCap script stopped before launch on an unset
+ORIGIN. The corrected builds use GCC 13.3, O2, LTO, no fast math and
+FP contraction off. Frame library eb0ad3bbafc6, AVX2 object
+b0533c0560ae, host f2f8e5d2ca4c for controls and 66e46e46d1d5
+for the candidate. The generated source starts with 48cff1625223.
+In dec17DepthMicro on logical CPU 16, nine state counts from 1
+through 9 gave about 16.25 vs 11.73 µs per depth operation after
+warm-up. This diagnostic ran during the first control, so use the
+return control as well.
+
+| 8K generated C / 128 outputs | dec17HostCap1 | dec17HostDepth1 | dec17HostCap2 |
+|---|---:|---:|---:|
+| First decode tok/s | 18.76 | 19.02 | 18.78 |
+| Median warm decode tok/s | 23.697 | 24.133 | 23.697 |
+| Range | 23.58–23.75 | 23.85–24.20 | 23.62–23.77 |
+| Median warm TTFT s | 10.82 | 10.82 | 10.82 |
+| Pooled p50/p95/p99 ms | 37.56/72.52/110.82 | 36.82/71.77/110.09 | 37.66/72.67/111.12 |
+| GPU peak MiB | 90880/91264 | 90880/91262 | 90880/91262 |
+| Median GPU J/transition | 12.27 | 12.64 | 12.75 |
+
+All 21 matched on 128 IDs, prompt and continuation logit hashes,
+prompt pick counts, and configuration. Median warm upload was
+537.06 MiB per transition in every arm. RSS peaked at 282.95 GiB,
+CPU at 206–207% by process averages. No major faults, process
+storage reads or swap reported. Both GPUs returned to idle. The
+six warm repeats give +1.84% versus each control with paired
+bootstrap 95% ranges of +1.54–2.27% and +1.23–2.04% using
+scalar_reversal. This measures variation within one repeated prompt.
+The earlier serial softcap control at 23.119 tok/s was a separate run.
+
+dec17DepthQA/run.sh checked 32 host fixtures including a tied case
+at each of nine depths under AddressSanitizer and UndefinedBehaviorSanitizer.
+All 288 score and mixture outputs were byte-identical (combined SHA-256
+17cb783339a79836ba049dd1e3264fabc12d4e9b09976e6a74009200525c7307).
+Both implementations also rejected a final NaN query component.
+Keep the isolated experiment for follow-up across workloads. No change
+to the common CPU library or default profile. No fresh prefill rotation,
+MTP, multi-request or endurance qualification for this variant yet.
+
+### Budget for the next experiment
+
+At this prompt's miss rate, 537.06 MiB over one measured 53.6 GiB/s
+link costs 9.78 ms. Charge one read of the dense matrices plus eight
+experts per layer (40 × 17,915,904 and 8 × 32,845,824 bytes per
+selected rank). The resulting 19,274,213,376 logical bytes take
+10.76 ms at nominal single-card bandwidth. Score, value, attention
+state, KV preparation and convolution took another 4.01 ms in the
+control trace. With these simplifying assumptions and serialized
+work, only 0.45 ms of a 25 ms step remains for everything else.
+This is a scenario, not a physical bound. Cache reuse, concurrent
+transfers and simultaneous work on two cards change it. Prioritize
+a measured two-link scheduling experiment over additional tweaks
+to scalar host loops. Preserve ordered reduction and the current
+no-peer-access guard.

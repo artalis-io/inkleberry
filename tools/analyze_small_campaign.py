@@ -10,7 +10,7 @@ from statistics import median
 
 from analyze_small_prefill import activity_seconds
 from benchmark_small_campaign import summarize, turnover_identity
-from inkling2_small_reference import HIDDEN, LAYERS, TOP_K
+from inkling2_small_reference import EXPERTS, HIDDEN, LAYERS, TOP_K, VOCAB
 
 
 def utilization(rows, start, end):
@@ -789,6 +789,30 @@ def scalar_post_spans(callbacks):
     return spans
 
 
+def scalar_dense_traffic(grids, steps):
+    """Logical BF16 weight traffic for Small's four-rows-per-block GEMV."""
+    if steps <= 0:
+        raise ValueError("Missing Small scalar decode transitions")
+    # Per transition. Each sixth layer projects two dynamic tap vectors.
+    shapes = (("query_gate", 6144, HIDDEN, 2 * LAYERS), ("output", HIDDEN, 6144, LAYERS),
+              ("head", VOCAB, HIDDEN, 1), ("kv", 1024, HIDDEN, 2 * LAYERS),
+              ("relative", 768, HIDDEN, LAYERS), ("router", EXPERTS, HIDDEN, LAYERS),
+              ("sink", 48, HIDDEN, LAYERS), ("taps", 32, HIDDEN, 2 * (LAYERS // 6)))
+    expected = {(n + 3) // 4: (name, n * k * 2, count) for name, n, k, count in shapes}
+    result = {}
+    for grid, height, block, calls, ns in grids:
+        if height != 1 or block != 128 or grid not in expected:
+            raise ValueError("Unexpected Small scalar BF16 grid")
+        name, size, count = expected.pop(grid)
+        if calls != steps * count or ns <= 0:
+            raise ValueError("Incomplete Small scalar BF16 launches")
+        result[name] = dict(calls_per_step=count, weight_bytes_per_step=size * count,
+                            ms_per_step=ns / steps / 1e6, effective_gb_s=size * calls / ns)
+    if expected:
+        raise ValueError("Missing Small scalar BF16 projection")
+    return result
+
+
 def scalar_split_timing(spans, events, products, layers):
     """Signed delay from the resident down projection to first expert DMA."""
     buckets = {"nvfp4": [], "mxfp8": []}
@@ -956,6 +980,12 @@ def continuation(path, reference, *, warm=False, refills=False):
                 detail["layer_refills"] = scalar_refills(steps, spans, events, tiers, trial["layer_cut"])
                 detail["core1_bound"] = refill_bounds(detail["layer_refills"], len(steps))
                 if staged:
+                    grids = db.execute("""
+                        SELECT gridX,gridY,blockX,count(*),sum(end-start)
+                        FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
+                        WHERE s.value='ifn_cuda_linear_bf16_nosmem_t_kernel' AND start>=? AND end<=?
+                        GROUP BY gridX,gridY,blockX""", interval)
+                    detail["dense_traffic"] = scalar_dense_traffic(grids, len(steps))
                     products = db.execute("""
                         SELECT start,end FROM CUPTI_ACTIVITY_KIND_KERNEL k
                         JOIN StringIds s ON s.id=k.shortName
