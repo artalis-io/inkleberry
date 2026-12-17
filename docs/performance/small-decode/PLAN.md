@@ -521,3 +521,32 @@ checked-in kernels. Both GPUs returned to idle and inference stayed
 inactive. The next architectural question is how much refill latency
 can be hidden across layers without changing route order or evicting
 useful weights.
+
+## 17 December · 01:14–01:17 CET · Reusing opposite-device hits
+
+Could the GPU that prefills half the experts serve its remaining
+hits while the layer owner computes local picks? Raw dec17RankPeer1
+enables the existing mixed peer path in the staged C 8192 / 128
+recipe (DECODE_PEER=1). Its temporary driver 4a0ff7057921 accepts
+this combination of CLI options. No kernel changes or peer mappings.
+Use the same CUDA binary as dec17Stage1, with individual remote row
+returns. Compare only after removing the peer tag and matching every
+other setting. All seven requests matched output IDs, both digests,
+prefill counts and zero swap. The owner still adds rows in route order.
+
+| Request | Peer calls | Delegated rows | GPU 0 / 1 decode upload GiB | Decode tok/s |
+|---|---:|---:|---:|---:|
+| First | 3,589 | 11,035 | 19.97 / 86.51 | 18.45 |
+| First repeat | 131 | 188 | 26.28 / 57.12 | 19.77 |
+| Last repeat | 121 | 184 | 20.11 / 49.86 | 22.59 |
+
+The last repeat delegated only 184 of 48,768 selections. The cache
+order deliberately evicts off-stage weights first. The peer helper
+also waits for the return before starting refills. Warm medians were
+22.40 vs 22.59 tok/s on the earlier staged control, with p95/p99
+78.28/122.87 vs 73.39/109.73 ms. Median traffic changed only from
+566.08 to 564.77 MiB per transition. The candidate read 0.061 GiB
+across warm requests. Peak samples 90,866 / 91,254 MiB and RSS
+296,856,076 KiB. No meaningful improvement. Reject this combination
+at screening. These results concern opportunistic hits under local
+ownership. They do not measure simultaneous refills on two GPUs.
