@@ -286,7 +286,8 @@ def check_local_stages(panel, run):
         raise ValueError("Invalid local stage configuration")
     transitions = sum(len(lane["tokens"]) - 1 for lane in run["lanes"])
     for tier in run["decode_expert_tiers"]:
-        if tier["hits"] + tier["misses"] != 24 * 8 * transitions or tier["pinned_upload_bytes"]:
+        if (tier["hits"] + tier["misses"] != 24 * 8 * transitions or tier["pinned_upload_bytes"]
+                or type(tier.get("reused_slots")) is not int or not 0 <= tier["reused_slots"] <= tier["misses"]):
             raise ValueError("Unexpected local stage traffic")
     return stage_ownership(run)
 
@@ -310,17 +311,22 @@ def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=Fal
     return pair_summary(panel)
 
 
-def stage_refill_comparison(serial, control, candidate):
-    """Vary only copy teams in the alternating-prompt, two-stage experiment."""
+def stage_refill_comparison(serial, control, candidate, *, slots=False):
+    """Vary copy teams or slot matching, never both, on two local stages."""
     if (serial.get("prompt_prefetch") != "previous-window-yield-v1"
             or serial.get("prefill_profile") != "native-nvfp4x4-f32-v1"
-            or "decode_stage" in control):
-        raise ValueError("Expected unmodified Small serial and stage controls")
+            or ("decode_stage" in control) != slots
+            or (slots and control["decode_stage"] != candidate.get("decode_stage"))):
+        raise ValueError("Expected matched Small serial and stage controls")
     ref = dict(serial, prompt_prefetch="pair-next-layer-yield-v1")
     result = {}
-    for name, panel in (("control", control), ("staged", candidate)):
-        summary = _stage_arm(ref, panel, True, True, "stage-local-sqrt7", stage_refill=name == "staged")
+    for name, panel in (("control", control), ("matched" if slots else "staged", candidate)):
+        policy = "stage-local-sqrt7-match32" if name == "matched" else "stage-local-sqrt7"
+        summary = _stage_arm(ref, panel, True, True, policy, stage_refill=slots or name == "staged")
         summary["ownership"] = [check_local_stages(panel, r) for r in panel["runs"]][1:]
+        summary["fresh_slots"] = [sum(r["decode_expert_tiers"][g]["misses"]
+                                      - r["decode_expert_tiers"][g]["reused_slots"]
+                                      for r in panel["runs"][1:]) for g in (0, 1)]
         result[name] = summary
     return result
 
@@ -441,16 +447,19 @@ if __name__ == "__main__":
                         metavar=("SEQUENTIAL", "OVERLAP", "ALTERNATING"),
                         help="Check combined trial against the other three schedule combinations")
     parser.add_argument("--retention-control", type=Path, help="Matched LRU control for stage-local frequency")
-    parser.add_argument("--stage-refill-control", type=Path, help="Matched scalar overlap without copy teams")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--stage-refill-control", type=Path, help="Matched scalar overlap without copy teams")
+    stage.add_argument("--stage-slot-control", type=Path, help="Matched staged overlap without slot matching")
     args = parser.parse_args()
     control = json.loads(args.serial.read_text())
     panel = json.loads(args.trial.read_text())
-    if args.stage_refill_control:
+    if args.stage_refill_control or args.stage_slot_control:
         if any((args.peer, args.window8k, args.prefetch_control, args.sequential_control,
                 args.stage_controls, args.retention_control)):
-            parser.error("Stage refill comparison requires only serial, unstaged and staged panels")
-        before = json.loads(args.stage_refill_control.read_text())
-        print(json.dumps(stage_refill_comparison(control, before, panel), allow_nan=False))
+            parser.error("Stage comparison requires only the serial, control and candidate panels")
+        before = json.loads((args.stage_refill_control or args.stage_slot_control).read_text())
+        result = stage_refill_comparison(control, before, panel, slots=bool(args.stage_slot_control))
+        print(json.dumps(result, allow_nan=False))
         raise SystemExit
     if args.retention_control:
         if args.peer or args.window8k or args.prefetch_control or args.sequential_control or args.stage_controls:

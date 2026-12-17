@@ -179,7 +179,7 @@ class PairTest(unittest.TestCase):
                 for tier in lane["prefill_expert_tiers"]:
                     tier["pinned_upload_bytes"] = 0
             for tier in run["decode_expert_tiers"]:
-                tier["pinned_upload_bytes"] = 0
+                tier.update(pinned_upload_bytes=0, reused_slots=0)
         trial = deepcopy(base)
         trial["decode_stage"] = dict(cpus=list(range(14)), pinned_mib=12, chunk_mib=1, sha256="d"*64)
         for run in trial["runs"]:
@@ -187,6 +187,22 @@ class PairTest(unittest.TestCase):
                 tier["staged_upload_bytes"] = tier["expert_upload_bytes"]
         result = stage_refill_comparison(serial, base, trial)
         self.assertEqual(result["control"], result["staged"])
+        matched = deepcopy(trial)
+        for run in matched["runs"]:
+            run["cache_trial"] = "stage-local-sqrt7-match32"
+            run["decode_expert_tiers"][1]["reused_slots"] = 1
+        check = stage_refill_comparison(serial, trial, matched, slots=True)
+        self.assertEqual(check["matched"]["fresh_slots"], [2, 0])
+        with self.assertRaises(ValueError):
+            stage_refill_comparison(serial, base, matched, slots=True)
+        with self.assertRaises(ValueError):
+            stage_refill_comparison(serial, trial, trial, slots=True)
+        matched["runs"][0]["decode_expert_tiers"][0]["reused_slots"] = 2
+        with self.assertRaisesRegex(ValueError, "local stage traffic"):
+            stage_refill_comparison(serial, trial, matched, slots=True)
+        matched["decode_stage"]["sha256"] = "1" * 64
+        with self.assertRaisesRegex(ValueError, "matched"):
+            stage_refill_comparison(serial, trial, matched, slots=True)
         with self.assertRaises(ValueError):
             stage_refill_comparison(serial, trial, base)
         for change in (lambda r: r["decode_ram"].update(evictions=1),
