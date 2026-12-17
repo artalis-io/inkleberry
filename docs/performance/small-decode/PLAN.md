@@ -766,3 +766,68 @@ longer output despite slightly more uploads. The candidate averaged
 between emissions during the second prefill. The experiment provides
 no evidence of interactive fairness or a benefit to scalar decode.
 Keep matching opt-in pending more workloads and repetitions.
+
+## 17 December · 02:10 CET · Why the same experts travel again
+
+Raw dec17LongTrace. Repeat LongSlots with
+INKLEBERRY_SMALL_TRACE_CONTINUATION=1. Never use these timings to
+rank candidates. Record actual fills separately on the two devices
+after the uploaders join. With SERIAL pointing at dec17LongSerial/serial
+and PAIR at dec17LongTrace/protected/pair8192, run
+
+```bash
+python3 -B tools/analyze_small_pair_uploads.py --causes \
+  "$SERIAL/pair8192" "$PAIR" >causes_v2.jsonl
+python3 -B tools/replay_small_continuation.py --joint --residency-floor \
+  --budget-mib 75776 81920 "$PAIR" >floors.jsonl
+```
+
+All serial checks passed. The analyzer reconciled every layer's bytes,
+each GPU's misses and transfers and the count of picks shared across
+lanes. A reload is a miss after at least one previous decode use in
+this pair. A lost prompt entry was resident at the decode boundary
+but absent on its first decode use. Compulsory bytes were absent at
+that boundary and needed for the first time.
+
+| Pair | Total GiB | Compulsory | Lost prompt | Reload | Optimistic striped floor |
+|---|---:|---:|---:|---:|---:|
+| C / English | 535.95 | 101.02 | 44.09 | 390.84 | 225.71 |
+| C / docs | 883.58 | 145.39 | 81.87 | 656.32 | 356.26 |
+| Python / CUDA | 577.68 | 123.34 | 72.13 | 382.21 | 226.72 |
+| Total | 1,997.22 | 369.75 | 198.09 | 1,429.38 | 808.69 |
+
+Reloads account for 71.6% of bytes. By distance since previous use,
+1–8 paired steps cost 5.84 GiB, 9–32 cost 325.21 GiB, 33–128 cost
+866.37 GiB and longer gaps cost 231.97 GiB. In the last 127 steps
+reloads account for 471.85 of 501.52 GiB. The floor assumes knowledge
+of future routes, byte-level eviction, the actual starting contents
+and the entire configured expert capacity. Even then 438.95 GiB
+beyond compulsory first fills remain. No future information reaches
+inference.
+
+Of 73,584 layer visits, 21,784 needed no refill, 32,561 needed one
+GPU and 19,239 needed both. GPU 0 received 1,031.41 GiB and GPU 1
+965.81 GiB. Despite balanced totals, summing the larger stripe at
+each join gives 1,562.13 GiB. At 53.6 GiB/s per card that requires
+at least 29.14 s under this bandwidth model. A perfectly divisible
+stream at 107.1 GiB/s would take 18.65 s. The difference is only
+10.49 s versus 123.35 s of unprofiled decode. These are isolated
+transfer bounds. Neither includes compute, CPU staging or stalls.
+
+### Online policy screen
+
+Raw retention.py (SHA-256 prefix 1ba34f526eb7) and screen.txt in
+dec17LongTrace. Run PYTHONPATH=test:tools python3 -B retention.py
+there. Replay the same picks with the starting payload as a fixed
+capacity, demand ranking, held picks and up to 32 slots per queue
+for size matching. This excludes real allocator slack and cache
+growth. The 90% protected model estimated 2,106.8 GiB versus
+1,997.2 measured. Compare policies only within the model.
+
+Raising protection from 90% to 99% reduced the first pair from
+565.7 to 525.4 GiB but increased C/docs from 927.1 to 1,408.1 GiB.
+Reject that change. Prompt-seeded WindowFrequency with aging modeled
+1,983.1 GiB total, down 5.9% from modeled 90% protection, at 9,502
+new allocations versus 2,181. This is too little evidence to switch
+policies. Prioritize a retention experiment that accounts for
+medium-distance reuse while preserving cheap slot recycling.
