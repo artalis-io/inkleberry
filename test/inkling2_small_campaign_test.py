@@ -31,6 +31,26 @@ class Continuation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing decode intervals"):
             solo_phase([rows[0], dict(rows[1], decode_seconds=[])])
 
+    def test_solo_windows_split_each_request_before_pooling(self):
+        def row(times):
+            tiers = [dict(pinned_upload_bytes=0, expert_upload_bytes=0)]
+            ram = dict(process_storage_read_bytes=0)
+            return dict(prefill_seconds=4, decode_seconds=times, prefill_expert_tiers=tiers,
+                        decode_expert_tiers=tiers, prefill_ram=ram, decode_ram=ram)
+
+        first = row([0.25] * 128 + [1])
+        second = row([0.5] * 128 + [2, 3])
+        summary = solo_phase([first, second])
+        windows = summary["decode_windows"]
+        self.assertEqual(windows["first_128"], dict(useful=256, decode_s=96, decode_tps=256/96, p99_ms=500))
+        self.assertEqual(windows["remaining"], dict(useful=3, decode_s=6, decode_tps=.5, p99_ms=3000))
+        for key in ("useful", "decode_s"):
+            self.assertEqual(sum(w[key] for w in windows.values()), summary[key])
+        self.assertNotIn("decode_windows", solo_phase([first, row([1] * 128)]))
+        for bad in (0, -1, float("nan"), float("inf")):
+            with self.assertRaisesRegex(ValueError, "Invalid decode intervals"):
+                solo_phase([row([1] * 128 + [bad])])
+
     def test_stripe_link_bounds(self):
         steps = [(0, 500), (500, 990)]
         posts = [(i, i + 9) for base in (0, 500) for i in range(base, base + 480, 10)]

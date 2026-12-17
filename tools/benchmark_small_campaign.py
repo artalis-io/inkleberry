@@ -417,6 +417,8 @@ def solo_phase(items):
     elapsed = sum(gaps)
     if not gaps or any(not r["decode_seconds"] for r in items):
         raise ValueError("Missing decode intervals")
+    if gaps[0] <= 0 or not math.isfinite(elapsed):
+        raise ValueError("Invalid decode intervals")
     # Phase changes may stall once per request, below the pooled p99.
     first = [r["decode_seconds"][0] for r in items]
     prefill = sum(r["prefill_seconds"] for r in items)
@@ -425,6 +427,16 @@ def solo_phase(items):
                   first_itl_median_ms=1000 * median(first), first_itl_max_ms=1000 * max(first),
                   p95_ms=1000 * gaps[math.ceil(.95 * len(gaps)) - 1],
                   p99_ms=1000 * gaps[math.ceil(.99 * len(gaps)) - 1])
+    # Split each request before pooling. A faster cache handoff can hide
+    # a regression later in decode. The first token belongs to prefill.
+    if all(len(r["decode_seconds"]) > 128 for r in items):
+        windows = {}
+        for label, part in (("first_128", slice(128)), ("remaining", slice(128, None))):
+            times = sorted(t for r in items for t in r["decode_seconds"][part])
+            duration = sum(times)
+            windows[label] = dict(useful=len(times), decode_s=duration, decode_tps=len(times) / duration,
+                                  p99_ms=1000 * times[math.ceil(.99 * len(times)) - 1])
+        result["decode_windows"] = windows
     for name in ("prefill", "decode"):
         stages = [t for r in items for t in r[name + "_expert_tiers"]]
         if not stages or any(not 0 <= t["pinned_upload_bytes"] <= t["expert_upload_bytes"] for t in stages):

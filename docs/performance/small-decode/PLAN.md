@@ -7089,3 +7089,97 @@ The gap, tail and idle columns intersect. Timing under profiling
 cannot establish the untraced effect size. The single crossover
 does not justify coupling cache publication to scalar dispatch.
 Both cards returned idle and the service state was unchanged.
+
+### Decode eviction versus prefill retention with value lookahead
+
+**Question.** Can eviction reduce recurring uploads after the first
+128 intervals? Does eight-band retention still improve handoff after
+the attention change? Keep an ordinary B=1 request, the same checkpoint,
+layer and expert ownership, pinned ring sizes and 512 outputs.
+
+**Fixed payload screen.** Use dec17FormatCaptureCode and
+dec17FormatCaptureLong, prompts 1–6. Start from the recorded
+per-device slots, with no allowance for growth. Preserve held picks,
+the ID-parity split and the 32-candidate slot match unless stated.
+Reproduce with run.sh in dec17History, dec17HistoryFresh and
+dec17HistoryHeads. The latter replays only the expert IDs, initial
+placement and prompt counts extracted onto the controller. An initial
+controller script reset the age window to zero, duplicating the control.
+Discarded that run. haz2.py asserts nonzero candidate windows.
+The three controls agree on both panels. Values are simulated mean
+upload MiB/transition, each prompt weighted equally. Late is 128–510.
+
+| Rule | Code | Code late | Long | Long late |
+|---|---:|---:|---:|---:|
+| Current 65,536 touches | 507.63 | 508.14 | 178.29 | 174.31 |
+| Age every 16,384 | 496.45 | 494.44 | 199.85 | 202.74 |
+| No aging | 520.52 | 525.33 | 177.16 | 172.81 |
+| Slot search up to 128 | 514.03 | 514.17 | 187.19 | 182.21 |
+| No prompt seed | 534.80 | 534.87 | 208.24 | 208.13 |
+| Seed min(28, floor(sqrt(picks))) | 513.53 | 514.32 | 175.97 | 172.06 |
+| Miss increment 8, hit 4 | 505.66 | 502.89 | 189.03 | 186.66 |
+| Hit increment 8, miss 4 | 522.44 | 527.80 | 177.79 | 173.66 |
+| Age discount at queue heads, 2,048 | 491.26 | 487.08 | 184.28 | 181.79 |
+
+For the last row, consider the oldest eligible key from each
+score queue up to 12 points above the first eligible score. Subtract
+one point per 2,048 local touches since last use, capped at 12.
+Unvisited keys start at time zero. Search for a matching format
+from the chosen bucket. This increases the mean number of code
+fills without a matching final eviction from 437 to 639. Even
+the 16.37 MiB/step decrease is only 0.30 ms at an isolated
+53.6 GiB/s link, before accounting for search time. Reject these
+changes. These simulations do not predict allocator timing or PCIe
+overlap. Compare the live panels separately.
+
+**Live crossover.** dec17BlendCode and dec17BlendLong use
+dec17AheadBuild/nv.so (7c04a97bbc6b), host 893193a77653 and
+stage f8145faad052. Use the preceding lookahead recipe and
+`bash tools/benchmark_small_campaign.sh extended` in fresh processes
+with SCAN_FORMAT_BANDS=0, 1, 0. No prefix reuse. The only candidate
+change is the prefill retention order. The first generation per
+process warms the cache, then six different prompts contribute
+3,066 timed decode intervals. Split each request after the first
+128 intervals before pooling, giving 768 early and 2,298 late
+observations. The prefill result produces token one. Use the
+updated solo_phase report for both outer comparisons, for example:
+
+```sh
+for arm in before after; do
+  python3 -B tools/benchmark_small_campaign.py compare-solo-window --format-bands \
+    "$RAW/dec17BlendCode/$arm/long8192/generation.json" \
+    "$RAW/dec17BlendCode/format/long8192/generation.json"
+done
+```
+
+Raw aggregation in dec17BlendReport/run.sh. ITL values in ms.
+First ITL is the median time **after** token one until token two.
+Early and late cells pair pooled decode tok/s with nearest-rank p99.
+
+| Arm | Prefill tok/s | Decode tok/s | MiB/step | First ITL | Pooled p99 | Early | Late | Six requests s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Code 8K before | 911 | 27.121 | 507.41 | 177.08 | 76.90 | 24.27 / 103.77 | 28.23 / 64.70 | 166.99 |
+| Code 8K format | 916 | 28.271 | 455.79 | 53.66 | 65.39 | 27.78 / 67.19 | 28.44 / 64.80 | 162.09 |
+| Code 8K after | 916 | 27.432 | 507.40 | 167.79 | 76.52 | 24.58 / 103.24 | 28.54 / 63.51 | 165.42 |
+| Long 21,800 before | 2,100 | 35.118 | 147.17 | 58.87 | 43.66 | 33.06 / 50.37 | 35.86 / 40.87 | 149.59 |
+| Long 21,800 format | 2,096 | 35.168 | 143.25 | 45.33 | 42.73 | 33.53 / 46.54 | 35.75 / 40.44 | 149.57 |
+| Long 21,800 after | 2,100 | 35.060 | 147.17 | 59.58 | 43.45 | 33.06 / 50.30 | 35.78 / 39.95 | 149.74 |
+
+All 42 generations matched the archived dec17GateShiftCode and
+dec17GateShiftLong lanes on token IDs, both logit hashes, prompt picks
+and remote counts. No observed swap or fresh storage traffic.
+Peak expert payload rose by at most 26 MiB per device at unchanged
+budgets. Code board J/transition was 12.01 / 12.15 / 12.32 and long
+11.21 / 11.15 / 11.17. Both GPUs returned idle with metrics active
+and inference still inactive.
+
+**Decision.** Keep format bands available for short code completions
+in this experimental profile. Relative to the midpoint, code uploads
+fell 10.17%, early decode improved 13.72%, and pooled decode improved
+3.65%. Mean TTFT was 8.99 / 8.94 / 8.94 s. Late code throughput and
+p99 do not beat both controls. Long improved only 0.23% overall and
+mean TTFT rose 17 ms. These are development prompts, one rotation
+per workload. No default change. At the observed late rates, reaching
+40 tok/s still requires removing about 10.16 ms per code transition
+and 2.97 ms per long transition. Further handoff tuning cannot supply
+those savings.
