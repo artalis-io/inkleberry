@@ -135,6 +135,8 @@ class Continuation(unittest.TestCase):
         kernels = [(t, t + 1) for t in range(4, 36, 2)] + [(41, 43), (45, 48)]
         self.assertEqual(split_delay(spans, kernels, self.chunks((0, 1), (1, 2), (2, 3), (3, 4))),
                          dict(misses=1, mixed=0, fallback=1, early=0, median_gap_us=None,
+                              projection_overlap=dict(multi=0, resident_ns=0, cold_ns=0,
+                                                      resident_extra_ns=0, combined_extra_ns=0),
                               refill_s=dict(before=0, within=0, between=0, after=0, busy=0)))
         with self.assertRaisesRegex(ValueError, "Incomplete expert"):
             split_delay(spans, kernels[:-1], self.chunks((0, 1), (1, 2), (2, 3), (3, 4)))
@@ -145,9 +147,20 @@ class Continuation(unittest.TestCase):
         ops = [(0, 3), (3, 10), (40, 43), (45, 50)]
         spans = [(0, 51)]
         result = split_delay(spans, ops, self.chunks((4, 14), (12, 19), (25, 28), (28, 30)))
+        # Six ns already hidden. A single upload cannot cover its own work.
+        self.assertEqual(result["projection_overlap"], dict(multi=0, resident_ns=10, cold_ns=8,
+                                                            resident_extra_ns=4, combined_extra_ns=4))
         self.assertEqual(result["refill_s"], dict(before=0, within=6e-9, between=0, after=10e-9, busy=14e-9))
         result = split_delay(spans, ops, self.chunks((15, 17), (17, 18), (18, 19), (19, 20)) +
                              self.chunks((25, 26), (26, 27), (27, 30), (30, 35)))
+        self.assertEqual(result["projection_overlap"]["combined_extra_ns"], 15)
+        self.assertEqual(result["projection_overlap"]["resident_extra_ns"], 10)
+        # Only four ns of upload remain after the first complete expert.
+        copies = self.chunks((11, 14), (14, 17), (17, 22), (22, 27)) + self.chunks(
+            (27, 28), (28, 29), (29, 30), (30, 31))
+        self.assertEqual(split_delay(spans, ops, copies)["projection_overlap"]["combined_extra_ns"], 14)
+        with self.assertRaisesRegex(ValueError, "Overlapping dependent"):
+            split_delay(spans, [(0, 5), *ops[1:]], copies)
         self.assertEqual(result["refill_s"], dict(before=5e-9, within=0, between=5e-9, after=5e-9, busy=15e-9))
         with self.assertRaisesRegex(ValueError, "copy layout"):
             split_delay(spans, ops, [(15, 17, 10616832)])

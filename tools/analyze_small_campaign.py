@@ -637,6 +637,7 @@ def split_delay(spans, projections, uploads, *, chunk=None):
     delay = []
     before = between = within = after = busy = 0
     misses = fallback = 0
+    resident = cold = incremental = pipeline = multi = 0
     previous = 0
     for a, b in spans:
         if not previous <= a < b:
@@ -675,6 +676,29 @@ def split_delay(spans, projections, uploads, *, chunk=None):
                 busy += max(0, end - max(start, cursor))
                 cursor = max(cursor, end)
             after += right - cursor
+            # Optimistic same-callback overlap. Count only projection kernel
+            # time. Resident work may move anywhere across the DMA union.
+            # Cold work must wait for one expert to arrive. Even then grant
+            # the entire cold wave, including the last expert, as movable.
+            if any(x[1] > y[0] for x, y in zip(ops, ops[1:])):
+                raise ValueError("Overlapping dependent projections")
+            hot_ns, cold_ns = (sum(end - start for start, end in pair)
+                               for pair in (ops[:2], ops[2:]))
+            first_ready = max(end for _, end, _ in payload[:min(starts - {0}, default=len(payload))])
+            dma = late = hidden = 0
+            cursor = a
+            for start, end, _ in payload:
+                start = max(start, cursor)
+                if start < end:
+                    dma += end - start
+                    late += max(0, end - max(start, first_ready))
+                    hidden += sum(max(0, min(end, v) - max(start, u)) for u, v in ops[:2])
+                    cursor = end
+            multi += len(starts) > 1
+            resident += hot_ns
+            cold += cold_ns
+            incremental += min(dma, hot_ns) - hidden
+            pipeline += min(dma, hot_ns + min(late, cold_ns)) - hidden
         elif len(ops) == 2 * TOP_K and payload:
             fallback += 1  # Scalar access for every expert.
         elif len(ops) != 2 or payload:
@@ -682,6 +706,8 @@ def split_delay(spans, projections, uploads, *, chunk=None):
     if kernel or copy:
         raise ValueError("Unassigned expert activity")
     return dict(misses=misses, mixed=len(delay), fallback=fallback, early=sum(d < 0 for d in delay),
+                projection_overlap=dict(multi=multi, resident_ns=resident, cold_ns=cold,
+                                        resident_extra_ns=incremental, combined_extra_ns=pipeline),
                 median_gap_us=median(delay) / 1000 if delay else None,
                 refill_s=dict(before=before / 1e9, within=within / 1e9, between=between / 1e9,
                               after=after / 1e9, busy=busy / 1e9))

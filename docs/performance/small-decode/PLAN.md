@@ -7597,3 +7597,66 @@ All 28 B=4 and 24 B=8 lanes including warm-up matched independent
 dec17FourExtend and dec17WideOracle on prompt IDs, output IDs, both
 logit digests and recorded pick counts. Neither run reported swap.
 Both GPUs returned idle, monitoring active, inference still inactive.
+
+### How much DMA can same-layer B=2 projections hide?
+
+**17 December, core-1, 6fdb040 plus analyzer changes.** Measure the
+opportunity before changing the resident-wave launch. On each GPU
+separately, within each mixed scalar callback, allow the two resident
+linear kernels to slide freely across the expert DMA union. Subtract
+existing overlap. Then allow the two cold linear kernels to overlap
+only copies after the first missing expert is fully present. Grant
+the entire cold wave at that instant, including the last expert, and
+allow arbitrary fragmentation. Cap the combined overlap by the DMA
+union. This deliberately overstates what a real schedule could save.
+Keep all-miss fallback and all-hit execution unchanged.
+
+Start with dec17OverlapLimits/run.sh and the previous 128-output
+dec17OverlapNs trace. Then use dec17MatchProfile/run.sh for a fresh
+512-output profile of dec17OverlapS512. The scratch benchmark shell
+selects scalar for the three-pair Nsight capture, as in dec17OverlapNs.
+Same 8,192-token inputs, staged 1 MiB chunks, 32-candidate slot search,
+native NVFP4x4 prefill, no accessible peer mapping. CUDA, host, staging
+and driver SHA-256 prefixes 98a1d4af17a9, 00ea580dc5fa, f8145faad052
+and 1003f4f82e59. The complete three-pair panel passed the serial
+checks. Profile only the first warm C/docs pair. Reproduce
+dec17MatchedLimit/measured.json with:
+
+```sh
+python3 -B tools/analyze_small_campaign.py --stages \
+  "$RAW/dec17MatchProfile/protected/pair8192.sqlite" \
+  "$RAW/dec17OverlapS512/protected/pair8192"
+```
+
+All callback sequences, expert bytes and misses reconciled. Divide
+projection_overlap nanoseconds by total transitions on both lanes
+and 1e6. Times below are ms per useful transition on the named GPU.
+Combined includes resident. Never sum columns across devices.
+
+| Outputs per lane | GPU | Mixed | Multiple misses within mixed | Extra resident | Extra combined |
+|---|---:|---:|---:|---:|---:|
+| 128 | 0 | 4,015 | 1,990 | 1.608 | 2.007 |
+| 128 | 1 | 3,311 | 1,412 | 1.591 | 1.924 |
+| 512 | 0 | 15,690 | 7,365 | 1.577 | 1.938 |
+| 512 | 1 | 12,758 | 5,067 | 1.537 | 1.827 |
+
+For the 1,022-transition capture, local kernel and expert DMA
+intersections were zero. Across GPUs simultaneous expert transfers
+occupied 3.318 s. Grant perfect inter-stage pipelining, erase all
+idle time and ignore other copies. Keep measured kernel and DMA
+durations fixed. The stage budget for 65 aggregate tok/s is 15.385 ms.
+
+| GPU | Kernel union | Expert DMA | After combined overlap | Remaining excess |
+|---|---:|---:|---:|---:|
+| 0 | 10.239 | 10.718 | 19.020 | 3.635 |
+| 1 | 9.735 | 10.130 | 18.038 | 2.653 |
+
+**Decision.** With only this overlap the slower stage allows at
+most 52.6 aggregate transitions/s under those assumptions. This is
+a trace sensitivity calculation, not measured throughput. Nsight
+changes timing. Keep the 34.55 untraced control. Defer splitting cold
+grids for the last 0.36 / 0.29 ms. Test reducing refill service time
+at matched misses first. At unchanged kernel times even with combined
+overlap the first stage needs at least 34% less DMA time. Include
+the cost of preparing pinned sources and the common host memory bus.
+Both GPUs returned idle with metrics active and inference inactive.
