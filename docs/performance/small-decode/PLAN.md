@@ -4790,3 +4790,53 @@ The 311 µs lag applies only to the 337 dual refills. Even perfect
 alignment recovers about half a percent of this traced English step.
 Avoid adding a rendezvous to every layer. The code trace uses a
 different build and output length, so compare only within a row.
+
+### Validate MXFP8 scales before each transfer
+
+The host checks that each MXFP8 scale byte lies in [111,119]. The
+old unsigned invalid flag caused the host compiler to widen the
+input bytes. Reduce the byte minimum and maximum instead, without
+caching validation or changing which values are accepted. No new
+allocations. No change to weight expansion, CUDA math or Mini.
+
+Raw dec17ByteRange/check.py calls both compiled validators via ctypes
+on CPU 16. Compare unaligned ranges with all byte values at first,
+middle and last positions. Each timing samples 256 distinct buffers
+seven times. Median µs per call, original / trial / trial / original:
+
+| Scale bytes | Original | Trial | Trial | Original |
+|---:|---:|---:|---:|---:|
+| 331,776 | 33.36 | 9.44 | 9.44 | 33.27 |
+| 663,552 | 66.05 | 18.40 | 18.36 | 66.06 |
+
+dec17ByteOperator/operator.sh compiles test/inkling2_small_mx_tc_test.cu
+with the same flags as dec17JoinFinish. Offset lengths around vector
+boundaries passed every byte at every position. Both GPUs matched the
+reference expansion in both banks for all 254 finite codes and nine
+exponents. GPU 0 memcheck and initcheck each reported zero errors.
+
+dec17ByteCode/run.sh uses dec17JoinQA with the combined finish
+throughout, SCAN_RECYCLE=1, LENGTH=8192, SUITE=corpus and the verified
+cktim1 inputs. Switch only the CUDA library from df246e32c749 to
+23d36aed506f and back. Check against dec17RecycleSoloCode/after,
+allowing for the later 512-row flash grouping. Use the same six fresh
+requests and 511 transitions per request after the first generation.
+
+| Metric | Original | Byte reduction | Return |
+|---|---:|---:|---:|
+| Decode tok/s | 25.05 | 25.12 | 24.92 |
+| Prefill tok/s | 912 | 929 | 928 |
+| Median TTFT s | 8.972 | 8.866 | 8.899 |
+| Pooled ITL p50/p95/p99 ms | 37.00/59.63/81.24 | 36.95/58.66/80.08 | 37.17/59.25/81.91 |
+| Expert MiB/transition | 507.48 | 507.46 | 507.48 |
+| GPU J/transition | 12.34 | 12.92 | 12.93 |
+| Wall s, six fresh | 176.30 | 174.96 | 176.05 |
+
+All 21 matched tokens, both logit hashes, prompt picks and remote
+counts. No sampled process swap. Sampled peaks up to 92,160 and
+92,728 MiB, peak RSS 374,784,092 KiB. Initial control incurred
+1,697,742,848 bytes of fresh process reads in prefill and 86,257,664
+in decode. The other arms recorded zero. Only two fresh decodes beat
+both controls, though all six beat the return. Retain the simpler
+byte-range calculation for its isolated gain. The integrated effect
+is too small to separate reliably from run variation.

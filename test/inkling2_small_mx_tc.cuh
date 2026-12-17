@@ -9,10 +9,13 @@ extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_mx_scales(const uint8_t *scales, size_t count) {
     if (!scales || !count)
         return cudaErrorInvalidValue;
-    unsigned invalid = 0;
-    for (size_t i = 0; i < count; ++i)
-        invalid |= unsigned(scales[i] - 111) > 8u;
-    return invalid ? cudaErrorInvalidValue : cudaSuccess;
+    // Keep the host reduction byte-wide even for unaligned banks.
+    uint8_t low = 255, high = 0;
+    for (size_t i = 0; i < count; ++i) {
+        low = scales[i] < low ? scales[i] : low;
+        high = scales[i] > high ? scales[i] : high;
+    }
+    return low >= 111 && high <= 119 ? cudaSuccess : cudaErrorInvalidValue;
 }
 
 namespace {

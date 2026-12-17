@@ -23,10 +23,23 @@ int main() {
     }
     if (ifn_small_cuda_mx_scales(scales, n / 32))
         return 2;
-    for (int i = 0; i < 256; ++i) {
-        uint8_t x = i;
-        if ((ifn_small_cuda_mx_scales(&x, 1) == cudaSuccess) != (111 <= i && i <= 119))
-            return 3;
+    if (ifn_small_cuda_mx_scales(nullptr, 1) == cudaSuccess ||
+        ifn_small_cuda_mx_scales(scales, 0) == cudaSuccess)
+        return 3;
+    // Exercise vector bodies and scalar tails on deliberately offset input.
+    alignas(64) uint8_t bank[66];
+    for (auto &x : bank)
+        x = 115;
+    for (int length : {1, 15, 16, 17, 31, 32, 33, 63, 64, 65}) {
+        for (int offset = 1; offset <= length; ++offset) {
+            for (int i = 0; i < 256; ++i) {
+                bank[offset] = i;
+                if ((ifn_small_cuda_mx_scales(bank + 1, length) == cudaSuccess) !=
+                    (111 <= i && i <= 119))
+                    return 3;
+            }
+            bank[offset] = 115;
+        }
     }
     auto *out = reinterpret_cast<__half2 *>(values);
     for (bool down : {false, true}) {
