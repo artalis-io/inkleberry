@@ -1201,20 +1201,28 @@ def stable_lead(control, candidate):
     return last + 1 if last < len(control) else None
 
 
-def compare_solo_crossover(paths):
+def compare_solo_crossover(paths, *, matched=False):
     """Compare two complete striped launch recipes with a return control."""
     if len({(info.st_dev, info.st_ino) for info in (p.stat() for p in paths)}) != 3:
         raise ValueError("Expected distinct crossover reports")
     before, wide, after = [json.loads(p.read_text()) for p in paths]
-    arms = [report.pop("runs")[1:] for report in (before, wide, after)]
+    runs = [report.pop("runs") for report in (before, wide, after)]
+    arms = [rows[1:] for rows in runs]
     if (before != after or before.get("continuation") != "scalar-stripe-v1"
             or before.get("prompt_prefetch") != "previous-window-yield-v1"
             or len(before["prompts"]) != 7 or before["generate"] != 512
             or len({len(prompt) for prompt in before["prompts"]}) != 1
-            or before.get("scan_keep_rows") != 32 or wide.get("scan_keep_rows") != 256):
+            or before.get("scan_keep_rows") != 32):
         raise ValueError("Mismatched crossover profiles or output budgets")
-    del before["scan_keep_rows"], wide["scan_keep_rows"]
-    check_window_change(before, wide)
+    if matched:
+        routes = [[r["solo_remote"] for r in rows] for rows in runs]
+        if routes[0] != routes[1] or routes[0] != routes[2]:
+            raise ValueError("Changed remote pick counts")
+    else:
+        if wide.get("scan_keep_rows") != 256:
+            raise ValueError("Mismatched crossover profiles or output budgets")
+        del before["scan_keep_rows"], wide["scan_keep_rows"]
+        check_window_change(before, wide)
     if before != wide:
         raise ValueError("Unrelated crossover settings changed")
     panels = solo_rotation(paths)
@@ -1225,6 +1233,15 @@ def compare_solo_crossover(paths):
             sum(len(row["decode_seconds"][a:b]) for row in arm) /
             sum(sum(row["decode_seconds"][a:b]) for row in arm)
             for a, b in ((0, 127), (127, 255), (255, 383), (383, 511))]
+    if matched:
+        # Either build can occupy the center in a reversed panel.
+        def both(a, b, c):
+            return dict(center=stable_lead(b, list(map(min, a, c))),
+                        outer=stable_lead(list(map(max, a, c)), b))
+
+        return dict(panels=panels, mean=both(*curves),
+                    per_request=[both(*(completion_curve([r]) for r in triple))
+                                 for triple in zip(*arms, strict=True)])
     leads = [dict(mean=stable_lead(curves[i], curves[1]),
                   per_request=[stable_lead(completion_curve([r]), completion_curve([w]))
                                for r, w in zip(arms[i], arms[1], strict=True)])
@@ -1295,6 +1312,8 @@ if __name__ == "__main__":
     stripe = cmd.add_parser("compare-solo-stripe")
     stripe.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     cross = cmd.add_parser("compare-solo-crossover")
+    cross.add_argument("--matched", action="store_true",
+                       help="Require identical settings and compare center against both outer processes")
     cross.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     window = cmd.add_parser("compare-solo-window")
     window.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
@@ -1350,7 +1369,7 @@ if __name__ == "__main__":
     elif args.action == "compare-solo-stripe":
         print(json.dumps(compare_solo_stripe(args.reports), allow_nan=False))
     elif args.action == "compare-solo-crossover":
-        print(json.dumps(compare_solo_crossover(args.reports), allow_nan=False))
+        print(json.dumps(compare_solo_crossover(args.reports, matched=args.matched), allow_nan=False))
     elif args.action == "compare-solo-window":
         print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention,
                                              rank_tail=args.rank_tail, recycle=args.recycle,

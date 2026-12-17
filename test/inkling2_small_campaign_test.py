@@ -1035,6 +1035,32 @@ class Campaign(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "divergent"):
             compare_solo_crossover(paths)
 
+        matched = panel(False)
+        for row in matched["runs"][1:]:
+            row["prefill_seconds"] = 5
+            row["decode_seconds"] = [0.0078125] * 511
+        self.path.write_text(json.dumps(matched))
+        with self.assertRaisesRegex(ValueError, "Mismatched crossover"):
+            compare_solo_crossover(paths)
+        measured = compare_solo_crossover(paths, matched=True)
+        self.assertEqual(measured["mean"], dict(center=130, outer=None))
+        self.assertEqual(measured["per_request"], [measured["mean"]] * 6)
+        self.assertEqual(compare_solo_crossover([self.path, control, back], matched=True)["mean"],
+                         dict(center=None, outer=None))
+        back.write_text(self.path.read_text())
+        self.assertEqual(compare_solo_crossover([self.path, control, back], matched=True)["mean"],
+                         dict(center=None, outer=130))
+        back.write_text(control.read_text())
+        matched["layer_cut"] = 25
+        self.path.write_text(json.dumps(matched))
+        with self.assertRaisesRegex(ValueError, "Unrelated crossover"):
+            compare_solo_crossover(paths, matched=True)
+        matched["layer_cut"] = 24
+        matched["runs"][0]["solo_remote"] -= 1
+        self.path.write_text(json.dumps(matched))
+        with self.assertRaisesRegex(ValueError, "remote pick"):
+            compare_solo_crossover(paths, matched=True)
+
     def test_single_request_stripes_count_one_history(self):
         ram = dict(process_storage_read_bytes=0)
         tiers = [dict(gpu=i, hits=191, misses=1, staged_upload_bytes=17915904,

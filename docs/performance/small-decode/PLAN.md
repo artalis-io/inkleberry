@@ -5368,3 +5368,91 @@ as predictable traffic would overstate what speculative copies can
 save. Reject these two predictors for the runtime. These are byte
 coverage estimates at recorded placement, without prompt history,
 eviction feedback or an assumption of equal transfer latency.
+
+### Stable attention gate placement on two GPUs
+
+**Keep as a Small qualification option only.** The previous experiment
+moved 48 gates between phases, adding ~120 ms before the second
+token. Instead retain each BF16 gate on the opposite device from
+its layer owner. Populate the peer on the first prefill. Reuse the
+owner's existing 54 MiB transient matrix for one layer across prompt
+windows. This requires immutable retained constants, so no transient
+filter can overwrite that matrix. A fresh layer-major pass stages
+2,592 MiB of local gate weights. This traffic is separate from the
+expert counters. Decode requires no weight relocation.
+
+Compile test/inkling2_small_cuda_attention.cu with IFN_SMALL_PEER_GATE
+only in an exclusive two-GPU test process with logical GPUs 0 and 1.
+Use retained constants and one scalar history with layers 0–23 on
+GPU 0, 24–47 on GPU 1. The peer computes the scalar gate concurrently
+with local projections. Use the same event, 24 KiB pinned return per
+bank and ordered owner consumption described above. No peer mapping.
+Keep the local projection for temporal rows and pair calls. Multi-lane
+execution and MTP are unqualified with this option.
+
+On rtx-85b4 use dec17GateStableBuild/build.sh (library dd5959b1d161)
+and dec17GateStableQual/run.sh. Control 1ba5ab88fa30. The final source
+adds comments and braces. dec17GateFinalBuild rebuilds both variants
+(local 00fb3336f5ce, peer 4929630d0ad6). The peer build matches the
+timed candidate on the ELF .text section (28727ba106a1) and cuobjdump
+SASS instruction lines (62bc784e2e9a). Full generation timings below
+use the earlier binaries. dec17GateFinalQual/run.sh checked the new
+local build against the old one in short mode and repeated the full
+operator fixture and short memcheck and initcheck against the new
+peer build. Zero reported errors. With both UUID guards applied:
+
+```bash
+taskset -c 16 python3 -B test/inkling2_small_gate_compare.py "$MODEL" "$LOCAL" "$PEER"
+```
+
+The fixture uses the same weights and inputs as the earlier gate test.
+First issue two consecutive temporal calls per layer, then scalar
+calls in token order. Compare all output bytes across the two builds
+and successive lanes. Median scalar call time fell from about 189
+to 170 µs. No change to Mini, the public provider or the default
+placement.
+
+#### End-to-end crossover
+
+Run dec17GateStableLong/run.sh (development rotation, local/peer/local)
+and dec17GateStableCode/run.sh (repository, peer/local/peer).
+Both invoke the extended campaign with the previous mapped route
+settings, seven requests per process and 512 outputs. The code
+panel uses SUITE=corpus LENGTH=8192 SCAN_RECYCLE=1. Exclude startup.
+Use dec17GateStableReport/run.sh to reproduce the comparison for
+each panel, including both earlier failed strategies. Pass three
+distinct reports in chronological order. Confirm the library hashes
+in session.log separately because the settings JSON omits them.
+
+```bash
+python3 -B tools/benchmark_small_campaign.py compare-solo-crossover --matched \
+  "$panel"/{before,lanes,after}/long"$n"/generation.json
+```
+
+| Panel / placement | Prefill tok/s | Decode tok/s | First gap median ms | p99 ms | Expert MiB/step | GPU J/step | Six requests s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 21,800 local | 2,124 | 31.10 | 62.29 | 47.75 | 147.14 | 11.54 | 160.158 |
+| 21,800 peer | 2,106 | 31.67 | 63.31 | 47.07 | 147.16 | 11.84 | 158.946 |
+| 21,800 local | 2,130 | 31.15 | 62.63 | 49.05 | 147.13 | 11.95 | 159.826 |
+| 8,192 peer | 917 | 25.80 | 168.90 | 78.59 | 507.45 | 12.65 | 172.439 |
+| 8,192 local | 929 | 25.37 | 170.89 | 79.79 | 507.48 | 12.89 | 173.758 |
+| 8,192 peer | 916 | 25.80 | 169.86 | 78.34 | 507.45 | 12.82 | 172.501 |
+
+Across both panels all 42 generations matched archived tokens,
+prefill and decode logit hashes, prompt picks and remote counts.
+No observed swap or fresh storage reads. Sampled peaks 93,352 and
+94,880 MiB, maximum RSS 380,780,948 KiB. No extra permanent gate
+matrix per layer. Decode won every matched fresh comparison.
+The 21,800 peer arm had a 96.64 ms maximum interval versus 78.24
+and 80.96 ms, so the p99 improvement did not cover every outlier.
+
+Count first output at prefill completion, then all 511 intervals.
+The average elapsed time curve stayed ahead of both alternatives
+from output 233 on the long rotation and 198 on code. Individually
+4/6 and 5/6 requests respectively finished sooner against both
+comparisons. Earlier duplication and phase switching never achieved
+a sustained mean lead against both controls. Stable placement gained
+~1.7% in decode but traded away ~1% of prefill. Six-request elapsed
+time improved under 1% in each panel. One reversal per workload
+does not qualify a default or a length-based serving policy. Retain
+the local control for shorter responses and subsequent experiments.
