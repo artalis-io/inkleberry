@@ -142,6 +142,10 @@ class Decode(unittest.TestCase):
         result = fill_causes(trace, 2, tiers)
         self.assertEqual(result["windows"], [dict(compulsory=size, lost_prompt=size, reload=size)])
         self.assertEqual(result["layers"][0]["reload_1_8"], size)
+        self.assertEqual(result["layers"][0]["larger_stripe_bytes"], 2*size)
+        self.assertEqual(result["layers"][0]["single_callbacks"], 1)
+        self.assertEqual(result["layers"][0]["dual_callbacks"], 1)
+        self.assertEqual(result["layers"][1]["resident_callbacks"], 2)
         for replacement in ([[[0, 2]], [[0, 1]]], [[[0, 0], [0, 0]], []],
                             [[[0, 1]], [[0, 0]]], [[[0, 0]], [[0, 9]]], [[[0, 0]]]):
             with self.assertRaises(ValueError):

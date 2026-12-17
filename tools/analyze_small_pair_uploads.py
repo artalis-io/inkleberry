@@ -83,6 +83,12 @@ def fill_causes(trace, steps, tiers):
         if (len(loaded) * size != uploaded or
                 any(k not in previous and k not in initial[k[1] % 2] and k not in loaded for k in selected)):
             raise ValueError("Missing or inconsistent route fills")
+        # Owner and peer must join before advancing. Equal-rate links
+        # can overlap at most the smaller stripe within this callback.
+        a, b = map(len, fills)
+        layers[layer]["larger_stripe_bytes"] += max(a, b) * size
+        kind = "dual" if a and b else "single" if a or b else "resident"
+        layers[layer][kind + "_callbacks"] += 1
         previous.update(dict.fromkeys(selected, step))
     if totals != actual or counts != [t["misses"] for t in tiers]:
         raise ValueError("Fill evidence disagrees with device counters")
