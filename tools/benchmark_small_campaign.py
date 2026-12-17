@@ -1101,18 +1101,24 @@ def check_window_change(control, trial):
 
 
 def compare_solo_window(paths, *, prefetch=False, retention=False, rank_tail=False, recycle=False,
-                        flash_group=False, backing=False):
+                        flash_group=False, backing=False, split_head=False):
     """Allow only the requested change on matched solo prompt rotations."""
     control, trial = [json.loads(p.read_text()) for p in paths]
     before, after = control.pop("runs"), trial.pop("runs")
-    if flash_group or backing:
-        if (sum((prefetch, retention, rank_tail, recycle, flash_group, backing)) != 1
+    if flash_group or backing or split_head:
+        if (sum((prefetch, retention, rank_tail, recycle, flash_group, backing, split_head)) != 1
                 or control.get("continuation") != "scalar-stripe-v1"
                 or control.get("prefill_profile") != "native-nvfp4x4-f32-v1"
                 or control.get("attention_profile") != "maya-flash-f16-f32kv-v1"
                 or control.get("attention_tile") != 512):
             raise ValueError("Expected one native striped launch change")
-        if flash_group:
+        if split_head:
+            old, new = control.get("cache", {}), trial.get("cache", {})
+            if ("head_partition" in old or "head_on_first" in new
+                    or old.pop("head_on_first", None) is not True
+                    or new.pop("head_partition", None) != "vocabulary-100032-v1"):
+                raise ValueError("Expected GPU 0 head to split vocabulary change")
+        elif flash_group:
             if "flash_group" in control or trial.pop("flash_group", None) != 512:
                 raise ValueError("Expected 128 to 512 flash grouping")
         else:
@@ -1290,6 +1296,7 @@ if __name__ == "__main__":
     window = cmd.add_parser("compare-solo-window")
     window.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     change = window.add_mutually_exclusive_group()
+    change.add_argument("--split-head", action="store_true", help="Split the scalar output vocabulary")
     change.add_argument("--flash-group", action="store_true", help="Group prompt attention into 512 rows")
     change.add_argument("--backing", action="store_true", help="Pin 61420 MiB of backing alongside staging")
     change.add_argument("--recycle", action="store_true", help="Compare prompt slot reuse margins")
@@ -1344,7 +1351,8 @@ if __name__ == "__main__":
     elif args.action == "compare-solo-window":
         print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention,
                                              rank_tail=args.rank_tail, recycle=args.recycle,
-                                             flash_group=args.flash_group, backing=args.backing), allow_nan=False))
+                                             flash_group=args.flash_group, backing=args.backing,
+                                             split_head=args.split_head), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-solo-admission":

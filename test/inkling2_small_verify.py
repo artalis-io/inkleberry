@@ -100,6 +100,8 @@ def cache_settings(args):
     settings = {name: getattr(args, name) for name in fields}
     if getattr(args, "no_peer_access", False):
         settings["no_peer_access"] = True
+    if getattr(args, "split_head", False):
+        settings["head_partition"] = "vocabulary-100032-v1"
     if getattr(args, "head_on_first", False):
         settings["head_on_first"] = True
     if getattr(args, "pin_decode", False):

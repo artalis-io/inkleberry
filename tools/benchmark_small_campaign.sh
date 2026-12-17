@@ -90,6 +90,14 @@ case ${DECODE_LOCAL_LRU:-0} in
         ;;
     *) exit 2 ;;
 esac
+scalar_head=--head-on-first
+case ${SPLIT_HEAD:-0} in
+    0) ;;
+    1) [[ ( ${1:-} = extended || ${1:-} = profile-extended ) && ${SOLO_STRIPE:-0} = 1 &&
+          ${TC_TURNOVER:-0} = solo && ${TC_OUTPUTS:-1} -gt 1 && ${TC_VERIFY:-0} = 0 && -z ${TC_PAIR:-} ]]
+       scalar_head=--split-head ;;
+    *) exit 2 ;;
+esac
 case ${SOLO_STRIPE:-0} in
     0) ;;
     1) [[ ${DECODE_LOCAL_LRU:-} = frequency && ${NO_PEER_ACCESS:-} = 1 && $pins -le 61420 ]]
@@ -586,7 +594,7 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
         done
         [[ ${#b[@]} -ge $n ]]
     fi
-    run "long$n" --generate "$outputs" --head-on-first --long-prefill --prefill-width "$width" \
+    run "long$n" --generate "$outputs" "$scalar_head" --long-prefill --prefill-width "$width" \
         --repeat "$repeats" --prompt-ids "${a[@]:0:n}" "${options[@]}"
     exit 0
 fi

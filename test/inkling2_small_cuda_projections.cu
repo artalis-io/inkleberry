@@ -276,6 +276,7 @@ struct ifn_small_cuda_work {
     int gpu = 0;
     uint8_t *head = nullptr;
     float *logits = nullptr;
+    size_t head_rows = 0;
 };
 
 // One warp per output channel. Packing two independent channels per
@@ -1659,11 +1660,9 @@ ifn_small_cuda_prompt_device_post(ifn_small_cuda_work *work, int layer, const in
                                    cudaMemcpyDeviceToDevice);
 }
 
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_head_rows(ifn_small_cuda_work *work, const uint8_t *weights, size_t rows,
-                         const float *input, float *output, int count) {
-    if (count < 1 || count > 4 || !work || !weights || !input || !output ||
-        rows != ifn_cuda::IFN_CUDA_VOCAB_UNPADDED)
+static int ifn_small_prepare_head(ifn_small_cuda_work *work, const uint8_t *weights, size_t rows) {
+    // A prepared executor cannot switch between full and partitioned heads.
+    if (work->head && work->head_rows != rows)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
     if (!work->head) {
@@ -1681,14 +1680,67 @@ ifn_small_cuda_head_rows(ifn_small_cuda_work *work, const uint8_t *weights, size
         }
         work->head = head;
         work->logits = logits;
+        work->head_rows = rows;
     }
+    return cudaSuccess;
+}
+
+static cudaError_t ifn_small_submit_head(ifn_small_cuda_work *work, const float *input, int count) {
+    IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->input, input, count * ifn_small_width * sizeof(float),
+                                      cudaMemcpyHostToDevice, work->stream));
+    ifn_cuda::ifn_cuda_launch_bf16_linear(reinterpret_cast<const __nv_bfloat16 *>(work->head),
+                                          work->input, work->logits, count, int(work->head_rows),
+                                          ifn_small_width, work->stream);
+    return cudaGetLastError();
+}
+
+// One scalar step owns both streams exclusively. Submit both halves before
+// either pageable readback. The original host buffer preserves vocabulary order.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_split_head(ifn_small_cuda_work *first, ifn_small_cuda_work *second,
+                          const uint8_t *weights, size_t rows, const float *input, float *output) {
+    constexpr size_t cut = 100032;
+    static_assert(cut < ifn_cuda::IFN_CUDA_VOCAB_UNPADDED && cut % 4 == 0);
+    if (!first || !second || first->gpu != 0 || second->gpu != 1 || !weights ||
+        !input || !output || rows != ifn_cuda::IFN_CUDA_VOCAB_UNPADDED)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_prepare_head(first, weights, cut));
+    IFN_SMALL_CUDA_TRY(ifn_small_prepare_head(second, weights + cut * ifn_small_width * 2, rows - cut));
+    auto status = cudaSuccess;
+    for (auto *work : {first, second}) {
+        status = cudaSetDevice(work->gpu);
+        if (status == cudaSuccess)
+            status = ifn_small_submit_head(work, input, 1);
+        if (status != cudaSuccess)
+            break;
+    }
+    // Drain both streams on partial submission and copy failures.
+    for (auto *work : {first, second}) {
+        auto result = cudaSetDevice(work->gpu);
+        if (result == cudaSuccess) {
+            if (status == cudaSuccess)
+                result = cudaMemcpyAsync(output + (work == first ? 0 : cut), work->logits,
+                                         work->head_rows * sizeof(float), cudaMemcpyDeviceToHost,
+                                         work->stream);
+            const auto drain = cudaStreamSynchronize(work->stream);
+            if (result == cudaSuccess)
+                result = drain;
+        }
+        if (status == cudaSuccess)
+            status = result;
+    }
+    return status;
+}
+
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_head_rows(ifn_small_cuda_work *work, const uint8_t *weights, size_t rows,
+                         const float *input, float *output, int count) {
+    if (count < 1 || count > 4 || !work || !weights || !input || !output ||
+        rows != ifn_cuda::IFN_CUDA_VOCAB_UNPADDED)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_prepare_head(work, weights, rows));
     cudaError_t status = [&] {
-        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->input, input, count * ifn_small_width * sizeof(float),
-                                           cudaMemcpyHostToDevice, work->stream));
-        ifn_cuda::ifn_cuda_launch_bf16_linear(reinterpret_cast<const __nv_bfloat16 *>(work->head),
-                                              work->input, work->logits, count, int(rows),
-                                              ifn_small_width, work->stream);
-        IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        IFN_SMALL_CUDA_TRY(ifn_small_submit_head(work, input, count));
         return cudaMemcpyAsync(output, work->logits, count * rows * sizeof(float), cudaMemcpyDeviceToHost,
                                work->stream);
     }();

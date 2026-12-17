@@ -1056,6 +1056,15 @@ class Campaign(unittest.TestCase):
         self.assertEqual(compare_solo_window([other, self.path], retention=True)[1], panels[1])
         native = dict(wide, attention_tile=512, attention_profile="maya-flash-f16-f32kv-v1",
                       prefill_profile="native-nvfp4x4-f32-v1")
+        other.write_text(json.dumps(dict(native, cache=dict(head_on_first=True))))
+        split = dict(head_partition="vocabulary-100032-v1")
+        self.path.write_text(json.dumps(dict(native, cache=split)))
+        self.assertEqual(compare_solo_window([other, self.path], split_head=True)[1], panels[1])
+        for bad in ({}, dict(split, head_on_first=True), dict(head_partition="unknown"),
+                    dict(split, expert_ram_mib=1)):
+            self.path.write_text(json.dumps(dict(native, cache=bad)))
+            with self.assertRaises(ValueError):
+                compare_solo_window([other, self.path], split_head=True)
         other.write_text(json.dumps(native))
         for flag, field, target in (("flash_group", "flash_group", 512), ("backing", "expert_pinned_mib", 61420)):
             trial = dict(native, **{field: target})

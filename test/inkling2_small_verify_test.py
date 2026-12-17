@@ -218,6 +218,11 @@ class VerifyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()
             args.head_on_first = False
+            args.split_head = True
+            self.assertEqual(cache_settings(args)["head_partition"], "vocabulary-100032-v1")
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                run()
+            args.split_head = False
             args.pin_layers = [47, 19, 47]
             with self.assertRaisesRegex(ValueError, "Mismatched"):
                 run()

@@ -3082,10 +3082,17 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     loader.attention_post = args.attention_post
     loader.head_device = cuda[0 if args.head_on_first else -1] if args.device_head else None
 
+    split_head = None
+    if getattr(args, "split_head", False):
+        split_head = cuda[0].lib.ifn_small_cuda_split_head
+        split_head.argtypes = [C.c_void_p, *cuda[0].lib.ifn_small_cuda_head.argtypes]
+
     @trace_stage(b"ifn_stage_head")
     def head(weights, rows, source, result):
         if args.long_prefill:
             loader.head_start = time.monotonic()
+        if split_head is not None:
+            return cuda[0].check(split_head(cuda[0].work, cuda[1].work, weights, rows, source, result))
         return loader.head_device.head(weights, rows, source, result)
 
     def owner(layer):
@@ -3497,6 +3504,8 @@ if __name__ == "__main__":
     parser.add_argument("--continue-tc", action="store_true",
                         help="Measure scalar decode from the experimental striped TC prompt history")
     parser.add_argument("--device-head", action="store_true")
+    parser.add_argument("--split-head", action="store_true",
+                        help="Split the scalar vocabulary projection across two exclusive devices")
     parser.add_argument("--head-on-first", action="store_true",
                         help="Place the solo generation output head on the first of two GPUs")
     parser.add_argument("--generate", type=int, default=0)
@@ -3592,6 +3601,11 @@ if __name__ == "__main__":
     if ((args.device_head or args.expert_vram_mib is not None) and not args.cuda_projections) or (
             args.resident_dense and not args.cuda_attention):
         parser.error("Requested device residency requires the corresponding CUDA library")
+    if args.split_head and not (args.solo_stripe and args.device_head and args.long_prefill
+                                and args.continue_tc and not args.head_on_first and not args.tc_interleave
+                                and not args.pipeline and not args.verify_mtp and args.generate > 1
+                                and args.cuda_gpu == 0 and args.second_gpu == 1):
+        parser.error("--split-head requires scalar striped continuation on GPUs 0 and 1")
     if args.head_on_first and (not args.device_head or args.second_gpu is None or not args.generate
                                or args.pipeline or args.verify_mtp):
         parser.error("--head-on-first requires solo two-GPU generation with --device-head and no MTP")
