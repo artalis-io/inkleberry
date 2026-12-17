@@ -3321,3 +3321,51 @@ the last 127. The long rotation went from 2 to 63. These workloads
 also differ in content. The data alone cannot attribute the gap
 to prompt length. Test additional capacity without shrinking the
 reserve, changing KV precision or reducing the supported context.
+
+### Compact local K/V on the scalar columns build
+
+dec17CompactSoloBuild/build.sh adds only -DIFN_SMALL_LOCAL_KV to
+dec17ColumnsBuild. CUDA SHA-256 prefix abe4af2db8b8. Same original
+checkpoint, global K/V, FP32 local window and reserve. The compact
+copy keeps 1,024 previous rows when the next tile would overflow.
+At 22,312 positions the nominal local K/V saving on each GPU is
+20 × 2 × (22,312 − 2,560) × 1,024 × 4 bytes, or 3,086.25 MiB.
+At 8,704 positions it is 960 MiB. Cache growth can use that space.
+
+dec17CompactSoloLong and dec17CompactSoloCode use the two preceding
+rotation recipes with SCAN_KEEP_ROWS=32 and SCAN_RANK_TAIL=5416.
+The before controls come from dec17DensityLong and dec17DensityFresh,
+respectively. Each compact process was followed immediately by a
+new full-history return. Compare binary hashes independently of JSON.
+The first request is excluded from all rows.
+
+| 21,800 prompt, 512 outputs | Full | Compact | Full return |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,103 | 2,046 | 2,095 |
+| Decode tok/s | 28.61 | 29.15 | 28.50 |
+| Mean wall s | 28.23 | 28.18 | 28.33 |
+| Upload MiB/transition | 147.18 | 126.04 | 147.16 |
+| ITL p50/p95/p99 ms | 33.80/43.24/50.82 | 33.23/41.70/48.66 | 33.88/43.83/51.50 |
+| GPU J/transition | 12.57 | 12.49 | 12.67 |
+
+| Repository 8,192 prompt, 512 outputs | Full | Compact | Full return |
+|---|---:|---:|---:|
+| Prefill tok/s | 908 | 931 | 913 |
+| Decode tok/s | 23.76 | 23.97 | 23.66 |
+| Mean wall s | 30.53 | 30.11 | 30.57 |
+| Upload MiB/transition | 507.47 | 491.46 | 507.46 |
+| ITL p50/p95/p99 ms | 39.23/61.65/82.76 | 38.86/60.53/81.15 | 39.33/61.11/83.39 |
+| GPU J/transition | 13.26 | 13.15 | 13.38 |
+
+All 28 new generations matched their corresponding controls on
+512 token IDs, both logit digests, prompt picks and remote counts.
+The direct chunk and compact rewind boundary probes passed. No warm
+storage reads or sampled swap. Compact sampled maxima were 93,354 /
+94,876 MiB and RSS 363.15 GiB on long prompts, 90,180 / 89,300 MiB
+and 357.43 GiB on code. Sampling does not establish allocator peaks.
+
+Keep compact history optional. It improved decode on all twelve
+fresh requests, but the long-prompt TTFT penalty consumed most of
+the benefit. Neither panel establishes a new default or clears the
+40 tok/s target. The separate historical 2,344 tok/s prefill-only
+recipe uses a different pin budget and was not repeated here.
