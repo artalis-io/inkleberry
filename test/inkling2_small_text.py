@@ -843,6 +843,12 @@ class DeviceExperts:
             if trace is not None:
                 uploaded = self.uploaded + (peer.uploaded if peer else 0) - before
                 trace.append([layer, picks, uploaded, time.monotonic_ns() - start, 0])
+                if striped:
+                    # Both uploaders have joined. Keep actual fills grouped by
+                    # route and device without relying on thread arrival order.
+                    loader.decode_fills.append([c.trace_uploads for c in stripe])
+                    for cache in stripe:
+                        cache.trace_uploads = []
         except BaseException:
             try:
                 gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
@@ -2508,7 +2514,10 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                 initial = [list(c.entries) for c in caches]
                 extra = {}
                 if args.tc_interleave == "stripe":
-                    extra = dict(striped=True, pinned=list(owner.expert_ram.pinned),
+                    owner.decode_fills = []
+                    for cache in caches:
+                        cache.trace_uploads = []
+                    extra = dict(striped=True, decode_fills=owner.decode_fills, pinned=list(owner.expert_ram.pinned),
                                  demand=owner.prompt_demand, prompt_lanes=prompt_lanes)
                 owner.continuation = []
             if ram:
@@ -2567,6 +2576,10 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                     with (args.output / f"continuation-{iteration}.json").open("x") as stream:
                         json.dump(dict(initial=initial, routes=owner.continuation, width=2, **extra), stream)
                     owner.continuation = None
+                    if trace_pair:
+                        del owner.decode_fills
+                        for cache in caches:
+                            cache.trace_uploads = None
                     runs[-1]["continuation_trace"] = True
             if args.decode_peer:
                 runs[-1]["peer_cumulative"] = [[c.peer_groups, c.peer_rows] for c in caches]

@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import summarize
 from analyze_small_union import timings
-from analyze_small_pair_uploads import compare
+from analyze_small_pair_uploads import compare, fill_causes
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
 from replay_small_continuation import StripeCache, prompt_survival, prompt_union, replay, residency_floor, selection_coverage
@@ -125,6 +125,31 @@ class Decode(unittest.TestCase):
         pair["routes"][-1][1] = ids + list(range(2, 10))
         with self.assertRaisesRegex(ValueError, "ownership"):
             compare(pair, solo, solo, 2, counts)
+
+    def test_striped_fill_causes_follow_real_uploads(self):
+        size = resident_bytes(0)
+        ids = list(range(8))
+        initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        initial[0].remove([0, 0])
+        routes = [[l, ids*2, 0, 100, 0] for _ in range(2) for l in range(48)]
+        fills = [[[], []] for _ in routes]
+        routes[0][2], routes[48][2] = 2*size, size
+        fills[0] = [[[0, 0]], [[0, 1]]]
+        fills[48] = [[[0, 0]], []]
+        trace = dict(initial=initial, routes=routes, width=2, striped=True, pinned=[],
+                     demand=[{"1": 1}]*48, decode_fills=fills)
+        tiers = [dict(gpu=i, misses=n, expert_upload_bytes=n*size) for i, n in enumerate((2, 1))]
+        result = fill_causes(trace, 2, tiers)
+        self.assertEqual(result["windows"], [dict(compulsory=size, lost_prompt=size, reload=size)])
+        self.assertEqual(result["layers"][0]["reload_1_8"], size)
+        for replacement in ([[[0, 2]], [[0, 1]]], [[[0, 0], [0, 0]], []],
+                            [[[0, 1]], [[0, 0]]], [[[0, 0]], [[0, 9]]], [[[0, 0]]]):
+            with self.assertRaises(ValueError):
+                fill_causes(dict(trace, decode_fills=[replacement, *fills[1:]]), 2, tiers)
+        with self.assertRaises(ValueError):
+            fill_causes(dict(trace, decode_fills=fills[:-1]), 2, tiers)
+        with self.assertRaisesRegex(ValueError, "counters"):
+            fill_causes(trace, 2, [dict(tiers[0], misses=1), tiers[1]])
 
     def test_seeded_residency_floor(self):
         # Both rows reuse the same eight picks per layer. Prompt stripes

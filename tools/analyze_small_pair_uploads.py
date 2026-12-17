@@ -42,6 +42,53 @@ def account(trace, steps, actual, *, striped):
     return rows
 
 
+def fill_causes(trace, steps, tiers):
+    """Classify actual decode misses by first demand and previous use."""
+    actual = [t["expert_upload_bytes"] for t in tiers]
+    if [t["gpu"] for t in tiers] != [0, 1] or "decode_fills" not in trace:
+        raise ValueError("Missing striped fill evidence")
+    layers = account(trace, steps, actual, striped=True)
+    initial = [set(map(tuple, keys)) for keys in trace["initial"]]
+    counts = [0, 0]
+    totals = [0, 0]
+    previous = {}
+    windows = [Counter() for _ in range((steps + 127) // 128)]
+    for index, (route, fills) in enumerate(zip(trace["routes"], trace["decode_fills"], strict=True)):
+        layer, ids, uploaded, *_ = route
+        step = index // 48
+        size = resident_bytes(layer)
+        selected = {(layer, e) for e in ids}
+        loaded = set()
+        if len(fills) != 2:
+            raise ValueError("Expected both uploaders")
+        for gpu, keys in enumerate(fills):
+            for key in map(tuple, keys):
+                if key not in selected or key in loaded or key[1] % 2 != gpu:
+                    raise ValueError("Invalid striped fill identity")
+                loaded.add(key)
+                counts[gpu] += 1
+                totals[gpu] += size
+                if key in previous:
+                    cause = "reload"
+                    gap = step - previous[key]
+                    band = ("1_8" if gap <= 8 else "9_32" if gap <= 32 else
+                            "33_128" if gap <= 128 else "over_128")
+                    layers[layer]["reload_" + band] += size
+                elif key in initial[gpu]:
+                    cause = "lost_prompt"
+                else:
+                    cause = "compulsory"
+                layers[layer][cause] += size
+                windows[step // 128][cause] += size
+        if (len(loaded) * size != uploaded or
+                any(k not in previous and k not in initial[k[1] % 2] and k not in loaded for k in selected)):
+            raise ValueError("Missing or inconsistent route fills")
+        previous.update(dict.fromkeys(selected, step))
+    if totals != actual or counts != [t["misses"] for t in tiers]:
+        raise ValueError("Fill evidence disagrees with device counters")
+    return dict(layers=layers, windows=windows)
+
+
 def compare(pair, left, right, steps, actual):
     traces = [pair, left, right]
     joint, a, b = [account(t, steps, counts, striped=i == 0)
@@ -54,7 +101,7 @@ def compare(pair, left, right, steps, actual):
     return [dict(layer=i, serial=a[i], pair=joint[i]) for i in range(48)]
 
 
-def analyze(serial, trial):
+def analyze(serial, trial, *, causes=False):
     control = json.loads((serial / "generation.json").read_text())
     panel = json.loads((trial / "interleaved.json").read_text())
     qualify(control, panel)
@@ -64,6 +111,14 @@ def analyze(serial, trial):
         steps = run["paired_steps"]
         if any(len(lane["tokens"]) != steps+1 for lane in run["lanes"]):
             raise ValueError("Partial pair")
+        if causes:
+            if not run.get("continuation_trace"):
+                raise ValueError("Missing continuation recording")
+            trace = json.loads((trial / f"continuation-{i}.json").read_text())
+            if sum(16 - len(set(row[1])) for row in trace["routes"]) != run["shared_picks"]:
+                raise ValueError("Joint route overlap mismatch")
+            yield dict(run=i, steps=steps, **fill_causes(trace, steps, run["decode_expert_tiers"]))
+            continue
         traces, totals = [], []
         for directory, index, record in ((trial, i, run), (serial, 2*i, control["runs"][2*i]),
                                          (serial, 2*i+1, control["runs"][2*i+1])):
@@ -78,6 +133,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial", type=Path)
     parser.add_argument("trial", type=Path)
+    parser.add_argument("--causes", action="store_true",
+                        help="Split actual paired fills by cause using a qualified serial control")
     args = parser.parse_args()
-    for result in analyze(args.serial, args.trial):
+    for result in analyze(args.serial, args.trial, causes=args.causes):
         print(json.dumps(result))
