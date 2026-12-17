@@ -419,3 +419,49 @@ takes 39.5 ms per step and needs another 14.5 ms reduction to reach
 40 tok/s. Measure the remaining critical path with staging active
 before changing expert scheduling. Longer continuations, the 21,800
 fresh rotation, MTP and independent requests remain separate gates.
+
+## 17 December · 00:55 CET · Warm staged scalar trace
+
+Raw dec17StageNs1. Reuse the staged generated C recipe above, replacing
+the launch and analysis with
+
+```bash
+PROFILE_WARM=1 bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py --warm-refills \
+  trial/long8192.sqlite ../dec17Stage1/trial/long8192 >summary.json
+```
+
+The second generation matched its control on IDs, prompt and full
+logit hashes and prompt pick counts. It uploaded one more NVFP4
+expert on each GPU. The trace matched the profiled process's byte and
+miss counters, including the per-device count at every DMA size. The
+staged portions of NVFP4 / MXFP8 use 16 / 30 complete chunks plus
+four tails each. Direct uploads still have four banks. Both kinds
+now appear as pinned memory in CUPTI. Count 76,190,367,744 bytes in
+127 steps. Of that, 53,541,679,104 bytes passed through the ring.
+
+| Disjoint wall components | ms/step |
+|---|---:|
+| Kernel only | 19.854 |
+| Copy only | 12.163 |
+| Both | 0.006 |
+| Neither | 17.741 |
+
+Total traced 49.76 ms/step versus 44.44 ms untraced for this repeat.
+The timeline has 1,126 kernel launches, 238 stream waits and 461
+event synchronize calls per step. Avoid extrapolating profiler
+overhead into the product. BF16 projections used 8.40 ms, FP32
+expert products 7.04 ms and attention values and scores 2.86 ms.
+Neither GPU worked simultaneously with the other. Expert copies
+exposed 11.84 ms per step. With these observed routes, 53.6 GiB/s
+would require 10.42 ms. The two-link lower bound is 7.45 ms with
+ideally balanced whole experts per layer or 5.22 ms with freely
+divisible payloads at 107.1 GiB/s. Those assume no extra coordination,
+no changed residency and no overlap with compute.
+
+A staging-only improvement to single-link saturation could recover
+roughly 1.4 ms here. The post callbacks contain 10.42 ms of inactivity
+per step including host work and profiling cost. They must be assessed
+together with computation and transfer. Using the earlier layer
+hit-median method leaves 29.31 ms/step even if every miss were free.
+Keep measuring the resident path as well as transfer policy.

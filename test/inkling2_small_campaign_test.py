@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import refill_bounds, scalar_post_spans, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -162,6 +162,29 @@ class Continuation(unittest.TestCase):
             refill_bounds([dict(row, upload_bytes=0)], 2)
         with self.assertRaisesRegex(ValueError, "histogram"):
             refill_bounds([row], 3)
+
+    def test_staged_decode_trace_checks_bank_tails_and_direct_uploads(self):
+        chunk = 1 << 20
+        nv, mx = 17915904, 32845824
+        tiers = [dict(expert_upload_bytes=nv, pinned_upload_bytes=0, staged_upload_bytes=nv,
+                      mxfp8_upload_bytes=0, mxfp8_pinned_upload_bytes=0),
+                 dict(expert_upload_bytes=mx, pinned_upload_bytes=mx, staged_upload_bytes=0,
+                      mxfp8_upload_bytes=mx, mxfp8_pinned_upload_bytes=mx)]
+        sizes = [chunk]*16 + [65536, 131072, 278528, 663552]
+        rows = [(0, 1, 0, 1, n) for n in sizes]
+        rows += [(1, 2, 1, 1, n) for n in (21233664, 663552, 10616832, 331776)]
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(start,end,deviceId)")
+            db.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start,end,deviceId,srcKind,bytes,copyKind,dstKind)")
+            db.executemany("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (?,?,?,?,?,1,2)", rows)
+            db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (0,1,0,1,92160,1,2)")
+            events = expert_events(db, (0, 2), staged=True)
+            self.assertCountEqual(list(checked_stage_events(events, tiers, chunk)), rows)
+        for replacement in ([], [(1, 2, 1, 1, 165888)]*2, [(1, 2, 1, 0, 331776)], [(1, 2, 0, 1, 331776)]):
+            with self.assertRaises(ValueError):
+                list(checked_stage_events(rows[:-1] + replacement, tiers, chunk))
+        with self.assertRaises(ValueError):
+            list(checked_stage_events(rows, tiers, chunk // 2))
 
     def test_scalar_fallback_extends_only_the_previous_layer(self):
         rows = [(0, 1, "ifn_stage_decode_post")]

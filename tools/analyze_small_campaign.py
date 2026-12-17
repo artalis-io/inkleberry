@@ -210,13 +210,55 @@ def expert_layouts():
     return ((n, n // 8, n // 2, n // 16), (2 * n, n // 16, n, n // 32))
 
 
-def expert_events(db, interval):
-    sizes = sorted({size for layout in expert_layouts() for size in layout})
+def staged_histogram(tier, chunk):
+    """Expected pinned DMA sizes for whole pinned banks plus tiled pageable banks."""
+    direct = tier["pinned_upload_bytes"]
+    total = tier["expert_upload_bytes"]
+    mx = tier["mxfp8_upload_bytes"]
+    pinned_mx = tier["mxfp8_pinned_upload_bytes"]
+    if chunk != 1 << 20 or tier["staged_upload_bytes"] != total - direct:
+        raise ValueError("Incomplete decode staging")
+    counts = Counter()
+    for banks, size, pinned in zip(expert_layouts(), (total - mx, mx),
+                                   (direct - pinned_mx, pinned_mx), strict=True):
+        if not 0 <= pinned <= size or pinned % sum(banks) or size % sum(banks):
+            raise ValueError("Invalid staged expert totals")
+        whole = pinned // sum(banks)
+        tiled = (size - pinned) // sum(banks)
+        for bank in banks:
+            tiles, tail = divmod(bank, chunk)
+            counts[bank] += whole
+            counts[chunk] += tiled * tiles
+            if tail:
+                counts[tail] += tiled
+    return +counts
+
+
+def checked_stage_events(events, tiers, chunk):
+    expected = [staged_histogram(t, chunk) for t in tiers]
+    actual = [Counter(), Counter()]
+    for row in events:
+        _, _, gpu, source, size = row
+        if source is not None:
+            if source != 1 or gpu not in (0, 1):
+                raise ValueError("Unexpected staged DMA source or destination")
+            actual[gpu][size] += 1
+        yield row
+    if actual != expected:
+        raise ValueError("Staged transfer histogram disagrees with decode counters")
+
+
+def expert_events(db, interval, staged=False):
+    sizes = {size for layout in expert_layouts() for size in layout}
+    if staged:
+        chunk = 1 << 20
+        sizes |= {size % chunk for size in sizes if size % chunk} | {chunk}
+    params = ",".join("?" for _ in sizes)
     return db.execute("""
         SELECT start,end,deviceId,NULL,0 FROM CUPTI_ACTIVITY_KIND_KERNEL WHERE start>=? AND end<=?
         UNION ALL
         SELECT start,end,deviceId,srcKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
-        WHERE start>=? AND end<=? AND bytes IN (?,?,?,?,?,?)
+        WHERE start>=? AND end<=? AND bytes IN (""" + params + """)
         AND (copyKind=1 OR (copyKind=10 AND srcKind=1 AND dstKind=2))
         ORDER BY 1""", (*interval, *interval, *sizes))
 
@@ -728,8 +770,12 @@ def continuation(path, reference, *, warm=False, refills=False):
             if (len(ranges) != 1 or None in ranges[0] or not ranges[0][0] <= steps[0][0] < steps[-1][1] <= ranges[0][1]):
                 raise ValueError("Incomplete warm decode range")
             interval = steps[0][0], steps[-1][1]
-            (uploads,), overlap = expert_trace(db, interval, [interval])
             tiers = run["decode_expert_tiers"]
+            staged = "decode_stage" in trial
+            events = expert_events(db, interval, staged)
+            if staged:
+                events = checked_stage_events(events, tiers, trial["decode_stage"]["chunk_mib"] << 20)
+            (uploads,), overlap = expert_overlap([interval], events)
             if ([t["gpu"] for t in tiers] != [0, 1] or any(
                     d["pinned_bytes"] + d["pageable_bytes"] != t["expert_upload_bytes"]
                     for d, t in zip(overlap["devices"], tiers, strict=True))):
@@ -744,8 +790,8 @@ def continuation(path, reference, *, warm=False, refills=False):
                 spans = scalar_post_spans(db.execute("""
                     SELECT start,end,text FROM NVTX_EVENTS
                     WHERE text GLOB 'ifn_stage_*' AND start>=? AND end<=? ORDER BY start""", interval))
-                detail["layer_refills"] = scalar_refills(steps, spans, expert_events(db, interval),
-                                                         tiers, trial["layer_cut"])
+                events = expert_events(db, interval, staged)
+                detail["layer_refills"] = scalar_refills(steps, spans, events, tiers, trial["layer_cut"])
                 detail["core1_bound"] = refill_bounds(detail["layer_refills"], len(steps))
             return dict(steps=len(steps), uploads=uploads, overlap=overlap, upload_delta_bytes=delta, **detail,
                         matched_upload_bytes=not any(delta),
