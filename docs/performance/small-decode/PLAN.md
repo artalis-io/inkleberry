@@ -3500,3 +3500,40 @@ Decode uploads stayed within 0.03 MiB/transition of both controls
 on both workloads, near 507.47 on Code and 147.17 on Long. The
 handoff is numerically stable in these cases. No case for promoting
 a new decode policy on the strength of the prefill result.
+
+### What precedes a striped decode upload?
+
+In dec17PrepDiagCode run.sh, start from b6a7472, the dec17DensityFresh
+32-pick configuration and columns library. Patch only the scratch
+driver (f4cbffbdfaf1). Record monotonic timestamps in DeviceExperts.access
+on each decode miss. Use bash replay.sh on prep.json (77f6fda2fef9).
+Its count matches all 91,602 misses across seven requests including
+startup, 3,577 transitions. All tokens, both logit digests, prompt picks
+and remote counts matched the untraced control. Fresh rate 23.69 tok/s
+versus 23.76 uninstrumented. Use the trace for attribution only.
+
+| Host interval | Union ms/step | Exclusive ms/step |
+|---|---:|---:|
+| Lookup through route publication | 14.166 | 14.166 |
+| Preparation through copy start | 2.640 | 2.272 |
+| ↳ Load the two bank views | 0.603 | 0.451 |
+| ↳ Collect addresses, sizes and validate MX scales | 0.536 | 0.430 |
+| ↳ Sum sizes and query free memory | 1.041 | 0.713 |
+| ↳ Eviction loop | 0.613 | 0.409 |
+| Staged upload including any allocation and drain | 11.541 | 11.109 |
+| After drain through publication | 0.430 | 0.340 |
+
+Union merges both device owners' intervals for that row. Exclusive
+subtracts the union of all other portions of the recorded miss calls
+from the full miss union. For the memory query add ('info',2,3) to
+the interval list in replay.sh. Subrows omit bookkeeping and overlap
+across owners. These CPU intervals can coincide with GPU execution.
+They exclude the router, queue submission and leading cache hits.
+
+Among the 73,275 NVFP4 and 13,080 MXFP8 recycled misses, median
+upload calls were 414 and 727 µs. Median address and scale work was
+1.4 and 126.6 µs respectively. Even removing every exclusive
+preparation interval with unchanged overlap elsewhere would save
+only 2.27 ms against a roughly 42 ms code step. Keep source validation
+and live capacity checks. Investigate how many uploads can be avoided
+by retiring prompt allocations earlier.
