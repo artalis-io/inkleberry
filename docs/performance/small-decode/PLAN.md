@@ -6289,3 +6289,186 @@ reserve checks and the existing decode policy. Require lower
 first-use traffic, then check prefill and total elapsed time on both
 rotations. This targets the handoff only. Later repository tails
 contain 894 MiB/step of reloads and need independent evaluation.
+
+### Split prefill retention bands by weight format
+
+**Question.** Does preferring a reusable slot within the least valuable
+priority band protect decode without the allocation penalty from the
+earlier eight-band experiment? Test only in the Small qualification
+driver. Do not change the cache budget, GPU ownership, history or math.
+
+The earlier band experiment saved about 52 MiB per transition on
+repository prompts and about 5 MiB on long prompts. At 53.6 GiB/s on
+one link these correspond to 0.95 and 0.09 ms of serial service.
+Allow also for reduced staging work. At unchanged compute and prompt
+cost, those service reductions alone would move 26.77 to 27.47 and
+33.18 to 33.28 tok/s. The long rotation mainly tests for regressions.
+A larger change calls for checking allocation and transfer behavior.
+
+**Reproduction.** Start from df722f8. Use dec17FormatBandsCode/run.sh
+and dec17FormatBandsLong/run.sh under the campaign root. These scripts
+generate each driver in its private directory with edit.py. Archive
+arm-*.py and check SHA-256 prefixes in session.log. All arms use
+7f29667ce345, 893193a77653 and the same two 6 MiB pinned rings,
+32-pick cutoff, 5,416-row suffix, SCAN_RECYCLE=1 and 512 outputs as
+the key-first experiment.
+
+- Original (180fe39b150e) uses the cold queue then ordinary recency.
+- Global (4fae7d8eeffe) ranks slots from 0 to 7 by suffix picks divided
+  by 32, rounding down and saturating. Evict from the lowest eligible
+  band, newest first within a band. The old implementation iterates
+  the ordered dictionaries in reverse. This corrects the earlier
+  description of FIFO ties.
+- Format (f46100e309c5) uses the same eight bands and splits each in
+  two. Within a band prefer the incoming format, then the opposite
+  format, then proceed to the next band. Never cross an active scan
+  or prefetch protection. Unranked slots use the original fallback.
+  Allocation and the free-space check still decide actual reuse.
+
+The CPU fixture dec17FormatBandsCheck/check.py uses seed 51024.
+Each build passed 500 randomized cases against independent sorting,
+including refreshed layer ranks, protected layers, exhaustion and
+cleanup. Run compare-solo-crossover --matched against the two archived
+outer arms for output validation. The scratch drivers differ by source
+hash, so keep that identity alongside the report. Compare timings
+within this screen. Each arm starts a fresh process, excludes startup
+and pools six different prompts. The original driver runs last on
+both panels. Reverse the order of the band variants between panels.
+
+| Input and arm | Decode pooled | Median and range | Prefill | ITL p50/p95/p99 ms | MiB/step | GPU J/step | Six requests s |
+|---|---:|---|---:|---|---:|---:|---:|
+| 8K global | 27.71 | 27.44 [26.33,30.16] | 911 | 33.90/52.94/65.51 | 455.69 | 12.09 | 164.61 |
+| 8K format | 27.78 | 27.46 [26.40,30.15] | 915 | 33.77/52.82/65.46 | 455.79 | 12.27 | 164.13 |
+| 8K original | 26.84 | 26.55 [25.35,29.47] | 916 | 34.45/55.80/76.91 | 507.39 | 12.50 | 167.90 |
+| 21,800 format | 33.25 | 33.16 [31.81,35.41] | 2,090 | 29.05/37.57/44.17 | 143.25 | 11.64 | 154.80 |
+| 21,800 global | 33.20 | 32.91 [31.95,35.31] | 2,083 | 29.08/37.82/44.36 | 142.03 | 11.61 | 155.14 |
+| 21,800 original | 32.86 | 32.53 [31.65,35.31] | 2,098 | 29.31/38.38/46.40 | 147.15 | 11.69 | 155.64 |
+
+Format beat original in all twelve fresh decode comparisons.
+Subtract per-prompt means for positions 0–127, then take the
+median. The repository saving was 4.94 ms [3.04,6.15] and long
+0.39 ms [0.24,1.29]. From position 128 onward the same differences
+were 0.04 ms [−0.02,0.20] and 0.24 ms [0.02,0.76]. Repository
+early p99 fell 102.45 → 67.36 ms while later p99 rose 64.37 → 65.08.
+Pool intervals within each slice and take nearest-rank p99.
+
+Format beat global on only four of six prompts in each rotation.
+Total unrecycled prefill evictions (global / format / original)
+were 4,556 / 4,334 / 4,297 on repository and 5,149 / 5,139 / 5,062
+on long. Summed host eviction seconds were 1.97 / 1.95 / 2.06 and
+2.64 / 2.52 / 2.48 respectively. No evidence that the extra format
+preference alone materially speeds up decode. The previous long
+regression did not recur with recycling enabled in all three arms.
+The binary has also changed since the old experiment.
+
+All 42 generations matched the archived controls, including first
+predictions, full prompt and decode logit digests, token sequences
+and remote pick counts. No observed swaps or fresh filesystem
+inputs. Peak sampled GPU usage 93,358/94,880 MiB, peak RSS
+380,780,696 KiB. No changes to inference services.
+
+**Check the cause.** Capture format with INKLEBERRY_SMALL_TRACE_CONTINUATION=1
+in dec17FormatCaptureCode and dec17FormatCaptureLong. Use
+dec17FormatDeltaCode and dec17FormatDeltaLong to compare both sets
+of captures against the same untraced original timings. For example:
+
+```sh
+cd "$RAW/dec17FormatDeltaCode"
+for capture in dec17MatchedRoutesCode dec17FormatCaptureCode; do
+  python3 -B tools/analyze_small_pair_uploads.py --causes --solo --tail \
+    ../dec17FormatBandsCode/original/long8192 "../$capture/capture/long8192"
+done
+```
+
+All 14 new captures matched both timing arms. Sum bytes before
+dividing by step count. The early tail is a subset of the early
+intervals chosen from the original timing arm. The same positions
+are used for both columns. This avoids comparing different tokens
+as the slowest positions change. Each cell gives original → format
+in MiB/transition. First and lost have the definitions above.
+
+| Group | Steps | First | Lost | Total including reloads |
+|---|---:|---:|---:|---:|
+| Repository early | 768 | 479.40 → 352.54 | 152.05 → 72.10 | 662.78 → 459.49 |
+| Repository early tail | 87 | 1,751.44 → 769.49 | 163.43 → 57.15 | 1,929.93 → 841.66 |
+| Repository later | 2,298 | 103.02 → 131.86 | 79.86 → 49.12 | 455.49 → 454.56 |
+| Long early | 768 | 179.12 → 166.72 | 6.41 → 2.78 | 187.43 → 170.61 |
+| Long early tail | 82 | 523.38 → 423.78 | 2.47 → 0.59 | 527.93 → 425.62 |
+| Long later | 2,298 | 76.57 → 80.08 | 15.25 → 12.15 | 133.66 → 134.05 |
+
+This improves the handoff. The repository early reduction of
+203 MiB/step corresponds to 3.70 ms of serial service at 53.6 GiB/s.
+Later, more first-use misses offset most of the benefit from fewer
+initially resident experts lost to eviction. Late repository reloads
+still cost 274 MiB/step. No sustained long-generation uplift follows
+from the early result.
+
+**Maintained candidate.** Test-only switch SCAN_FORMAT_BANDS=1
+passes --scan-format-bands to the driver. Require solo striped TC
+continuation, frequency eviction, scan recycling, suffix ranking and
+no direct expert pins. The two bounded staging teams remain enabled.
+This records scan_format_bands=eight-by-format-v1. The default omits
+the field and retains binary ranking. No Mini, CUDA, ABI, provider or
+serving changes. In dec17MaintBandCheck the maintained driver
+2147202c7d68 passed the 500-case eviction oracle.
+
+**Controlled repeat.** Run dec17HandoffCode/run.sh and
+dec17HandoffLong/run.sh. Keep the screen settings above, including
+the two staging rings. Change only SCAN_FORMAT_BANDS from 0 to 1
+then back to 0 in three separate processes per length. Each runs
+`bash tools/benchmark_small_campaign.sh extended`. In each directory
+validate both comparisons, setting LENGTH to 8192 or 21800.
+
+```sh
+for control in before after; do
+  python3 -B tools/benchmark_small_campaign.py compare-solo-window \
+    --format-bands "$control/long$LENGTH/generation.json" \
+    "format/long$LENGTH/generation.json"
+done
+```
+
+Exclude the first generation from timings. Each arm pools six
+different prompts and 3,066 decode intervals. Median and range use
+the six individual decode rates. Include prefill once per request
+in elapsed time. The 8K repository and 21,800 development panels
+use different content, so their difference cannot isolate length.
+
+| Input and arm | Decode pooled | Median and range | Prefill | ITL p50/p95/p99 ms | MiB/step | GPU J/step | Six requests s |
+|---|---:|---|---:|---|---:|---:|---:|
+| 8K before | 26.93 | 26.67 [25.46,29.68] | 913 | 34.34/55.47/77.31 | 507.39 | 12.35 | 167.70 |
+| 8K format | 27.71 | 27.38 [26.34,30.21] | 906 | 33.88/52.83/66.18 | 455.80 | 12.27 | 164.94 |
+| 8K after | 26.92 | 26.63 [25.46,29.63] | 918 | 34.33/55.88/77.35 | 507.40 | 12.54 | 167.41 |
+| 21,800 before | 33.03 | 32.73 [31.92,35.38] | 2,095 | 29.19/38.04/45.84 | 147.16 | 11.71 | 155.28 |
+| 21,800 format | 33.26 | 33.04 [31.91,35.40] | 2,097 | 28.95/37.66/45.19 | 143.23 | 11.64 | 154.58 |
+| 21,800 after | 33.18 | 33.00 [31.81,35.41] | 2,097 | 29.01/37.92/45.71 | 147.14 | 11.67 | 154.76 |
+
+**Where the time went.** Read runs[1:] in generation.json. Take the
+median of decode_seconds[0] across requests. Pool decode_seconds[:128]
+and [128:] separately for interval rates and nearest-rank p99.
+Use completion_curve on the six rows per arm for mean elapsed time
+including prefill. Triples follow table order.
+
+- Repository first interval 169.4 / 54.6 / 167.7 ms. Early rate
+  24.22 / 27.21 / 24.18 tok/s and p99 106.42 / 69.46 / 102.91 ms.
+  Late rate 27.98 / 27.87 / 27.98. Mean first token arrived 73–127 ms
+  later with bands. All six requests finished 32 tokens sooner than
+  both controls, by 328–377 ms on average. At 512 tokens the average
+  lead was 411–459 ms. Decode improved on all six, +2.9% pooled.
+- Long first interval 60.9 / 46.2 / 61.4 ms. Early rate
+  31.32 / 31.85 / 31.28 and p99 53.75 / 49.04 / 53.12 ms. Late rate
+  33.64 / 33.75 / 33.87. The mean lead at 512 tokens was 30–117 ms.
+  Decode beat the two controls on 5/6 and 4/6 respectively. A
+  0.22–0.69% pooled difference is too small to call a sustained win.
+
+All 42 generations matched token IDs, both logit digests, prompt
+picks and remote counts. No observed process filesystem inputs or
+reported fresh storage bytes. Peak sampled GPU usage 93,358/94,880
+MiB, peak RSS 380,782,864 KiB. Both GPUs returned to idle and
+hs-metrics remained active. No service state changes.
+
+**Decision.** Retain as an opt-in qualification experiment. The
+handoff matters for short code completions. TTFT can regress and
+the later steps show no consistent gain. The screen does not isolate
+a material benefit of format tie-breaking over frequency bands alone.
+Keep binary retention as default. Any further scheduling change
+should reduce recurring stalls after the first 128 intervals.

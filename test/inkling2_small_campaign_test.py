@@ -1267,6 +1267,17 @@ class Campaign(unittest.TestCase):
         self.path.write_text(json.dumps(dict(recycled, runs=changed)))
         with self.assertRaisesRegex(ValueError, "remote selection"):
             compare_solo_window([other, self.path], recycle=True)
+        # Preserve every other flag and reject unrecognized retention policies.
+        base = dict(recycled, scan_rank_tail=512, expert_pinned_mib=0)
+        other.write_text(json.dumps(base))
+        self.path.write_text(json.dumps(dict(base, scan_format_bands="eight-by-format-v1")))
+        compare_solo_window([other, self.path], format_bands=True)
+        with self.assertRaises(ValueError):
+            compare_solo_window([other, self.path], format_bands=True, recycle=True)
+        self.path.write_text(json.dumps(dict(base, scan_format_bands="unknown")))
+        with self.assertRaises(ValueError):
+            compare_solo_window([other, self.path], format_bands=True)
+        other.write_text(json.dumps(dict(wide, scan_keep_rows=32)))
         self.path.write_text(json.dumps(dict(recycled, scan_keep_rows=256)))
         with self.assertRaisesRegex(ValueError, "rotation controls"):
             compare_solo_window([other, self.path], recycle=True)

@@ -1104,11 +1104,19 @@ def check_window_change(control, trial):
 
 
 def compare_solo_window(paths, *, prefetch=False, retention=False, rank_tail=False, recycle=False,
-                        flash_group=False, backing=False, split_head=False):
+                        flash_group=False, backing=False, split_head=False, format_bands=False):
     """Allow only the requested change on matched solo prompt rotations."""
     control, trial = [json.loads(p.read_text()) for p in paths]
     before, after = control.pop("runs"), trial.pop("runs")
-    if flash_group or backing or split_head:
+    if format_bands:
+        if (any((prefetch, retention, rank_tail, recycle, flash_group, backing, split_head))
+                or control.get("continuation") != "scalar-stripe-v1"
+                or control.get("scan_recycle") != "reserve-only-v1"
+                or not control.get("scan_rank_tail") or control.get("expert_pinned_mib") != 0
+                or "scan_format_bands" in control or trial.pop("scan_format_bands", None) != "eight-by-format-v1"
+                or [r["solo_remote"] for r in before] != [r["solo_remote"] for r in after]):
+            raise ValueError("Expected only striped scan format bands")
+    elif flash_group or backing or split_head:
         if (sum((prefetch, retention, rank_tail, recycle, flash_group, backing, split_head)) != 1
                 or control.get("continuation") != "scalar-stripe-v1"
                 or control.get("prefill_profile") != "native-nvfp4x4-f32-v1"
@@ -1318,6 +1326,7 @@ if __name__ == "__main__":
     window = cmd.add_parser("compare-solo-window")
     window.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     change = window.add_mutually_exclusive_group()
+    change.add_argument("--format-bands", action="store_true", help="Compare scan retention bands")
     change.add_argument("--split-head", action="store_true", help="Split the scalar output vocabulary")
     change.add_argument("--flash-group", action="store_true", help="Group prompt attention into 512 rows")
     change.add_argument("--backing", action="store_true", help="Pin 61420 MiB of backing alongside staging")
@@ -1374,7 +1383,7 @@ if __name__ == "__main__":
         print(json.dumps(compare_solo_window(args.reports, prefetch=args.prefetch, retention=args.retention,
                                              rank_tail=args.rank_tail, recycle=args.recycle,
                                              flash_group=args.flash_group, backing=args.backing,
-                                             split_head=args.split_head), allow_nan=False))
+                                             split_head=args.split_head, format_bands=args.format_bands), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-solo-admission":

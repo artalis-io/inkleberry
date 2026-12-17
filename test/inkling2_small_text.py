@@ -368,6 +368,32 @@ def prompt_tiles(gpu, reuse):
     return tiles
 
 
+class ScanBands:
+    """Rank only completed prompt layers. DeviceExperts still owns all slots."""
+
+    def __init__(self):
+        self.by_key = {}
+        self.queues = [OrderedDict() for _ in range(16)]
+
+    def forget(self, key):
+        queue = self.by_key.pop(key, None)
+        if queue is not None:
+            del queue[key]
+
+    def rank(self, key, band):
+        self.forget(key)
+        queue = self.queues[2 * min(7, band) + int(key[0] >= 40)]
+        queue[key] = None
+        self.by_key[key] = queue
+
+    def victims(self, layer, fallback):
+        # Prefer a matching slot only within a tie. Never skip a colder band.
+        first = int(layer >= 40)
+        for i in range(len(self.queues)):
+            yield self.queues[i ^ first]
+        yield fallback
+
+
 class DeviceExperts:
     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
                  refill_group=False, reuse_slots=False, slot_window=1, prefer_pinned=False, protected_percent=0,
@@ -425,6 +451,7 @@ class DeviceExperts:
         self.scan_rank_tail = 0
         self.scan_keep_pinned = False
         self.scan_cold = OrderedDict()
+        self.scan_bands = None
         self.scan_mx_percent = 0
         self.scan_bytes = [0, 0]
         self.scan_dma = False
@@ -544,6 +571,9 @@ class DeviceExperts:
         for expert in range(EXPERTS - 1, -1, -1):
             key = (layer, expert)
             if key in self.entries:
+                if self.scan_bands is not None:
+                    self.scan_bands.rank(key, counts[expert] // self.scan_keep_rows)
+                    continue
                 self.scan_cold.pop(key, None)
                 if counts[expert] < self.scan_keep_rows or (not self.scan_keep_pinned and key in pinned):
                     self.scan_cold[key] = None
@@ -563,6 +593,8 @@ class DeviceExperts:
             # In a cyclic sweep the layer just visited has the longest
             # distance to its next use. Protect every chunk of this layer.
             queues = (self.scan_cold, order) if self.scan_keep_rows else (order,)
+            if self.scan_bands is not None:
+                queues = self.scan_bands.victims(scan_layer, order)
             key = next((k for queue in queues for k in reversed(queue)
                         if k[0] != scan_layer and k[0] not in self.scan_pair
                         and (pool is None or (k[0] >= 40) == pool)), None)
@@ -596,7 +628,9 @@ class DeviceExperts:
         if size != reuse_bytes:
             self.projections.check(self.projections.lib.ifn_small_cuda_cache_free(self.projections.gpu, pointer))
         del self.entries[key]
-        if self.scan_keep_rows:
+        if self.scan_bands is not None:
+            self.scan_bands.forget(key)
+        elif self.scan_keep_rows:
             self.scan_cold.pop(key, None)
         if self.frequency:
             self.frequency.forget(key)
@@ -2799,6 +2833,8 @@ def numerical_settings(args, library, loader):
             numerical["scan_recycle"] = "reserve-only-v1"
         if args.scan_keep_rows:
             numerical["scan_keep_rows"] = args.scan_keep_rows
+        if args.scan_format_bands:
+            numerical["scan_format_bands"] = "eight-by-format-v1"
         if args.scan_rank_tail:
             numerical["scan_rank_tail"] = args.scan_rank_tail
         if args.scan_stage:
@@ -3036,6 +3072,8 @@ def run(args):
                 cache.scan_keep_pinned = getattr(args, "verify_striped", False)
                 cache.scan_keep_rows = 4 if cache.scan_keep_pinned else args.scan_keep_rows
                 cache.scan_rank_tail = args.scan_rank_tail
+                if args.scan_format_bands:
+                    cache.scan_bands = ScanBands()
                 cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
                 if args.solo_stripe:
@@ -3426,6 +3464,8 @@ if __name__ == "__main__":
     parser.add_argument("--prompt-prefetch", action="store_true", help="Stage prior picks during attention")
     parser.add_argument("--scan-recycle", action="store_true",
                         help="Apply the extra 2 MiB scan margin only to new allocations")
+    parser.add_argument("--scan-format-bands", action="store_true",
+                        help="Prefer matching slots within eight prompt frequency bands on solo stripes")
     parser.add_argument("--scan-rank-tail", type=int, default=0,
                         help="Use the last N rows of each expert window only for scan retention")
     parser.add_argument("--scan-keep-rows", type=int, default=0,
@@ -3703,6 +3743,10 @@ if __name__ == "__main__":
                                      and prompt_run and not args.verify_mtp and not args.pipeline
                                      and not args.scan_stage and not args.scan_mx_percent):
         parser.error("--scan-keep-rows needs 1..16384, parallel scan and RAM reads for one prediction or --continue-tc")
+    if args.scan_format_bands and not (args.solo_stripe and args.scan_recycle and args.scan_rank_tail
+                                        and args.continue_tc and args.tc_prompt_frequency
+                                        and not args.expert_pinned_mib):
+        parser.error("--scan-format-bands requires unpinned striped frequency decode with scan recycling and tail")
     if args.scan_rank_tail and not (args.solo_stripe and 0 < args.scan_keep_rows <= args.scan_rank_tail <= 32768):
         parser.error("--scan-rank-tail requires solo stripes and a positive retention cutoff within the tail")
     if args.scan_stage and not (args.prompt_scan and args.prompt_ep == "parallel" and args.prompt_reads

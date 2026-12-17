@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from inkling2_small_lookahead import Lookahead
-from inkling2_small_text import (DeviceExperts, EXPERTS, LAYERS, PinnedVictims,
+from inkling2_small_text import (DeviceExperts, EXPERTS, LAYERS, PinnedVictims, ScanBands,
                                  PromptPrefetch, Route, TOP_K, expert_traffic)
 
 
@@ -164,6 +164,46 @@ class RefillTest(unittest.TestCase):
         cache.access(self.loader, 2, 6, prompt=True)
         self.assertNotIn((1, 3), cache.entries)
         self.assertEqual(cache.reused, 3)
+
+    def test_format_bands_match_within_ties_only_and_forget_retired_slots(self):
+        cache = self.cache
+        cache.scan_keep_rows = 32
+        cache.scan_bands = ScanBands()
+        cache.prompt_scan = True
+        for layer, picks in ((1, 32), (40, 63), (2, 0), (41, 500), (3, 224)):
+            cache.access(self.loader, layer, layer, prompt=True)
+            cache.rank_scan(layer, Counter({layer: picks}), set())
+        # MX must retire a colder NV slot before an equal-band MX preference.
+        for incoming, victim in ((42, 2), (42, 40), (0, 1)):
+            cache.evict(4, scan_layer=incoming)
+            self.assertNotIn((victim, victim), cache.entries)
+            self.assertEqual(set(cache.entries), set(cache.scan_bands.by_key))
+        cache.rank_scan(3, Counter(), set())
+        cache.scan_pair = (3, 4)
+        with self.assertRaisesRegex(RuntimeError, "scan layer"):
+            cache.evict(4, scan_layer=41)
+        cache.scan_pair = ()
+        cache.evict(4, scan_layer=42)
+        self.assertEqual(list(cache.entries), [(41, 41)])
+        cache.close()
+        self.assertFalse(any(cache.scan_bands.queues))
+        self.assertFalse(cache.scan_bands.by_key)
+
+    def test_format_bands_protect_prefetch_and_allow_unranked_fallback(self):
+        cache = self.cache
+        cache.scan_keep_rows = 32
+        cache.scan_bands = ScanBands()
+        cache.prompt_scan = True
+        for layer in (41, 1, 2):
+            cache.access(self.loader, layer, layer, prompt=True)
+        for layer in (41, 1):
+            cache.rank_scan(layer, Counter(), set())
+        cache.scan_pair = (1, 41)
+        cache.evict(4, scan_layer=0)
+        self.assertNotIn((2, 2), cache.entries)
+        cache.scan_pair = ()
+        cache.evict(4, scan_layer=0)
+        self.assertEqual(list(cache.entries), [(41, 41)])
 
     def test_rank_scan_protects_active_and_prefetched_layers(self):
         cache = self.cache

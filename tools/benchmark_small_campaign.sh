@@ -161,6 +161,11 @@ fi
 if [[ ${SCAN_RECYCLE:-0} = 1 ]]; then
     proof+=(--scan-recycle)
 fi
+case ${SCAN_FORMAT_BANDS:-0} in
+    0) ;;
+    1) proof+=(--scan-format-bands) ;;
+    *) exit 2 ;;
+esac
 if [[ ${SCAN_STAGE:-0} = 1 ]]; then
     proof+=(--scan-stage)
 fi
