@@ -3896,3 +3896,73 @@ policies. Modeled LRU and prompt-seeded frequency with a 32-slot
 victim search respectively required 1,021.10 and 869.97 MiB on C,
 979.46 and 833.11 MiB on docs, excluding local tails. The actual
 allocator can grow. Test the predicted 15% reduction on hardware.
+
+## 17 December · Prompt-frequency eviction for staged MTP1
+
+Test the fixed-capacity replay prediction with the real allocator
+at 703fb55. Reuse the scalar prompt-frequency queues, LRU tie
+order, four-pick scan retention and 32-slot victim search. Charge
+seed counting to prefill and ranking and cleanup to decode. Each
+completed request leaves its slots available to the next prompt.
+No use of future picks or speculative acceptance in eviction.
+
+Use dec17MtpFrequency/run.sh on rtx-85b4 with the same staged
+dec17MatchedResume environment. The script reuses the three earlier
+numerical controls and adds LRU MTP runs immediately outside the
+following three-process comparison. To repeat with fresh controls
+in an empty OUT, use the staged settings above and run
+
+```sh
+MTP_MATCHED=1 MTP_FREQUENCY=1 MTP_GROUPED=1 MTP_STRIPED=1 TC_VERIFY=1 \
+    SUITE=corpus LENGTH=1920 TC_OUTPUTS=128 TC_TURNOVER=0 DECODE_LOCAL_LRU=1 \
+    bash tools/benchmark_small_campaign.sh extended
+```
+
+All 70 new requests matched the reference tokens, prefill and decode
+logit hashes and prompt selection counts. All three MTP arms matched
+the independent proposal and rollback dispositions. Warm medians
+exclude the first C and docs requests per process. MiB averages cover
+762 transitions per prompt per arm. Gaps are p95/p99 in milliseconds
+per scalar token or **verification block**. End rates include prefill.
+
+| Input | Run order | Decode tok/s | Upload MiB | Gap ms | End tok/s |
+|---|---|---:|---:|---:|---:|
+| C | LRU MTP | 11.77 | 988.65 | 196/463 | 6.07 |
+| C | Frequency scalar | 20.48 | 718.74 | 82/131 | 9.91 |
+| C | Frequency MTP | 16.29 | 862.93 | 131/350 | 8.48 |
+| C | Frequency scalar return | 20.78 | 718.74 | 81/120 | 10.15 |
+| C | LRU MTP return | 15.01 | 988.65 | 146/365 | 8.41 |
+| Docs | LRU MTP | 10.69 | 996.52 | 197/340 | 5.42 |
+| Docs | Frequency scalar | 21.42 | 633.92 | 81/122 | 9.74 |
+| Docs | Frequency MTP | 13.77 | 857.53 | 138/224 | 7.89 |
+| Docs | Frequency scalar return | 21.61 | 633.92 | 81/118 | 10.17 |
+| Docs | LRU MTP return | 12.91 | 996.52 | 153/218 | 7.64 |
+
+LRU traffic reproduced exactly at the displayed precision. Its first
+arm overlapped heavier host activity (activity.csv). Against the faster
+return, frequency MTP cut uploads 12.7% / 13.9% and raised median
+decode 8.5% / 6.7%. Docs p99 block duration rose 7 ms. The two
+scalar controls won all 24 warm decode comparisons. Sampled GPU
+peaks were 90,150/90,274 MiB, peak process RSS 320.41 GiB scalar
+and 326.22 GiB MTP. No process filesystem inputs or swaps in the
+five runs. Matched report SHA-256 prefix 1858b166a43c.
+
+### Can perfect rejection prediction recover the loss?
+
+Keep measured accepted steps including draft cost, substitute the
+return scalar intervals for rejected and tail steps, and retain the
+remaining verifier overhead. For each warm row of verify/matched.json
+compute 127000 / (hit_mtp_ms + after_miss_scalar_ms +
+after_tail_scalar_ms + other_ms). The median is 20.88 tok/s for C
+and 21.79 for docs. This hindsight estimate assumes zero decision
+cost and unchanged future timings. It is not a runnable policy.
+Accepted steps saved only 43 and 52 ms per request versus the
+return scalar, while rejected steps cost 1,715 and 3,310 ms extra.
+
+Keep frequency as an opt-in comparison and retain scalar decode.
+Even the accepted path needs cheaper execution. At fixed proposals
+and observed non-target overhead, mean verification target time must
+fall from 81.93 to 61.24 ms on C and 74.32 to 42.59 ms on docs
+just to match the scalar return. Prioritize shared target costs and
+scalar latency before investing in proposal gating. No promotion
+from these two short inputs. No Mini, public API or ABI changes.
