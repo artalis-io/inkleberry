@@ -5595,3 +5595,92 @@ control was 132.66 / 134.19 / 138.18 for one row and
 216.49 / 212.44 / 208.74 for two. Mapped beat both controls in only
 2/8 and 4/8 respectively. Reject the extra pinned allocation and
 lifecycle complexity. No end-to-end speedup inferred.
+
+### Scalar depth scoring across decoder layers
+
+The marked English trace put 1.663 ms/step between layer entry and
+the attention callback and 1.395 between attention and the post
+callback. Both GPUs were idle throughout these intervals. They
+include the CPU residual preparation and callback overhead. The
+first interval had a median of 22.5 µs at layer 1 and 33.6 µs at
+layer 46. Layers 5 and 47 each prepare three attention inputs and
+took 64.1 and 97.4 µs. Even a free implementation of both gaps
+would leave 31.10 ms on this instrumented trace.
+
+**CPU screen.** Keep all FP32 sums in their original channel order.
+Fuse query decoding and validation with scoring. Specialize the
+one through nine simultaneous depth scores by count, retaining one
+accumulator per state. The scratch variant uses little-endian FP32
+loads on core-1. It is specific to this experiment. Keep portable
+decoding and the shared Mini math source unchanged.
+
+Starting at c346388 use dec17RowDots/run.sh and dec17RowNamed/run.sh
+under the raw root. The fixture from dec17SharedLive/test/live.c
+covers all 48 layers under four combinations of depth queries and
+dynamic taps, plus malformed final queries and nonfinite residuals.
+The timed synthetic loop exercises three queries every third layer
+rather than the checkpoint's every sixth. It excludes MLP input
+preparation. Compare complete output buffers, including padding.
+Both candidates matched. ASan and UBSan passed.
+
+Use dec17RowNamed/repeat.sh on logical CPU 16. Rotate four arms
+over 12 rounds. Each observation takes the median of ten CPU-time
+samples of 32 sweeps after two warm-ups. Units are ms per sweep.
+
+| Score implementation | Min | Median | Max | Wins against control |
+|---|---:|---:|---:|---:|
+| depth4.patch | 1.803 | 1.805 | 2.221 | — |
+| Indexed scores | 2.068 | 2.074 | 2.077 | 1/12 |
+| Named accumulators | 1.488 | 1.492 | 1.822 | 12/12 |
+| Named, SLP vectorization disabled | 1.653 | 1.659 | 2.121 | 12/12 |
+
+The indexed loop generated memory operands for scalar adds. The named
+version used packed multiply and add instructions across independent
+outputs. Reject indexed scoring. Test the named variant against both
+full-generation controls before drawing throughput conclusions.
+
+**Full generation.** Use dec17RowNamedLong/run.sh for the isolated
+control / trial / control sequence. Recreate the generated test source
+in a disposable c346388 checkout. The command below uses the raw
+campaign root as RAW. Leave the input file intact.
+
+```bash
+python3 -B docs/performance/small-decode/row-dots.py \
+  <test/inkling2_small_text.c >test/row-dots.c
+sha256sum test/row-dots.c
+cp "$RAW/dec17GreedyCheck/"{decoder_exp.c,frame.so,small-avx2.o} .
+sed 's/-O2 /-O2 -DIFN_SMALL_ROW_DOTS /;s|test/inkling2_small_text.c|test/row-dots.c|' \
+  "$RAW/dec17GreedyCheck/host.sh" >candidate.sh
+ORIGIN='$ORIGIN' bash candidate.sh
+```
+
+The generated source hashes to ea1cd87b9203. The actual build used
+the original filename and produced host 893193a77653. Controls used
+18be31e86bab. Keep CUDA 1ba5ab88fa30, frame 13cfc148c31d and stage
+f8145faad052 fixed. Use 21,800 prompt tokens, 512 generated tokens,
+the development rotation and a single history. Report fresh throughput
+over 3,066 transitions, including each first interval. Exclude the
+initial cold C request. Compare against dec17JoinQA/lanes and run
+`compare-solo-crossover --matched` on all three reports.
+
+| Arm | Cold decode | Fresh decode | Prefill | ITL p50/p95/p99 ms | GPU J/step | Rotation s |
+|---|---:|---:|---:|---:|---:|---:|
+| Control | 28.26 | 31.002 | 2,127 | 31.12/40.10/47.90 | 11.54 | 160.388 |
+| Named | 28.54 | 31.461 | 2,132 | 30.68/39.38/47.86 | 11.93 | 158.813 |
+| Return | 28.25 | 31.165 | 2,132 | 31.01/39.90/47.60 | 11.94 | 159.741 |
+
+Rates in tok/s. The candidate improved each of the six fresh prompts
+against both controls. Median paired savings were 0.477 and 0.324 ms
+per transition. Aggregate rate improved 1.21% relative to the midpoint.
+One rotation per process limits confidence. No credible p99 or energy
+improvement. The candidate used 147.15 MiB of expert uploads per
+step versus 147.12 and 147.14. Sampled peaks were 93,352/94,880 MiB
+and process RSS reached 380,784,664 KiB, within 2 MiB of the return.
+Zero swap and process filesystem inputs. All 21 generations matched
+archived token IDs, both full logit digests, prefill pick counts and
+remote counts. See dec17RowNamedLong/matched.json.
+
+Keep the generator as an experiment. A second workload, portability
+review and a compact implementation would be needed before adopting
+it. No stacking of its gain with the peer gate result is assumed.
+Both GPUs returned to idle and the service state stayed unchanged.
