@@ -81,7 +81,10 @@ def qualify(serial, trial, *, peer=False, window8k=False):
             raise ValueError("Invalid paired staging configuration")
     if mode == "stripe":
         policies = ("stripe-lru-v1", "stripe-prompt-count-lru-v1", "stripe-prompt-count-slru90-v1",
-                    "stripe-prompt-sqrt-lfu7-v1")
+                    "stripe-prompt-sqrt-lfu7-v1", "stripe-prompt-count-slru90-match32-v1")
+        if config.get("decode_eviction") == "stripe-prompt-count-slru90-match32-v1" and not (
+                parallel and config.get("reuse_slots")):
+            raise ValueError("Slot matching requires parallel refill and slot reuse")
         if config.get("decode_eviction") not in policies or serial.get("decode_eviction") != "remote-layers-first-v1":
             raise ValueError("Invalid placement comparison")
         config["decode_eviction"] = serial["decode_eviction"]

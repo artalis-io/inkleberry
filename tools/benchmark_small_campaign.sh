@@ -91,6 +91,10 @@ if [[ -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} || -n ${INKLEBERRY_SMALL_STAGE_CPUS:
     IFS=, read -ra stage_cpus <<<"$INKLEBERRY_SMALL_STAGE_CPUS"
     common+=(--decode-stage "$INKLEBERRY_SMALL_DECODE_STAGE" --stage-cpus "${stage_cpus[@]}")
 fi
+if [[ ${PAIR_MATCH_SLOTS:-0} != 0 ]]; then
+    [[ $PAIR_MATCH_SLOTS = 1 && ${TC_PAIR:-} = protected && ( $1 = extended || $1 = profile-extended ) ]]
+    common+=(--tc-match-slots)
+fi
 case ${NO_PEER_ACCESS:-0} in
     0) ;;
     1) common+=(--no-peer-access) ;;

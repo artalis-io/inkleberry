@@ -252,8 +252,9 @@ class PinnedVictims:
 class SegmentedLRU:
     """Track only eviction order. DeviceExperts owns the actual slots."""
 
-    def __init__(self, limit):
+    def __init__(self, limit, match_slots=False):
         self.limit = limit
+        self.match_slots = match_slots
         self.protected = OrderedDict()
         self.probation = OrderedDict()
         self.used = 0
@@ -484,13 +485,13 @@ class DeviceExperts:
                     self.entries.move_to_end(key)
 
     @contextmanager
-    def protect_decode_hits(self, percent=90):
+    def protect_decode_hits(self, percent=90, *, match_slots=False):
         """Protect second touches for this decode only. Keep real slot ownership unchanged."""
         if self.segments or self.frequency or self.victims or self.slot_window != 1:
             raise ValueError("Incompatible decode eviction policies")
         if not 0 < percent < 100:
             raise ValueError("Invalid decode protection fraction")
-        segments = SegmentedLRU(self.resident * percent // 100)
+        segments = SegmentedLRU(self.resident * percent // 100, match_slots)
         segments.probation.update((k, row[1]) for k, row in self.entries.items())
         self.segments = segments
         try:
@@ -531,6 +532,12 @@ class DeviceExperts:
                         and (pool is None or (k[0] >= 40) == pool)), None)
             if key is None:
                 raise RuntimeError("Small scan layer exceeds device budget")
+        # Search only probation. The current pair owns every held slot,
+        # including freshly selected experts near the end of a short queue.
+        if (reuse_bytes and self.segments and self.segments.match_slots
+                and self.segments.probation and order[key] != reuse_bytes):
+            key = next((k for k in islice(order, 1, 32)
+                        if k not in held and order[k] == reuse_bytes), key)
         if self.victims and reuse_bytes:
             key = self.victims.choose(key, reuse_bytes, pinned)
         if reuse_bytes and self.slot_window > 1 and self.entries[key][1] != reuse_bytes:
@@ -2520,7 +2527,7 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                         decode.callback(delattr, current, "decode_stage")
                 if args.tc_protect_hits:
                     for cache in caches:
-                        decode.enter_context(cache.protect_decode_hits())
+                        decode.enter_context(cache.protect_decode_hits(match_slots=args.tc_match_slots))
                 elif args.tc_prompt_frequency:
                     for cache in caches:
                         decode.enter_context(cache.prompt_frequency(owner.prompt_demand))
@@ -2640,6 +2647,8 @@ def numerical_settings(args, library, loader):
     if args.tc_protect_hits:
         numerical["decode_eviction"] = ("stripe-prompt-count-slru90-v1" if args.tc_interleave
                                          else "local-prompt-count-slru95-v1")
+    if args.tc_match_slots:
+        numerical["decode_eviction"] = "stripe-prompt-count-slru90-match32-v1"
     if args.maya_tc:
         numerical["prefill_profile"] = args.maya_tc
         if args.mx_tc:
@@ -3251,6 +3260,8 @@ if __name__ == "__main__":
                         help="delegate peer-resident misses on mixed scalar routes after TC prefill")
     parser.add_argument("--decode-local-lru", action="store_true",
                         help="Evict off-stage experts first at the striped prompt to scalar decode boundary")
+    parser.add_argument("--tc-match-slots", action="store_true",
+                        help="Search up to 32 probation slots during protected paired decode")
     parser.add_argument("--tc-protect-hits", action="store_true",
                         help="Protect demand-ranked decode hits (95%% solo, 90%% striped pairs)")
     parser.add_argument("--tc-prompt-frequency", action="store_true",
@@ -3562,6 +3573,8 @@ if __name__ == "__main__":
     if args.tc_prompt_frequency and not (args.tc_interleave == "stripe" and args.tc_rank_prompt
                                          and args.slot_window == 1 and not args.tc_protect_hits):
         parser.error("--tc-prompt-frequency requires ranked paired stripes without hit protection")
+    if args.tc_match_slots and not (args.tc_protect_hits and args.tc_parallel_refill and args.reuse_slots):
+        parser.error("--tc-match-slots requires protected parallel decode and slot reuse")
     if args.tc_protect_hits and not (args.tc_rank_prompt and args.slot_window == 1):
         parser.error("--tc-protect-hits requires demand ranking and ordinary slots")
     if args.tc_rank_prompt and not (args.tc_interleave in (None, "stripe") and args.decode_local_lru

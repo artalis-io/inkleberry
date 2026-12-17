@@ -849,6 +849,25 @@ class RefillTest(unittest.TestCase):
         for expert in range(count):
             self.cache.access(self.loader, 0, expert)
 
+    def test_decode_match_skips_held_and_protected_slots(self):
+        self.mixed_slots(1, 8)
+        with self.cache.protect_decode_hits(match_slots=True):
+            self.cache.access(self.loader, 0, 3)
+            self.cache.access(self.loader, 0, 8, held={(0, 2)})
+            self.assertEqual(list(self.cache.segments.probation), [(0, i) for i in (0, 1, 2, 5, 6, 7, 8)])
+            self.assertEqual(list(self.cache.segments.protected), [(0, 3)])
+            self.assertEqual(self.cache.reused, 1)
+        self.assertIsNone(self.cache.segments)
+        self.assertEqual(self.cache.slot_window, 1)
+
+    def test_decode_match_stops_after_32_and_falls_back_to_oldest(self):
+        self.mixed_slots(1, 34)
+        with self.cache.protect_decode_hits(match_slots=True):
+            self.cache.access(self.loader, 0, 34, held={(0, i) for i in range(2, 32)})
+            self.assertNotIn((0, 0), self.cache.entries)
+            self.assertIn((0, 32), self.cache.entries)
+            self.assertEqual(self.cache.reused, 0)
+
     def test_window_retires_first_matching_slot_without_reordering_survivors(self):
         self.mixed_slots(3, 11)
         def overwrite(gpu, pointer, size, chunks, lengths, count):

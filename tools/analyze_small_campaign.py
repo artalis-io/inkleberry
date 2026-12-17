@@ -494,7 +494,8 @@ def joint_continuation(path, reference):
     trial = json.loads((path.with_suffix("") / "interleaved.json").read_text())
     control = json.loads((reference / "interleaved.json").read_text())
     runs, original = trial.pop("runs"), control.pop("runs")
-    corpus = trial.get("prompt_turnover") and trial.get("decode_eviction") == "stripe-prompt-count-slru90-v1"
+    corpus = trial.get("prompt_turnover") and trial.get("decode_eviction") in (
+        "stripe-prompt-count-slru90-v1", "stripe-prompt-count-slru90-match32-v1")
     if (trial != control or trial.get("tc_interleave") not in ("joint", "stripe")
             or len(runs) != (3 if corpus else 2) or len(original) < len(runs)):
         raise ValueError("Mismatched paired replay")
