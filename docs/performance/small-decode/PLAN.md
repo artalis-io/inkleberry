@@ -2493,3 +2493,149 @@ transfers and simultaneous work on two cards change it. Prioritize
 a measured two-link scheduling experiment over additional tweaks
 to scalar host loops. Preserve ordered reduction and the current
 no-peer-access guard.
+
+### 17 December • Single-request expert striping and prompt retention
+
+Can a single request use both links and both GPUs without changing
+the scalar reduction? The qualification driver now accepts
+`SOLO_STRIPE=1` with staged frequency decode. Dense work and FP32
+state stay with the 24/24 layer owners. Split each real row's eight
+expert picks across the existing prompt owners. Reuse the paired
+expert path, return individual FP32 contributions to their original
+slots, then sum in rank order on the layer owner. There is no second
+request, padding, speculation or partial sum per GPU.
+
+A per-device occupancy bitmap mirrors successful descriptor updates.
+Two seven-core teams can refill concurrently when both sides need
+RAM-backed misses. The teams use 12 MiB of pinned staging in total,
+versus 6 MiB local. Peer mapping stays disabled. CUDA stages the
+cross-device payload. The option affects the Small qualification
+driver only. Existing defaults, checkpoint, Mini and ABI stay unchanged.
+
+Same core-1 reservation, two 300 W boards, zero pinned expert backing,
+native four-component NVFP4 prompt and scalar FP32 continuation.
+Each process prefills 8,192 tokens from scratch seven times. Decode
+counts 127 transitions after the first prediction. Warm columns use
+the median of runs 2–7, except pooled inter-token percentiles. Wall
+includes prefill and decode, excluding startup. Retention uses the
+existing SCAN_KEEP_ROWS=32 prompt eviction preference. The decode
+policy uses prompt frequencies and matched slots throughout.
+
+| Generated C, 128 outputs | First decode tok/s | Warm tok/s | Warm upload MiB/step | TTFT s | Wall s | p99 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Local, dec17HostDepth1 | 19.02 | 24.13 | 537.06 | 10.814 | 16.083 | 110.09 |
+| Striped prototype, dec17SoloStripe | 22.44 | 19.52 | 902.98 | 7.501 | 14.001 | 135.22 |
+| Striped prototype + retention, dec17SoloKeep32 | 28.17 | 27.83 | 294.09 | 7.455 | 12.020 | 56.14 |
+| Local + retention, dec17LocalKeep32 | 20.65 | 28.86 | 275.15 | 10.774 | 15.175 | 58.66 |
+| Integrated stripes + retention, dec17StripeKeepReturn | 28.11 | 27.69 | 294.09 | 7.450 | 12.039 | 56.46 |
+
+Retention alone improved warm local decode by 19.6%. Without it,
+striping increased transfers by 68% and slowed warm decode. With
+retention, integrated striping lost 4.1% of local decode speed but
+finished 20.7% sooner. The placement at the end of one continuation
+affects the next prompt's residency even with prefix reuse disabled.
+Do not attribute that TTFT difference to a faster prefill kernel.
+These C runs are separate screens across builds. The integrated run
+used 90,692/91,268 MiB peak GPU memory, 282.95 GiB peak RSS, 196%
+process CPU and 11.85 GPU J/transition versus 11.48 local with
+retention. Zero reported process storage reads in the C runs.
+
+Reproduction from the campaign workspace after the standard GPU checks
+and paired expert build (dec17SoloBuild1, nativeLtpair/build.sh).
+Use the depth-four host experiment above. SHA-256 prefixes for CUDA,
+host, stage and Python driver are a3fae834b56f, 66e46e46d1d5,
+f8145faad052 and fb96eaab454f. Each arm requires a new OUT directory.
+
+```sh
+unset PROMPT_PIN_AFTER_MIB PREFETCH_YIELD PROMPT_PREFETCH
+export CUDA=$PWD/../dec17SoloBuild1/nv.so HOST=$PWD/../dec17HostDepth1/layerhost.so
+export MAYA_TC=native-nvfp4x4-f32-v1 EXPERT_PINNED_MIB=0 NO_PEER_ACCESS=1
+export OPENBLAS_NUM_THREADS=6 OMP_NUM_THREADS=6 INKLEBERRY_SMALL_ENERGY=1
+export SCAN_KEEP_ROWS=32 TC_OUTPUTS=128 DECODE_LOCAL_LRU=frequency
+export LENGTH=8192 REPEAT=7 SUITE=dev TC_TURNOVER=0 OUT=$PWD/trial
+export INKLEBERRY_SMALL_DECODE_STAGE=$PWD/stage.so SOLO_STRIPE=1
+export INKLEBERRY_SMALL_STAGE_CPUS=4,12,28,36,44,52,60,5,13,29,37,45,53,61
+bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py summarize "$OUT/long8192/generation.json"
+```
+
+For local controls set SOLO_STRIPE=0 and use only the first seven
+CPUs. Omit SCAN_KEEP_ROWS for the unprotected screen. The prototype
+used dec17StripeBuild's temporary single-row adapter. Keep the integrated
+entry point for future comparisons.
+
+#### Matched reversal • held-out Hungarian
+
+dec17HeldSolo/run.sh uses SUITE=held with the same integrated binaries
+in local, stripe, back order. Run the following in that workspace using
+the current analysis tool.
+
+```sh
+python3 -B tools/benchmark_small_campaign.py compare-solo-stripe \
+  {local,stripe,back}/long8192/generation.json
+```
+
+| Warm metric | Local | Stripe | Local return |
+|---|---:|---:|---:|
+| Decode tok/s | 31.744 | 31.051 | 31.749 |
+| Range | 31.71–31.82 | 30.96–31.51 | 31.70–31.76 |
+| ITL p50/p95/p99 ms | 30.28/39.47/50.21 | 30.99/39.88/47.59 | 30.25/39.69/51.48 |
+| Decode upload MiB/transition | 154.96 | 163.93 | 154.96 |
+| Prefill upload GiB/request | 179.82 | 114.13 | 179.82 |
+| TTFT s | 10.312 | 7.107 | 10.327 |
+| Wall s | 14.310 | 11.196 | 14.326 |
+| GPU J/transition | 10.75 | 11.35 | 10.79 |
+| Peak GPU MiB over process | 90690/91268 | 90690/91260 | 90868/91268 |
+| Process CPU | 158% | 173% | 167% |
+
+All 21 matched dec17HuStage1/before on prompt IDs, predictions,
+prefill and decode logits digests and prompt pick counts. No swap.
+Peak RSS 273.89 GiB. First decode rates were 21.80/32.36/22.41.
+Use caution with cold comparisons. Only the initial local request
+reported storage reads (14,696,509,440 bytes). First prefill uploaded
+257.27 GiB in every arm. Warm striping saved 65.7 GiB of prompt uploads
+here and 69.4 GiB on C. The Hungarian striped/control ratios for warm
+decode were 0.978 and 0.978 (paired bootstrap 95% intervals
+0.974–0.987 and 0.976–0.987). Wall throughput ratios were 1.278 and
+1.280. These intervals describe six repeats of one prompt per arm.
+
+#### Refill overlap and disposition
+
+dec17StripeTraceQA/run.sh exercised both owner directions on layers
+0 and 40, including all-local, all-remote, mixed, injected refill failure
+and retry, plus paired regressions. Both normal and Compute Sanitizer
+memcheck runs passed. The local Small suites passed 350 checks
+including audit-check. Reproduce in a separate workspace with the
+striped development environment above.
+
+```sh
+python3 -B test/inkling2_small_cuda_ep.py "$CUDA" --check-parallel
+compute-sanitizer --tool memcheck --error-exitcode 55 \
+  python3 -B test/inkling2_small_cuda_ep.py "$CUDA" --check-parallel
+PROFILE_WARM=1 bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py --warm-continuation \
+  trial/long8192.sqlite ../dec17StripeKeepReturn/trial/long8192
+```
+
+The warm capture matched tokens, logit digests, prompt picks and 24,181
+remote selections out of 48,768. CUDA reported exactly 570,281,236
+bytes on each staged peer leg. Expert uploads were 38,877,511,680 bytes,
++17,915,904 and +14,929,920 bytes by GPU versus the corresponding
+unprofiled repeat. The cause of the small residency difference is
+unresolved. matched_upload_bytes is false. Use this trace for overlap
+only and keep it outside the timing comparison.
+
+Of 4.821 s captured over 127 transitions, kernels alone occupied
+2.275 s, copies alone 0.825 s, both 0.002 s and neither 1.719 s.
+Concurrent kernels across the boards covered 309 ms. Simultaneous
+expert uploads covered only 54 ms, with 741 ms of expert transfer
+exposed and no observed overlap with kernels. These are subsets of
+the preceding times. The decode post callback accounted for 883 ms
+of the idle intervals. Both GPUs returned to idle and hs-metrics
+remained active.
+
+Keep striping experimental. Local retention won warm decode on both
+inputs. The faster repeated-request completion merits a separate
+fresh-prompt rotation and longer continuation test before considering
+a scheduling change. Neither result clears 40 tok/s or requalifies
+the 21,800-token fresh prefill target. No new MTP or serving claim.

@@ -9,7 +9,7 @@ from contextlib import closing
 from statistics import median
 
 from analyze_small_prefill import activity_seconds
-from benchmark_small_campaign import summarize, turnover_identity
+from benchmark_small_campaign import check_solo_stripe, summarize, turnover_identity
 from inkling2_small_reference import EXPERTS, HIDDEN, LAYERS, TOP_K, VOCAB
 
 
@@ -928,12 +928,27 @@ def refill_bounds(layers, steps):
                                         split=totals["single"] * 1000 / (steps * 2**30 * dual)))
 
 
+def scalar_stripe_handoff(rows, steps, remote):
+    """Check core-1's unmapped CUDA peer copies, reported as two staged legs."""
+    # Send the input and route per layer. Return original indices and individual
+    # FP32 rows, plus the single five-row frame crossing at the 24/24 split.
+    width = HIDDEN * 4
+    expected = steps * (LAYERS * (width + (2 * TOP_K + 1) * 4) + 5 * width)
+    expected += remote * (width + 4)
+    if dict(rows) != {1: expected, 2: expected}:
+        raise ValueError("Mismatched staged solo peer traffic")
+    return expected
+
+
 def continuation(path, reference, *, warm=False, refills=False):
     """Check all generations up to the captured scalar decode."""
     trial = json.loads((path.with_suffix("") / "generation.json").read_text())
     control = json.loads((reference / "generation.json").read_text())
     runs, original = trial.pop("runs"), control.pop("runs")
-    if (trial != control or trial.get("continuation") != "scalar-layer-owner-v1"
+    stripe = trial.get("continuation") == "scalar-stripe-v1"
+    if stripe and (not warm or refills):
+        raise ValueError("Use --warm-continuation for striped solo decode")
+    if (trial != control or (not stripe and trial.get("continuation") != "scalar-layer-owner-v1")
             or len(runs) != (2 if warm else 1) or len(original) < len(runs)
             or warm and len(trial["prompts"]) != 1):
         raise ValueError("Mismatched continuation profile")
@@ -944,6 +959,11 @@ def continuation(path, reference, *, warm=False, refills=False):
                 or run.get("stripe_trial") != baseline.get("stripe_trial")
                 or any(run[k] != baseline[k] for k in ("tokens", "logits_sha256", "prefill_logits_sha256", "tc_picks"))):
             raise ValueError("Invalid continuation replay")
+        if stripe:
+            for sample in (run, baseline):
+                check_solo_stripe(trial, sample, len(sample["decode_seconds"]))
+            if run["solo_remote"] != baseline["solo_remote"]:
+                raise ValueError("Striped route count changed")
     run = runs[-1]
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         steps = list(db.execute("""
@@ -972,6 +992,15 @@ def continuation(path, reference, *, warm=False, refills=False):
             delta = [t["expert_upload_bytes"] - r["expert_upload_bytes"]
                      for t, r in zip(tiers, reference_tiers, strict=True)]
             detail = {}
+            if stripe:
+                legs = db.execute("""
+                    SELECT copyKind,sum(bytes) FROM CUPTI_ACTIVITY_KIND_MEMCPY
+                    WHERE start>=? AND end<=? AND srcKind=2 AND dstKind=2 AND copyKind IN (1,2)
+                    GROUP BY copyKind""", interval)
+                detail["peer_payload_bytes"] = scalar_stripe_handoff(legs, len(steps), run["solo_remote"])
+                detail["compute_overlap_s"] = utilization(db.execute("""
+                    SELECT start,end,deviceId FROM CUPTI_ACTIVITY_KIND_KERNEL
+                    WHERE start>=? AND end<=? ORDER BY start""", interval), *interval)["simultaneous_s"]
             if refills:
                 spans = scalar_post_spans(db.execute("""
                     SELECT start,end,text FROM NVTX_EVENTS

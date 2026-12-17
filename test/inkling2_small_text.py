@@ -441,6 +441,7 @@ class DeviceExperts:
             lib.ifn_small_cuda_prompt_busy_refills.argtypes = [C.c_void_p]
             lib.ifn_small_cuda_prompt_busy_refills.restype = C.c_ulonglong
         self.decode_peer = None
+        self.live = None
         self.peer_groups = self.peer_rows = 0
         self.group_hits = 0
         self.device_route = device_route
@@ -778,6 +779,16 @@ class DeviceExperts:
     def update_route(self, key, descriptor):
         self.projections.check(self.projections.lib.ifn_small_cuda_route_update(
             self.projections.work, *key, descriptor))
+        if self.live is not None:
+            self.live[key[0]][key[1]] = descriptor is not None
+
+    def enable_solo_stripe(self):
+        if self.entries or self.live is not None:
+            raise ValueError("Enable striped decode before publishing slots")
+        lib = self.projections.lib
+        lib.ifn_small_cuda_solo_stripe.argtypes = [C.c_void_p, *lib.ifn_small_cuda_route_group.argtypes[:6],
+                                                   C.POINTER(C.c_uint8)]
+        self.live = [(C.c_uint8 * EXPERTS)() for _ in range(LAYERS)]
 
     def refill(self, loader, layer, route, source=None):
         # Resolve all slots in the same order as scalar fallback. Inserting a
@@ -818,8 +829,13 @@ class DeviceExperts:
         """One LRU sweep, with separate weighted sums for each row."""
         if count != 2 or (parallel and not striped):
             raise ValueError("Expected two decode rows and striped placement for parallel refill")
+        self.decode_rows(loader, layer, weights, bias, rows, count, rows, striped, parallel, temporal)
+
+    def decode_rows(self, loader, layer, weights, bias, rows, count, output, striped, parallel, temporal):
+        if count not in (1, 2) or (count == 1 and not striped):
+            raise ValueError("Invalid decode shape")
         gpu = self.projections
-        routes = (Route * 2)()
+        routes = (Route * count)()
         trace = getattr(loader, "continuation", None)
         if trace is not None:
             start = time.monotonic_ns()
@@ -827,7 +843,10 @@ class DeviceExperts:
         peer = self.ep_peer if striped else None
         try:
             router = gpu.router_address(layer, weights)
-            if striped:
+            if count == 1:
+                gpu.check(gpu.lib.ifn_small_cuda_solo_stripe(
+                    gpu.work, peer.projections.work, layer, router, bias, rows, routes, peer.live[layer]))
+            elif striped:
                 flags = (C.c_uint8 * EXPERTS)()
                 for expert in range(EXPERTS):
                     flags[expert] = (layer, expert) in peer.entries
@@ -871,11 +890,11 @@ class DeviceExperts:
             elif sum(route.missing.bit_count() for route in routes) in (0, len(picks)):
                 order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
             if temporal is None:
-                gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, order, rows, count))
+                gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, order, output, count))
             else:
                 sequence, taps, position = temporal
                 gpu.check(gpu.lib.ifn_small_cuda_prompt_project_post(
-                    gpu.work, layer, order, rows, count, sequence.lib.ifn_small_cuda_mlp_post,
+                    gpu.work, layer, order, output, count, sequence.lib.ifn_small_cuda_mlp_post,
                     sequence.sequence, position, taps))
             loader.shared_picks += len(picks) - len(held)
             if trace is not None:
@@ -888,6 +907,7 @@ class DeviceExperts:
                     for cache in stripe:
                         cache.trace_uploads = []
                         cache.trace_calls = []
+            return routes
         except BaseException:
             try:
                 gpu.check(gpu.lib.ifn_small_cuda_prompt_abort(gpu.work))
@@ -2316,7 +2336,8 @@ def generate(args, library, loader, profile, caches, refill=None):
     if capture and not (args.prompt_post and args.logit_digest and args.generate == 1):
         raise ValueError("Expert capture requires prompt post and a single digested prediction")
     continuation_trace = os.getenv("INKLEBERRY_SMALL_TRACE_CONTINUATION") == "1"
-    if continuation_trace and not (args.continue_tc and args.decode_post and len(caches) == 2):
+    solo_stripe = getattr(args, "solo_stripe", False)
+    if continuation_trace and (solo_stripe or not (args.continue_tc and args.decode_post and len(caches) == 2)):
         raise ValueError("Continuation trace requires dual-device TC and decode post")
     decode_capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_DECODE") == "1"
     if decode_capture and not (args.device_route and args.logit_digest and not args.decode_post
@@ -2409,6 +2430,8 @@ def generate(args, library, loader, profile, caches, refill=None):
             records = ((args.output / f"decode-{run}.bin").open("xb") if decode_capture else nullcontext())
             decode_step = trace_stage(b"ifn_scalar_step")(step) if args.continue_tc else step
             phase = b"ifn_warm_decode" if run == 1 and os.getenv("PROFILE_WARM") == "1" else b"ifn_decode"
+            if solo_stripe:
+                loader.remote_picks = loader.shared_picks = loader.parallel_refills = 0
             with records as loader.decode_trace, mark(phase), ExitStack() as scoped:
                 if refill is not None:
                     loader.decode_stage = refill
@@ -2423,6 +2446,9 @@ def generate(args, library, loader, profile, caches, refill=None):
                         for stage, cache in enumerate(caches):
                             if args.tc_rank_prompt:
                                 rank_prompt(cache.entries, loader.prompt_demand)
+                            if solo_stripe:
+                                scoped.enter_context(cache.prompt_frequency(loader.prompt_demand, match_slots=True))
+                                continue
                             cache.prefer_decode_layers(args.layer_cut)
                             if args.tc_protect_hits:
                                 scoped.enter_context(cache.protect_decode_hits(95))
@@ -2465,6 +2491,9 @@ def generate(args, library, loader, profile, caches, refill=None):
                 results[-1]["continuation_trace"] = True
             if args.decode_peer:
                 results[-1]["peer_cumulative"] = [[c.peer_groups, c.peer_rows] for c in caches]
+            if solo_stripe:
+                results[-1]["solo_remote"] = loader.remote_picks
+                results[-1]["solo_parallel"] = loader.parallel_refills
             if decode_capture:
                 results[-1]["decode_capture"] = True
             if trace_enabled:
@@ -2722,7 +2751,8 @@ def numerical_settings(args, library, loader):
     if args.continue_tc:
         numerical["continuation"] = "scalar-layer-owner-v1"
         if args.decode_stage:
-            numerical["decode_stage"] = dict(cpus=args.stage_cpus, pinned_mib=12 if args.tc_interleave else 6,
+            pins = 12 if args.tc_interleave or args.solo_stripe else 6
+            numerical["decode_stage"] = dict(cpus=args.stage_cpus, pinned_mib=pins,
                                              chunk_mib=1,
                                              sha256=hashlib.sha256(args.decode_stage.read_bytes()).hexdigest())
         if args.decode_peer:
@@ -2738,7 +2768,10 @@ def numerical_settings(args, library, loader):
     if args.tc_protect_hits:
         numerical["decode_eviction"] = ("stripe-prompt-count-slru90-v1" if args.tc_interleave
                                          else "local-prompt-count-slru95-v1")
-    if args.tc_match_slots and args.tc_interleave is None:
+    if getattr(args, "solo_stripe", False):
+        numerical["continuation"] = "scalar-stripe-v1"
+        numerical["decode_eviction"] = "stripe-prompt-sqrt-lfu7-match32-v1"
+    elif args.tc_match_slots and args.tc_interleave is None:
         numerical["decode_eviction"] = "local-prompt-sqrt-lfu7-match32-v1"
     elif args.tc_match_slots:
         numerical["decode_eviction"] = ("stripe-prompt-sqrt-lfu7-match32-v1" if args.tc_prompt_frequency
@@ -2939,6 +2972,8 @@ def run(args):
                 cache.scan_keep_rows = 4 if cache.scan_keep_pinned else args.scan_keep_rows
                 cache.scan_mx_percent = args.scan_mx_percent
                 cache.bind_stripe(peer, pool)
+                if args.solo_stripe:
+                    cache.enable_solo_stripe()
                 if args.decode_peer:
                     cache.decode_peer = cache.projections.lib.ifn_small_cuda_decode_peer
                     cache.decode_peer.argtypes = [C.c_void_p, C.c_void_p, C.POINTER(Route),
@@ -3045,6 +3080,13 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
     @trace_stage(b"ifn_stage_decode_post")
     def decode_post(layer, weights, bias, source, ids, coefficients, output, grouped, taps, position):
         stage = owner(layer)
+        if caches[stage].live is not None:
+            route = caches[stage].decode_rows(loader, layer, weights, bias, source, 1, output,
+                                              True, True, (attention[stage], taps, position))[0]
+            for i in range(TOP_K):
+                ids[i], coefficients[i] = route.ids[i], route.coefficients[i]
+            grouped[0] = 1
+            return
         trace = getattr(loader, "continuation", None)
         if trace is not None:
             before = caches[stage].uploaded
@@ -3177,6 +3219,10 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
                                 generate_interleaved(args, library, (loader, child), profile, caches, refill)
                         else:
                             generate(args, library, loader, profile, caches)
+                elif args.solo_stripe:
+                    with ExitStack() as teams:
+                        refill = paired_staging(teams, args.decode_stage, args.stage_cpus)
+                        generate(args, library, loader, profile, caches, refill)
                 elif args.decode_stage:
                     with decode_staging(args.decode_stage, args.stage_cpus) as refill:
                         generate(args, library, loader, profile, caches, refill)
@@ -3430,16 +3476,18 @@ if __name__ == "__main__":
     parser.add_argument("--pipeline", choices=("serial", "overlap", "mixed"))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--layer-cut", type=int, choices=range(6, 49, 6), default=48)
+    parser.add_argument("--solo-stripe", action="store_true",
+                        help="Split one scalar route across two staged expert owners")
     parser.add_argument("--decode-stage", type=Path)
     parser.add_argument("--stage-cpus", type=int, nargs="+")
     args = parser.parse_args()
     if bool(args.decode_stage) != bool(args.stage_cpus):
         parser.error("--decode-stage and --stage-cpus must be used together")
     if args.decode_stage:
-        teams = 2 if args.tc_interleave else 1
+        teams = 2 if args.tc_interleave or args.solo_stripe else 1
         if not (args.continue_tc and args.tc_rank_prompt and args.no_peer_access and args.logit_digest
                 and not (args.verify_mtp or args.decode_peer or args.expert_lookahead or args.pipeline)
-                and (args.tc_interleave == "stripe" and args.tc_parallel_refill if teams == 2
+                and (args.tc_interleave == "stripe" and args.tc_parallel_refill if args.tc_interleave
                      else not args.prompt_prefetch)
                 and 0 <= args.expert_pinned_mib <= 61432 - 6 * teams
                 and len(set(args.stage_cpus)) == len(args.stage_cpus) == 7 * teams
@@ -3674,6 +3722,9 @@ if __name__ == "__main__":
                                                and args.prompt_turnover and args.repeat >= 2):
         parser.error("--mixed-workers requires repeated four-lane mixed turnover")
     solo_frequency = args.tc_prompt_frequency and args.tc_interleave is None
+    if args.solo_stripe and not (solo_frequency and args.decode_post and args.decode_stage
+                                 and not args.prompt_prefetch):
+        parser.error("--solo-stripe needs solo staged frequency decode with decode post")
     if solo_frequency and not (args.tc_match_slots and args.decode_stage and args.layer_cut == 24):
         parser.error("Solo frequency requires matched slots and staged 24/24 decode")
     if args.tc_prompt_frequency and not (args.tc_rank_prompt and args.slot_window == 1 and not args.tc_protect_hits):

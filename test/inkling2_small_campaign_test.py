@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from benchmark_small_campaign import compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from benchmark_small_campaign import compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -252,6 +252,13 @@ class Continuation(unittest.TestCase):
         for broken in (rows[1:], rows[:-2], rows[:8] + rows[9:], rows[:2] + rows[1:]):
             with self.assertRaises(ValueError):
                 scalar_post_spans(broken)
+
+    def test_unmapped_scalar_peer_payload_requires_both_legs(self):
+        size = 570281236
+        self.assertEqual(scalar_stripe_handoff([(1, size), (2, size)], 127, 24181), size)
+        for legs in ([(1, size)], [(1, size), (2, size-4)], [(1, size*2), (2, size*2)]):
+            with self.assertRaisesRegex(ValueError, "peer traffic"):
+                scalar_stripe_handoff(legs, 127, 24181)
 
     def test_scalar_dense_accounting_uses_unpadded_head(self):
         grids = [(x, 1, 128, 2 * n, 2_000_000) for x, n in (
@@ -844,6 +851,49 @@ class Campaign(unittest.TestCase):
             self.path.write_text(json.dumps(dict(data, **invalid)))
             with self.assertRaisesRegex(ValueError, "unique solo"):
                 summarize(self.path, solo_turnover=True)
+
+    def test_single_request_stripes_count_one_history(self):
+        ram = dict(process_storage_read_bytes=0)
+        tiers = [dict(gpu=i, hits=191, misses=1, staged_upload_bytes=17915904,
+                      expert_upload_bytes=17915904, pinned_upload_bytes=0) for i in range(2)]
+        run = dict(tokens=[7, 8], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32,
+                   decode_seconds=[0.1], prefill_seconds=2, prompt_body_seconds=1.9,
+                   prompt_swap_bytes=[0, 0], decode_swap_bytes=[0, 0],
+                   expert_tiers=[dict(hits=3*384-2, misses=2, expert_upload_bytes=35831808)],
+                   prefill_ram=ram, decode_ram=ram, decode_expert_tiers=tiers,
+                   solo_remote=181, solo_parallel=1)
+        data = dict(prompts=[[1, 2]], frame_mode="device_rows", generate=2, layer_cut=24,
+                    decode_stage=dict(cpus=list(range(14)), pinned_mib=12, chunk_mib=1),
+                    continuation="scalar-stripe-v1", decode_eviction="stripe-prompt-sqrt-lfu7-match32-v1",
+                    runs=[run, run])
+
+        def check(**changes):
+            self.path.write_text(json.dumps(dict(data, **changes)))
+            return summarize(self.path)["runs"][0]
+
+        self.assertEqual(check()["decode"], 10)
+        for changes in (dict(continuation="scalar-layer-owner-v1"), dict(decode_stage={}),
+                        dict(decode_eviction="local-prompt-sqrt-lfu7-match32-v1"),
+                        dict(runs=[dict(run, solo_remote=385)]), dict(runs=[dict(run, solo_parallel=2)]),
+                        dict(runs=[dict(run, decode_expert_tiers=[tiers[0], dict(tiers[1], hits=-1, misses=193)])]),
+                        dict(runs=[dict(run, decode_expert_tiers=tiers[:1])])):
+            with self.assertRaisesRegex(ValueError, "stripe"):
+                check(**changes)
+
+        run["tc_picks"] = [384]
+        data.update(runs=[run]*7, expert_pinned_mib=0)
+        data["decode_stage"]["sha256"] = "ee"*32
+        control = dict(data, continuation="scalar-layer-owner-v1",
+                       decode_eviction="local-prompt-sqrt-lfu7-match32-v1",
+                       decode_stage=dict(data["decode_stage"], cpus=list(range(7)), pinned_mib=6),
+                       runs=[{k: v for k, v in run.items() if not k.startswith("solo_")}]*7)
+        other = self.path.with_suffix(".control")
+        other.write_text(json.dumps(control))
+        check()
+        self.assertIn("decode", compare_solo_stripe([other, self.path, other]))
+        check(scan_keep_rows=32)
+        with self.assertRaisesRegex(ValueError, "stripe controls"):
+            compare_solo_stripe([other, self.path, other])
 
     def test_continuation_counts_only_scalar_steps_and_checks_boundary(self):
         ram = dict(process_storage_read_bytes=0)

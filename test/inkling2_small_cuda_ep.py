@@ -139,6 +139,59 @@ def joint_decode(layer, cache, loader, matrix, striped=None):
                 gpu.work, layer, router, bias, original, C.byref(route), None, ref))
             if route.missing or bytes(row) != bytes(ref) or not math.isfinite(row[0]) or not row[0]:
                 raise AssertionError((layer, gpu.gpu, shared, row[0], ref[0]))
+            if striped and striped.live is not None:
+                result = vector()
+                actual = striped.decode_rows(loader, layer, address, bias, original, 1, result,
+                                             True, bool(striped.ep_pool), None)[0]
+                if (bytes(result) != bytes(ref) or bytes(actual.ids) != bytes(route.ids)
+                        or bytes(actual.coefficients) != bytes(route.coefficients)):
+                    raise AssertionError("Striped scalar route or ordered sum differs")
+    if striped and striped.live is not None:
+        # Force all-local, all-remote, and mixed routes after retiring both
+        # slot tables. Exercise a failed refill before retrying the same row.
+        for first in (0, 1, None):
+            chosen = range(TOP_K) if first is None else range(first, 2 * TOP_K, 2)
+            bias = (C.c_float * EXPERTS)()
+            for index in chosen:
+                bias[index] = 4
+                cache.access(loader, layer, index)
+            original = vector(0.25)
+            ref, route = vector(), Route()
+            gpu.check(lib.ifn_small_cuda_route_group(
+                gpu.work, layer, router, bias, original, C.byref(route), None, ref))
+            if route.missing or list(route.ids) != list(chosen):
+                raise AssertionError("Unexpected scalar test route")
+            for part in (striped, striped.ep_peer):
+                part.close()
+                if any(part.live[layer]):
+                    raise AssertionError("Stale stripe descriptor")
+            result = vector()
+
+            def run():
+                striped.decode_rows(loader, layer, address, bias, original, 1, result,
+                                    True, bool(striped.ep_pool), None)
+
+            if first is None:
+                saved = loader.expert
+
+                def fail(index, slot, views):
+                    if slot == 1:
+                        raise RuntimeError("Injected stripe failure")
+                    saved(index, slot, views)
+
+                loader.expert = fail
+                try:
+                    run()
+                except RuntimeError as err:
+                    if str(err) != "Injected stripe failure":
+                        raise
+                else:
+                    raise AssertionError("Expected failed scalar refill")
+                finally:
+                    loader.expert = saved
+            run()
+            if bytes(result) != bytes(ref):
+                raise AssertionError("Scalar stripe retry or single-owner route differs")
     if striped and striped.ep_pool and not loader.parallel_refills:
         raise AssertionError("Fixture skipped parallel staging")
     print("Joint expert projections match scalar", layer, gpu.gpu)
@@ -206,6 +259,9 @@ def exercise(library, layer, resident=False):
                 if resident in ("stripe", "parallel"):
                     owner = make(device, decode=True)
                     owner.bind_stripe(make(1-device, decode=True), pool)
+                    if hasattr(owner.projections.lib, "ifn_small_cuda_solo_stripe"):
+                        owner.enable_solo_stripe()
+                        owner.ep_peer.enable_solo_stripe()
                 joint_decode(layer, make(device, decode=True), loader, matrix, owner)
             return
         if resident:

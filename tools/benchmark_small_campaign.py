@@ -185,6 +185,27 @@ def prompt_slots(tiers, uploads):
     return list(devices.values())
 
 
+def check_solo_stripe(report, run, useful):
+    stage = report.get("decode_stage", {})
+    cpus = stage.get("cpus", [])
+    remote, parallel = run.get("solo_remote"), run.get("solo_parallel")
+    tiers = run.get("decode_expert_tiers", [])
+    visits = 48 * useful
+    if (report.get("decode_eviction") != "stripe-prompt-sqrt-lfu7-match32-v1"
+            or report.get("layer_cut") != 24 or report.get("decode_peer")
+            or stage.get("pinned_mib") != 12 or stage.get("chunk_mib") != 1
+            or len(cpus) != 14 or any(type(cpu) is not int or cpu < 0 for cpu in cpus) or len(set(cpus)) != 14
+            or type(remote) is not int or not 0 <= remote <= visits * 8
+            or type(parallel) is not int or not 0 <= parallel <= min(visits, remote, visits * 8 - remote)
+            or [t["gpu"] for t in tiers] != [0, 1]
+            or any(type(t.get(k)) is not int or t[k] < 0 for t in tiers
+                   for k in ("hits", "misses", "staged_upload_bytes", "pinned_upload_bytes", "expert_upload_bytes"))
+            or sum(t["hits"] + t["misses"] for t in tiers) != visits * 8
+            or any(t["misses"] < parallel or t["staged_upload_bytes"] + t["pinned_upload_bytes"]
+                   != t["expert_upload_bytes"] for t in tiers)):
+        raise ValueError("Invalid solo stripe ownership or refill evidence")
+
+
 def summarize(path, *, wall_only=False, solo_turnover=False):
     report = json.loads(path.read_text())
     if report.get("frame_shadow") or report.get("frame_mode") == "checked":
@@ -246,8 +267,13 @@ def summarize(path, *, wall_only=False, solo_turnover=False):
             raise ValueError("Inconsistent lane or phase counts")
         key = 0 if paired else i % len(lengths)
         first = r.get("prefill_logits_sha256")
+        striped = report.get("continuation") == "scalar-stripe-v1"
+        if striped:
+            check_solo_stripe(report, r, useful)
+        elif "solo_parallel" in r or "solo_remote" in r:
+            raise ValueError("Unexpected solo stripe counters")
         if report.get("continuation") or first is not None:
-            if (paired or report.get("continuation") != "scalar-layer-owner-v1"
+            if (paired or (not striped and report.get("continuation") != "scalar-layer-owner-v1")
                     or report.get("frame_mode") != "device_rows"
                     or not 1 <= count <= report["generate"] or report["generate"] <= 1
                     or not isinstance(first, str) or len(first) != 64
@@ -947,6 +973,29 @@ def compare_decode_stage(paths):
     return scalar_reversal(paths, before, runs)
 
 
+def compare_solo_stripe(paths):
+    """Match controls while allowing placement, traffic and one extra DMA team."""
+    reports = [json.loads(p.read_text()) for p in paths]
+    runs = [r.pop("runs") for r in reports]
+    before, candidate, after = reports
+    local = before.get("decode_stage", {})
+    stage = candidate.get("decode_stage", {})
+    cpus = local.get("cpus", [])
+    digest = stage.get("sha256", "")
+    if (before != after or before.get("continuation") != "scalar-layer-owner-v1"
+            or before.get("decode_eviction") != "local-prompt-sqrt-lfu7-match32-v1"
+            or len(before["prompts"]) != 1 or len(runs[0]) < 7 or len({len(arm) for arm in runs}) != 1
+            or len(cpus) != 7 or stage.get("cpus", [])[:7] != cpus
+            or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
+            or not 0 <= before["expert_pinned_mib"] <= 61420
+            or dict(candidate, continuation="scalar-layer-owner-v1",
+                    decode_eviction="local-prompt-sqrt-lfu7-match32-v1",
+                    decode_stage=dict(stage, cpus=cpus, pinned_mib=6)) != before
+            or candidate.get("continuation") != "scalar-stripe-v1"):
+        raise ValueError("Mismatched solo stripe controls")
+    return scalar_reversal(paths, before, runs)
+
+
 def scalar_reversal(paths, before, runs):
     reference = runs[0][0]
     digest = reference.get("logits_sha256")
@@ -1007,6 +1056,8 @@ if __name__ == "__main__":
     clip.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     stage = cmd.add_parser("compare-decode-stage")
     stage.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
+    stripe = cmd.add_parser("compare-solo-stripe")
+    stripe.add_argument("reports", nargs=3, type=Path, metavar="REPORT")
     pins = cmd.add_parser("compare-decode-pins")
     pins.add_argument("reports", nargs=2, type=Path, metavar="REPORT")
     admission = cmd.add_parser("compare-solo-admission")
@@ -1047,6 +1098,8 @@ if __name__ == "__main__":
         print(json.dumps(compare_decode_clip(args.reports), allow_nan=False))
     elif args.action == "compare-decode-stage":
         print(json.dumps(compare_decode_stage(args.reports), allow_nan=False))
+    elif args.action == "compare-solo-stripe":
+        print(json.dumps(compare_solo_stripe(args.reports), allow_nan=False))
     elif args.action == "compare-decode-pins":
         print(json.dumps(compare_decode_pins(*args.reports), allow_nan=False))
     elif args.action == "compare-solo-admission":

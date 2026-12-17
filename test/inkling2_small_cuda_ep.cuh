@@ -58,10 +58,10 @@ ifn_small_cuda_ep_picks(const ifn_small_cuda_work *owner, int layer, int rows) {
     return owner->ids;
 }
 
-extern "C" __attribute__((visibility("default"))) int
-ifn_small_cuda_ep_begin(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
-                         const uint8_t *resident) {
-    if (!owner || !peer || !resident || owner->pending_rows < 2 || owner->waves ||
+static int ifn_small_start_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
+                                   const uint8_t *resident, bool solo) {
+    if (!owner || !peer || !resident || (solo ? owner->pending_rows != 1 : owner->pending_rows < 2) ||
+        owner->waves ||
         owner->early || peer->pending_rows || !peer->expert_table ||
         owner->reuse != 4 || peer->reuse != 4 || (owner->gpu ^ peer->gpu) != 1 ||
         peer->gpu > 1)
@@ -90,7 +90,27 @@ ifn_small_cuda_ep_begin(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
     return ifn_small_ep_wave(owner);
 }
 
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_ep_begin(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
+                         const uint8_t *resident) {
+    return ifn_small_start_stripes(owner, peer, resident, false);
+}
+
 #ifdef IFN_SMALL_PAIR_EXPERTS
+// One real row. Share the pair path's exact projections and ordered
+// slot return, never the prompt's two partial sums.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_solo_stripe(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer, int layer,
+                            const uint8_t *matrix, const float *bias, const float *input,
+                            ifn_small_route *route, const uint8_t *resident) {
+    if (!peer || peer == owner || peer->pending_rows || !resident)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_prompt_select(owner, layer, matrix, bias, input, route, 1,
+                                              cudaMemcpyHostToDevice, true));
+    owner->independent_pair = peer->independent_pair = true;
+    return ifn_small_start_stripes(owner, peer, resident, true);
+}
+
 // The two devices share one route selection, including nonresident picks.
 // Never infer decode arithmetic from the row count of a temporal tail.
 extern "C" __attribute__((visibility("default"))) int

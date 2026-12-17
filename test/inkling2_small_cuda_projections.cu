@@ -866,9 +866,9 @@ void ifn_small_prompt_router(const __nv_bfloat16 *matrix, const float *input, fl
 // slot updates under the stage lock before reading any weight pointers.
 static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
                              const float *bias, const float *input, ifn_small_route *routes,
-                             int count, cudaMemcpyKind direction) {
+                             int count, cudaMemcpyKind direction, bool solo = false) {
     if (!work || !work->expert_table || !matrix || !bias || !input || !routes ||
-        layer < 0 || layer >= ifn_small_router_layers || count < 2 ||
+        layer < 0 || layer >= ifn_small_router_layers || (solo ? count != 1 : count < 2) ||
         count > IFN_SMALL_PROMPT_ROWS || work->pending_rows)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
