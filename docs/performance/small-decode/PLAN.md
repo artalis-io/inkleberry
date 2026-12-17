@@ -690,3 +690,42 @@ for 344, 304 and 257 ms of exclusive idle attribution respectively.
 Do not add those intervals to the wall totals. The next experiment
 tests whether the segmented eviction policy can recycle more slots
 without adding enough weight traffic to negate the savings.
+
+## 17 December · 01:49–01:54 CET · Decode slot matching
+
+Use the staged mapLive command with PAIR_MATCH_SLOTS=1 for the
+candidate only. This applies Maya's size-specific reuse idea
+[discussed in the prefill experiments](../inkling2-small-profiling.md#experiment-with-size-specific-slots)
+to the first 32 probation entries. Skip every expert held by the
+active pair. Never search the protected segment. If there is no
+match, keep the old victim selection and reserve checks. Keep the
+prompt policy unchanged. No new CUDA code or memory pool is needed.
+
+Raw directories use the prefix dec17. PairSlot32 is the scratch
+pilot (driver 4c41f65085da), with the old policy tag. PairSlotLive
+is the integrated run (driver b895ada002da), with explicit policy
+stripe-prompt-count-slru90-match32-v1. Checks used the six original
+B2mapCtl serial requests, all 768 output IDs, both logit digests,
+prompt picks, expert dispatch and per-GPU staged byte counts.
+All passed. The two candidate runs each beat both controls in
+each of the three pairs.
+
+| Run | Aggregate decode tok/s | End to end tok/s | ITL p95 / p99 ms | New slots | Released slots | Upload GiB |
+|---|---:|---:|---|---:|---:|---:|
+| B2mapLive | 21.75 | 7.88 | 132 / 170 | 11,704 | 11,029 | 574.123 |
+| PairSlot32 | 23.22 | 8.09 | 121 / 157 | 1,848 | 1,198 | 574.173 |
+| PairSlotReturn | 22.09 | 7.99 | 129 / 166 | 11,707 | 11,032 | 574.045 |
+| PairSlotLive | 23.39 | 8.12 | 121 / 156 | 1,848 | 1,198 | 574.123 |
+
+Compute new and released slots from misses and evictions respectively
+minus reused slots, summed over decode tiers. These are inferred counts.
+All four runs had zero process storage reads in decode. Live and return
+sampled the same GPU peaks of 90,878 / 89,282 MiB and RSS of 362.07 GiB.
+CPU rose from 275% to 279%. The live run delivered 11.70 tok/s per
+lane in decode. Relative to return it gained 5.9% aggregate decode
+and 1.6% end to end. Hits by selection slipped from 89.62% to 89.56%.
+Keep this experimental. The unaddressed cost is still moving roughly
+0.75 GiB per useful token. Test longer continuations before trading
+more cache locality for allocation savings.
+
+Integrated revision a035549.
