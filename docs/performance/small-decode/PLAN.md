@@ -5684,3 +5684,70 @@ Keep the generator as an experiment. A second workload, portability
 review and a compact implementation would be needed before adopting
 it. No stacking of its gain with the peer gate result is assumed.
 Both GPUs returned to idle and the service state stayed unchanged.
+
+### How much would balancing resident experts buy?
+
+Replay dec17ResidentBalance/run.sh with the current
+`tools/analyze_small_campaign.py --warm-continuation`. The inputs are
+dec17HostMarkers/trial and dec17MapRouteProf/control against
+dec17MapRouteLong/lanes/long21800, and dec17ColumnsTraceCode/trial
+against dec17ColumnsTraceCode/plain/long8192. All previously recorded
+fields from trial-check.json, base-check.json and dec17GraphIdle/Columns.json
+respectively reproduced. No additional inference was needed.
+
+Use `graph_shapes.balance`. For each post without expert DMA take
+each active card's first gate/up launch start through down completion,
+including activation and any intervening gap. Reject overlap of
+dependent projections on one device. The observed envelope runs from
+the earliest start to the latest finish. Aligning starts at fixed
+durations gives the longer of the two spans. Perfectly divisible work
+at fixed total card time gives half their sum, including zero on an
+unused card. These are alternative scenarios. They exclude dispatch,
+return, all refill callbacks and the cost of changing placement.
+
+For an empirical comparison use the mean observed envelope for 4:4
+routes in each layer times that layer's resident call count. Subtract
+from its observed total, retaining negative differences. Skip layers
+without a balanced sample and report coverage. Device clocks, route
+identity and cache locality may differ between selections. This
+comparison estimates sensitivity and cannot establish causation.
+
+| Trace | Matched / resident | Observed | Aligned | Divisible | Observed less matched 4:4 |
+|---|---:|---:|---:|---:|---:|
+| Marked English | 21,069/21,069 | 4.275 | 3.965 | 3.244 | 0.396 |
+| English control | 21,069/21,069 | 4.280 | 3.961 | 3.242 | 0.394 |
+| C | 3,679/3,679 | 3.102 | 2.814 | 2.284 | 0.291 |
+
+Milliseconds per transition over 511, 511 and 127 transitions, including
+those with refills. The two English profiles use the same continuation.
+Even the divisible scenario saves only 1.04 ms in the control. Replicating
+experts to force a balanced split would consume cache space and risk
+extra misses. Do not trade residency for balance on this evidence.
+
+### STATUS · 17 December, 18:31 CET
+
+On the fresh 21,800 development rotation the best recent single
+arm was the peer attention gate at 31.67 tok/s versus its 31.10 and
+31.15 local controls. Reaching 40 needs another 6.58 ms per transition.
+Holding all measured kernel and copy durations fixed on the marked
+English trace, deleting all idle time gives 40.62 tok/s. That extreme
+assumption is specific to the profiled timeline. There is little
+room to reach the goal with launch changes alone. The 2,344 tok/s
+prefill reference remains a separate configuration.
+
+1. Test the interaction of peer gates and independent depth scores on
+   fresh prose and code. Low engineering cost. Their isolated savings
+   total about 0.94 ms against local controls, before interaction.
+2. Evaluate a layer-wide schedule that overlaps independent dense work
+   and reduces the host boundaries together. High engineering cost.
+   Preserve the exact path and measure dual-card traffic before changing
+   ownership. Return the design for review.
+3. For wider cohorts prioritize avoiding expert reloads over evening out
+   resident work. High engineering cost. The four-pair FIFO screen
+   uploaded about 1.61 GiB per useful token across the two cards.
+   Even ideal concurrent transfer at 107.1 GiB/s limits that mix to
+   about 66 tok/s before compute. Reaching 120 requires under 0.893
+   GiB per token at that bandwidth.
+
+Only qualification tools changed. No provider, Mini or default Small
+execution changes. No new serving, speculation or soak qualification.

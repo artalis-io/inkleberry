@@ -1055,6 +1055,32 @@ def stripe_cost_ranges(steps, posts, windows, markers):
             cursor = right
 
 
+def resident_balance(samples):
+    """Model aligned gate/up through down spans, keeping refill callbacks out."""
+    observed = aligned = equal = matched = covered = 0
+    by_layer = {}
+    for layer, picks, spans in samples:
+        durations = [b - a for a, b in spans]
+        elapsed = max(b for _, b in spans) - min(a for a, _ in spans)
+        observed += elapsed
+        aligned += max(durations)
+        equal += sum(durations) / 2
+        row = by_layer.setdefault(layer, Counter())
+        row["calls"] += 1
+        row["elapsed"] += elapsed
+        if picks == TOP_K // 2:
+            row["balanced"] += 1
+            row["balanced_ns"] += elapsed
+    # Compare against 4:4 cases in this layer only. Keep negative deltas.
+    for row in by_layer.values():
+        if row["balanced"]:
+            covered += row["calls"]
+            matched += row["elapsed"] - row["calls"] * row["balanced_ns"] / row["balanced"]
+    return dict(observed_s=observed / 1e9, aligned_s=aligned / 1e9,
+                equal_work_s=equal / 1e9, matched_calls=covered,
+                matched_savings_s=matched / 1e9)
+
+
 def resident_graph_shapes(steps, posts, windows, launches, cut, remote):
     """Count complete resident runs and exact scalar grid shapes on both GPUs."""
     resident = {(a, b) for a, b, kind in windows if kind == "no_upload"}
@@ -1064,6 +1090,7 @@ def resident_graph_shapes(steps, posts, windows, launches, cut, remote):
     event = next(events, None)
     previous = [None] * LAYERS
     lengths, partitions = Counter(), {}
+    samples = []
     complete = stable = prior = peer = 0
     for i, (start, end) in enumerate(steps):
         cursor = start
@@ -1073,6 +1100,8 @@ def resident_graph_shapes(steps, posts, windows, launches, cut, remote):
                 raise ValueError("Post outside scalar step")
             cursor = b
             waves = [[], []]
+            measure = (a, b) in resident
+            bounds = {}
             while event and event[0] < b:
                 x, y, gpu, gx, gy, gz = event
                 # Two warps per CTA, one output channel per warp. Older
@@ -1080,6 +1109,11 @@ def resident_graph_shapes(steps, posts, windows, launches, cut, remote):
                 if (not a <= x < y <= b or gpu not in (0, 1) or gz != 1
                         or max(gx, gy) != HIDDEN // 2 or not 1 <= min(gx, gy) <= TOP_K):
                     raise ValueError("Invalid scalar expert grid")
+                if measure:
+                    first, previous_end = bounds.get(gpu, (x, x))
+                    if x < previous_end:
+                        raise ValueError("Overlapping scalar expert projections on one GPU")
+                    bounds[gpu] = (first, y)
                 waves[gpu].append(min(gx, gy))
                 event = next(events, None)
             for wave in waves:
@@ -1092,11 +1126,12 @@ def resident_graph_shapes(steps, posts, windows, launches, cut, remote):
             if layer == cut and streak:
                 lengths[streak] += 1
                 streak = 0
-            if (a, b) in resident:
+            if measure:
                 if any(len(w) > 2 for w in waves):
                     raise ValueError("Multiple resident waves")
                 hits += 1
                 streak += 1
+                samples.append((layer, picks[0], tuple(bounds.values())))
                 partitions[a] = picks[0]
                 prior += previous[layer] is not None
                 stable += previous[layer] == picks[0]
@@ -1114,7 +1149,8 @@ def resident_graph_shapes(steps, posts, windows, launches, cut, remote):
     histogram = Counter(partitions.values())
     return partitions, dict(full_steps=complete, resident_runs=dict(sorted(lengths.items())),
                             resident_gpu0_picks=dict(sorted(histogram.items())),
-                            adjacent_resident=prior, same_partition=stable)
+                            adjacent_resident=prior, same_partition=stable,
+                            balance=resident_balance(samples))
 
 
 def resident_stripe_phases(windows, kernels):
