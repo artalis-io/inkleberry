@@ -51,7 +51,7 @@ def qualify(serial, trial, *, peer=False, window8k=False):
 
     prompts = serial["prompts"]
     mode = trial.get("tc_interleave")
-    if mode in ("dense", "joint", "stripe") and trial.get("tc_pair_attention", "legacy") not in ("legacy", "private-query-v1"):
+    if mode in ("dense", "joint", "stripe") and trial.get("tc_pair_attention", "legacy") not in ("legacy", "private-query-v1", "private-query-v2"):
         raise ValueError("Unexpected pair attention profile")
     if mode not in ("scalar", "dense", "joint", "stripe") or "tc_interleave" in serial:
         raise ValueError("Invalid interleaving mode")

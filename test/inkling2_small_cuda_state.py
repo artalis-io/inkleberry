@@ -219,28 +219,34 @@ def attention_isolation(first, second, share=None, global_layer=None, wide=False
                     raise AssertionError("Local window advanced before its query")
 
             if share and hasattr(first.lib, "ifn_small_cuda_pair_tile_version"):
-                # Different positions and allocations on opposite sides of the
-                # sliding boundary. One lane retires before the other's tail.
+                # The shorter lane starts one row before tiled decode.
+                # Cross the boundary, swap lane order and retire it first.
                 def paired_tail(paired):
                     source, result = (vector * 8)(), (vector * 8)()
                     inputs = (C.c_void_p * 3)(*[C.addressof(source)] * 3)
-                    with first.lane(1026), second.lane(1024):
+                    observed = []
+                    with first.lane(1028), second.lane(1025):
                         first.check(share(second.sequence, first.sequence))
-                        for stage, end, sign in ((first, 1024, 1), (second, 1023, -1)):
+                        for stage, end, sign in ((first, 1024, 1), (second, 1022, -1)):
                             for row in source:
                                 row[0] = sign
                             for pos in range(0, end, 8):
                                 stage.attention_rows(weights, inputs, 0, pos, result, min(8, end - pos))
-                        if paired:
-                            source[0][0], source[1][0] = -1, 1
-                            first.attention_pair(second, weights, inputs, 0, 1024, 1023, result)
-                            left, right = result[0][0], result[1][0]
-                        else:
-                            left, right = advance(first, 1024, -1), advance(second, 1023, 1)
-                        return left, right, advance(first, 1025, -1)
+                        for i in range(3):
+                            if paired:
+                                source[0][0], source[1][0] = (-1, 1) if i < 2 else (1, -1)
+                                if i < 2:
+                                    first.attention_pair(second, weights, inputs, 0, 1024 + i, 1022 + i, result)
+                                    observed.append((result[0][0], result[1][0]))
+                                else:
+                                    second.attention_pair(first, weights, inputs, 0, 1022 + i, 1024 + i, result)
+                                    observed.append((result[1][0], result[0][0]))
+                            else:
+                                observed.append((advance(first, 1024 + i, -1), advance(second, 1022 + i, 1)))
+                        return observed, advance(first, 1027, -1)
 
                 expected_pair = paired_tail(False)
-                if not expected_pair[0] > 0 > expected_pair[1] or paired_tail(True) != expected_pair:
+                if (not all(a > 0 > b for a, b in expected_pair[0]) or paired_tail(True) != expected_pair):
                     raise AssertionError("Paired local queries crossed independent KV histories")
 
     # Early queries must not read later keys from a projected chunk.

@@ -561,7 +561,7 @@ def joint_continuation(path, reference):
                 or any(not steps[i // 48][0] <= a < b <= steps[i // 48][1]
                        or (i and spans[i-1][1] > a) for i, (a, b) in enumerate(spans))):
             raise ValueError("Incomplete paired callback trace")
-        if trial.get("tc_pair_attention") == "private-query-v1" and trial["tc_interleave"] == "stripe":
+        if trial.get("tc_pair_attention") in ("private-query-v1", "private-query-v2") and trial["tc_interleave"] == "stripe":
             layers = db.execute("""
                 SELECT end FROM NVTX_EVENTS WHERE text='ifn_stage_layer'
                 AND start>=? AND end<=? ORDER BY start""", interval)

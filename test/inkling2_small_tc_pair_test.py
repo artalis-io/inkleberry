@@ -63,6 +63,13 @@ class PairTest(unittest.TestCase):
                 emissions=[t, *range(3, 130)], prefill_expert_tiers=tiers(len(prompt)), schedule="lockstep-48-v1"))
         return serial, base
 
+    def test_pair_value_launch_requires_known_profile(self):
+        serial, trial = self.turnover_fixture()
+        for version in (1, 2):
+            qualify(serial, dict(trial, tc_pair_attention=f"private-query-v{version}"), window8k=True)
+        with self.assertRaisesRegex(ValueError, "attention profile"):
+            qualify(serial, dict(trial, tc_pair_attention="private-query-v3"), window8k=True)
+
     def test_paired_decode_staging_provenance(self):
         serial, trial = self.turnover_fixture()
         trial["expert_pinned_mib"] = serial["expert_pinned_mib"] = 61416

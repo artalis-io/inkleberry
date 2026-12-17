@@ -21,11 +21,18 @@ extern "C" int ifn_small_cuda_attention_tile(void) { return IFN_SMALL_ATTENTION_
 #if defined(IFN_SMALL_DECODE_CLIP) && !defined(IFN_SMALL_DECODE_PRODUCTS)
 #error "Decode clip requires staged single-query attention"
 #endif
+#if defined(IFN_SMALL_PAIR_VALUES) && !defined(IFN_SMALL_PAIR_TILE)
+#error "Concurrent values require independent paired attention tiles"
+#endif
 #ifdef IFN_SMALL_PAIR_TILE
 #ifndef IFN_SMALL_DECODE_PRODUCTS
 #error "Pair tiles require the qualified single-query product path"
 #endif
+#ifdef IFN_SMALL_PAIR_VALUES
+extern "C" int ifn_small_cuda_pair_tile_version(void) { return 2; }
+#else
 extern "C" int ifn_small_cuda_pair_tile_version(void) { return 1; }
+#endif
 #endif
 #ifdef IFN_SMALL_DECODE_TILE
 #if !defined(IFN_SMALL_LONG_PROMPT) || !defined(IFN_SMALL_QUERY_TILE) || !defined(IFN_SMALL_PROMPT_SOFTMAX) || defined(IFN_SMALL_SCALAR_ATTENTION)
@@ -458,9 +465,9 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 #ifdef IFN_SMALL_DECODE_PRODUCTS
 // Single query, contiguous KV. Parallelize products across positions.
 // Only warp zero accumulates, in the original causal order.
-__global__ void ifn_small_value_products(const float *scores, const float *values,
-                                        const float *gate, float *out, int capacity,
-                                        int position, bool dynamic) {
+__device__ __forceinline__ void ifn_small_value_row(const float *scores, const float *values,
+                                                     const float *gate, float *out, int capacity,
+                                                     int position, bool dynamic) {
     constexpr int tile = 64, lanes = 8;
     __shared__ float partial[tile][32];
     const int head = blockIdx.x;
@@ -498,6 +505,27 @@ __global__ void ifn_small_value_products(const float *scores, const float *value
         out[index] = sum * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
     }
 }
+
+__global__ void ifn_small_value_products(const float *scores, const float *values,
+                                        const float *gate, float *out, int capacity,
+                                        int position, bool dynamic) {
+    ifn_small_value_row(scores, values, gate, out, capacity, position, dynamic);
+}
+
+#ifdef IFN_SMALL_PAIR_VALUES
+struct ifn_small_value_lane {
+    const float *scores, *values;
+    int capacity, position;
+};
+
+__global__ void ifn_small_pair_values(ifn_small_value_lane first, ifn_small_value_lane second,
+                                     const float *gate, float *out, bool dynamic) {
+    const auto lane = blockIdx.z ? second : first;
+    const int offset = blockIdx.z * ifn_small_q;
+    ifn_small_value_row(lane.scores, lane.values, gate + offset, out + offset,
+                        lane.capacity, lane.position, dynamic);
+}
+#endif
 #endif
 
 // Neighbouring heads in one KV group share the causal interval. Load each
@@ -576,7 +604,8 @@ static int ifn_small_flash_tile(int position, int count, int capacity) {
 cudaError_t ifn_small_prompt_attention(float *query, float *relative, const float *gate, const float *sink,
                                        const float *keys, const float *values, const __nv_bfloat16 *clip,
                                        const __nv_bfloat16 *bias, int capacity, int position, int count,
-                                       bool dynamic, float *scores, float *out, cudaStream_t stream) {
+                                       bool dynamic, float *scores, float *out, cudaStream_t stream,
+                                       [[maybe_unused]] bool defer_values = false) {
     const dim3 grid(ifn_small_heads, count);
     const int end = position + count;
 #ifdef IFN_SMALL_QUERY_TILE
@@ -611,6 +640,8 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
 #ifdef IFN_SMALL_DECODE_PRODUCTS
         if (count == 1) {
+            if (defer_values)
+                return cudaSuccess;
             ifn_small_value_products<<<dim3(ifn_small_heads, ifn_small_head / 32), dim3(32, 8), 0, stream>>>(
                 scores, values, gate, out, capacity, position, dynamic);
             return cudaGetLastError();
@@ -1032,6 +1063,13 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[5], ifn_small_heads, input, IFN_SMALL_WIDTH,
                                                  sink, layer, 5, count));
         auto *clip = s->clip, *bias = s->bias;
+#ifdef IFN_SMALL_PAIR_VALUES
+        // Only defer when both calls write a complete normalized score row.
+        const bool pair_values = peer && position >= ifn_small_window - 1 &&
+                                 peer_position >= ifn_small_window - 1;
+#else
+        [[maybe_unused]] constexpr bool pair_values = false;
+#endif
         IFN_SMALL_CUDA_TRY(ifn_small_stage_bf16(s->stream, constants, layer, 7, w[7], 2 * ifn_small_q,
                                                  clip, w[8], 2 * ifn_small_heads * ifn_small_rel));
         IFN_SMALL_CUDA_TRY(ifn_small_stage_bf16(s->stream, constants, layer, 9, w[9],
@@ -1068,7 +1106,7 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
                 query + row * ifn_small_q, relative + row * rel, gate + row * ifn_small_q,
                 sink + row * ifn_small_heads, bank(0, row), bank(1, row), clip, bias,
                 sequence(row)->kv_capacity[layer], cursor(row), 1, dynamic,
-                sequence(row) == s ? scores : peer->scratch, combined + row * ifn_small_q, s->stream));
+                sequence(row) == s ? scores : peer->scratch, combined + row * ifn_small_q, s->stream, pair_values));
 #else
 #ifdef IFN_SMALL_SCALAR_ATTENTION
             constexpr dim3 grid(1), block(ifn_small_heads);
@@ -1083,6 +1121,14 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
 #endif
         }
+#ifdef IFN_SMALL_PAIR_VALUES
+        if (pair_values) {
+            ifn_small_pair_values<<<dim3(ifn_small_heads, ifn_small_head / 32, 2), dim3(32, 8), 0, s->stream>>>(
+                {scores, bank(1, 0), s->kv_capacity[layer], position},
+                {peer->scratch, bank(1, 1), peer->kv_capacity[layer], peer_position}, gate, combined, dynamic);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        }
+#endif
         IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[6], IFN_SMALL_WIDTH, combined, ifn_small_q,
                                                  result, layer, 6, count));
         // The input scratch is dead after the last linear projection.
