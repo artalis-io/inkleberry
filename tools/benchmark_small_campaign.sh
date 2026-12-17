@@ -96,11 +96,17 @@ case ${SOLO_STRIPE:-0} in
        common+=(--solo-stripe) ;;
     *) exit 2 ;;
 esac
+verify_stage=()
 if [[ -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} || -n ${INKLEBERRY_SMALL_STAGE_CPUS:-} ]]; then
     [[ ( ${1:-} = extended || ${1:-} = profile-extended ) && $pins -le 61426 && -f ${INKLEBERRY_SMALL_DECODE_STAGE:-} ]]
     [[ ${INKLEBERRY_SMALL_STAGE_CPUS:-} =~ ^[0-9]+(,[0-9]+){6}(,[0-9]+(,[0-9]+){6})?$ ]]
     IFS=, read -ra stage_cpus <<<"$INKLEBERRY_SMALL_STAGE_CPUS"
-    common+=(--decode-stage "$INKLEBERRY_SMALL_DECODE_STAGE" --stage-cpus "${stage_cpus[@]}")
+    if [[ ${TC_VERIFY:-0} = 1 ]]; then
+        [[ ${MTP_STRIPED:-0} = 1 && $pins = 0 && ${#stage_cpus[@]} = 14 ]]
+        verify_stage=(--decode-stage "$INKLEBERRY_SMALL_DECODE_STAGE" --stage-cpus "${stage_cpus[@]}")
+    else
+        common+=(--decode-stage "$INKLEBERRY_SMALL_DECODE_STAGE" --stage-cpus "${stage_cpus[@]}")
+    fi
 fi
 if [[ ${PAIR_MATCH_SLOTS:-0} != 0 ]]; then
     [[ $PAIR_MATCH_SLOTS = 1 && (
@@ -388,7 +394,7 @@ if [[ ${1:-} = extended && ${TC_VERIFY:-0} = 1 ]]; then
             --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_grouped.json"
     fi
     if [[ ${MTP_STRIPED:-0} = 1 ]]; then
-        run mtp_striped "${panel[@]}" --verify-grouped --verify-striped
+        run mtp_striped "${panel[@]}" --verify-grouped --verify-striped "${verify_stage[@]}"
         python3 -B tools/benchmark_small_campaign.py compare-mtp \
             "$OUT/greedy/generation.json" "$OUT/mtp_striped/verification.json" \
             --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_striped.json"

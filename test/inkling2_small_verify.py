@@ -169,7 +169,7 @@ def greedy_reference(args, native=None):
     return expected
 
 
-def qualify(args, library, loader, profile, token_step, caches=(), *, native=None):
+def qualify(args, library, loader, profile, token_step, caches=(), *, native=None, stage=None):
     from inkling2_small_cuda_draft import HIDDEN, proposer
     from inkling2_small_mtp import MTP_SHA256, PIN
 
@@ -251,6 +251,8 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                             for c in caches:
                                 c.prefer_decode_layers(args.layer_cut)
                     ready_pins = [c.pinned_uploads for c in caches]
+                    if stage:
+                        staged = [c.staged_bytes for c in caches]
                     before = [c.uploaded for c in caches]
                     if taps is not None and width > 1:
                         seal(positions, positions, 0)
@@ -279,6 +281,11 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                                 ids != ref[:len(ids)] for ids, ref in zip(draft, proposals)):
                             raise RuntimeError(f"Draft drift in {mode} run {i}")
                     uploads = [c.uploaded - n for c, n in zip(caches, before)]
+                    if stage:
+                        transferred = [c.staged_bytes - n for c, n in zip(caches, staged, strict=True)]
+                        if transferred != uploads:
+                            raise RuntimeError("Incomplete staged verifier transfer")
+                        evidence["decode_staged_bytes"] = transferred
                     if striped:
                         evidence.update(remote_picks=loader.remote_picks, parallel_refills=loader.parallel_refills)
                     runs.append(dict(**evidence, case=i, mode=mode, prompt=prompt, tokens=tokens, blocks=blocks,
@@ -290,7 +297,8 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                     print(i, mode, len(tokens), sum(b["accepted"] for b in blocks),
                           len(blocks), round(elapsed, 3), flush=True)
     (args.output / "verification.json").write_text(json.dumps(
-        dict(**({"native_target": native} if native else {}), target_width=width,
+        dict(**({"native_target": native} if native else {}),
+             **({"target_stage": stage} if stage else {}), target_width=width,
              prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
              **({"pin_decode": True} if getattr(args, "pin_decode", False) else {}),
              **({"target_experts": "temporal-stripe-keep4-v1" if striped else "temporal-pair-v1"}

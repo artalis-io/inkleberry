@@ -2779,7 +2779,7 @@ def numerical_settings(args, library, loader):
     if args.continue_tc:
         numerical["continuation"] = "scalar-layer-owner-v1"
         if args.decode_stage:
-            pins = 12 if args.tc_interleave or args.solo_stripe else 6
+            pins = 12 if args.tc_interleave or args.solo_stripe or args.verify_striped else 6
             numerical["decode_stage"] = dict(cpus=args.stage_cpus, pinned_mib=pins,
                                              chunk_mib=1,
                                              sha256=hashlib.sha256(args.decode_stage.read_bytes()).hexdigest())
@@ -3225,7 +3225,14 @@ def capture(args, identity, shards, library, profile, cases, ram, cuda, attentio
             if args.verify_mtp:
                 from inkling2_small_verify import qualify
                 settings = numerical_settings(args, library, loader) if args.continue_tc else None
-                qualify(args, library, loader, profile, token_step, caches, native=settings)
+                with ExitStack() as session:
+                    # Placement belongs to the verifier, not its independent greedy reference.
+                    stage = None
+                    if args.decode_stage:
+                        stage = settings.pop("decode_stage")
+                        loader.decode_stage = paired_staging(session, args.decode_stage, args.stage_cpus)
+                        session.callback(delattr, loader, "decode_stage")
+                    qualify(args, library, loader, profile, token_step, caches, native=settings, stage=stage)
             else:
                 with ExitStack() as session:
                     if args.tc_interleave:
@@ -3512,9 +3519,14 @@ if __name__ == "__main__":
     if bool(args.decode_stage) != bool(args.stage_cpus):
         parser.error("--decode-stage and --stage-cpus must be used together")
     if args.decode_stage:
-        teams = 2 if args.tc_interleave or args.solo_stripe else 1
-        if not (args.continue_tc and args.tc_rank_prompt and args.no_peer_access and args.logit_digest
-                and not (args.verify_mtp or args.decode_peer or args.expert_lookahead or args.pipeline)
+        teams = 2 if args.tc_interleave or args.solo_stripe or args.verify_striped else 1
+        if args.verify_mtp:
+            if not args.verify_striped or args.expert_pinned_mib != 0:
+                parser.error("Staged MTP needs striped verification and zero permanently pinned experts")
+        elif not (args.tc_rank_prompt and args.logit_digest):
+            parser.error("Staged generation requires ranked decode and logit digests")
+        if not (args.continue_tc and args.no_peer_access
+                and not (args.decode_peer or args.expert_lookahead or args.pipeline)
                 and (args.tc_interleave == "stripe" and args.tc_parallel_refill if args.tc_interleave
                      else not args.prompt_prefetch or args.prefetch_yield)
                 and 0 <= args.expert_pinned_mib <= 61432 - 6 * teams

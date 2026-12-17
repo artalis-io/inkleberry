@@ -539,6 +539,25 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                     or b["prefill_logits_sha256"] != a["prefill_logits_sha256"]):
                 raise ValueError("Native prefill evidence mismatch")
     placement = trial.get("target_experts", "temporal-pair-v1")
+    if "target_stage" in trial:
+        stage = trial["target_stage"]
+        cpus = stage.get("cpus") if isinstance(stage, dict) else None
+        digest = stage.get("sha256") if isinstance(stage, dict) else None
+        if (placement != "temporal-stripe-keep4-v1" or ref.get("expert_pinned_mib") != 0
+                or not isinstance(cpus, list) or len(cpus) != 14
+                or any(type(cpu) is not int or not 0 <= cpu < 1024 for cpu in cpus)
+                or len(set(cpus)) != 14 or stage.get("pinned_mib") != 12 or stage.get("chunk_mib") != 1
+                or not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)):
+            raise ValueError("Invalid verifier staging configuration")
+        for run in trial["runs"]:
+            sizes = run.get("decode_staged_bytes")
+            if (not isinstance(sizes, list) or len(sizes) != 2 or any(type(n) is not int or n < 0 for n in sizes)
+                    or sizes != run.get("decode_upload_bytes") or run.get("decode_pinned_bytes") != [0, 0]
+                    or any("upload_bytes" not in b for b in run["blocks"])):
+                raise ValueError("Inconsistent verifier staging traffic")
+    elif any("decode_staged_bytes" in r for r in trial["runs"]):
+        raise ValueError("Missing verifier staging configuration")
     if placement == "temporal-stripe-keep4-v1":
         if not native or trial.get("no_peer_access") is not True:
             raise ValueError("Striped verification requires unmapped native prefill")
@@ -564,8 +583,9 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
     if controls:
         path, key, value = controls[0]
         baseline = json.loads(path.read_text())
+        excluded = ("runs", key, "target_stage") if separate is not None else ("runs", key)
         if (trial.get(key) != value or key in baseline
-                or {k: v for k, v in trial.items() if k not in ("runs", key)}
+                or {k: v for k, v in trial.items() if k not in excluded}
                 != {k: v for k, v in baseline.items() if k != "runs"}):
             raise ValueError("Mismatched draft cache profiles")
         for a, b in zip(baseline["runs"], trial["runs"], strict=True):

@@ -1202,6 +1202,35 @@ class Campaign(unittest.TestCase):
         for change in (dict(remote_picks=0), dict(remote_picks=63*48*16), dict(parallel_refills=63*48+1)):
             with self.assertRaises(ValueError):
                 compare_striped(**change)
+        # Only the striped verifier owns the rings. Its independent
+        # controls retain their original metadata and proposal sequence.
+        compare_striped()
+        staged = json.loads(striped.read_text())
+        target_stage = dict(pinned_mib=12, chunk_mib=1, cpus=list(range(14)), sha256="ac"*32)
+        native.write_text(json.dumps(dict(reference, **profile, expert_pinned_mib=0, cache=dict(no_peer_access=True))))
+        for r in staged["runs"]:
+            for block in r["blocks"]:
+                block.update(upload_bytes=[3, 5], target_seconds=.01, commit_seconds=.001)
+            r.update(decode_staged_bytes=[192, 320], decode_upload_bytes=[192, 320], decode_pinned_bytes=[0, 0])
+
+        def check_stage(**changes):
+            striped.write_text(json.dumps(dict(staged, **changes)))
+            compare_mtp(native, striped, separate=separate)
+
+        check_stage(target_stage=target_stage)
+        with self.assertRaisesRegex(ValueError, "Missing verifier staging"):
+            check_stage()
+        for bad in (None, dict(target_stage, cpus=[1]*14), dict(target_stage, pinned_mib=6),
+                    dict(target_stage, sha256="bad"), dict(target_stage, chunk_mib=2)):
+            with self.assertRaisesRegex(ValueError, "Invalid verifier staging"):
+                check_stage(target_stage=bad)
+        for bad in (dict(decode_staged_bytes=[192, 319]), dict(decode_pinned_bytes=[0, 1]),
+                    dict(decode_staged_bytes=[192, 320.0])):
+            with self.assertRaisesRegex(ValueError, "staging traffic"):
+                check_stage(target_stage=target_stage, runs=[dict(staged["runs"][0], **bad), *staged["runs"][1:]])
+        native.write_text(json.dumps(dict(reference, **profile, cache=dict(no_peer_access=True))))
+        with self.assertRaisesRegex(ValueError, "Invalid verifier staging"):
+            check_stage(target_stage=target_stage)
         stale = [dict(rows[0], prefill_logits_sha256="ff"*32), *rows[1:]]
         separate.write_text(json.dumps(dict(base, runs=stale)))
         with self.assertRaisesRegex(ValueError, "control prefill mismatch"):
