@@ -135,7 +135,50 @@ def grouped_demand(stage, spans, gpu, seeds):
     return result
 
 
-def analyze(trace, run, prompts, outputs, *, grouping=False):
+def recut(stages, spans, cut):
+    """Move complete layers. Keep each owner's observed pair service order."""
+    if type(cut) is not int or not 0 < cut < 48:
+        raise ValueError("Invalid layer split")
+    # Match the two halves by sequence pair and transition, never by
+    # chronological rank. The owners need not acquire pairs in the same order.
+    orders = []
+    halves = []
+    for gpu, stage in enumerate(stages):
+        order = sorted((a, pair, step) for pair, lane in enumerate(spans)
+                       for step, (_, a, _) in enumerate(lane[gpu::3]))
+        if len(order)*24 != len(stage["visits"]):
+            raise ValueError("Incomplete stage timeline")
+        orders.append([(pair, step) for _, pair, step in order])
+        halves.append({key: stage["visits"][i*24:i*24+24] for i, key in enumerate(orders[-1])})
+    if halves[0].keys() != halves[1].keys():
+        raise ValueError("Unmatched layer halves")
+    for order, section in zip(orders, (slice(0, cut), slice(cut, 48)), strict=True):
+        yield [(layer, picks, None) for key in order
+               for layer, picks, _ in (halves[0][key] + halves[1][key])[section]]
+
+
+def split_demand(trace, run, cuts):
+    """Traffic sensitivity only. Fixed per-device payload, no free migration."""
+    from inkling2_small_tc_pair import stage_ownership
+
+    width = len(run["lanes"])
+    ownership = stage_ownership(run, width, paired=True)
+    stages = trace["gpus"]
+    scores = {(l, int(e)): 4 * min(7, isqrt(n // width) // 4)
+              for l, row in enumerate(trace["demand"]) for e, n in row.items()}
+    result = {}
+    for cut in cuts:
+        arms = []
+        for gpu, visits in enumerate(recut(stages, run["stage_spans"], cut)):
+            seeds = {k: v for k, v in scores.items() if (k[0] >= cut) == gpu}
+            arm = replay(dict(stages[gpu], visits=visits), seeds)
+            arm["operands"] = sum(len(set(ids))*resident_bytes(l) for l, ids, _ in visits)
+            arms.append(arm)
+        result[str(cut)] = arms
+    return dict(observed=ownership, cuts=result)
+
+
+def analyze(trace, run, prompts, outputs, *, grouping=False, cuts=()):
     lanes = run["lanes"]
     if (len(lanes) not in (4, 8) or len(prompts) != len(lanes) or outputs < 2
             or any(len(lane["tokens"]) != outputs for lane in lanes)
@@ -165,7 +208,10 @@ def analyze(trace, run, prompts, outputs, *, grouping=False):
                 stats["grouped"] = grouped_demand(stage, run["stage_spans"], gpu, seeds)
         stats["unseeded"] = replay(stage, {})
         output.append(stats)
-    return dict(transitions=transitions, stages=output)
+    report = dict(transitions=transitions, stages=output)
+    if cuts:
+        report["split"] = split_demand(trace, run, cuts)
+    return report
 
 
 if __name__ == "__main__":
@@ -173,6 +219,7 @@ if __name__ == "__main__":
     parser.add_argument("panel", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--grouping", action="store_true", help="Compare joint layer demand at mean seed")
+    parser.add_argument("--cuts", nargs="+", type=int, help="Layer splits to replay at fixed expert capacity")
     args = parser.parse_args()
     panel = json.loads(args.panel.read_text())
     if panel["tc_interleave"] != "stage-pairs":
@@ -183,4 +230,4 @@ if __name__ == "__main__":
     for i, run in enumerate(panel["runs"]):
         trace = json.loads((args.directory / f"routes{i}.json").read_text())
         prompts = panel["prompts"][i*width:(i+1)*width]
-        print(json.dumps(analyze(trace, run, prompts, panel["generate"], grouping=args.grouping)), flush=True)
+        print(json.dumps(analyze(trace, run, prompts, panel["generate"], grouping=args.grouping, cuts=args.cuts)), flush=True)

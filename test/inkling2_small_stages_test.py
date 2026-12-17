@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from replay_small_stages import account, analyze, grouped_demand, replay, resident_bytes
+from replay_small_stages import account, analyze, grouped_demand, recut, replay, resident_bytes
 
 
 class Stages(unittest.TestCase):
@@ -41,6 +41,24 @@ class Stages(unittest.TestCase):
             grouped_demand(dict(stage, visits=visits[:-1]), spans, 0, {})
         with self.assertRaises(ValueError):
             grouped_demand(stage, [spans[0], spans[1][:-1]], 0, {})
+
+    def test_cut_tracks_pair_identity_when_second_owner_reorders(self):
+        # Pair zero arrives first on device zero but runs last on device one.
+        spans = [[[0, 0, 1], [1, 3, 4], [0, 4, 5]],
+                 [[0, 1, 2], [1, 2, 3], [0, 5, 6]]]
+        stages = [dict(visits=[(l, [pair]*16, []) for pair in order
+                               for l in range(24*g, 24*g+24)])
+                  for g, order in enumerate(((0, 1), (1, 0)))]
+        for cut in (23, 24, 25, 26):
+            left, right = recut(stages, spans, cut)
+            self.assertEqual(left, [(l, [pair]*16, None) for pair in (0, 1) for l in range(cut)])
+            self.assertEqual(right, [(l, [pair]*16, None) for pair in (1, 0) for l in range(cut, 48)])
+        for cut in (0, 48, False):
+            with self.assertRaises(ValueError):
+                list(recut(stages, spans, cut))
+        stages[1]["visits"].pop()
+        with self.assertRaisesRegex(ValueError, "Incomplete stage"):
+            list(recut(stages, spans, 25))
 
     def test_invalid_captures(self):
         for key, value in (("gpu", 1), ("hits", 383), ("expert_upload_bytes", 0), ("mxfp8_upload_bytes", 1)):
