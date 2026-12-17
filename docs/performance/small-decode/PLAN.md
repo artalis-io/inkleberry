@@ -550,3 +550,96 @@ across warm requests. Peak samples 90,866 / 91,254 MiB and RSS
 296,856,076 KiB. No meaningful improvement. Reject this combination
 at screening. These results concern opportunistic hits under local
 ownership. They do not measure simultaneous refills on two GPUs.
+
+## 17 December · Two independent histories with staged decode refills
+
+Hypothesis: parallel striped refill can overlap the two host copies
+without sharing a staging ring between concurrent owners. Use 654955e
+on top of the original scalar helper. Each GPU has a dedicated team
+of seven additional CPU workers. Each team allocates both rings for
+compatibility with the scalar helper, so charge 12 MiB even though
+only six slots are used. Prompt scans keep the previous upload path.
+The two histories share weights and joint expert work. Their prefills
+run sequentially, then both emit together until one retires. There is
+no draft or temporal verification in this test.
+
+Use the scalar build command above and the same native07 environment,
+host and CUDA libraries as dec17solo1, with the verified corpus linked
+from ../cktim1/corpus. Set a fresh OUT per arm. Run serial once per
+pin setting, then protected with and without the two staging variables.
+
+```bash
+export EXPERT_PINNED_MIB=61416 PROMPT_PIN_AFTER_MIB=157696 NO_PEER_ACCESS=1
+# For the mapped comparison instead use
+# export EXPERT_PINNED_MIB=0
+# unset PROMPT_PIN_AFTER_MIB
+export TC_OUTPUTS=128 DECODE_LOCAL_LRU=1 LENGTH=8192 REPEAT=3 SUITE=dev TC_TURNOVER=corpus
+export TC_PAIR=protected  # serial for the six isolated controls
+# Staged process only
+export INKLEBERRY_SMALL_DECODE_STAGE=$PWD/stage.so
+export INKLEBERRY_SMALL_STAGE_CPUS=4,12,28,36,44,52,60,5,13,29,37,45,53,61
+bash tools/benchmark_small_campaign.sh extended
+python3 -B test/inkling2_small_tc_pair.py "$SERIAL/pair8192/generation.json" \
+  "$OUT/pair8192/interleaved.json"
+```
+
+Raw directories below use prefix dec17B2. The helper SHA-256 starts
+with f8145faad052. The initial pinned experiment ran ctl, trial,
+return. Mapped pilot mapped came next, then the integrated pinned
+run live. Both pilots used scratch bindings without the final
+provenance tag. The integrated comparison also checks the tag, both
+GPUs' staged bytes and the absence of prompt staging.
+
+The first pair uses 8,192 and 8,191 tokens, followed by C/docs and
+Python/CUDA pairs of 8,192 each. Include the first pair. Decode is
+762 useful transitions divided by total decode seconds. End to end
+uses 768 outputs divided by summed pair wall time, excluding startup.
+ITL pools 762 consecutive per-lane intervals including the first
+lane's wait for the other prefill. Reads are process storage reads
+during decode only. GPU peaks use 500 ms sampling. CPU and maximum
+RSS cover the process, including prompt work and mapped pages.
+
+| Run | Decode tok/s | End to end tok/s | ITL p50 / p95 / p99 ms | Reads GiB | GPU peaks MiB | RSS GiB | CPU |
+|---|---:|---:|---|---:|---|---:|---:|
+| ctl | 12.66 | 4.34 | 147 / 267 / 365 | 18.12 | 90870 / 89316 | 354.6 | 144% |
+| trial | 19.82 | 6.39 | 96 / 144 / 187 | 3.10 | 90872 / 89320 | 360.8 | 221% |
+| return | 11.21 | 4.17 | 159 / 337 / 442 | 16.86 | 90870 / 89314 | 343.3 | 116% |
+| mapped | 20.82 | 6.39 | 90 / 141 / 193 | 0.84 | 90690 / 91260 | 361.6 | 235% |
+| live | 17.41 | 5.11 | 100 / 199 / 254 | 6.48 | 89124 / 89316 | 350.7 | 205% |
+| mapCtl | 15.36 | 6.64 | 122 / 205 / 288 | 0.026 | 90876 / 91258 | 362.0 | 146% |
+| mapLive | 21.75 | 7.88 | 87 / 132 / 170 | 0 | 89116 / 89290 | 362.1 | 276% |
+| mapReturn | 15.54 | 6.86 | 118 / 208 / 284 | <0.001 | 90876 / 89282 | 362.0 | 149% |
+
+Use the last three rows to assess the change. The earlier pinned
+runs saw substantial differences in storage traffic and memory
+pressure. The mapped control / candidate / control ran with no
+persistent pinned expert cache. Both serial references agreed across
+all six prompts on generated tokens, prefill and continuation logit
+digests and prompt dispatch counts. Each integrated pair run matched
+its corresponding serial results. No swap was observed in the timed
+intervals. Both GPUs returned to idle and the inference service stayed
+inactive.
+
+| Pair | Control tok/s | Staged tok/s | Return tok/s | Staged second lane TTFT (s) | Staged decode H2D experts (GiB) |
+|---|---:|---:|---:|---:|---:|
+| First | 17.86 | 23.87 | 17.98 | 26.73 | 151.45 |
+| C + docs | 12.88 | 18.96 | 12.79 | 18.83 | 257.97 |
+| Python + CUDA | 16.20 | 23.12 | 16.88 | 16.88 | 164.71 |
+
+Staging raised aggregate decode 40–42% at the cost of roughly 1.3
+additional host cores on average. Each lane delivered 10.88 tok/s
+during paired decode. Serial mapped execution delivered 15.37 tok/s
+across the six isolated runs. The combined improvement comes with
+higher per-request latency. The mapped candidate and return each
+uploaded 574.123 GiB with an 89.62% hit rate by selection. One miss
+moved between devices on each of the last two pairs. The candidate
+staged every byte on both devices, read zero storage bytes during
+decode and took 35.03 s versus 49.03 s on return.
+
+Keep this opt-in. Three distinct pairs cannot establish sustained
+performance, energy efficiency or a default policy. The 65 tok/s
+goal requires 49 GiB/s of expert traffic alone at 0.753 GiB per
+useful transition. The candidate averaged 16.39 GiB/s over decode
+including computation. Measure concurrent transfer and resident
+expert work on this path before changing placement. Preserve the
+unstaged control and repeat on longer workload rotations.
