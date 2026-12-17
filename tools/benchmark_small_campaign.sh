@@ -449,6 +449,9 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     repeats=${REPEAT:-3}
     if [[ $profile = 1 && ${TC_TURNOVER:-0} = solo ]]; then
         [[ $outputs = 1 && -z ${TC_PAIR:-} ]]
+    elif [[ $profile = 1 && ${TC_PAIR:-} = protected && ${TC_TURNOVER:-0} = corpus ]]; then
+        # Capture the second decode, keeping the complete serial-oracle panel.
+        [[ $repeats = 3 ]]
     elif [[ $profile = 1 ]]; then
         repeats=2
         if [[ $outputs != 1 && -z ${TC_PAIR:-} && ${PROFILE_WARM:-0} = 0 ]]; then repeats=1; fi
@@ -456,7 +459,7 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     (( n + outputs <= 32769 ))
     if [[ -n ${TC_PAIR:-} ]]; then
         [[ $outputs -gt 1 && ${#b[@]} -ge $n && ${NO_PEER_ACCESS:-} = 1 ]]
-        [[ $profile = 0 || $TC_PAIR = joint || $TC_PAIR = stripe || $TC_PAIR = parallel ]]
+        [[ $profile = 0 || $TC_PAIR = joint || $TC_PAIR = stripe || $TC_PAIR = parallel || $TC_PAIR = protected ]]
         options=()
         case ${TC_TURNOVER:-0} in
             0) ;;

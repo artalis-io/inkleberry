@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -101,6 +101,18 @@ class Continuation(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "callbacks"):
                     stage_continuation(db, root)
 
+    def test_pair_projection_windows_count_concurrent_work_once(self):
+        spans = [(0, 30), (32, 50)]
+        events = [(4, 6, 0, None, 0), (10, 13, 0, 1, 8), (17, 20, 1, 1, 8)]
+        kernels = [(1, 11), (4, 7), (9, 14), (15, 22), (32, 34)]
+        self.assertEqual(pair_projection_timing(spans, events, kernels),
+                         dict(before=9e-9, inside=9e-9, after=2e-9, no_upload=2e-9))
+        for bad in ([(29, 33)], [(50, 60)]):
+            with self.assertRaises(ValueError):
+                pair_projection_timing(spans, events, bad)
+        with self.assertRaises(ValueError):
+            pair_projection_timing(spans, [(30, 31, 0, 1, 8)], kernels)
+
     def test_pair_refill_time_uses_last_finish_on_each_gpu(self):
         rows = [(2, 8, 0, 0, 6), (3, 5, 1, 1, 2), (6, 9, 1, 1, 3), (10, 11, 0, None, 0)]
         result = pair_refill_timing([(0, 11)], rows)
@@ -111,6 +123,22 @@ class Continuation(unittest.TestCase):
             pair_refill_timing([(0, 7)], rows)
         with self.assertRaisesRegex(ValueError, "Unattributed"):
             pair_refill_timing([], rows)
+
+    def test_profiled_corpus_requires_all_three_qualified_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "probe.sqlite"
+            (root / "probe").mkdir()
+            row = dict(tokens=[0, 1], logits_sha256="ab"*32, prefill_logits_sha256="cd"*32, tc_picks=[384, 384])
+            run = dict(lanes=[row, row], swap_bytes=[0, 0, 0], paired_steps=1)
+            data = dict(tc_interleave="stripe", prompt_turnover=True,
+                        decode_eviction="stripe-prompt-count-slru90-v1", runs=[run]*3)
+            path = root / "probe" / "interleaved.json"
+            (root / "interleaved.json").write_text(json.dumps(data))
+            for broken in (data["runs"][:2], [run, run, dict(run, swap_bytes=[0, 1, 0])]):
+                path.write_text(json.dumps(dict(data, runs=broken)))
+                with self.assertRaisesRegex(ValueError, "paired replay"):
+                    joint_continuation(db, root)
 
     def test_paired_trace_separates_kernel_and_copy_overlap(self):
         with tempfile.TemporaryDirectory() as tmp:

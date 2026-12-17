@@ -267,6 +267,39 @@ def expert_trace(db, interval, spans):
     return expert_overlap(spans, expert_events(db, interval))
 
 
+def pair_projection_timing(spans, events, projections):
+    """Partition projection wall time around each callback's expert DMA window."""
+    uploads = iter((a, b) for a, b, _, source, _ in events if source is not None)
+    kernels = iter(projections)
+    upload, kernel = next(uploads, None), next(kernels, None)
+    totals = Counter()
+    for start, end in spans:
+        left, right = end, start
+        while upload and upload[0] < end:
+            a, b = upload
+            if not start <= a < b <= end:
+                raise ValueError("Expert DMA outside paired callback")
+            left, right = min(a, left), max(b, right)
+            upload = next(uploads, None)
+        until = start
+        while kernel and kernel[0] < end:
+            a, b = kernel
+            if not start <= a < b <= end:
+                raise ValueError("Projection outside paired callback")
+            a = max(a, until)
+            until = max(until, b)
+            if left < right:
+                totals["before"] += max(0, min(b, left) - a)
+                totals["inside"] += max(0, min(b, right) - max(a, left))
+                totals["after"] += max(0, b - max(a, right))
+            else:
+                totals["no_upload"] += max(0, b - a)
+            kernel = next(kernels, None)
+    if upload or kernel:
+        raise ValueError("Unattributed paired activity")
+    return {key: totals[key] / 1e9 for key in ("before", "inside", "after", "no_upload")}
+
+
 def pair_refill_timing(spans, events):
     """Report source costs and elapsed upload windows within joint callbacks."""
     payload = Counter()
@@ -461,8 +494,9 @@ def joint_continuation(path, reference):
     trial = json.loads((path.with_suffix("") / "interleaved.json").read_text())
     control = json.loads((reference / "interleaved.json").read_text())
     runs, original = trial.pop("runs"), control.pop("runs")
+    corpus = trial.get("prompt_turnover") and trial.get("decode_eviction") == "stripe-prompt-count-slru90-v1"
     if (trial != control or trial.get("tc_interleave") not in ("joint", "stripe")
-            or len(runs) != 2 or len(original) < len(runs)):
+            or len(runs) != (3 if corpus else 2) or len(original) < len(runs)):
         raise ValueError("Mismatched paired replay")
     for run, baseline in zip(runs, original):
         if (len(run["lanes"]) != 2 or len(baseline["lanes"]) != 2
@@ -493,10 +527,23 @@ def joint_continuation(path, reference):
                 or any(not steps[i // 48][0] <= a < b <= steps[i // 48][1]
                        or (i and spans[i-1][1] > a) for i, (a, b) in enumerate(spans))):
             raise ValueError("Incomplete paired callback trace")
-        events = list(expert_events(db, interval))
-        result["pair_refills"] = pair_refill_timing(spans, events)
-        (uploads,), overlap = expert_overlap([interval], events)
         tiers = runs[1]["decode_expert_tiers"]
+        staged = "decode_stage" in trial
+        events = expert_events(db, interval, staged=staged)
+        if staged:
+            events = checked_stage_events(events, tiers, trial["decode_stage"]["chunk_mib"] << 20)
+        events = list(events)
+        result["pair_refills"] = pair_refill_timing(spans, events)
+        if staged:
+            projections = db.execute("""
+                SELECT k.start,k.end FROM CUPTI_ACTIVITY_KIND_KERNEL k
+                JOIN StringIds s ON s.id=k.demangledName
+                WHERE k.start>=? AND k.end<=? AND (s.value LIKE '%ifn_small_exact_expert_linear<%'
+                OR s.value LIKE '%ifn_shared_projection<%') ORDER BY k.start""", interval)
+            result["pair_projection_s"] = pair_projection_timing(spans, events, projections)
+            if not sum(result["pair_projection_s"].values()):
+                raise ValueError("Missing pair projection activity")
+        (uploads,), overlap = expert_overlap([interval], events)
         if ([t["gpu"] for t in tiers] != [0, 1]
                 or any(d["pinned_bytes"] + d["pageable_bytes"] != t["expert_upload_bytes"]
                        for d, t in zip(overlap["devices"], tiers))):
