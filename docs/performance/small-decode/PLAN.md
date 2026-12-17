@@ -2964,3 +2964,49 @@ the shorter ranking window. The narrower signal reduced uploads by
 31.9% and p99 by 36.4%. Its 5.6% decode improvement is versus the
 matched 32-pick arm. Versus the previous 256-pick wide recipe, the
 gain was 1.8%. Keep this option isolated for broader qualification.
+
+### Give exact decode its own launch geometry
+
+Long prompts can exceed the 65,535 grid Y limit for picks. Their
+grid puts picks on X. The [paired geometry screen](../inkling2-small-batching.md#isolating-launch-geometry-from-memory-capacity)
+suggested the same choice could hurt decode. For compact NVFP4x4
+only, add -DIFN_SMALL_DECODE_COLUMNS to dec17WideSoloBuild/build.sh.
+The exact expert gate/up and down projection kernels now place
+output columns on X and at most sixteen decode picks on Y. Retain
+the prompt grid for wide products, activation and scatter. Same
+FP32 reduction order and memory layout. No runtime switch, second
+model, handoff conversion or change to Mini.
+
+Reproduce with dec17Tail/tail as the initial control, dec17ColumnsQA/tail
+as candidate and dec17ColumnsQA/back as return. Same large window,
+prefetch and recent ranking above in all three. dec17ColumnsBuild/run.sh
+records the compile. CUDA SHA-256 prefixes e937565d939e, 1c3d5fc14c5a,
+e937565d939e. Check binary hashes separately because generation metadata
+is identical. The initial control preceded the full-ranking screen.
+The candidate and return ran consecutively in the same reservation.
+
+| Fresh, six requests | Picks X | Columns X | Picks X return |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,101 | 2,101 | 2,094 |
+| Decode tok/s | 26.03 | 28.39 | 25.95 |
+| Mean TTFT s | 10.38 | 10.38 | 10.41 |
+| Mean wall s | 30.00 | 28.37 | 30.10 |
+| Upload MiB/transition | 147.16 | 147.16 | 147.14 |
+| ITL p50/p95/p99 ms | 37.36/45.96/53.36 | 34.06/43.41/51.53 | 37.39/46.38/54.37 |
+| GPU J/transition | 14.04 | 12.69 | 14.04 |
+
+All six fresh requests decoded faster versus both controls (+9.1%
+and +9.4% pooled). First decode was 23.96 / 25.81 / 23.76 tok/s.
+No fresh process storage reads or sampled swap. Peak GPU 93,352 /
+94,880 MiB and RSS 363.13 GiB. Remote selection counts agreed.
+The synthetic single and paired CUDA fixture and Compute Sanitizer
+memcheck passed. Across dec17LongRev, dec17MoveQA, dec17Tail and
+dec17ColumnsQA, 56/56 generations on seven distinct prompts matched
+all 512 token IDs, prompt and decode logit digests and prompt pick
+counts. Local regression suites passed 354 checks.
+
+Keep the split layout opt-in. It combines the wide profile's TTFT
+with 97% of the smaller profile's decode rate. It finished 512 outputs
+in 5.7% less time than the smaller return control. The historical
+prefill-only rotation and 40 tok/s solo target remain separate gates.
+Test on real repository prompts and longer outputs before promotion.

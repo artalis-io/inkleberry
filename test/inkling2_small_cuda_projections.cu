@@ -85,8 +85,18 @@ constexpr int ifn_small_router_layers = 48;
 constexpr int ifn_small_nvfp4_layers = 40;
 constexpr int ifn_small_router_top = 8;
 
-// Keep the qualified 8K grid. Larger windows can have arbitrary
-// pick counts above grid Y's limit on either GPU, so put picks on X.
+// Exact decode in the compact TC build has at most two rows. Its
+// projection grid need not inherit the long prompt's grid Y limit.
+#ifdef IFN_SMALL_DECODE_COLUMNS
+#if !defined(IFN_SMALL_COMPACT_TC) || !defined(IFN_SMALL_NVFP4X4)
+#error "Decode columns require the compact native NVFP4x4 plan"
+#endif
+constexpr bool ifn_decode_columns = true;
+#else
+constexpr bool ifn_decode_columns = false;
+#endif
+
+// Large prompt passes can exceed grid Y's limit, so put picks on X.
 constexpr bool ifn_wide_picks = IFN_SMALL_PROMPT_ROWS * ifn_small_router_top > 65536;
 constexpr dim3 ifn_small_pick_grid(unsigned columns, unsigned picks) {
     if constexpr (ifn_wide_picks)
@@ -267,7 +277,7 @@ __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint
             if (route->missing)
                 return;
         }
-        const int first = Rows * (Prompt ? ifn_small_pick_row() : int(blockIdx.y));
+        const int first = Rows * (Prompt && !ifn_decode_columns ? ifn_small_pick_row() : int(blockIdx.y));
         const int pick = Prompt ? order[first] : first;
         const auto &expert = table[route[pick / ifn_small_router_top].ids[pick % ifn_small_router_top]];
 #pragma unroll
@@ -282,7 +292,7 @@ __global__ void ifn_small_exact_expert_linear(const uint8_t *weights, const uint
         if constexpr (NVFP4)
             outer = down ? expert.down_outer : expert.up_outer;
     }
-    const int tile = Prompt ? ifn_small_pick_column() : int(blockIdx.x);
+    const int tile = Prompt && !ifn_decode_columns ? ifn_small_pick_column() : int(blockIdx.x);
     const int channel = Indirect ? tile * ifn_small_expert_warps + threadIdx.y : tile;
     static_assert(Channels == 1 || (NVFP4 && Prompt && Rows == 4 && Channels == 4));
     float sum[Channels][Rows] = {};
@@ -1060,8 +1070,11 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
     constexpr int channels = 1;
 #endif
     static_assert(ifn_small_width % (channels * ifn_small_expert_warps) == 0);
+    constexpr int columns = ifn_small_width / (channels * ifn_small_expert_warps);
+    if (ifn_decode_columns && tiles > 65535)
+        return cudaErrorInvalidValue;
     ifn_small_exact_expert_linear<NVFP4, true, true, Rows, channels>
-        <<<ifn_small_pick_grid(ifn_small_width / (channels * ifn_small_expert_warps), tiles),
+        <<<ifn_decode_columns ? dim3(columns, tiles) : ifn_small_pick_grid(columns, tiles),
            dim3(32, ifn_small_expert_warps), 0, stream>>>(
             nullptr, nullptr, down ? p->activation : p->input, down ? p->output : p->up,
             down ? ifn_small_intermediate : ifn_small_width, 0.0f, table, p->routes, down, order);
