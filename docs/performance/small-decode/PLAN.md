@@ -3771,3 +3771,75 @@ These are host ownership intervals in the instrumented sum-seeded
 capture. No GPU throughput, tail or memory improvement was measured
 for alternate cuts. Retain 24/24. Reducing total service cost has
 more potential than redistributing the existing transfers.
+
+## 17 December · Matched scalar versus MTP1 on rtx-85b4
+
+Resume dec17MatchedCorpus with dec17MatchedResume/run.sh at 1aa2e18.
+The script verifies the staging library and both driver files against
+the partial run and links only the completed greedy and separate-row
+controls. It runs grouped verification followed by scalar, MTP1,
+scalar in fresh processes. No change to CUDA or the model. The same
+native NVFP4x4 prompt feeds both paths. Both use striped dual-device
+uploads, 12 MiB of staged buffers and the same CPU assignments. The
+docs tail still has one single-row local step per request.
+
+Reproduce the timing analysis with the updated comparator.
+
+```sh
+v="$RAW/dec17MatchedResume/verify"
+python3 -B tools/benchmark_small_campaign.py compare-mtp \
+    "$v/greedy/generation.json" "$v/mtp_striped/verification.json" \
+    --separate "$v/mtp_token/verification.json" \
+    --matched "$v"/{scalar_before,scalar_after}/generation.json
+```
+
+All six arms passed on 14 requests each, alternating the same C and
+documentation inputs. All 42 staged generations matched the independent
+reference on 128 tokens, both logit digests and prompt pick counts.
+The paired verifier retained the separate-row proposal dispositions.
+Exclude the first request per input per arm. Each rate counts 127
+committed transitions. No prefix reuse. These are medians, with
+uploads averaged per transition. The final column includes TTFT.
+
+| Input | Arm | Decode tok/s | Upload MiB | TTFT s | Output/s incl. prefill |
+|---|---|---:|---:|---:|---:|
+| C | Scalar before | 16.22 | 827.19 | 9.18 | 7.52 |
+| C | MTP1 | 14.25 | 988.65 | 7.53 | 7.79 |
+| C | Scalar after | 17.75 | 827.19 | 7.41 | 8.79 |
+| Docs | Scalar before | 16.89 | 764.76 | 10.52 | 7.07 |
+| Docs | MTP1 | 12.42 | 996.52 | 7.64 | 7.17 |
+| Docs | Scalar after | 18.51 | 764.76 | 8.22 | 8.52 |
+
+MTP1 lost every warm decode comparison against both controls.
+On C, 45 of 82 proposals were accepted. On docs, 21 of 105 were
+accepted. Match each verification interval to the exact scalar
+positions committed by that step. Sum times by disposition within a
+request before taking medians. Negative deltas mean faster verification.
+
+| Input | Scalar reference | Accepted Δ ms | Rejected Δ ms | Tail Δ ms | Target budget ms/step | Actual target ms/step |
+|---|---|---:|---:|---:|---:|---:|
+| C | Before | −553 | +1,620 | 0 | 82.46 | 95.59 |
+| C | After | −181 | +1,837 | 0 | 74.38 | 95.59 |
+| Docs | Before | −416 | +2,964 | +103 | 58.34 | 83.89 |
+| Docs | After | −164 | +3,397 | +110 | 52.36 | 83.89 |
+
+Target budget is the mean time per verification step available to tie
+that scalar request after measured non-target work. dec17MatchedBudget
+initially rejected negative deltas. dec17MatchedBudget2/run.sh verifies
+every previous metric and reconciles each signed breakdown plus the
+unattributed remainder to the full decode delta for all 28 comparisons.
+Original matched.json SHA-256 prefix 35e4c2df0b81, extended 87da06a8dbbb.
+
+Scalar p95/p99 gaps in ms were 112/160 then 98/148 (C) and 105/161
+then 100/162 (docs). MTP block durations were 160/386 and 163/267.
+A block can emit two tokens. These durations do not measure client ITL.
+Peak RSS was 320.41 GiB scalar and 326.22 GiB MTP. Device samples
+peaked at 90,146/90,266 MiB across the session. No process swaps.
+Independent host workloads varied (activity.csv). Scalar return rates
+were about 10% higher. End-to-end rankings changed with the control.
+
+Keep scalar as the decode baseline. The additional 19.5% and 30.3%
+expert traffic is repeatable. Timing by outcome does not prove which
+uploads were uniquely due to discarded rows. Trace first-row and
+proposal-only misses before changing admission. Do not select MTP
+from the older layer-owner comparison.

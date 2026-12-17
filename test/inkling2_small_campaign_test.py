@@ -1169,6 +1169,12 @@ class Campaign(unittest.TestCase):
         self.assertEqual(row["before_hit_scalar_ms"], 126000)
         self.assertEqual(row["after_tail_scalar_ms"], 1000)
         self.assertEqual(row["after_miss_scalar_ms"], 0)
+        self.assertAlmostEqual(row["before_target_budget_ms"], 127000 / 64 - row["non_target_ms_per_step"])
+        self.assertAlmostEqual(row["after_tail_delta_ms"], 21 - 1000)
+        # Disposition deltas plus time outside the blocks must close to wall time.
+        for label in ("before", "after"):
+            delta = sum(row[f"{label}_{k}_delta_ms"] for k in ("hit", "miss", "tail"))
+            self.assertAlmostEqual(delta + row["other_ms"], (2 - 127) * 1000)
         self.assertEqual(row["after_decode_speedup"], 127 / 2)
         self.assertEqual(row["before_wall_speedup"], 129 / 3)
         for override in (dict(scan_keep_rows=32), dict(decode_stage=dict(stage, cpus=list(range(1, 15)))),

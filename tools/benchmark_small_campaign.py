@@ -130,9 +130,9 @@ def prepare(model, out, suite, length):
         (out / name).write_text(" ".join(map(str, ids)) + "\n")
 
 
-def stats(values):
+def stats(values, *, signed=False):
     xs = sorted(values)
-    if not xs or not all(math.isfinite(x) and x >= 0 for x in xs):
+    if not xs or not all(math.isfinite(x) and (signed or x >= 0) for x in xs):
         raise ValueError("Invalid sample")
     return [median(xs), xs[0], xs[-1]]
 
@@ -675,7 +675,11 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                 seconds = sum(scalar["decode_seconds"])
                 aligned = verification_costs(scalar, b)
                 for kind in ("hit", "miss", "tail"):
-                    costs[f"{label}_{kind}_scalar_ms"] = aligned[f"{kind}_greedy_ms"]
+                    ordinary = aligned[f"{kind}_greedy_ms"]
+                    costs[f"{label}_{kind}_scalar_ms"] = ordinary
+                    costs[f"{label}_{kind}_delta_ms"] = costs[f"{kind}_mtp_ms"] - ordinary
+                costs[label + "_target_budget_ms"] = (aligned["greedy_budget_ms_per_step"]
+                                                       - costs["non_target_ms_per_step"])
                 costs[label + "_scalar_tps"] = useful / seconds
                 costs[label + "_decode_speedup"] = seconds / b["decode"]
                 costs[label + "_wall_speedup"] = ((scalar["prefill_seconds"] + seconds) /
@@ -686,8 +690,10 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                             draft_ms=1000 * draft_seconds,
                             useful=useful, steps=len(b["blocks"]), accepted=accepted,
                             proposed=proposed, per_step=useful / len(b["blocks"])))
-    result = dict(runs=samples, warm=[{k: stats([s[k] for s in samples[2+i::2]])
-                                       for k in samples[0]} for i in range(2)])
+    # An accepted block can save time, and draft overhead alone can exceed the budget.
+    warm = [{k: stats([s[k] for s in samples[2+i::2]], signed=k.endswith(("_delta_ms", "_target_budget_ms")))
+             for k in samples[0]} for i in range(2)]
+    result = dict(runs=samples, warm=warm)
     if panels:
         # Keep the shared prompt arithmetic separate from continuation placement.
         result["prefill"] = {k: native[k] for k in ("prefill_profile", "attention_profile",
