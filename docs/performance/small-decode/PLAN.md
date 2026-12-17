@@ -1252,3 +1252,83 @@ GPU energy 11.89 J per transition. No warm process storage reads.
 Peak RSS was 362.34 GiB, CPU 376%, sampled GPU peaks 89,116 and
 89,292 MiB. Both cards returned to idle. This checks longer output
 consistency only. There was no matched 512-output launch reversal.
+
+## 17 December · Where striped refills spend time
+
+For this screen use the candidate CUDA and host libraries from the
+shared value experiment, with the three C/English, C/docs and
+Python/CUDA pairs of dec17B2mapCtl, LENGTH=8192, REPEAT=3,
+TC_TURNOVER=corpus, TC_OUTPUTS=128, TC_PAIR=frequency,
+PAIR_MATCH_SLOTS=1 and INKLEBERRY_SMALL_ENERGY=1. Use mapped backing,
+zero persistent expert pins and the same two independent copy teams.
+Keep NO_PEER_ACCESS=1. Run each raw directory's run.sh from that
+directory. Each arm checks 768 tokens, both logit digests and TC
+dispatch against dec17B2mapCtl/serial/pair8192/generation.json.
+
+### Copy worker waiting policy · rejected
+
+The scratch dec17FillTime probe timed each cache access loop, after
+routing and before the device join. On C/docs it measured 50.52 ms
+per 91.13 ms paired step, including at least 38.58 ms in upload calls
+based on the larger device total in each loop. At 53.6 GiB/s per card
+the larger stripe at each layer requires 26.52 ms per step. Test
+whether workers sleeping between bursts account for much of the gap.
+
+Change only the C helper's 8,000 pause iterations to 150,000 in
+the middle process, then return to 8,000. Raw dec17SpinBase,
+dec17SpinLive and dec17SpinBack. The staging library hashes start
+with f8145faad052, f1fb22b6a416 and f8145faad052. Python driver
+hashes a7e697d696b7, fe0b97771f40 and 5f374ff1c4fb include successive
+trace hooks. Tracing was disabled throughout the timing screen.
+Warm rates cover two pairs and 508 transitions. CPU and maximum
+RSS cover each whole process.
+
+| Pauses | Decode tok/s | End to end tok/s | ITL p95 ms | Board J/transition | CPU |
+|---|---:|---:|---:|---:|---:|
+| 8,000 | 23.88 | 9.07 | 122.6 | 11.90 | 280% |
+| 150,000 | 24.14 | 9.11 | 121.0 | 12.09 | 459% |
+| 8,000 | 23.90 | 9.07 | 121.6 | 12.18 | 279% |
+
+Each arm used 362.11 GiB maximum RSS and recorded zero warm
+process storage reads. Uploads stayed within 797.15–797.20 MiB per
+transition. About 1% faster decode costs 1.8 additional cores on
+average. Board energy excludes those cores. The small pilot does
+not justify broader testing. Keep the existing worker sleep policy.
+
+### Concurrent upload accounting
+
+Reproduce dec17FillUnion at 141fdc0 with the unmodified copy team,
+adding INKLEBERRY_SMALL_TRACE_CONTINUATION=1 to the recipe above.
+
+```sh
+python3 -B tools/analyze_small_pair_uploads.py --causes \
+  ../dec17B2mapCtl/serial/pair8192 protected/pair8192 >causes.jsonl
+```
+
+All serial checks passed, with zero process storage reads in decode.
+For each layer sum resident, single and dual counters, then divide the
+48-layer totals by 127 steps. All values below are ms per paired step.
+The refill interval includes lookup through worker join, before the
+device join. Upload is the union of host upload calls on either card.
+Overlap is the intersection already included in that union. Calls
+can include allocation, CPU copies, DMA, descheduling and waiting.
+Link floor divides the sum of larger stripe bytes by 53.6 GiB/s.
+Trace overhead is included. Use untraced controls for speed.
+
+| Pair | Step | Refill | Upload | Overlap | Refill outside uploads | Link floor | Outside refill |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| C / English | 72.77 | 32.70 | 24.68 | 6.29 | 8.02 | 15.83 | 40.06 |
+| C / docs | 98.05 | 57.47 | 46.94 | 15.52 | 10.53 | 26.52 | 40.58 |
+| Python / CUDA | 75.92 | 35.64 | 27.28 | 7.99 | 8.36 | 17.63 | 40.28 |
+
+The analyzer reconciled 18,288 layer visits and both device counters.
+Of 5,021 visits with two uploading devices, 5,017 used parallel refill.
+The original serial fallback is necessary when a RAM view may be evicted.
+
+At 65 aggregate tok/s the two-token step budget is 30.77 ms. Even
+subtracting every refill interval leaves about 40 ms on each pair.
+This subtraction is optimistic since resident projections can already
+run during refill. The result agrees with the earlier resident replay.
+Reaching the target requires shortening the resident path as well as
+hiding transfers. Prioritize measuring concurrent work across layers
+or independent histories before changing another copy parameter.
