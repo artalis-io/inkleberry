@@ -1906,3 +1906,59 @@ second-stage time from 34.82 to 30.18 ms, and head time from
 2.06 ms per transition, overlapping other work. These experiments
 change both worker count and grouping. They do not measure an
 isolated GEMM speedup.
+
+### Four requests · six warm cohorts and a return control
+
+Extend the serial panel with dec17FourExtend/run.sh. Append the
+third 8K slices of dev/c and dev/english and the second slices of
+dev/typescript and dev/json. Verify 28 unique prompts. The combined
+serial JSON hash starts f33002140f6a. Decoding uses prompt arrays
+alone. Match dec17FourLongA, dec17FourLongB, dec17FourLongC in that
+order. A and C use the same scalar FIFO driver (8382e3219dad).
+B uses the grouped FIFO driver (c8da8c2884ac). All use the same
+host library, CUDA binary, checkpoint, copy teams and 128 output
+tokens per request. No prefix reuse. The SSH session observing C
+dropped. The original process finished all seven groups with its
+usual checks. No restart.
+
+```bash
+panel=protected/pair8192/interleaved.json
+for d in dec17FourLong{A,B,C}; do
+  python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17FourExtend/combined.json" \
+    "$RAW/$d/$panel" --pipeline-width 4
+done
+PYTHONPATH=tools python3 -B - "$RAW" <<'PY'
+import json, sys
+from pathlib import Path
+from benchmark_small_campaign import reversal
+def rates(arm):
+    path = Path(sys.argv[1]) / ("dec17FourLong" + arm) / "protected/pair8192/interleaved.json"
+    return [508 / r["decode_seconds"] for r in json.loads(path.read_text())["runs"]]
+print(reversal([rates(arm) for arm in "ABC"]))
+PY
+```
+
+| Warm metric | A | B | C |
+|---|---:|---:|---:|
+| Pooled aggregate decode tok/s | 28.10 | 34.34 | 28.01 |
+| Median group tok/s | 27.30 | 33.21 | 27.27 |
+| Group min–max tok/s | 25.23–32.74 | 29.76–42.12 | 25.05–32.53 |
+| Output/s with prefill | 13.75 | 15.09 | 13.82 |
+| Aggregate prefill tok/s | 1,712 | 1,713 | 1,733 |
+| Mean first / last token s | 19.00 / 37.21 | 18.99 / 33.90 | 18.77 / 37.04 |
+| ITL p50 / p95 / p99 / max ms | 121 / 238 / 339 / 727 | 112 / 159 / 253 / 690 | 121 / 239 / 342 / 725 |
+| Upload MiB per transition | 1,028.42 | 1,028.08 | 1,028.38 |
+| GPU J per transition | 12.35 | 10.04 | 12.39 |
+| Process CPU / peak RSS GiB | 428% / 379.77 | 459% / 369.22 | 430% / 379.77 |
+| GPU 0 / 1 peak sampled MiB | 90,702 / 91,268 | 90,870 / 91,266 | 90,870 / 91,262 |
+
+The first cold-process groups reached 26.38, 31.56 and 26.39 tok/s.
+All 3,584 tokens per arm, prefill and continuation logit digests,
+dispatch and stage checks passed. Each arm had 3,048 warm transitions,
+no warm process storage reads and a maximum one-token lead in each
+warm cohort. B won each warm comparison. Median ratios were 1.217
+[1.188, 1.272] and 1.218 [1.193, 1.281] with paired bootstrap
+resampling of the six groups. This describes one development mix
+with persistent cache state. Keep grouped pairs as a qualified
+experimental control. Additional production qualification and a
+different transfer strategy remain necessary.
