@@ -7956,3 +7956,50 @@ on development data does not justify changing defaults. The residual
 875 MiB still exceeds the 608 MiB budget for 90 staged transitions/s.
 Prioritize reducing per-layer synchronization and host execution cost
 over retuning the window.
+
+### Where does each B=4 stage wait inside the expert callback?
+
+Reproduce with dec18FourNs/run.sh and measure.sh. This captures the first
+warm cohort of the dec18RollingA control using Nsight Systems. Only the
+profiling harness selection changes to allow the seven-cohort scalar
+stage-pair schedule. Same driver c8da8c2884ac and staging f8145faad052.
+From the raw campaign root with the checkout in IFN:
+
+```sh
+PYTHONPATH="$IFN/test" python3 -B "$IFN/tools/analyze_small_pair_idle.py" \
+  dec18FourNs/protected/pair8192.sqlite \
+  dec18RollingA/protected/pair8192/interleaved.json
+```
+
+All 28 lanes matched the serial dec17FourExtend predictions, both logit
+hashes and pick counts without swap. Both GPUs returned idle with metrics
+active and inference inactive. Raw reduction in dec18FourAnalyze4/measured.json.
+Two workers, each advancing two independent histories for 127 steps.
+Check 48 joint callbacks per worker step and reconcile the DMA histogram
+and all staged bytes. Of 6,096 expert callbacks on each device, 5,329
+and 5,283 contained refills (252,327,591,936 and 315,382,616,064 bytes).
+
+| Inside callbacks, ms per aggregate transition (508) | GPU 0 | GPU 1 |
+|---|---:|---:|
+| Wall | 19.557 | 23.384 |
+| Kernel and copy union | 14.805 | 17.825 |
+| Idle before next launch API entry | 3.208 | 3.945 |
+| Idle after entry, including previously queued operations | 1.417 | 1.486 |
+| Last completion to callback exit | 0.127 | 0.128 |
+
+The 90 KiB handoff can be queued by the other worker. Count its
+activity once in the device union. These are traced device timelines
+within callbacks only. They overlap across GPUs and cannot be summed
+or substituted for unprofiled request latency.
+
+The largest idle edge was between consecutive 48-byte descriptor
+updates in ifn_small_cuda_route_update (8,262 / 8,416 gaps). Of
+1.349 / 1.975 ms total, 1.266 / 1.888 ms preceded entry into the next
+copy API. Intersection with the same worker's CUDA runtime calls
+attributes 0.543 / 0.553 ms to cudaMemGetInfo and 0.025 / 0.025 ms
+to cudaStreamSynchronize. Another 0.698 / 1.295 ms was outside traced
+CUDA calls. This can include host scheduling and profiler overhead.
+Even the entire edge is smaller than the gap to 90 aggregate tok/s.
+Retain eviction fences. A bounded experiment could amortize the memory
+query across equal-size recycled slots while enforcing the reserve
+before every allocation. Measure unprofiled before changing any default.
