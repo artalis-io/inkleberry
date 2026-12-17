@@ -3580,3 +3580,114 @@ storage reads or sampled swap on fresh requests. Peak sampled GPU
 peaks. Reject the extra lifetime transition. The release saved 0.75%
 and 1.87% of upload traffic respectively. Neither request panel
 finished faster than the return control.
+
+## 17 December · Staged verification with the 2,048-position MTP build
+
+Can the same two independent refill teams used in solo decode also
+accelerate the existing two-position speculative target? This test
+uses **one history**. An accepted draft can commit two positions.
+A correction discards a row. Do not compare these numbers directly to
+the 8K or 21.8K solo columns runs. These are the earlier tcRewindBuild1
+binaries, different prompts, memory placement and output length.
+
+### Reproduction
+
+Use 0744150 on the reserved pair. Start with dec17MtpFresh/run.sh
+under the campaign root. Host 7f003558215c, CUDA f9350f090921, draft
+1e137e320e8c. Keep the 8 GiB reserve and 74/80 GiB expert caps.
+Use its verified checkpoint and corpus links and GPU UUIDs.
+Set OUT to a fresh directory. Build the staging helper as in
+[scalar integration](#scalar-integration) and run:
+
+```sh
+export MAYA_TC=native-nvfp4x4-f32-v1 NO_PEER_ACCESS=1 EXPERT_PINNED_MIB=0
+export TC_OUTPUTS=128 DECODE_LOCAL_LRU=1 LENGTH=1920 SUITE=corpus
+export TC_TURNOVER=0 TC_VERIFY=1 MTP_GROUPED=1 MTP_STRIPED=1
+unset SCAN_KEEP_ROWS PREFETCH_YIELD PROMPT_PREFETCH PROMPT_PIN_AFTER_MIB
+export INKLEBERRY_SMALL_DECODE_STAGE=$PWD/stage.so
+export INKLEBERRY_SMALL_STAGE_CPUS=4,12,28,36,44,52,60,5,13,29,37,45,53,61
+bash tools/benchmark_small_campaign.sh extended
+python3 -B tools/benchmark_small_campaign.py compare-mtp \
+    "$OUT/greedy/generation.json" "$OUT/mtp_striped/verification.json" \
+    --separate "$OUT/mtp_token/verification.json"
+```
+
+Unset both staging variables for the direct control. With staging
+enabled, only the striped verifier takes the two teams (12 MiB of
+pinned rings total, 1 MiB chunks). The other three processes keep
+their independent settings. Each uploader drains before publishing a
+slot. The report records the helper hash, CPU IDs, ring budget and both
+devices' staged bytes separately from the greedy numerical settings.
+
+Raw arms, in order:
+
+1. dec17MtpFresh/verify ran greedy, separate, grouped and striped with
+   no pinned experts. Greedy also matched all tcRewindCorpus1 greedy
+   tokens, logit digests and prompt picks despite different pinning.
+2. dec17MtpStage/after used the scratch staging prototype 016c9c84aa61.
+   dec17MtpStage/back restored the direct path. SSH disconnected during
+   the return arm. The same remote process completed and passed.
+3. dec17MtpStagedQA/after ran the integrated switch (driver 6220fc6d379f,
+   verifier 0c80c9c72993 and helper f8145faad052). Both later directories
+   symlink the first three controls from dec17MtpFresh. Each runs the
+   actual fourth process. Use run.sh in each for the exact receipts.
+
+### Measurements
+
+Alternate repository C and documentation seven times each. Drop the
+first encounter of each from rates. Median of six for each prompt.
+Each decode has 127 useful transitions. End-to-end counts all 128
+outputs including prefill. Block p95 pools draft, target and commit
+times and can cover two outputs. It is not client inter-token latency.
+
+| Mode | C decode tok/s | Docs decode tok/s | C / Docs end-to-end tok/s | C / Docs block p95 ms |
+|---|---:|---:|---:|---:|
+| Greedy, layer owner | 13.36 | 14.18 | 6.74 / 6.83 | — |
+| Separate MTP | 10.53 | 9.51 | 5.84 / 5.50 | 251 / 243 |
+| Grouped MTP, layer owner | 11.09 | 10.07 | 6.00 / 5.67 | 314 / 235 |
+| Grouped MTP, striped | 11.40 | 10.24 | 7.11 / 6.60 | 218 / 261 |
+| Striped, staged prototype | 15.03 | 12.94 | 8.40 / 7.65 | 143 / 152 |
+| Striped, direct return | 11.16 | 9.93 | 7.05 / 6.50 | 217 / 239 |
+| Striped, staged integrated | 14.65 | 12.79 | 8.28 / 7.56 | 172 / 167 |
+
+The prototype improved median striped decode by 31.9% and 26.4%
+versus the initial direct runs. Integrated medians gained 28.5%
+and 25.0%. The same two prompts produced 45/82 and 21/105 accepted
+proposals. Across 14 requests per arm all 1,792 committed token IDs,
+prefill and committed logit digests and prompt pick counts matched
+greedy. Proposal IDs, corrections, acceptance and rejection matched
+separate verification including 847 discarded positions. Both staged
+arms transferred 927,858,696,192 and 899,545,595,904 bytes on GPU 0
+and 1. Warm uploads averaged 988.65 and 996.52 MiB per transition
+for C and docs, versus 988.79 and 996.52 direct. Staging accelerated
+the transfer path without materially changing upload volume.
+
+Peak sampled GPU 90,146/90,862 MiB across all processes. Integrated
+89,648/89,694 MiB, RSS 326.22 GiB, zero process swaps. Preserve the
+outliers. Direct grouped C dipped to 7.17 and direct striped docs to
+7.00 tok/s despite stable bytes. Integrated ranges were 10.31–15.05
+and 9.32–12.92, with both lows in the final two requests. That process
+recorded 10,233 major faults and 788,344 filesystem input units. GPU
+utilization fell late. Available RAM subsequently dropped below the
+guard while independent jobs were running. No causal attribution from
+whole-process counters. No claim of isolated tail qualification.
+
+### Time budget at fixed proposal outcomes
+
+For each request, divide elapsed decode time minus the sum of target
+intervals by verification steps to get non-target cost. Subtract this
+from 1,000 × committed transitions per step / desired tok/s. That is
+the available **mean** target time including both accepted and rejected
+rows. Use the actual greedy time for break-even. Medians in milliseconds.
+
+| Integrated | Commits/step | Non-target | Target | Target to tie greedy | Target at 50 tok/s |
+|---|---:|---:|---:|---:|---:|
+| C | 1.549 | 13.13 | 92.58 | 102.79 | 17.84 |
+| Docs | 1.198 | 12.64 | 81.04 | 71.83 | 11.32 |
+
+Keep bounded staging opt-in for qualification. The comparison against
+greedy changes placement and staging as well as speculation. It cannot
+establish an MTP gain over equally staged scalar stripes. Use that
+matched control next. The existing 50 tok/s objective requires much
+lower target costs and motivates reducing speculative expert traffic.
+No change to the default engine, Mini, provider, or numerical contract.
