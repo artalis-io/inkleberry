@@ -1962,3 +1962,85 @@ resampling of the six groups. This describes one development mix
 with persistent cache state. Keep grouped pairs as a qualified
 experimental control. Additional production qualification and a
 different transfer strategy remain necessary.
+
+### Bounded FP32 local history on the grouped pipeline
+
+Experiment f1d9f8b adds `-DIFN_SMALL_LOCAL_KV` to the Small paired
+tile build. Each card owns 20 local and four global layers. Global
+K/V stays at full context. Local layers reserve at most 2,560 rows.
+Before a tile would overflow, copy the last 1,024 rows to the
+beginning of each bank on its stream. The spare 512 rows guarantee
+disjoint source and destination even for a full incoming tile.
+Keep attention dispatch thresholds and convolution positions absolute.
+The current rewind boundary is before the first move.
+
+Eight live lane allocations on **each** card, MiB from cudaMemGetInfo
+after a warm allocation, without the model or expert pool. Compare
+dec17LaneMemLimit/memory.jsonl with dec17CompactEight4/memory.jsonl.
+
+| Reserved positions | Full | Compact | Released |
+|---:|---:|---:|---:|
+| 8,320 | 15,570 | 8,370 | 7,200 |
+| 8,704 | 16,208 | 8,528 | 7,680 |
+| 10,240 | 18,800 | 9,200 | 9,600 |
+| 21,928 | 38,528 | 14,320 | 24,208 |
+| 32,769 | 56,832 | 19,072 | 37,760 |
+
+These are allocation probes only. The integrated comparison uses
+8,192 prompt tokens and 128 generated tokens per lane.
+
+- dec17KvSan ran the host address test across 66 combinations under
+  Linux ASan and UBSan. Local macOS ordinary C passed. Its sanitizer
+  build stalled during startup before main.
+- dec17LocalQual3/{full,compact}.sh both passed the exact CUDA state
+  suite with `--wide-dense --long-prompt`, including asymmetric moves
+  and swapped paired lanes. dec17LocalQual4/run.sh used CUDA 13.5
+  Compute Sanitizer on ifn_small_pair_values with zero errors.
+- The scalar equality assertion in the exact suite fails on the
+  direct tensor-core configuration, including the previous binary
+  (dec17BaseCheck). dec17CausalProbe/test/probe.py compared 101 rows.
+  Previous, full and compact profiles all first differed from scalar
+  at zero-based row 36, the first 16-row tile. Maximum absolute
+  difference was 0.00011937. Perturbing suffixes at eight offsets
+  preserved earlier outputs exactly. Both full and compact passed
+  the dedicated `--direct-chunk` test. Keep exact checks unchanged
+  and compare real requests against the same arithmetic profile.
+
+#### Matched integrated screen
+
+Run dec17CompactEight4/run.sh with dec17LocalQual4/native.so.
+The driver matches dec17PairEight byte for byte (c5a7ec65ee25).
+Keep configured expert limits of 74 and 80 GiB and the 8 GiB
+reserve. Both GPUs passed idle checks. Verify each arm from the
+campaign root using the repository checker.
+
+```sh
+for d in dec17PairEight dec17CompactEight4; do
+  python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17WideOracle/combined.json" \
+    "$RAW/$d/protected/pair8192/interleaved.json" --pipeline-width 8
+done
+```
+
+| Warm metric | Full | Compact |
+|---|---:|---:|
+| Aggregate committed decode tok/s | 24.15 | 27.50 |
+| Group 2 / group 3 tok/s | 22.29 / 26.35 | 25.28 / 30.16 |
+| Aggregate prefill tok/s | 2,190 | 2,195 |
+| Mean first token s | 29.61 | 29.54 |
+| Output/s with prefill | 14.22 | 15.33 |
+| ITL p50 / p95 / p99 / max ms | 277 / 547 / 627 / 1,422 | 245 / 476 / 559 / 1,381 |
+| GPU 0 / 1 expert hit % | 78.87 / 77.71 | 82.58 / 81.27 |
+| Upload MiB per transition | 1,624 | 1,351 |
+| GPU J per transition | 12.47 | 11.38 |
+| Process CPU / peak RSS GiB | 602% / 380.05 | 550% / 380.06 |
+| Peak GPU 0 / 1 MiB across run | 90,700 / 91,268 | 90,694 / 91,264 |
+
+All 24 requests matched serial predictions (3,072 tokens), prefill
+and continuation logit hashes and prompt routing counts. Warm skew
+remained at most one token and process storage reads stayed at zero.
+The warm denominator covers 2,032 transitions. Smaller histories
+left more space for experts under the same reserve. Sampled model
+peak barely moved while uploads fell 16.8% and decode rose 13.9%.
+Keep this opt-in for a return control and longer mixed contexts.
+Two warm development groups cannot establish a release performance
+claim. Expert traffic still exceeds 1.3 GiB per useful transition.
