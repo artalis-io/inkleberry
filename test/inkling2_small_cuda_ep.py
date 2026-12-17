@@ -238,6 +238,28 @@ def joint_decode(layer, cache, loader, matrix, striped=None, timed=False):
                 if (bytes(pair) != bytes(expected) or bytes(pair[0]) == bytes(pair[1])
                         or loader.remote_picks - remote != count):
                     raise AssertionError("Single-owner pair return differs")
+        # Rotate all nine resident partitions without retiring slots. The
+        # exact full-table projection is independent of stripe ordering.
+        for even in range(TOP_K + 1):
+            ids = sorted([*range(0, 2 * even, 2), *range(1, 2 * (TOP_K - even), 2)])
+            bias = (C.c_float * EXPERTS)()
+            for index in ids:
+                bias[index] = 4
+                cache.access(loader, layer, index)
+                part = striped if (index & 1) == gpu.gpu else striped.ep_peer
+                part.access(loader, layer, index)
+            original = vector(0.25)
+            ref, route = vector(), Route()
+            gpu.check(lib.ifn_small_cuda_route_group(
+                gpu.work, layer, router, bias, original, C.byref(route), None, ref))
+            before = striped.misses + striped.ep_peer.misses
+            result = vector()
+            actual = striped.decode_rows(loader, layer, address, bias, original, 1, result,
+                                         True, bool(striped.ep_pool), None)[0]
+            if (route.missing or list(actual.ids) != ids or bytes(route.ids) != bytes(actual.ids)
+                    or bytes(actual.coefficients) != bytes(route.coefficients) or bytes(result) != bytes(ref)
+                    or striped.misses + striped.ep_peer.misses != before):
+                raise AssertionError("Resident stripe partition differs")
     if striped and striped.ep_pool and not loader.parallel_refills:
         raise AssertionError("Fixture skipped parallel staging")
     print("Joint expert projections match scalar", layer, gpu.gpu)

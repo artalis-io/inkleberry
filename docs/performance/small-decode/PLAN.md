@@ -5005,3 +5005,60 @@ For a bounded experiment, choose the shape after routing, use
 indirect slots, keep ordered reduction and fall back on any miss.
 Measure the cost of maintaining residency metadata and transferring
 route decisions before committing to a new scheduling architecture.
+
+### Scalar resident dispatch with device-generated slot order
+
+Try removing the two small pageable order uploads between the route
+and the resident projections. Reuse the sorted route already in the
+packed dispatch. One warp per active GPU compacts the local ranks
+by expert parity into the existing order buffer. Each rank keeps its
+original position in the final ordered sum. Mark active slots in use
+before launch so eviction still fences readers. Either device missing
+a pick sends both through the original wave path. The route readback,
+host residency checks, LRU accounting, expert math, peer traffic and
+return protocol remain. This is a step toward device dispatch, not
+a fully GPU-resident scheduler.
+
+Use dec17OrderBuild/build.sh, adding only `-DIFN_SMALL_DEVICE_ORDER`
+to dec17SplitHeadBuild/build.sh. CUDA SHA-256 prefixes c9109869e39a
+and d669372c2684. From dec17OrderShapes/check.sh, run
+`python3 -B test/inkling2_small_cuda_ep.py "$trial" --check-parallel`
+under both GPU guards, then repeat under memcheck and initcheck.
+All passed, including retries, mixed refills, paired histories and
+all nine resident partitions on each owner at layers 0 and 40.
+For each build, use `--time-parallel` on CPU 16 after 20 warm-ups,
+200 measured callbacks per case. Medians across eight scalar cases:
+
+| Resident callback µs | Host | Device | Host return |
+|---|---:|---:|---:|
+| p50 | 153.58 | 144.48 | 151.89 |
+| p95 | 156.67 | 147.88 | 154.36 |
+
+Seven of eight p50 cases improved against both controls. The earlier
+dec17OrderQual run before expanding partition coverage improved all
+eight. The two-row dispatch still uses the original implementation.
+
+Use dec17OrderLong/run.sh, the dec17SplitHeadLong environment with
+SPLIT_HEAD=0 throughout, changing only CUDA for the middle process.
+Run `bash tools/benchmark_small_campaign.sh extended` per arm. Full
+GPU 0 vocabulary, 21,800 inputs and 512 outputs. Exclude the first
+request, pool six fresh requests and 3,066 timed decode transitions.
+
+| Metric | Host | Device | Host return |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,131 | 2,133 | 2,130 |
+| Median TTFT s | 10.138 | 10.096 | 10.154 |
+| Decode tok/s | 30.61 | 30.74 | 30.41 |
+| ITL p50/p95/p99 ms | 31.59/40.60/48.73 | 31.40/40.39/47.95 | 31.77/40.87/49.02 |
+| Expert MiB/transition | 147.14 | 147.14 | 147.14 |
+| Board J/transition | 11.96 | 12.01 | 12.09 |
+| Total s | 161.54 | 161.07 | 162.23 |
+
+All 21 matched dec17JoinQA/lanes on token IDs, both logit digests,
+prompt picks and remote counts. No observed process storage reads
+or swap. Peak sampled GPU memory 93,352/94,880 MiB in every arm.
+Peak RSS 380,778,108 KiB. Median paired savings were 0.142 and
+0.277 ms per transition. Only three of six fresh continuations beat
+both controls. Keep the path opt-in for experiments that need device
+ordering. The scalar projection and refill costs remain. The small
+aggregate gain alone does not justify a default change.

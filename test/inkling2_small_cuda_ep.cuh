@@ -82,6 +82,21 @@ ifn_small_cuda_ep_picks(const ifn_small_cuda_work *owner, int layer, int rows) {
     return owner->ids;
 }
 
+#ifdef IFN_SMALL_DEVICE_ORDER
+#if !defined(IFN_SMALL_PACKED_DISPATCH) || !defined(IFN_SMALL_PROMPT_WAVES)
+#error "Device order requires packed striped dispatch and prompt waves"
+#endif
+// Scalar routes are already sorted by expert ID. Compact each device's
+// original slot indices in that same order, including all-remote routes.
+__global__ void ifn_small_stripe_order(const ifn_small_route *route, int gpu, int *order) {
+    const unsigned lane = threadIdx.x;
+    const bool local = lane < ifn_small_router_top && (route->ids[lane] & 1) == gpu;
+    const unsigned mask = __ballot_sync(0xffffffffu, local);
+    if (local)
+        order[__popc(mask & ((1u << lane) - 1))] = int(lane);
+}
+#endif
+
 static int ifn_small_start_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
                                    const uint8_t *resident, bool solo) {
     if (!owner || !peer || !resident || (solo ? owner->pending_rows != 1 : owner->pending_rows < 2) ||
@@ -120,6 +135,40 @@ static int ifn_small_start_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_wo
             owner->pending_slots[id] = 0;
         }
     }
+#ifdef IFN_SMALL_DEVICE_ORDER
+    if (solo) {
+        // A missing pick anywhere keeps both devices on the normal wave
+        // path. In particular a refill cannot reuse this order slice.
+        int local = 0;
+        bool ready = true;
+        for (int i = 0; i < ifn_small_router_top; ++i) {
+            const int id = owner->ids[i];
+            auto *work = (id & 1) == owner->gpu ? owner : peer;
+            ready &= work->pending_slots[id] == 2;
+            local += work == owner;
+        }
+        if (ready) {
+            for (auto *work : {peer, owner}) {
+                work->waves = true;
+                work->wave_done = work == owner ? local : ifn_small_router_top - local;
+                if (!work->wave_done)
+                    continue;
+                for (int i = 0; i < ifn_small_router_top; ++i) {
+                    const int id = work->ids[i];
+                    if (work->pending_slots[id] == 2)
+                        work->pending_slots[id] = 3;
+                }
+                IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
+                work->suffix = {};
+                ifn_small_stripe_order<<<1, 32, 0, work->stream>>>(
+                    work->prompt->routes, work->gpu, work->prompt->order);
+                IFN_SMALL_CUDA_TRY(cudaGetLastError());
+                IFN_SMALL_CUDA_TRY(ifn_small_prompt_range(work, 0, work->wave_done));
+            }
+            return cudaSuccess;
+        }
+    }
+#endif
     IFN_SMALL_CUDA_TRY(ifn_small_ep_wave(peer));
     return ifn_small_ep_wave(owner);
 }
