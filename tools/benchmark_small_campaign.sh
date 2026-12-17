@@ -98,6 +98,7 @@ case ${SOLO_STRIPE:-0} in
 esac
 [[ ${MTP_MATCHED:-0} = 0 || ( ${MTP_MATCHED:-0} = 1 && ${TC_VERIFY:-0} = 1 &&
    ${MTP_STRIPED:-0} = 1 && ${MTP_GROUPED:-0} = 1 && -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} ) ]]
+[[ ${MTP_FREQUENCY:-0} = 0 || ( ${MTP_FREQUENCY:-0} = 1 && ${MTP_MATCHED:-0} = 1 ) ]]
 verify_stage=()
 if [[ -n ${INKLEBERRY_SMALL_DECODE_STAGE:-} || -n ${INKLEBERRY_SMALL_STAGE_CPUS:-} ]]; then
     [[ ( ${1:-} = extended || ${1:-} = profile-extended ) && $pins -le 61426 && -f ${INKLEBERRY_SMALL_DECODE_STAGE:-} ]]
@@ -397,16 +398,21 @@ if [[ ${1:-} = extended && ${TC_VERIFY:-0} = 1 ]]; then
             --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_grouped.json"
     fi
     if [[ ${MTP_STRIPED:-0} = 1 ]]; then
+        scalar_policy=()
+        target_policy=()
+        if [[ ${MTP_FREQUENCY:-0} = 1 ]]; then
+            scalar_policy=(--tc-rank-prompt --tc-prompt-frequency --tc-match-slots)
+            target_policy=(--verify-frequency)
+        fi
         if [[ ${MTP_MATCHED:-0} = 1 ]]; then
-            # The verifier uses the independent layer-owner reference above.
-            # Only these two controls use its four-pick striped LRU placement.
+            # The independent layer-owner reference stays unchanged.
             matched_scalar() (
                 proof=("${greedy_proof[@]}")
-                run "$1" "${panel[@]}" --solo-stripe --scan-keep-rows 4 "${verify_stage[@]}"
+                run "$1" "${panel[@]}" --solo-stripe --scan-keep-rows 4 "${verify_stage[@]}" "${scalar_policy[@]}"
             )
             matched_scalar scalar_before
         fi
-        run mtp_striped "${panel[@]}" --verify-grouped --verify-striped "${verify_stage[@]}"
+        run mtp_striped "${panel[@]}" --verify-grouped --verify-striped "${verify_stage[@]}" "${target_policy[@]}"
         python3 -B tools/benchmark_small_campaign.py compare-mtp \
             "$OUT/greedy/generation.json" "$OUT/mtp_striped/verification.json" \
             --separate "$OUT/mtp_token/verification.json" >"$OUT/mtp_striped.json"

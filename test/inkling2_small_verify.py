@@ -1,7 +1,7 @@
 """Small greedy MTP verification with a serial oracle and bounded temporal blocks."""
 
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import ctypes as C
 import hashlib
 import json
@@ -190,6 +190,7 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
     reuse = getattr(args, "draft_reuse", False)
     token_only = getattr(args, "draft_token_only", False)
     striped = getattr(args, "verify_striped", False)
+    frequency = getattr(args, "verify_frequency", False)
     with proposer(args.model, loader.shards, args.verify_mtp, reuse=reuse, token_only=token_only) as predict:
         for i in range(args.repeat):
             prompt = args.prompts[i % len(args.prompts)] if reference else (
@@ -229,7 +230,7 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                                 memoryview(taps).cast("B")[:positions * 8 * HIDDEN * 4])
                         return ids
 
-                    if trace:
+                    if trace or frequency:
                         loader.prompt_demand = [Counter() for _ in range(48)]
                     pins = [c.pinned_uploads for c in caches]
                     initial = [c.uploaded for c in caches]
@@ -259,7 +260,14 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
                     before = [c.uploaded for c in caches]
                     if taps is not None and width > 1:
                         seal(positions, positions, 0)
-                        with trace(loader, caches, args.output / f"routes-{i}.json") if trace else nullcontext():
+                        with ExitStack() as decode:
+                            if trace:
+                                decode.enter_context(trace(loader, caches, args.output / f"routes-{i}.json"))
+                            if frequency:
+                                from inkling2_small_tc_pair import rank_prompt
+                                for cache in caches:
+                                    rank_prompt(cache.entries, loader.prompt_demand)
+                                    decode.enter_context(cache.prompt_frequency(loader.prompt_demand, match_slots=True))
                             tokens, blocks = grouped(anchor, args.generate, eos, width,
                                                      evaluate, commit, propose, prefix=prefix, caches=caches)
                     elif taps is not None:
@@ -304,6 +312,7 @@ def qualify(args, library, loader, profile, token_step, caches=(), *, native=Non
     (args.output / name).write_text(json.dumps(
         dict(**({"diagnostic": "mtp-routes-v1"} if trace else {}),
              **({"native_target": native} if native else {}),
+             **({"target_eviction": "stripe-prompt-sqrt-lfu7-match32-v1"} if frequency else {}),
              **({"target_stage": stage} if stage else {}), target_width=width,
              prefill_width=chunk, target=PIN["revision"], mtp=MTP_SHA256,
              **({"pin_decode": True} if getattr(args, "pin_decode", False) else {}),

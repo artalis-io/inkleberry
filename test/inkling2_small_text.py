@@ -3518,6 +3518,8 @@ if __name__ == "__main__":
                             help="Bracket independent paired decode with pipelined scalar controls")
     experiment.add_argument("--compare-prefill", action="store_true",
                             help="Interleave single-row controls around pipeline prompt chunks")
+    parser.add_argument("--verify-frequency", action="store_true",
+                        help="Use the solo prompt-frequency queues in staged striped MTP decode")
     parser.add_argument("--trace-mtp", action="store_true",
                         help="Capture staged striped verification routes and uploads for offline analysis")
     parser.add_argument("--verify-striped", action="store_true",
@@ -3644,6 +3646,9 @@ if __name__ == "__main__":
     if args.decode_local_lru and not args.continue_tc:
         parser.error("--decode-local-lru requires --continue-tc")
     native_verify = bool(args.continue_tc and args.verify_mtp)
+    if args.verify_frequency and not (args.verify_striped and args.decode_stage and not args.trace_mtp
+                                      and args.slot_window == 1 and args.reuse_slots and args.layer_cut == 24):
+        parser.error("--verify-frequency requires untraced staged stripes with 24/24 and slot reuse")
     if args.trace_mtp and not (args.verify_striped and args.decode_stage):
         parser.error("--trace-mtp requires staged striped MTP verification")
     if args.verify_striped and not (native_verify and args.verify_grouped and args.no_peer_access):

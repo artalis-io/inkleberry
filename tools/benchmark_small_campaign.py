@@ -512,7 +512,7 @@ def matched_scalar(paths, ref, trial):
             or ref.get("expert_pinned_mib") != 0 or ref.get("layer_cut") != 24):
         raise ValueError("Expected distinct staged MTP controls")
     expected = dict(ref, scan_keep_rows=4, continuation="scalar-stripe-v1",
-                    decode_eviction="stripe-lru-v1", decode_stage=trial["target_stage"])
+                    decode_eviction=trial.get("target_eviction", "stripe-lru-v1"), decode_stage=trial["target_stage"])
     expected.pop("runs")
     panels = []
     for path in paths:
@@ -568,6 +568,9 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                     or b["prefill_logits_sha256"] != a["prefill_logits_sha256"]):
                 raise ValueError("Native prefill evidence mismatch")
     placement = trial.get("target_experts", "temporal-pair-v1")
+    if "target_eviction" in trial and ("target_stage" not in trial or
+                                       trial["target_eviction"] != "stripe-prompt-sqrt-lfu7-match32-v1"):
+        raise ValueError("Invalid verifier eviction policy")
     if "target_stage" in trial:
         stage = trial["target_stage"]
         cpus = stage.get("cpus") if isinstance(stage, dict) else None
@@ -612,7 +615,7 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
     if controls:
         path, key, value = controls[0]
         baseline = json.loads(path.read_text())
-        excluded = ("runs", key, "target_stage") if separate is not None else ("runs", key)
+        excluded = ("runs", key, "target_stage", "target_eviction") if separate is not None else ("runs", key)
         if (trial.get(key) != value or key in baseline
                 or {k: v for k, v in trial.items() if k not in excluded}
                 != {k: v for k, v in baseline.items() if k != "runs"}):
@@ -702,7 +705,7 @@ def compare_mtp(control, candidate, *, uncached=None, captured=None, separate=No
                                                     "dense_profile", "mx_gemm", "expert_gemm")}
         result["decode"] = dict(attention=native.get("decode_attention"),
                                 scalar="scalar-stripe-v1", verifier=placement,
-                                stage=trial["target_stage"])
+                                eviction=trial.get("target_eviction", "stripe-lru-v1"), stage=trial["target_stage"])
     return result
 
 

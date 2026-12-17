@@ -1185,6 +1185,17 @@ class Campaign(unittest.TestCase):
             compare(runs=[dict(r, tc_picks=[0, 1]) for r in runs])
         with self.assertRaisesRegex(ValueError, "distinct staged"):
             compare_mtp(native, striped, separate=separate, matched=[before, before])
+        policy = "stripe-prompt-sqrt-lfu7-match32-v1"
+        striped.write_text(json.dumps(dict(trial, target_eviction=policy)))
+        with self.assertRaisesRegex(ValueError, "scalar placement"):
+            compare()
+        scalar["decode_eviction"] = policy
+        before.write_text(json.dumps(scalar))
+        self.assertEqual(compare()["after_scalar_tps"], 1)
+        striped.write_text(json.dumps(dict(trial, target_eviction="unknown")))
+        with self.assertRaisesRegex(ValueError, "eviction policy"):
+            compare()
+        striped.write_text(json.dumps(trial))
         native.write_text(json.dumps(baseline))
 
     def test_extended_verification_crosses_old_limit_and_counts_tail(self):
