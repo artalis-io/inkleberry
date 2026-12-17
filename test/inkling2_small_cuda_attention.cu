@@ -18,6 +18,9 @@ extern "C" int ifn_small_cuda_attention_tile(void) { return IFN_SMALL_ATTENTION_
 #if defined(IFN_SMALL_DECODE_PRODUCTS) && (!defined(IFN_SMALL_DECODE_TILE) || !defined(IFN_SMALL_VALUE_HEADS))
 #error "Single-query products require tiled decode with normalized scores"
 #endif
+#if defined(IFN_SMALL_VALUE_LOOKAHEAD) && !defined(IFN_SMALL_DECODE_PRODUCTS)
+#error "Value lookahead requires staged single-query attention"
+#endif
 #if defined(IFN_SMALL_DECODE_CLIP) && !defined(IFN_SMALL_DECODE_PRODUCTS)
 #error "Decode clip requires staged single-query attention"
 #endif
@@ -573,11 +576,73 @@ __device__ __forceinline__ void ifn_small_value_row(const float *scores, const f
     }
 }
 
-__global__ void ifn_small_value_products(const float *scores, const float *values,
+[[maybe_unused]] __global__ void ifn_small_value_products(const float *scores, const float *values,
                                         const float *gate, float *out, int capacity,
                                         int position, bool dynamic) {
     ifn_small_value_row(scores, values, gate, out, capacity, position, dynamic);
 }
+
+#ifdef IFN_SMALL_VALUE_LOOKAHEAD
+// Eight warps load the next tile into registers while publishing products.
+// Warp eight consumes the previous tile in causal order. The block barrier
+// publishes one buffer and retires the other. The last iteration drains it.
+__global__ void ifn_small_pipeline_values(const float *scores, const float *values, const float *gate,
+                                          float *out, int capacity, int position, bool dynamic) {
+    constexpr int tile = 128, lanes = 8;
+    __shared__ float partial[2][tile][32];
+    const int head = blockIdx.x;
+    const int channel = blockIdx.y * 32 + threadIdx.x;
+    const int kv = head / (ifn_small_heads / ifn_small_kv_heads);
+    const int end = position + 1;
+    const int count = dynamic ? end : min(end, ifn_small_window);
+    scores += size_t(head) * capacity;
+    values += (end - count) * ifn_small_kv + kv * ifn_small_head + channel;
+    float sum = 0.0f;
+    int slot = 0;
+    float v[tile / lanes] = {}, weight[tile / lanes] = {};
+    if (threadIdx.y < lanes) {
+#pragma unroll
+        for (int j = 0; j < tile; j += lanes) {
+            const int i = j + threadIdx.y;
+            if (i < count) {
+                v[j / lanes] = values[i * ifn_small_kv];
+                weight[j / lanes] = scores[i];
+            }
+        }
+    }
+    for (int base = 0; base < count + tile; base += tile) {
+        if (threadIdx.y < lanes) {
+#pragma unroll
+            for (int j = 0; j < tile; j += lanes) {
+                const int r = j + threadIdx.y;
+                const int i = base + r;
+                const float p = __fmul_rn(v[j / lanes], weight[j / lanes]);
+                if (i + tile < count) {
+                    v[j / lanes] = values[(i + tile) * ifn_small_kv];
+                    weight[j / lanes] = scores[i + tile];
+                }
+                partial[slot][r][threadIdx.x] = p;
+            }
+        } else if (base) {
+            if (base <= count) {
+#pragma unroll
+                for (int j = 0; j < tile; ++j)
+                    sum = __fadd_rn(sum, partial[slot ^ 1][j][threadIdx.x]);
+            } else {
+                for (int j = 0; j < count - base + tile; ++j)
+                    sum = __fadd_rn(sum, partial[slot ^ 1][j][threadIdx.x]);
+            }
+        }
+        __syncthreads();
+        slot ^= 1;
+    }
+    if (threadIdx.y == lanes) {
+        const int index = head * ifn_small_head + channel;
+        const float x = gate[index], e = expf(-fabsf(x));
+        out[index] = sum * (x >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e));
+    }
+}
+#endif
 
 #ifdef IFN_SMALL_PAIR_VALUES
 struct ifn_small_value_lane {
@@ -719,8 +784,13 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
         if (count == 1) {
             if (defer_values)
                 return cudaSuccess;
+#ifdef IFN_SMALL_VALUE_LOOKAHEAD
+            ifn_small_pipeline_values<<<dim3(ifn_small_heads, ifn_small_head / 32), dim3(32, 9), 0, stream>>>(
+                scores, values, gate, out, capacity, position, dynamic);
+#else
             ifn_small_value_products<<<dim3(ifn_small_heads, ifn_small_head / 32), dim3(32, 8), 0, stream>>>(
                 scores, values, gate, out, capacity, position, dynamic);
+#endif
             return cudaGetLastError();
         }
 #endif

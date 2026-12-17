@@ -6867,3 +6867,120 @@ overlapping links preclude using these values as throughput estimates.
 Even the long-panel modeled headroom is small compared with the
 5.14 ms needed to reach 40 tok/s from 33.18. Keep the two workloads
 separate when ranking further decode work.
+
+### Ordered value products with register lookahead
+
+On the key-first 21,800-input trace, scalar value products account
+for 3.775 ms of device time per decode transition. Each of the 48
+layers launches a block per query head and 32 output channels. The
+control waits at two barriers per 64 positions, including a serial
+FP32 sum by one warp. Test overlapping that sum with future loads.
+Keep scores, contiguous FP32 KV, sliding offset, gate, multiply
+rounding and causal addition order fixed.
+
+**Screen.** dec17PipeValues/run.sh (no register lookahead) tested
+32/56/64/96 positions with alternating shared buffers. On GPU 0 the
+96-position candidate took 230 µs against 248 at 21,800, but 631
+against 552 at 32,768. Reject. dec17AheadValues/run.sh added loads
+one tile ahead in registers and widths 128 and 160. All outputs
+matched, including uneven tails. Choose 128 over 160 for similar
+global time with 32 instead of 40 KiB of shared memory per block.
+
+**Implementation.** Add only `-DIFN_SMALL_VALUE_LOOKAHEAD` to
+dec17GateShiftFinal/key.sh. The 288-thread block stages two shared
+tiles (control 256 threads and 8 KiB). Eight producer warps prepare
+the next values and weights while publishing rounded products. A
+ninth warp drains the previous tile. One uniform barrier per round
+protects publication and reuse. No extra persistent allocation.
+Only the single-query launch changes. The deferred pair kernel,
+multi-row prefill, checkpoint and numerical profile stay unchanged.
+The initial build reported an unused control kernel under strict
+warnings. Mark the retained fixture control maybe_unused.
+
+**Recheck.** dec17AheadBuild/run.sh, nv.so 7c04a97bbc6b,
+regular.log / churn.log. CUDA event medians in µs on GPU 0, three
+warm-ups then 16 samples per arm. Churn writes 256 MiB outside each
+timed interval. This stresses locality without guaranteeing any
+particular cache state.
+
+| Positions | Repeated control / ahead / control | Churn control / ahead / control |
+|---|---:|---:|
+| 1,024 local at 21,800 | 16 / 14 / 16 | 31 / 16 / 31 |
+| 8,192 global | 96 / 74 / 96 | 161 / 76 / 161 |
+| 21,800 global | 248 / 188 / 248 | 410 / 193 / 410 |
+| 32,768 global | 549 / 287 / 549 | 623 / 285 / 623 |
+
+GPU 1 also measured 410 / 193 / 410 at 21,800 after churn.
+Byte comparisons passed for 20 cases × two devices × two cache
+conditions × three arms × 19 launches. Compute Sanitizer memcheck,
+initcheck, synccheck and racecheck passed on both devices at 128
+and 385 positions (full tile and partial drain after reuse).
+
+dec17AheadBench/build.sh compiles the checked-in
+test/inkling2_small_attention_bench.cu with single-query, GQA,
+clip and lookahead. Both devices passed 24 additional direct value
+comparisons apiece and 28 full attention cases apiece, each with
+15 checked launches. This also covers both sides of the 8,192
+boundary and the 32,768-position global and sliding cases.
+
+**Full model.** dec17AheadLong/run.sh and dec17AheadCode/run.sh
+under the raw campaign root. Run the existing key-first striped
+schedule (7f29667ce345), lookahead (7c04a97bbc6b), then key-first
+again. Same 893193a77653 host and f8145faad052 stage. Use
+`bash tools/benchmark_small_campaign.sh extended` per process,
+TC_TURNOVER=solo, SOLO_STRIPE=1, SCAN_RECYCLE=1, SCAN_KEEP_ROWS=32,
+SCAN_RANK_TAIL=5416, DECODE_LOCAL_LRU=frequency, SPLIT_HEAD=0,
+TC_OUTPUTS=512, REPEAT=7. See run.sh for the full pinned environment.
+
+```sh
+# From the corresponding raw directory, set LENGTH to 21800 or 8192.
+python3 -B tools/benchmark_small_campaign.py compare-solo-crossover \
+  --matched {before,ahead,after}/long$LENGTH/generation.json
+```
+
+Exclude the first generation, pool six fresh requests per process,
+511 transitions each. Range spans different prompts. The midpoint
+of the two controls estimates baseline drift across a single panel.
+These are development comparisons with correlated observations.
+
+| SUITE=dev, LENGTH=21800 | Before | Lookahead | After |
+|---|---:|---:|---:|
+| Decode tok/s | 32.890 | 34.982 | 33.084 |
+| Per-request min / median / max | 31.34 / 32.96 / 34.95 | 33.55 / 34.74 / 37.63 | 31.79 / 32.95 / 35.29 |
+| ITL p50 / p95 / p99 ms | 29.18 / 38.37 / 47.48 | 27.50 / 36.30 / 44.32 | 29.07 / 38.14 / 46.24 |
+| Prefill tok/s | 2,092 | 2,093 | 2,098 |
+| Expert MiB/transition | 147.15 | 147.18 | 147.13 |
+| Board J/transition | 11.27 | 11.17 | 11.66 |
+| Six requests s | 155.73 | 150.15 | 155.02 |
+
+Lookahead beat both controls on all six fresh prompts. Decode
+improved 6.05% against the midpoint and p99 fell by 2.54 ms.
+Expert payload peaks were identical at 73,386,528,768 and
+75,091,525,632 bytes on the two GPUs and 363,794,494,392 bytes
+in the RAM tier. These counters exclude other process allocations.
+
+| SUITE=corpus, LENGTH=8192 | Before | Lookahead | After |
+|---|---:|---:|---:|
+| Decode tok/s | 26.901 | 27.431 | 26.915 |
+| Per-request min / median / max | 25.62 / 26.60 / 29.67 | 25.98 / 27.06 / 30.36 | 25.45 / 26.63 / 29.67 |
+| ITL p50 / p95 / p99 ms | 34.34 / 55.91 / 77.17 | 33.63 / 55.04 / 78.04 | 34.28 / 55.69 / 77.36 |
+| Prefill tok/s | 912 | 917 | 916 |
+| Expert MiB/transition | 507.37 | 507.40 | 507.39 |
+| Board J/transition | 12.39 | 12.35 | 12.52 |
+| Six requests s | 167.84 | 165.37 | 167.58 |
+
+Code improved 1.94%, winning six of six against both controls.
+Pooled p99 worsened 0.78 ms against their midpoint. Peak expert
+payload stayed at 76,187,381,760 and 77,946,126,336 bytes on GPU
+and 367,279,138,528 bytes in RAM. The two suites differ in length
+and content, so their difference cannot isolate context scaling.
+
+**Decision.** Retain as an opt-in Small experiment. All 42 runs
+including warm-ups matched the archived key-first panels on generated
+IDs, both logit hashes, prompt picks and remote counts. No reported
+swap or measured fresh process storage reads. Both GPUs returned
+to idle, metrics active, inference service still inactive. These
+panels cover B=1 ordinary decode only. No default, speculative or
+serving promotion. The long panel still needs 3.59 ms per transition
+to reach 40 tok/s. For code, prioritize exposed expert upload time
+in slow steps given 507 MiB per transition and the p99 result.

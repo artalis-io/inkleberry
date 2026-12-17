@@ -46,6 +46,27 @@ int main() {
     auto *query = data.make(rows * width), *relative = data.make(rows * rel);
     auto *scores = data.make(rows * ifn_small_heads * capacity), *out = data.make(rows * width);
     std::vector<float> expected(rows * width), actual(rows * width);
+#ifdef IFN_SMALL_VALUE_LOOKAHEAD
+    // Compare the drain and buffer reuse directly, without softmax masking
+    // incorrect products. Include short tails and offset sliding windows.
+    const dim3 grid(ifn_small_heads, ifn_small_head / 32);
+    constexpr size_t row_bytes = width * sizeof(float);
+    for (bool global : {false, true}) {
+        for (int end : {1, 127, 128, 129, 255, 256, 257, 385, 1024, 1025, 21801, 32768}) {
+            ifn_small_value_products<<<grid, dim3(32, 8)>>>(scores, values, gate, out, capacity, end - 1, global);
+            ifn_check(cudaGetLastError());
+            ifn_check(cudaMemcpy(expected.data(), out, row_bytes, cudaMemcpyDeviceToHost));
+            ifn_check(cudaMemset(out, 0xff, row_bytes));
+            ifn_small_pipeline_values<<<grid, dim3(32, 9)>>>(scores, values, gate, out, capacity, end - 1, global);
+            ifn_check(cudaGetLastError());
+            ifn_check(cudaMemcpy(actual.data(), out, row_bytes, cudaMemcpyDeviceToHost));
+            if (std::memcmp(expected.data(), actual.data(), row_bytes)) {
+                std::fprintf(stderr, "Value pipeline mismatch at end=%d global=%d\n", end, global);
+                return 1;
+            }
+        }
+    }
+#endif
 #ifdef IFN_SMALL_DECODE_CLIP
     // Exercise both sides of the limit and the zero norm directly. A
     // saturated softmax could otherwise conceal a changed query element.
