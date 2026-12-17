@@ -133,7 +133,35 @@ def compare(pair, left, right, steps, actual):
     return [dict(layer=i, serial=a[i], pair=joint[i]) for i in range(48)]
 
 
-def solo_causes(serial, trial):
+def ranked_start(trace, gpu):
+    """Compare initial placements at observed payload. Never use future picks to seed slots."""
+    from math import isqrt
+    from replay_small_stages import replay as simulate, weight
+
+    initial = list(map(tuple, trace["initial"][gpu]))
+    capacity = sum(map(weight, initial))
+    demand = {(layer, int(e)): n for layer, row in enumerate(trace["demand"])
+              for e, n in row.items() if int(e) % 2 == gpu}
+    seeds = {key: 4 * min(7, isqrt(n) // 4) for key, n in demand.items()}
+    ranked = []
+    left = capacity
+    for key in sorted(demand, key=demand.get, reverse=True):
+        if weight(key) <= left:
+            ranked.append(key)
+            left -= weight(key)
+
+    visits = [(layer, [e for e in ids if e % 2 == gpu], None)
+              for layer, ids, *_ in trace["routes"]]
+    selected = {(layer, e) for layer, picks, _ in visits for e in picks}
+    result = {}
+    for name, keys in (("observed", initial), ("ranked", ranked)):
+        stage = dict(start=keys, payload=sum(map(weight, keys)), final=capacity, visits=visits)
+        result[name] = dict(payload=stage["payload"], first=sum(map(weight, selected.difference(keys))),
+                            **simulate(stage, seeds))
+    return result
+
+
+def solo_causes(serial, trial, *, rank_start=False):
     """Match untraced single-request outputs before attributing striped refills."""
     control, panel = [json.loads((d / "generation.json").read_text()) for d in (serial, trial)]
     original, runs = control.pop("runs"), panel.pop("runs")
@@ -163,7 +191,10 @@ def solo_causes(serial, trial):
         if (remote != run["solo_remote"] or [t["gpu"] for t in tiers] != [0, 1]
                 or any(t["hits"] + t["misses"] != selected[t["gpu"]] for t in tiers)):
             raise ValueError("Mismatched stripe selections")
-        yield dict(run=i, steps=steps, **fill_causes(trace, steps, tiers, solo=True))
+        result = dict(run=i, steps=steps, **fill_causes(trace, steps, tiers, solo=True))
+        if rank_start:
+            result["placement"] = [ranked_start(trace, gpu) for gpu in range(2)]
+        yield result
 
 
 def analyze(serial, trial, *, causes=False):
@@ -201,9 +232,13 @@ if __name__ == "__main__":
     parser.add_argument("--causes", action="store_true",
                         help="Split actual paired fills by cause using a qualified serial control")
     parser.add_argument("--solo", action="store_true", help="Compare untraced and traced striped scalar generations")
+    parser.add_argument("--rank-start", action="store_true", help="Model ranking by full prompt demand at fixed capacity")
     args = parser.parse_args()
+    if args.rank_start and not args.solo:
+        parser.error("--rank-start requires --solo")
     if args.solo and not args.causes:
         parser.error("--solo requires --causes")
-    results = solo_causes(args.serial, args.trial) if args.solo else analyze(args.serial, args.trial, causes=args.causes)
+    results = (solo_causes(args.serial, args.trial, rank_start=args.rank_start) if args.solo
+               else analyze(args.serial, args.trial, causes=args.causes))
     for result in results:
         print(json.dumps(result))

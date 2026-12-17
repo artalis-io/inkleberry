@@ -126,6 +126,18 @@ class Decode(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ownership"):
             compare(pair, solo, solo, 2, counts)
 
+    def test_ranked_stripe_start_preserves_byte_budget_and_ignores_future_picks(self):
+        from analyze_small_pair_uploads import ranked_start
+        size = resident_bytes(0)
+        trace = dict(initial=[[[0, 0], [1, 0]], []], demand=[{"0": 1, "2": 5, "1": 10}, {"0": 4}],
+                     routes=[[0, [2], 0, 1, 0]])
+        result = ranked_start(trace, 0)
+        self.assertEqual(result["observed"]["first"], size)
+        self.assertEqual(result["ranked"]["upload"], 0)
+        self.assertEqual(result["ranked"]["payload"], 2 * size)
+        trace["routes"][0][1] = [0]
+        self.assertEqual(ranked_start(trace, 0)["ranked"]["first"], size)
+
     def test_single_stripe_causes_require_matching_untraced_outputs(self):
         initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]
         initial[0].remove([0, 0])

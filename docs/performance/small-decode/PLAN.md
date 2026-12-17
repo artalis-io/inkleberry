@@ -3369,3 +3369,40 @@ fresh requests, but the long-prompt TTFT penalty consumed most of
 the benefit. Neither panel establishes a new default or clears the
 40 tok/s target. The separate historical 2,344 tok/s prefill-only
 recipe uses a different pin budget and was not repeated here.
+
+### Prompt ranking at actual starting payload
+
+Before allocating any extra VRAM, test whether better starting
+placement could reduce demand. Replay the two preceding captures
+with the same decode frequency queues, 32-slot victim search and
+per-device byte limit fixed at **observed prompt-end payload**.
+The candidate assigns experts by descending full prompt selection
+count within each stripe, skipping any expert that would not fit.
+Only prompt counts inform placement. Future routes measure its cost.
+This idealization ignores the work to establish placement, growth,
+allocator timing and the effect on the next prefill.
+
+```sh
+python3 -B tools/analyze_small_pair_uploads.py --causes --solo --rank-start \
+  "$RAW/dec17DensityFresh/before/long8192" \
+  "$RAW/dec17StripeCaptureCode/capture/long8192"
+python3 -B tools/analyze_small_pair_uploads.py --causes --solo --rank-start \
+  "$RAW/dec17DensityLong/before/long21800" \
+  "$RAW/dec17StripeCaptureLong/capture/long21800"
+```
+
+dec17RankRecheck reproduced the original fill classifications on
+14 captures. Average over six fresh inputs per workload, MiB/step.
+
+| Workload | Observed first-use | Ranked first-use | Simulated original | Simulated ranked | Real original |
+|---|---:|---:|---:|---:|---:|
+| Code | 197.31 | 182.69 | 558.53 | 510.08 | 507.49 |
+| Long | 102.32 | 89.39 | 184.30 | 177.43 | 147.15 |
+
+The fixed budget overestimates actual traffic. Compare simulated
+columns only to each other. First-use demand fell on all twelve
+inputs. Total modeled demand fell on eleven. An independent
+sensitivity screen (dec17FreqAge/replay.py) halved the 65,536-touch
+aging period, reducing code traffic to 550.6 but raising long traffic
+to 188.8. Halving decode increments alone moved the same numbers
+to 572.9 and 178.5. Keep the existing frequency policy.
