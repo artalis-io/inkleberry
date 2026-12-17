@@ -97,10 +97,20 @@ static int ifn_small_start_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_wo
     peer->pending_rows = rows;
     peer->pending_layer = owner->pending_layer;
     // The owner synchronizes routing before exposing the selected IDs.
-    IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(peer->prompt->input, peer->gpu,
-        owner->prompt->input, owner->gpu, rows * ifn_small_width * sizeof(float), peer->stream));
-    IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(peer->prompt->routes, peer->gpu,
-        owner->prompt->routes, owner->gpu, rows * sizeof(ifn_small_route), peer->stream));
+#ifdef IFN_SMALL_PACKED_DISPATCH
+    if (owner->packet_input) {
+        peer->packet_input = ifn_small_packet_input(peer->prompt, rows);
+        const size_t bytes = rows * (ifn_small_width * sizeof(float) + sizeof(ifn_small_route));
+        IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(peer->packet_input, peer->gpu,
+            owner->packet_input, owner->gpu, bytes, peer->stream));
+    } else
+#endif
+    {
+        IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(peer->prompt->input, peer->gpu,
+            owner->prompt->input, owner->gpu, rows * ifn_small_width * sizeof(float), peer->stream));
+        IFN_SMALL_CUDA_TRY(cudaMemcpyPeerAsync(peer->prompt->routes, peer->gpu,
+            owner->prompt->routes, owner->gpu, rows * sizeof(ifn_small_route), peer->stream));
+    }
     for (int i = 0; i < rows * ifn_small_router_top; ++i)
         peer->ids[i] = owner->ids[i];
     for (int id = 0; id < ifn_small_router_experts; ++id) {
@@ -143,7 +153,8 @@ ifn_small_cuda_pair_stripe(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer
                             ifn_small_route *routes, const uint8_t *resident) {
     if (!peer || peer == owner || peer->pending_rows || !resident)
         return cudaErrorInvalidValue;
-    IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_routes(owner, layer, matrix, bias, input, routes, 2));
+    IFN_SMALL_CUDA_TRY(ifn_small_prompt_select(owner, layer, matrix, bias, input, routes, 2,
+                                              cudaMemcpyHostToDevice, true));
     owner->independent_pair = peer->independent_pair = true;
     return ifn_small_cuda_ep_begin(owner, peer, resident);
 }

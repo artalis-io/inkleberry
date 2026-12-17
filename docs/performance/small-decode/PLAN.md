@@ -4215,3 +4215,70 @@ untraced bracket above for the performance comparison.
 dec17PackFallback rebuilt the original columns flags against the
 updated source with packed return disabled. The expanded
 `--check-parallel` fixture passed on both owners and formats.
+
+### Combine the outbound input and route records
+
+The matched return trace left 1.196 ms per transition idle between
+selection and first projection for no-upload posts. Small already
+has a synchronized route and FP32 input on the owner. During striped
+decode, place the active one or two rows at the end of the input
+allocation immediately before the route records. A static assertion
+checks physical adjacency. Both devices use the active input pointer
+through all refill waves. Completion and abort clear it. Ordinary
+prefill and the non-striped path keep the original input address.
+The payload stays 18,500 bytes per row with no packing kernel, new
+device buffer, peer mapping, or change in arithmetic.
+
+Use dec17SendBuild/build.sh (add `-DIFN_SMALL_PACKED_DISPATCH`
+to dec17PackBuild, keeping `-DIFN_SMALL_PACKED_RETURN`).
+Build SHA-256 prefix fc147ebc70e5, control 28b3eff7f918.
+dec17SendQual/run.sh repeats the resident protocol from
+dec17PackQualEdge on both owners. Scalar and independent pair
+comparisons, all-local, all-remote, mixed and failure recovery
+passed. Compute Sanitizer memcheck and initcheck reported zero
+errors. Each timed case used 20 warm-ups and 200 measured calls.
+
+| Resident callback µs, median across eight cases | Before | Combined dispatch | After |
+|---|---:|---:|---:|
+| One row p50 | 161.72 | 154.78 | 159.87 |
+| One row p95 | 171.52 | 161.35 | 170.64 |
+| Two rows p50 | 237.89 | 221.17 | 231.15 |
+| Two rows p95 | 242.74 | 227.89 | 233.44 |
+
+Seven of eight solo medians and six of eight paired medians beat
+both controls. Layer 0 had all three exceptions, including a
+two-row case with full overlap on owner 1 that lost to both
+controls (189.45 vs 188.19 and 179.45 µs).
+
+dec17SendQA/run.sh repeated the dec17PackQA rotation with the same
+host and staging builds. Only the middle CUDA build adds combined
+dispatch. Each arm started a process with one initial prompt followed
+by six fresh prompts. Decode counts 511 transitions per request.
+
+| 21,800 inputs / 512 outputs | Before | Combined dispatch | After |
+|---|---:|---:|---:|
+| Initial decode tok/s | 26.86 | 27.10 | 26.77 |
+| Fresh decode tok/s | 29.61 | 29.83 | 29.59 |
+| Fresh prefill tok/s | 2,099 | 2,106 | 2,105 |
+| Fresh median TTFT s | 10.322 | 10.261 | 10.270 |
+| Pooled p50/p95/p99 ms | 32.64/41.84/49.87 | 32.36/41.50/48.89 | 32.69/41.96/49.36 |
+| Expert MiB/transition | 147.153 | 147.180 | 147.145 |
+| GPU J/transition | 12.30 | 12.38 | 12.44 |
+| Sampled peak GPU MiB | 93352/94880 | 93348/94876 | 93346/94868 |
+| Process peak RSS KiB | 380775316 | 380776704 | 380774420 |
+| Process CPU % | 195 | 196 | 195 |
+
+All 21 matched dec17ColumnsQA/tail for tokens, prefill and decode
+logit hashes, prompt picks and remote counts. No swap or process
+storage reads. Pooled gains were 0.75% and 0.83%. Five fresh inputs
+beat both controls, including one by only 2 µs per step. JSON lost
+149 µs to the first control. Retain the option for qualification.
+
+dec17SendProf and dec17PackProf used the same staged-copy query.
+Each leg still carried 2,289,282,812 bytes. Copies fell from 74,035
+to 49,507 per leg, exactly one fewer per layer visit. For the 21,068
+no-upload callbacks, submit time per step fell from 1.355 to 1.075 ms
+and its idle component from 1.196 to 0.946 ms. Return idle remained
+1.085–1.088 ms. The candidate trace uploaded 2,985,984 and 38,817,792
+extra expert bytes relative to its untraced control. Use the traces
+for attribution and the untraced bracket for throughput.

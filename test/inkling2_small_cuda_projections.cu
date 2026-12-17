@@ -40,6 +40,7 @@
 #include "inkling2_small_nvfp4_gemm.cuh"
 #endif
 #include <cmath>
+#include <cstddef>
 #include <initializer_list>
 #include <new>
 
@@ -132,8 +133,13 @@ struct ifn_small_route {
 struct ifn_small_prompt_work {
     static constexpr int picks = IFN_SMALL_PROMPT_ROWS * ifn_small_router_top;
     float input[IFN_SMALL_PROMPT_ROWS * ifn_small_width];
+#ifdef IFN_SMALL_PACKED_DISPATCH
+    ifn_small_route routes[IFN_SMALL_PROMPT_ROWS];
+    float logits[IFN_SMALL_PROMPT_ROWS * ifn_small_router_experts];
+#else
     float logits[IFN_SMALL_PROMPT_ROWS * ifn_small_router_experts];
     ifn_small_route routes[IFN_SMALL_PROMPT_ROWS];
+#endif
     int order[picks];
 #ifdef IFN_SMALL_MMA_DOWN
     int2 ranges[picks];
@@ -171,6 +177,18 @@ struct ifn_small_prompt_work {
 #endif
 };
 
+#ifdef IFN_SMALL_PACKED_DISPATCH
+#if !defined(IFN_SMALL_PAIR_EXPERTS) || !defined(IFN_SMALL_PROMPT_EP) || !defined(IFN_SMALL_MAYA_TC)
+#error "Packed dispatch requires striped decode with exact expert projections"
+#endif
+// End the active rows immediately before routes. Selection writes the
+// trailer in place, so both devices can consume one contiguous packet.
+static_assert(offsetof(ifn_small_prompt_work, routes) == sizeof(ifn_small_prompt_work::input));
+static float *ifn_small_packet_input(ifn_small_prompt_work *p, int rows) {
+    return p->input + (IFN_SMALL_PROMPT_ROWS - rows) * ifn_small_width;
+}
+#endif
+
 // Width eight uses one masked block for a short tail. Smaller widths
 // decompose the same residency range into full powers of two.
 struct ifn_small_tiles {
@@ -195,6 +213,9 @@ struct ifn_small_cuda_work {
     int pending_rows = 0, pending_layer = -1;
 #ifdef IFN_SMALL_PAIR_EXPERTS
     bool independent_pair = false;
+#ifdef IFN_SMALL_PACKED_DISPATCH
+    float *packet_input = nullptr;
+#endif
 #endif
     // A nonempty prefix runs while the host services cache misses. The
     // order array remains alive until the execution stream is drained.
@@ -876,9 +897,9 @@ void ifn_small_prompt_router(const __nv_bfloat16 *matrix, const float *input, fl
 // slot updates under the stage lock before reading any weight pointers.
 static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
                              const float *bias, const float *input, ifn_small_route *routes,
-                             int count, cudaMemcpyKind direction, bool solo = false) {
+                             int count, cudaMemcpyKind direction, bool stripe = false) {
     if (!work || !work->expert_table || !matrix || !bias || !input || !routes ||
-        layer < 0 || layer >= ifn_small_router_layers || (solo ? count != 1 : count < 2) ||
+        layer < 0 || layer >= ifn_small_router_layers || (stripe ? (count != 1 && count != 2) : count < 2) ||
         count > IFN_SMALL_PROMPT_ROWS || work->pending_rows)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
@@ -886,14 +907,19 @@ static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const u
         IFN_SMALL_CUDA_TRY(cudaMalloc(&work->prompt, sizeof(ifn_small_prompt_work)));
     auto *p = work->prompt;
     const auto stream = work->stream;
+    float *destination = p->input;
+#ifdef IFN_SMALL_PACKED_DISPATCH
+    if (stripe)
+        destination = ifn_small_packet_input(p, count);
+#endif
     const cudaError_t status = [&] {
-        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(p->input, input, count * ifn_small_width * sizeof(float),
+        IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(destination, input, count * ifn_small_width * sizeof(float),
                                            direction, stream));
         IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(work->router_bias, bias,
                                            ifn_small_router_experts * sizeof(float),
                                            cudaMemcpyHostToDevice, stream));
         ifn_small_prompt_router(reinterpret_cast<const __nv_bfloat16 *>(matrix),
-                                p->input, p->logits, count, stream);
+                                destination, p->logits, count, stream);
         IFN_SMALL_CUDA_TRY(cudaGetLastError());
         ifn_small_select_resident<<<count, 128, 0, stream>>>(
             p->logits, work->router_bias, work->expert_table + layer * ifn_small_router_experts,
@@ -914,6 +940,9 @@ static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const u
                 work->ids[row * ifn_small_router_top + slot] = id;
                 work->pending_slots[id] = routes[row].missing & (1u << slot) ? 1 : 2;
             }
+#ifdef IFN_SMALL_PACKED_DISPATCH
+        work->packet_input = stripe ? destination : nullptr;
+#endif
         work->pending_layer = layer;
         work->pending_rows = count;
     }
@@ -1047,7 +1076,8 @@ ifn_small_tiles ifn_small_pack_tiles(ifn_small_cuda_work *work, const int *order
 template <bool NVFP4, int Rows>
 cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_resident_weights *table,
                                     const int *order, int tiles, bool down, cudaStream_t stream,
-                                    const int2 *ranges = nullptr) {
+                                    const int2 *ranges = nullptr, const float *source = nullptr) {
+    (void)source;
     (void)ranges;
     if (!tiles)
         return cudaSuccess;
@@ -1076,7 +1106,7 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
     ifn_small_exact_expert_linear<NVFP4, true, true, Rows, channels>
         <<<ifn_decode_columns ? dim3(columns, tiles) : ifn_small_pick_grid(columns, tiles),
            dim3(32, ifn_small_expert_warps), 0, stream>>>(
-            nullptr, nullptr, down ? p->activation : p->input, down ? p->output : p->up,
+            nullptr, nullptr, down ? p->activation : (source ? source : p->input), down ? p->output : p->up,
             down ? ifn_small_intermediate : ifn_small_width, 0.0f, table, p->routes, down, order);
 #endif
     return cudaGetLastError();
@@ -1088,7 +1118,8 @@ cudaError_t ifn_small_prompt_linear(ifn_small_prompt_work *p, const ifn_small_re
 
 template <bool NVFP4>
 cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_resident_weights *table,
-                                      int first, int picks, ifn_small_tiles tiles, cudaStream_t stream, int rows) {
+                                      int first, int picks, ifn_small_tiles tiles, cudaStream_t stream, int rows,
+                                      const float *source = nullptr) {
     const int *order = p->order + first;
     const auto linear = [&](bool down) {
 #ifdef IFN_SMALL_MMA_DOWN
@@ -1107,9 +1138,11 @@ cudaError_t ifn_small_project_prompt(ifn_small_prompt_work *p, const ifn_small_r
         }
 #endif
         IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 4>(
-            p, table, order + shared, tiles.quads - shared / 4, down, stream)));
-        IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 2>(p, table, order + pairs, tiles.pairs, down, stream)));
-        return ifn_small_prompt_linear<NVFP4, 1>(p, table, order + singles, picks - singles, down, stream);
+            p, table, order + shared, tiles.quads - shared / 4, down, stream, nullptr, source)));
+        IFN_SMALL_CUDA_TRY((ifn_small_prompt_linear<NVFP4, 2>(
+            p, table, order + pairs, tiles.pairs, down, stream, nullptr, source)));
+        return ifn_small_prompt_linear<NVFP4, 1>(
+            p, table, order + singles, picks - singles, down, stream, nullptr, source);
     };
 #ifdef IFN_SMALL_MMA_UP
     // Reuse activation until gate/up completes. Neither temporary aliases
@@ -1193,9 +1226,15 @@ cudaError_t ifn_small_prompt_range(ifn_small_cuda_work *work, int first, int pic
         work->tile_counts[1] += tiles.pairs;
         work->tile_counts[3] += tiles.quads;
     }
+    const float *source = nullptr;
+#ifdef IFN_SMALL_PACKED_DISPATCH
+    source = work->packet_input;
+#endif
     return work->pending_layer < ifn_small_nvfp4_layers
-        ? ifn_small_project_prompt<true>(work->prompt, table, first, picks, tiles, work->stream, work->pending_rows)
-        : ifn_small_project_prompt<false>(work->prompt, table, first, picks, tiles, work->stream, work->pending_rows);
+        ? ifn_small_project_prompt<true>(work->prompt, table, first, picks, tiles, work->stream,
+                                          work->pending_rows, source)
+        : ifn_small_project_prompt<false>(work->prompt, table, first, picks, tiles, work->stream,
+                                          work->pending_rows, source);
 }
 } // namespace
 
@@ -1255,6 +1294,9 @@ ifn_small_cuda_prompt_abort(ifn_small_cuda_work *work) {
     work->pending_rows = work->early = 0;
 #ifdef IFN_SMALL_PAIR_EXPERTS
     work->independent_pair = false;
+#ifdef IFN_SMALL_PACKED_DISPATCH
+    work->packet_input = nullptr;
+#endif
 #endif
 #ifdef IFN_SMALL_PROMPT_WAVES
 #ifdef IFN_SMALL_EP_SUM
