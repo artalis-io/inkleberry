@@ -2336,6 +2336,23 @@ def paired_staging(stack, path, cpus):
     return upload
 
 
+def start_stripe_trace(owner, caches):
+    owner.decode_fills = []
+    owner.fill_ns = []
+    for cache in caches:
+        cache.trace_uploads = []
+        cache.trace_calls = []
+    return dict(striped=True, decode_fills=owner.decode_fills, fill_ns=owner.fill_ns,
+                pinned=list(owner.expert_ram.pinned), demand=owner.prompt_demand)
+
+
+def end_stripe_trace(owner, caches):
+    del owner.decode_fills, owner.fill_ns
+    for cache in caches:
+        cache.trace_uploads = None
+        del cache.trace_calls
+
+
 def generate(args, library, loader, profile, caches, refill=None):
     from inkling2_small_verify import first_token
     from inkling2_small_tc_pair import rank_prompt
@@ -2349,7 +2366,7 @@ def generate(args, library, loader, profile, caches, refill=None):
         raise ValueError("Expert capture requires prompt post and a single digested prediction")
     continuation_trace = os.getenv("INKLEBERRY_SMALL_TRACE_CONTINUATION") == "1"
     solo_stripe = getattr(args, "solo_stripe", False)
-    if continuation_trace and (solo_stripe or not (args.continue_tc and args.decode_post and len(caches) == 2)):
+    if continuation_trace and not (args.continue_tc and args.decode_post and len(caches) == 2):
         raise ValueError("Continuation trace requires dual-device TC and decode post")
     decode_capture = os.getenv("INKLEBERRY_SMALL_CAPTURE_DECODE") == "1"
     if decode_capture and not (args.device_route and args.logit_digest and not args.decode_post
@@ -2442,6 +2459,7 @@ def generate(args, library, loader, profile, caches, refill=None):
                     if args.tc_rank_prompt:
                         rank_prompt(keys, loader.prompt_demand)
                     initial_keys.append(list(keys))
+                extra = dict(width=1, **start_stripe_trace(loader, caches)) if solo_stripe else {}
                 loader.continuation = []
             records = ((args.output / f"decode-{run}.bin").open("xb") if decode_capture else nullcontext())
             decode_step = trace_stage(b"ifn_scalar_step")(step) if args.continue_tc else step
@@ -2502,7 +2520,9 @@ def generate(args, library, loader, profile, caches, refill=None):
                 results[-1]["prefetch"] = loader.prefetch.stats
             if continuation_trace:
                 with (args.output / f"continuation-{run}.json").open("x") as stream:
-                    json.dump(dict(initial=initial_keys, routes=loader.continuation), stream)
+                    json.dump(dict(initial=initial_keys, routes=loader.continuation, **extra), stream)
+                if solo_stripe:
+                    end_stripe_trace(loader, caches)
                 loader.continuation = None
                 results[-1]["continuation_trace"] = True
             if args.decode_peer:
@@ -2617,14 +2637,7 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                 initial = [list(c.entries) for c in caches]
                 extra = {}
                 if args.tc_interleave == "stripe":
-                    owner.decode_fills = []
-                    owner.fill_ns = []
-                    for cache in caches:
-                        cache.trace_uploads = []
-                        cache.trace_calls = []
-                    extra = dict(striped=True, decode_fills=owner.decode_fills, fill_ns=owner.fill_ns,
-                                 pinned=list(owner.expert_ram.pinned),
-                                 demand=owner.prompt_demand, prompt_lanes=prompt_lanes)
+                    extra = dict(prompt_lanes=prompt_lanes, **start_stripe_trace(owner, caches))
                 owner.continuation = []
             if ram:
                 ready_ram = ram.counters()
@@ -2699,10 +2712,7 @@ def generate_interleaved(args, library, loaders, profile, caches, refill=None):
                         json.dump(dict(initial=initial, routes=owner.continuation, width=2, **extra), stream)
                     owner.continuation = None
                     if trace_pair:
-                        del owner.decode_fills, owner.fill_ns
-                        for cache in caches:
-                            cache.trace_uploads = None
-                            del cache.trace_calls
+                        end_stripe_trace(owner, caches)
                     runs[-1]["continuation_trace"] = True
             if args.decode_peer:
                 runs[-1]["peer_cumulative"] = [[c.peer_groups, c.peer_rows] for c in caches]

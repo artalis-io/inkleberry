@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Attribute striped pair versus serial decode traffic on identical recorded routes."""
+"""Attribute expert uploads in striped solo or paired Small decode."""
 import argparse
 from collections import Counter
 import json
@@ -13,9 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 from inkling2_small_tc_pair import qualify
 
 
-def account(trace, steps, actual, *, striped):
+def account(trace, steps, actual, *, striped, solo=False):
     """Count first fills at the executing GPU and bytes beyond those fills."""
-    if trace.get("striped", False) != striped or trace.get("width", 1) != (2 if striped else 1):
+    if trace.get("striped", False) != striped or trace.get("width", 1) != (2 if striped and not solo else 1):
         raise ValueError("Unexpected route layout")
     stats = replay(trace, steps, actual, mode="protected" if striped else "local")
     initial = [set(map(tuple, keys)) for keys in trace["initial"]]
@@ -42,15 +42,16 @@ def account(trace, steps, actual, *, striped):
     return rows
 
 
-def fill_causes(trace, steps, tiers):
+def fill_causes(trace, steps, tiers, *, solo=False):
     """Classify actual decode misses by first demand and previous use."""
     actual = [t["expert_upload_bytes"] for t in tiers]
     if [t["gpu"] for t in tiers] != [0, 1] or "decode_fills" not in trace:
         raise ValueError("Missing striped fill evidence")
-    layers = account(trace, steps, actual, striped=True)
+    layers = account(trace, steps, actual, striped=True, solo=solo)
     initial = [set(map(tuple, keys)) for keys in trace["initial"]]
     counts = [0, 0]
     totals = [0, 0]
+    mx = [0, 0]
     previous = {}
     windows = [Counter() for _ in range((steps + 127) // 128)]
     if "fill_ns" in trace and len(trace["fill_ns"]) != len(trace["routes"]):
@@ -70,6 +71,8 @@ def fill_causes(trace, steps, tiers):
                 loaded.add(key)
                 counts[gpu] += 1
                 totals[gpu] += size
+                if layer >= 40:
+                    mx[gpu] += size
                 if key in previous:
                     cause = "reload"
                     gap = step - previous[key]
@@ -112,7 +115,8 @@ def fill_causes(trace, steps, tiers):
                 layers[layer][kind + "_overlap_ns"] += overlap
                 tail = max(tail, leave)
         previous.update(dict.fromkeys(selected, step))
-    if totals != actual or counts != [t["misses"] for t in tiers]:
+    if (totals != actual or counts != [t["misses"] for t in tiers]
+            or solo and mx != [t["mxfp8_upload_bytes"] for t in tiers]):
         raise ValueError("Fill evidence disagrees with device counters")
     return dict(layers=layers, windows=windows)
 
@@ -127,6 +131,39 @@ def compare(pair, left, right, steps, actual):
     for row, other in zip(a, b, strict=True):
         row.update(other)
     return [dict(layer=i, serial=a[i], pair=joint[i]) for i in range(48)]
+
+
+def solo_causes(serial, trial):
+    """Match untraced single-request outputs before attributing striped refills."""
+    control, panel = [json.loads((d / "generation.json").read_text()) for d in (serial, trial)]
+    original, runs = control.pop("runs"), panel.pop("runs")
+    if (control != panel or panel.get("continuation") != "scalar-stripe-v1"
+            or panel.get("layer_cut") != 24 or not runs or len(original) != len(runs)
+            or len(panel["prompts"]) != (len(runs) if panel["prompt_turnover"] else 1)):
+        raise ValueError("Mismatched striped solo configuration")
+    for i, (baseline, run) in enumerate(zip(original, runs, strict=True)):
+        steps = len(run["tokens"]) - 1
+        if (steps < 1 or baseline.get("continuation_trace") or not run.get("continuation_trace")
+                or any(run[k] != baseline[k] for k in ("tokens", "logits_sha256",
+                                                       "prefill_logits_sha256", "tc_picks", "solo_remote"))):
+            raise ValueError("Mismatched striped solo outputs")
+        trace = json.loads((trial / f"continuation-{i}.json").read_text())
+        prompt = panel["prompts"][i if panel["prompt_turnover"] else 0]
+        picks = [0, 0]
+        for row in trace["demand"]:
+            if sum(row.values()) != 8 * len(prompt):
+                raise ValueError("Incomplete prompt demand")
+            for expert, count in row.items():
+                picks[int(expert) % 2] += count
+        if picks != run["tc_picks"]:
+            raise ValueError("Prompt demand differs from dispatch")
+        tiers = run["decode_expert_tiers"]
+        selected = Counter(e % 2 for _, ids, *_ in trace["routes"] for e in ids)
+        remote = sum(e % 2 != int(layer >= 24) for layer, ids, *_ in trace["routes"] for e in ids)
+        if (remote != run["solo_remote"] or [t["gpu"] for t in tiers] != [0, 1]
+                or any(t["hits"] + t["misses"] != selected[t["gpu"]] for t in tiers)):
+            raise ValueError("Mismatched stripe selections")
+        yield dict(run=i, steps=steps, **fill_causes(trace, steps, tiers, solo=True))
 
 
 def analyze(serial, trial, *, causes=False):
@@ -163,6 +200,10 @@ if __name__ == "__main__":
     parser.add_argument("trial", type=Path)
     parser.add_argument("--causes", action="store_true",
                         help="Split actual paired fills by cause using a qualified serial control")
+    parser.add_argument("--solo", action="store_true", help="Compare untraced and traced striped scalar generations")
     args = parser.parse_args()
-    for result in analyze(args.serial, args.trial, causes=args.causes):
+    if args.solo and not args.causes:
+        parser.error("--solo requires --causes")
+    results = solo_causes(args.serial, args.trial) if args.solo else analyze(args.serial, args.trial, causes=args.causes)
+    for result in results:
         print(json.dumps(result))

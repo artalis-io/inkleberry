@@ -60,13 +60,13 @@ def replay(trace, steps, actual, *, mode="stripe", cut=24, budgets=None):
     striped = trace.get("striped", False)
     ranked = mode in ("demand", "cost", "protected")
     if striped:
-        if width != 2 or mode not in ("stripe", "demand", "cost", "protected"):
-            raise ValueError("Expected striped pair replay")
+        if "width" not in trace or mode not in ("stripe", "demand", "cost", "protected"):
+            raise ValueError("Expected explicit striped replay width and stripe policy")
         pinned = set(map(tuple, trace["pinned"]))
         prompt_counts = [{int(k): v for k, v in counts.items()} for counts in trace["demand"]]
         if len(prompt_counts) != 48 or any(not row or any(not 0 <= e < 384 or type(n) is not int or n <= 0
                                                  for e, n in row.items()) for row in prompt_counts):
-            raise ValueError("Invalid pair demand")
+            raise ValueError("Invalid stripe demand")
     else:
         pinned = set()
     if not striped and mode not in ("stripe", "peer-hits", "local"):
@@ -122,7 +122,7 @@ def replay(trace, steps, actual, *, mode="stripe", cut=24, budgets=None):
         rows = [ids[i:i+8] for i in range(0, len(ids), 8)]
         if (layer != index % 48 or len(ids) != 8 * width
                 or any(row != sorted(set(row)) or not 0 <= row[0] <= row[-1] < 384 for row in rows)
-                or elapsed <= 0 or uploaded < 0 or (width == 2 and fallback)
+                or elapsed <= 0 or uploaded < 0 or ((width == 2 or striped) and fallback)
                 or fallback not in (0, 8) or uploaded % resident_bytes(layer)):
             raise ValueError("Invalid Small route")
         # Every input trace was recorded at 24/24 regardless of the modeled cut.
@@ -385,8 +385,9 @@ def main():
     report = json.loads((directory / name).read_text())
     if args.joint and report.get("tc_interleave") not in ("joint", "stripe"):
         raise ValueError("Expected grouped independent histories")
+    solo_stripe = not args.joint and report.get("continuation") == "scalar-stripe-v1"
     if (report.get("expert_placement") != "prompt-even-odd-parallel"
-            or report.get("continuation") != "scalar-layer-owner-v1"
+            or (not solo_stripe and report.get("continuation") != "scalar-layer-owner-v1")
             or report.get("layer_cut") != 24 or not report["runs"]):
         raise ValueError("Expected striped prompts and 24/24 decode")
     for i, run in enumerate(report["runs"]):
@@ -409,14 +410,15 @@ def main():
         if args.joint and sum(16 - len(set(row[1])) for row in trace["routes"]) != run["shared_picks"]:
             raise ValueError("Joint route overlap mismatch")
         actual = [t["expert_upload_bytes"] for t in run["decode_expert_tiers"]]
-        if trace.get("striped", False) != (report.get("tc_interleave") == "stripe"):
+        if trace.get("striped", False) != (solo_stripe or report.get("tc_interleave") == "stripe"):
             raise ValueError("Mismatched placement")
         if args.prompt_union and not trace.get("striped"):
             raise ValueError("Expected striped pair trace")
         if trace.get("striped"):
-            prompts = report["prompts"][2*i:2*i+2] if report["prompt_turnover"] else report["prompts"]
+            width = 1 if solo_stripe else 2
+            prompts = report["prompts"][width*i:width*(i+1)] if report["prompt_turnover"] else report["prompts"]
             picks = 8 * sum(map(len, prompts))
-            if args.local_cut or len(prompts) != 2 or any(sum(row.values()) != picks for row in trace["demand"]):
+            if args.local_cut or len(prompts) != width or any(sum(row.values()) != picks for row in trace["demand"]):
                 raise ValueError("Invalid striped prompt totals")
         if args.residency_floor:
             print(json.dumps(dict(run=i, steps=steps, width=trace.get("width", 1),
@@ -433,7 +435,7 @@ def main():
                 continue
             for mode in ("stripe", "demand", "cost", "protected"):
                 stats = replay(trace, steps, actual, mode=mode, budgets=budgets)
-                print(json.dumps(dict(run=i, mode=mode, decode_seconds=duration, width=2, **stats)))
+                print(json.dumps(dict(run=i, mode=mode, decode_seconds=duration, width=width, **stats)))
             continue
         if args.local_cut:
             for cut in args.local_cut:

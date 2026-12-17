@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import summarize
 from analyze_small_union import timings
-from analyze_small_pair_uploads import compare, fill_causes
+from analyze_small_pair_uploads import compare, fill_causes, solo_causes
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
 from replay_small_placement import placement
 from replay_small_continuation import StripeCache, prompt_survival, prompt_union, replay, residency_floor, selection_coverage
@@ -125,6 +125,39 @@ class Decode(unittest.TestCase):
         pair["routes"][-1][1] = ids + list(range(2, 10))
         with self.assertRaisesRegex(ValueError, "ownership"):
             compare(pair, solo, solo, 2, counts)
+
+    def test_single_stripe_causes_require_matching_untraced_outputs(self):
+        initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        initial[0].remove([0, 0])
+        size = resident_bytes(0)
+        trace = dict(initial=initial, width=1, striped=True, pinned=[],
+                     demand=[{str(e): 1 for e in range(8)}]*48,
+                     routes=[[l, list(range(8)), size if not l else 0, 50, 0] for l in range(48)],
+                     decode_fills=[[[[0, 0]], []]] + [[[], []] for _ in range(47)])
+        tiers = [dict(gpu=0, misses=1, hits=191, expert_upload_bytes=size, mxfp8_upload_bytes=0),
+                 dict(gpu=1, misses=0, hits=192, expert_upload_bytes=0, mxfp8_upload_bytes=0)]
+        run = dict(tokens=[10, 11], logits_sha256="a"*64, prefill_logits_sha256="b"*64,
+                   tc_picks=[192, 192], solo_remote=192, decode_expert_tiers=tiers)
+        config = dict(continuation="scalar-stripe-v1", prompts=[[1]], prompt_turnover=False, layer_cut=24)
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            serial, trial = Path(a), Path(b)
+            (serial / "generation.json").write_text(json.dumps(dict(config, runs=[run])))
+            (trial / "continuation-0.json").write_text(json.dumps(trace))
+
+            def analyze(**changes):
+                traced = dict(run, continuation_trace=True)
+                traced.update(changes)
+                (trial / "generation.json").write_text(json.dumps(dict(config, runs=[traced])))
+                return list(solo_causes(serial, trial))
+
+            self.assertEqual(analyze()[0]["windows"], [dict(compulsory=size)])
+            for delta in (dict(logits_sha256="c"*64), dict(continuation_trace=False),
+                          dict(decode_expert_tiers=[tiers[0], dict(tiers[1], mxfp8_upload_bytes=size)]),
+                          dict(decode_expert_tiers=[tiers[0], dict(tiers[1], hits=191)])):
+                with self.assertRaises(ValueError):
+                    analyze(**delta)
+            with self.assertRaises(ValueError):
+                fill_causes(trace, 1, tiers)
 
     def test_striped_fill_causes_follow_real_uploads(self):
         size = resident_bytes(0)

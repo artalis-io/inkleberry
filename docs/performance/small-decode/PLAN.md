@@ -3155,3 +3155,169 @@ The extra overlap coincided with more idle time before DMA.
 Even eliminating every idle gap inside the upload window would
 save under 1.7 ms/step on the baseline. Prioritize fewer compulsory
 transfers and measure time to first upload separately from bandwidth.
+
+### Ranking horizon on the 8K repository corpus
+
+Hypothesis. A shorter retention history with the same 32-pick cutoff
+makes it harder for stale prompt experts to displace likely decode
+hits. No change to the full prompt, attention context or decode
+frequency initialization. Use the dec17ColumnsCode columns build
+and recipe with TC_OUTPUTS=128. dec17RankShort/run.sh sets
+SCAN_RANK_TAIL in the order below. Two warm repetitions per row.
+
+| Suffix tokens | Prefill tok/s | Decode tok/s | MiB uploaded/step | p99 ms |
+|---:|---:|---:|---:|---:|
+| 2,048 | 955 | 24.20 | 438.91 | 71.78 |
+| 1,024 | 1,022 | 22.61 | 561.53 | 82.93 |
+| 512 | 976 | 21.58 | 658.32 | 89.84 |
+| 5,416 | 916 | 20.81 | 604.00 | 156.06 |
+
+The 5,416 control ran slower than the previous 22.33 tok/s. Treat
+this as a screen only. Repeat using the dec17ColumnsFreshCode
+recipe at 512 outputs and the columns build throughout. Raw
+dec17RankFreshCode/{before,after,back}, with the first C passage
+reported separately from the six fresh transitions.
+
+| Metric | 5,416 | 2,048 | 5,416 return |
+|---|---:|---:|---:|
+| First decode tok/s | 24.02 | 25.48 | 24.24 |
+| Fresh prefill tok/s | 911 | 892 | 910 |
+| Fresh decode tok/s | 23.70 | 24.41 | 23.55 |
+| Mean wall s | 30.56 | 30.12 | 30.69 |
+| Upload MiB/transition | 507.50 | 456.31 | 507.46 |
+| ITL p50/p95/p99 ms | 39.24/61.63/83.69 | 38.81/58.04/71.52 | 39.48/61.62/84.60 |
+| GPU J/transition | 13.33 | 13.17 | 13.46 |
+
+All six fresh passages improved decode versus both controls.
+The pooled 3.0–3.6% decode improvement cost 2.1% prefill, saving
+0.44–0.57 s per request. Peak sampled GPU 92,162 / 92,728 MiB and
+RSS 357.43 GiB. Zero warm process storage reads and no observed
+swap. Across both tests, 33/33 generations matched the corresponding
+control on IDs, prompt and decode logit digests, prompt picks and
+remote pick totals. These are development inputs. Keep the 2,048
+setting experimental. Changing the horizon at a fixed absolute
+cutoff changes both recency and selectivity. Isolate those effects
+before choosing a policy across prompt lengths.
+
+### Separate horizon from minimum selection density
+
+dec17RankFactor uses the same repeated C recipe, 128 outputs and
+three generations per row, in table order. Match SCAN_KEEP_ROWS
+divided by SCAN_RANK_TAIL to within rounding. This ratio measures
+expert selections per prompt token required for protection.
+
+| History | Cutoff | Density | Warm prefill tok/s | Decode tok/s | MiB/step | p99 ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5,416 | 32 | 0.59% | 1,014 | 22.26 | 604 | 129.51 |
+| 2,048 | 32 | 1.56% | 965 | 24.39 | 439 | 67.13 |
+| 2,048 | 12 | 0.59% | 999 | 22.89 | 560 | 118.58 |
+| 5,416 | 85 | 1.57% | 1,014 | 24.70 | 423 | 70.41 |
+| 5,416 | 32 | 0.59% | 1,009 | 22.28 | 604 | 131.29 |
+
+For this passage, tightening the cutoff reduced transfer volume on
+both histories. Shortening history alone at comparable density had
+a smaller, inconsistent effect. Keeping 5,416 rows and raising the
+cutoff reduced traffic 30% and increased throughput 10.9% versus
+the return control. No warm storage reads or sampled swap. All 15
+generations passed the same identity checks. Test this configuration
+on workload transitions and the long prefill rotation before making
+any policy decision. A single repeated prompt cannot select a default.
+
+dec17DensityFresh repeats the fresh repository panel with history
+fixed at 5,416 and only SCAN_KEEP_ROWS changed. Use the same
+512-output protocol as dec17RankFreshCode.
+
+| Six fresh passages | 32 | 85 | 32 return |
+|---|---:|---:|---:|
+| Prefill tok/s | 908 | 911 | 912 |
+| Decode tok/s | 23.76 | 24.35 | 23.68 |
+| Mean wall s | 30.53 | 29.98 | 30.56 |
+| Upload MiB/transition | 507.47 | 460.67 | 507.48 |
+| ITL p50/p95/p99 ms | 39.23/61.65/82.76 | 38.84/58.69/72.14 | 39.37/61.73/84.28 |
+| GPU J/transition | 13.26 | 13.20 | 13.39 |
+
+Every fresh passage decoded faster against both controls. Across
+workloads the 10.9% gain narrowed to 2.5–2.8%. Traffic fell by 9.2%.
+No fresh process storage reads or sampled swap. Peak sampled GPU
+92,162 / 92,728 MiB and RSS 357.43 GiB. All 21 generations matched
+on IDs, both logit digests, prompt picks and remote counts.
+The long-prompt gate remains open. Do not select one global cutoff
+from the repository corpus.
+
+### Higher retention cutoff on the long rotation
+
+dec17DensityLong repeats the dec17ColumnsQA columns recipe with
+TC_OUTPUTS=512 and seven 21,800-token inputs. Change only
+SCAN_KEEP_ROWS, holding SCAN_RANK_TAIL=5416. Startup C followed
+by six fresh requests. Validate the first control against
+dec17ColumnsQA/tail, then both other arms against the first.
+
+| Six fresh requests | 32 | 85 | 32 return |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,103 | 2,068 | 2,081 |
+| Decode tok/s | 28.61 | 27.66 | 28.24 |
+| Mean wall s | 28.23 | 29.01 | 28.57 |
+| Upload MiB/transition | 147.18 | 175.02 | 147.17 |
+| ITL p50/p95/p99 ms | 33.80/43.24/50.82 | 34.58/46.89/56.03 | 34.27/43.63/52.12 |
+| GPU J/transition | 12.57 | 12.89 | 12.71 |
+
+Reject a global increase. The higher cutoff increased decode
+uploads by 18.9% and slowed every fresh decode against both controls.
+All 21 generations matched tokens, both logit digests, prefill
+pick counts and remote decode totals. No fresh process storage reads
+or sampled swap. Peak sampled GPU 93,356 / 94,880 MiB and RSS
+363.15 GiB. This checks prompt plus decode and does not qualify
+the separate prefill-only rotation.
+
+### Where striped solo decode traffic comes from
+
+The qualification driver can now use INKLEBERRY_SMALL_TRACE_CONTINUATION=1
+with SOLO_STRIPE=1. The capture records post-prompt slot order, prompt
+demand, ordered selections, per-device fill identities and upload-call
+intervals. Pair and solo capture share the same per-stripe instrumentation.
+Measured timings always come from separate uninstrumented runs.
+
+Repeat the **before** arms with OUT ending in capture in dec17StripeCaptureCode
+and dec17StripeCaptureLong. The controls are dec17DensityFresh and
+dec17DensityLong respectively. For example, with RAW pointing at the
+campaign root, run from the source checkout:
+
+```sh
+d="$RAW/dec17StripeCaptureCode/capture/long8192"
+python3 -B tools/analyze_small_pair_uploads.py --causes --solo \
+  "$RAW/dec17DensityFresh/before/long8192" "$d"
+python3 -B tools/replay_small_continuation.py --residency-floor "$d"
+```
+
+All 14 captured generations matched the untraced controls on tokens,
+logit digests, prompt picks and remote counts. Checked all 48 layers
+per step, prompt demand by device, misses, hits, total expert bytes
+and MXFP8 bytes per device. dec17StripeRecheck also confirms timing
+summaries reject both captures. dec17StripeAnalyzeCode and
+dec17StripeAnalyzeLong contain causes.jsonl and floor.jsonl.
+
+| MiB per transition, six fresh requests × 511 | Repository 8K | Rotation 21.8K |
+|---|---:|---:|
+| Absent at start, first use | 197.31 | 102.32 |
+| Resident at start, evicted before first use | 98.01 | 12.99 |
+| Reload after earlier use | 212.17 | 31.84 |
+| Measured total | 507.49 | 147.15 |
+| Sum of larger stripe at each barrier | 434.91 | 134.71 |
+| Offline stripe floor at starting payload | 281.09 | 117.92 |
+
+Upload categories use each capture's own counters. The last two
+rows are separate analyses. The larger stripe assumes balanced
+links, perfect concurrent launches and the measured per-layer
+barriers. The floor grants future knowledge and byte-granular
+eviction but fixes capacity at each observed starting payload.
+Live allocations can grow. The configured 74/80 GiB limits do not
+establish actual residency. Fresh repository requests started near
+68/69 GiB. Granting the full configured limits from the outset
+predicted 430 MiB/transition against 507 measured on code and 116
+against 147 on the rotation. Do not rank policies on that simulation.
+
+Code reloads grew from 31 MiB/step in the first 128 steps to 384 in
+the last 127. The long rotation went from 2 to 63. These workloads
+also differ in content. The data alone cannot attribute the gap
+to prompt length. Test additional capacity without shrinking the
+reserve, changing KV precision or reducing the supported context.
