@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
+from analyze_small_gate import gate_schedule
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import resident_balance, stripe_cost_ranges, warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
@@ -341,6 +342,34 @@ class Continuation(unittest.TestCase):
         for invalid in ([(0, 2)], [(10, 12)], [(11, 12)], [(21, 22)]):
             with self.assertRaises(ValueError):
                 list(stripe_post_windows(spans, invalid))
+
+    def test_peer_gate_projection_and_return_boundaries(self):
+        windows = [(i, i + 99) for i in range(0, 4800, 100)]
+        for packed in (True, False):
+            size = 27840 if packed else 24576
+            launches, copies = [], []
+            for i, (t, _) in enumerate(windows):
+                owner = int(i >= 24)
+                launches.extend([(t, t + 10, 1 - owner, 1740 if packed else 1536),
+                                 (t + 1, t + 30, owner, 1536)])
+                if not packed:
+                    launches.extend([(t + 31, t + 40, owner, 192), (t + 60, t + 70, owner, 12)])
+                launches.append((t + 80, t + 90, owner, 0))
+                copies.extend([(t + 12, t + (35 if owner else 20), 1 - owner, 2, size),
+                               (t + 50, t + 55, owner, 10, size)])
+            result = gate_schedule(windows, launches, copies, packed)
+            self.assertEqual(result["median_slack_us"], 0.0025)
+            self.assertEqual(result["late_returns"], 24)
+            self.assertEqual(result["local_side_ms"], 0 if packed else 912e-6)
+            self.assertEqual(result["query_end_to_clip_ms"], 2400e-6)
+            for broken in (copies[1:], [(12, 20, 0, 2, size)] + copies[1:],
+                           [(12, 51, 1, 2, size)] + copies[1:], [(12, 20, 1, 2, 1)] + copies[1:]):
+                with self.assertRaises(ValueError):
+                    gate_schedule(windows, launches, broken, packed)
+            with self.assertRaises(ValueError):
+                gate_schedule(windows, launches, copies, not packed)
+            with self.assertRaises(ValueError):
+                gate_schedule(windows, launches[1:] + launches[:1], copies, packed)
 
     def test_resident_balance_keeps_layer_mix_and_excludes_missing_controls(self):
         # Unequal starts, one device only, and a layer with no balanced control.
