@@ -13,7 +13,7 @@ from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, 
 from analyze_small_gate import gate_schedule
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import resident_balance, stripe_cost_ranges, warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import stripe_link_bounds, expert_layouts, resident_balance, stripe_cost_ranges, warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -30,6 +30,25 @@ class Continuation(unittest.TestCase):
         self.assertEqual(result["decode_tps"], 1022 / (0.375 + 1020 * 0.03125))
         with self.assertRaisesRegex(ValueError, "Missing decode intervals"):
             solo_phase([rows[0], dict(rows[1], decode_seconds=[])])
+
+    def test_stripe_link_bounds(self):
+        steps = [(0, 500), (500, 990)]
+        posts = [(i, i + 9) for base in (0, 500) for i in range(base, base + 480, 10)]
+        nv, mx = map(sum, expert_layouts())
+        copies = [(1, 2, 0, nv // 2), (2, 4, 0, nv + nv // 2), (401, 405, 1, mx),
+                  (502, 504, 1, nv), (503, 505, 0, nv)]
+        size = 4 * nv + mx
+        rows = stripe_link_bounds(steps, posts, copies, size)
+        self.assertEqual(rows["slowest_5pct"], dict(steps=1, refills=2, single_misses=1,
+                         fixed=2 * nv + mx, balanced_whole=nv + mx, payload=2 * nv + mx))
+        self.assertEqual(rows["rest"]["fixed"], nv)
+        self.assertEqual(rows["rest"]["balanced_whole"], nv)
+        with self.assertRaises(ValueError):
+            stripe_link_bounds(steps, posts, copies[:-1], size)
+        for bad in [copies[::-1], [(1, 2, 1, nv // 2)] + copies[1:],
+                    [(1, 2, 0, 9 * nv)], [(9, 11, 0, nv)], [(500, 502, 2, nv)]]:
+            with self.assertRaises(ValueError):
+                stripe_link_bounds(steps, posts, bad, sum(row[-1] for row in bad))
 
     def test_warm_step_tail(self):
         steps = [(0, 100), (110, 150)]

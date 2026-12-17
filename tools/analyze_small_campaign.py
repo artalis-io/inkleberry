@@ -1218,12 +1218,53 @@ def check_continuation_panel(trial, control, captures, references, warm, refills
     return stripe
 
 
+def tail_labels(steps):
+    slow = set(sorted(steps, key=lambda span: span[1] - span[0], reverse=True)[:(len(steps) + 19) // 20])
+    return [(a, b, "slowest_5pct" if (a, b) in slow else "rest") for a, b in steps]
+
+
+def stripe_link_bounds(steps, posts, dma, expected_bytes):
+    """Price the observed stripe and two ideal placements on the same layer misses."""
+    if not steps or len(posts) != len(steps) * LAYERS:
+        raise ValueError("Incomplete stripe layer visits")
+    sizes = [sum(parts) for parts in expert_layouts()]
+    copies = iter(dma)
+    event = next(copies, None)
+    cursor = 0
+    totals = {}
+    for i, (start, end, label) in enumerate(tail_labels(steps)):
+        counts = totals.setdefault(label, Counter())
+        counts["steps"] += 1
+        for layer, (a, b) in enumerate(posts[i * LAYERS:(i + 1) * LAYERS]):
+            if not max(start, cursor) <= a < b <= end:
+                raise ValueError("Misplaced stripe post")
+            cursor = b
+            pair = [0, 0]
+            while event and event[0] < b:
+                left, right, gpu, size = event
+                if gpu not in (0, 1) or not a <= left < right <= b or size <= 0:
+                    raise ValueError("Misplaced stripe payload")
+                pair[gpu] += size
+                event = next(copies, None)
+            unit = sizes[int(layer >= 40)]
+            if any(n % unit for n in pair) or sum(pair) > TOP_K * unit:
+                raise ValueError("Invalid whole expert payload")
+            misses = sum(pair) // unit
+            counts["payload"] += sum(pair)
+            counts["fixed"] += max(pair)
+            counts["balanced_whole"] += ((misses + 1) // 2) * unit
+            counts["single_misses"] += misses == 1
+            counts["refills"] += misses > 0
+    if event or sum(row["payload"] for row in totals.values()) != expected_bytes:
+        raise ValueError("Unreconciled stripe payload")
+    return totals
+
+
 def warm_step_tail(steps, events, activity, expected_bytes):
     """Split synchronous steps by duration, counting expert DMA outside kernel time."""
     if not steps:
         raise ValueError("Missing decode steps")
-    slow = set(sorted(steps, key=lambda span: span[1] - span[0], reverse=True)[:(len(steps) + 19) // 20])
-    spans = [(a, b, "slowest_5pct" if (a, b) in slow else "rest") for a, b in steps]
+    spans = tail_labels(steps)
     start, end = steps[0][0], steps[-1][1]
     result = stage_activity(spans, activity, start, end)
     if any(row["idle_s"] != row["wall_s"] for row in result.values() if not row["calls"]):
@@ -1299,8 +1340,11 @@ def continuation(path, reference, *, warm=False, refills=False):
                     AND start>=? AND end<=? ORDER BY start""", interval))
                 if len(posts) != LAYERS * len(steps):
                     raise ValueError("Incomplete stripe post callbacks")
-                dma = [(a, b, gpu) for a, b, gpu, kind, _ in expert_events(db, interval, staged)
-                       if kind is not None]
+                payloads = [(a, b, gpu, size) for a, b, gpu, kind, size in expert_events(db, interval, staged)
+                            if kind is not None]
+                detail["stripe_link_bytes"] = stripe_link_bounds(
+                    steps, posts, payloads, uploads["pinned_bytes"] + uploads["pageable_bytes"])
+                dma = [(a, b, gpu) for a, b, gpu, _ in payloads]
                 rows = device_spans(db, interval)
                 spans = list(stripe_post_windows(posts, ((a, b) for a, b, _ in dma)))
                 markers = list(db.execute("""

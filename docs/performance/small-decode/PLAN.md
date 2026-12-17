@@ -6120,3 +6120,69 @@ both devices and an ordered join. Measure overlap and tail costs
 on code as well as English before changing ownership. Keep the
 existing cache and exact reduction as controls. Both devices returned
 to idle with metrics active and inference service state unchanged.
+
+### Can balancing cold experts improve tail latency?
+
+**Decision, 17 December.** Keep the current fixed stripes. Start
+alignment alone is worth at most 0.19 ms on English and 0.48 ms
+on repository documentation at fixed DMA envelope durations.
+Balancing whole misses also offers limited average headroom.
+The slowest steps are repeatable, and their traffic suggests a
+different experiment targeting reloads rather than placement.
+
+**Reproduction.** Begin with 9c92ddb and the profiling tools in
+this change. Run dec17ShiftCodeDocs/run.sh under the campaign
+root, using the same key-first binary as dec17GateShiftTrace.
+Set LENGTH=8192 SUITE=corpus REPEAT=7 TC_TURNOVER=solo TC_OUTPUTS=512
+PROFILE_WARM=1 and run `bash tools/benchmark_small_campaign.sh profile-extended`.
+The capture takes the first two requests of the full rotation.
+Warm up on C and capture the fresh documentation prompt. No prefix
+reuse. Both matched the original dec17GateShiftCode/before run
+on tokens, logit digests, prompt picks and remote counts.
+Both cards returned to idle. Service state was unchanged.
+
+Replay with dec17StripeBounds/run.sh. For example, from the raw root:
+
+```sh
+python3 -B dec17StripeBounds/tools/analyze_small_campaign.py --warm-continuation \
+  dec17ShiftCodeDocs/trial/long8192.sqlite dec17GateShiftCode/before/long8192
+```
+
+All previously reported fields reproduced exactly on that capture
+and both 21,800 traces. For each of 48 layers reconstruct whole
+misses from DMA bytes on each GPU using the layer's actual layout.
+For the fixed assignment sum the larger payload per layer. For
+perfect whole-expert balance count ceil(misses/2) experts instead.
+Divide by 53.6 GiB/s per card. For perfectly divisible weights divide
+total bytes by 107.1 GiB/s aggregate. Read stripe_link_bytes by group
+and divide by group size. Sum numerators before computing all-step
+means. These are isolated link service times under a bandwidth
+assumption, excluding computation, contention and cache churn.
+They grant simultaneous starts. Do not add start-skew savings.
+
+| Prompt and steps | Wall ms | MiB/step | Exposed DMA ms | Fixed ms | Balanced whole ms | Divisible ms |
+|---|---:|---:|---:|---:|---:|---:|
+| English, 511 | 32.33 | 160 | 3.43 | 2.68 | 2.48 | 1.46 |
+| English, slowest 26 | 44.00 | 510 | 10.63 | 7.99 | 6.68 | 4.65 |
+| English, other 485 | 31.71 | 141 | 3.05 | 2.40 | 2.25 | 1.29 |
+| Documentation, 511 | 42.03 | 577 | 12.02 | 8.87 | 7.73 | 5.26 |
+| Documentation, slowest 26 | 81.17 | 2,047 | 40.65 | 27.89 | 22.60 | 18.66 |
+| Documentation, other 485 | 39.94 | 499 | 10.49 | 7.85 | 6.93 | 4.55 |
+
+Wall is mean time inside the scalar markers, excluding gaps between
+steps. Group by descending duration within each capture. Expert
+DMA outside kernel execution accounted for 30.17 of the 41.23 ms
+tail gap on documentation. Only 1/511 steps had no misses there.
+Of 9,956 refill calls, 6,388 needed just one expert. On English
+2,860/3,459 did. Whole-expert rebalancing cannot shorten those
+single-miss transfers. Each trace samples only one fresh prompt.
+
+**Cross-check without tracing.** Rank the 511 zero-based transition
+indices by descending NVTX ifn_scalar_step duration, then independently
+by runs[1].decode_seconds in each untraced generation.json. The two
+top-26 sets shared 22/22/21 indices across the three English arms and
+26/23/24 for documentation in before/lanes/after order. In the first
+untraced documentation arm these indices averaged 76.03 ms versus
+37.09 ms elsewhere. The slow steps survive removal of profiling.
+A causal test should preserve the prompt, route and position sequence
+and distinguish first touches from reloading previously used experts.

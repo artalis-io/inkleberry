@@ -9,7 +9,7 @@ case ${1:-fast} in fast|tc-panel|tc-prefix|affinity-reference|affinity|mixed-tur
       ( ( ${1:-} = extended || ${1:-} = profile-extended ) &&
         ${LENGTH:-} = 8192 && ${TC_OUTPUTS:-1} != 1 && -z ${TC_PAIR:-} &&
         ${TC_VERIFY:-0} = 0 && ( ${TC_TURNOVER:-0} = 0 ||
-          ( ${1:-} = extended && ${TC_TURNOVER:-0} = solo && ${REPEAT:-3} = 7 ) ) ) ) ) ]]
+          ( ${TC_TURNOVER:-0} = solo && ${REPEAT:-3} = 7 ) ) ) ) ) ]]
 [[ $GPU0 != "$GPU1" ]]
 [[ ${MTP_STRIPED:-0} = 0 || ( ${MTP_STRIPED:-0} = 1 && ${1:-} = extended &&
                              ${TC_VERIFY:-0} = 1 && ${MTP_GROUPED:-0} = 1 ) ]]
@@ -510,7 +510,8 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     if [[ $profile = 1 && ${TC_TURNOVER:-0} = solo ]]; then
         [[ -z ${TC_PAIR:-} ]]
         if [[ $outputs != 1 ]]; then
-            [[ $repeats = 7 && ${SOLO_STRIPE:-0} = 1 && ${PROFILE_WARM:-0} = 1 && $n = 21800 && ${SUITE:-dev} = dev ]]
+            [[ $repeats = 7 && ${SOLO_STRIPE:-0} = 1 && ${PROFILE_WARM:-0} = 1 &&
+               ( ( $n = 21800 && ${SUITE:-dev} = dev ) || ( $n = 8192 && ${SUITE:-dev} = corpus ) ) ]]
             repeats=2
         fi
     elif [[ $profile = 1 && ${TC_PAIR:-} = protected && ${TC_TURNOVER:-0} = corpus ]]; then
@@ -566,7 +567,11 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
         exit 0
     fi
     options=()
-    if [[ ${SUITE:-dev} = corpus && ${TC_TURNOVER:-0} = solo ]]; then
+    if [[ ${TC_TURNOVER:-0} = solo && $profile = 1 && $outputs != 1 ]]; then
+        # Trace the first fresh decode after startup. Preserve the full control's input order.
+        [[ $repeats = 2 && ${#b[@]} -ge $n ]]
+        options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}")
+    elif [[ ${SUITE:-dev} = corpus && ${TC_TURNOVER:-0} = solo ]]; then
         # Rotate families in one process. Never replay the startup C passage.
         [[ $n = 8192 && $repeats = 7 && $outputs -gt 1 && ${TC_VERIFY:-0} = 0 ]]
         [[ ${#a[@]} -ge 2*n && ${#b[@]} -ge 2*n && ${#c[@]} -ge 2*n && ${#d[@]} -ge n ]]
@@ -574,10 +579,6 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
                   --extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}"
                   --extra-prompt-ids "${a[@]:n:n}" --extra-prompt-ids "${b[@]:n:n}"
                   --extra-prompt-ids "${c[@]:n:n}")
-    elif [[ ${TC_TURNOVER:-0} = solo && $profile = 1 && $outputs != 1 ]]; then
-        # Trace the first fresh decode after startup. Preserve the full control's input order.
-        [[ $repeats = 2 && ${#b[@]} -ge $n ]]
-        options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}")
     elif [[ ${TC_TURNOVER:-0} = solo || ${TC_TURNOVER:-0} = rounds ]]; then
         [[ ${SUITE:-dev} = dev && $repeats = 7 && ( $n = 8199 || $n = 21800 ) ]]
         if [[ $TC_TURNOVER = rounds ]]; then
