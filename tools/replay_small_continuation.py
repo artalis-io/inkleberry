@@ -3,11 +3,13 @@
 import argparse
 from collections import Counter, OrderedDict
 import json
+from math import isqrt
 from pathlib import Path
 
 from analyze_small_routes import Cache
 from bound_small_turnover import floor
 from inkling2_small_blocks import resident_bytes
+from replay_small_stages import replay as replay_frequency
 
 
 class StripeCache(Cache):
@@ -228,6 +230,20 @@ def residency_floor(trace, steps, actual, budgets=None):
                                 compulsory=bounds["distinct"] - initial,
                                 reload=bounds["empty"] - bounds["distinct"],
                                 minimum=bounds["empty"] - initial))
+        if mode == "stripe" and trace.get("striped") and trace.get("width") == 1:
+            # Use identical initial order, held picks and byte limits. The
+            # oracle alone can see future routes and evict partial experts.
+            seeds = {(l, int(e)): 4 * min(7, isqrt(n) // 4)
+                     for l, row in enumerate(trace["demand"]) for e, n in row.items()}
+            for gpu, device in enumerate(devices):
+                visits = [(l, [e for e in ids if e % 2 == gpu], None)
+                          for l, ids, *_ in trace["routes"]]
+                stage = dict(start=trace["initial"][gpu], payload=device["initial"],
+                             final=device["capacity"], visits=visits)
+                moved = replay_frequency(stage, seeds)["upload"]
+                if moved < device["minimum"]:
+                    raise ValueError("Frequency replay below offline transfer floor")
+                device["frequency_bytes"] = moved
         result[mode] = devices
     return result
 

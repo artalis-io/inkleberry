@@ -6750,3 +6750,120 @@ at unchanged other costs saves only 1.35 ms on repository format
 and 0.60 ms on English. Neither can close the gap to 40 tok/s.
 This rules out a ring-depth or first-copy-only campaign. Preserve
 the free-space check, device budget and slot publication protocol.
+
+### Can temporary protection reduce sustained reloads?
+
+**Model.** Use dec17FormatCaptureCode and dec17FormatCaptureLong.
+Each panel has six different prompts after the excluded first
+generation. Start with the actual per-device slot order. Replay 511
+scalar transitions per prompt in order, splitting by expert ID parity.
+Keep all picks of a visit protected and use the same search across 32
+frequency candidates. The simulated limit is each starting payload.
+No growth unless specified. Compare simulations within the same row.
+Allocator behavior, live growth and concurrent transfer rates are
+outside this model.
+
+Reproduce with run.sh in dec17Recent, dec17Increment,
+dec17MissRecent and dec17AdaptiveMiss. Check data for per-request
+results. The columns below are mean MiB per transition. Late uses
+the last 383 intervals. All use the same score aging and saturation.
+
+| Rule | Repository | Repository late | Long | Long late |
+|---|---:|---:|---:|---:|
+| Current frequency | 507.63 | 508.14 | 178.29 | 174.31 |
+| Recent 2,048 distinct keys, +8 | 488.04 | 483.03 | 183.98 | 180.89 |
+| Increase ordinary increment from 4 to 8 | 511.66 | 511.09 | 187.14 | 184.16 |
+| New fills only, +8 for 1,024 touches | 492.05 | 489.38 | 179.53 | 175.74 |
+| Same after at least 192 misses in previous 4,096 touches | 493.82 | 491.33 | 178.29 | 174.31 |
+
+The recent-key screen resets at normal score aging. The fill-only
+boost expires on another reference, eviction, age reset or after
+1,024 further touches on that device. Never apply the temporary
+bonus to permanent scores. The last row uses a per-device pressure
+threshold (4.69%). It starts disabled. A threshold of 128 already
+increased simulated long traffic. The 192 threshold was selected on
+these panels. Neither workload is an independent holdout.
+
+**Sensitivity.** dec17Grace/run.sh separately implements the last
+rule as a WindowFrequency subclass and uses replay_small_stages.
+At zero extra capacity all 24 totals (two policies per prompt) match
+the earlier replay to 0.001 MiB per transition. Alternate arm order
+by prompt and reverse within each four-run group. Grant any growth
+at the start to both arms. Values below are simulated, including the
+extra CPU time in process_time_ns over both stripe replays. The
+latter cannot directly predict GPU latency.
+
+| Extra MiB per GPU | Repository before → trial | Extra CPU ms/step | Long before → trial | Extra CPU ms/step |
+|---|---|---:|---|---:|
+| 0 | 507.63 → 493.82 | 0.150 | 178.29 → 178.29 | 0.074 |
+| 512 | 498.80 → 485.36 | 0.148 | 173.61 → 173.61 | 0.060 |
+| 1,024 | 489.99 → 477.22 | 0.118 | 169.24 → 169.24 | 0.067 |
+| 2,048 | 472.35 → 461.07 | 0.113 | 161.41 → 161.41 | 0.075 |
+
+At 53.6 GiB/s on one link 13.81 MiB is only 0.252 ms. Even if
+the entire transfer saving translated into latency, subtracting
+the observed CPU increment leaves about 0.10 ms on code. Simulated
+long traffic stayed unchanged on all six inputs at each budget.
+
+**Measured screen on core-1.** dec17GraceTrial/run.sh starts from
+731ab37 and the dec17HandoffCode format recipe. edit.py inserts the
+same Grace subclass used in dec17Grace/replay.py into an isolated copy
+of the driver and substitutes it only in prompt_frequency. Control
+2147202c7d68, trial 2fb5815ef406, CUDA 7f29667ce345, host
+893193a77653. The added policy is identified by the archived source
+hash, outside generation.json. Both use SCAN_FORMAT_BANDS=1 and
+`bash tools/benchmark_small_campaign.sh extended`. One process per
+arm, collected at different times. Exclude the first request. For
+each remaining request include every interval after the first token.
+Use the same 128 and 383 split as the maintained format screen.
+
+| Repository 8K | Earlier format | With temporary protection |
+|---|---:|---:|
+| Upload MiB/transition | 455.80 | 444.82 |
+| Decode pooled tok/s | 27.705 | 27.782 |
+| Median and range | 27.38 [26.34,30.21] | 27.44 [26.34,30.18] |
+| Early / late tok/s | 27.21 / 27.87 | 27.08 / 28.03 |
+| ITL p50/p95/p99 ms | 33.88/52.83/66.18 | 33.93/52.20/65.23 |
+| Prefill tok/s | 906 | 911 |
+| Median TTFT s | 9.100 | 9.069 |
+| Board J/transition | 12.27 | 11.55 |
+| Six requests s | 164.94 | 164.34 |
+
+All seven generations matched tokens, both logit digests, prompt picks
+and remote counts. The scratch driver passed 89 refill tests. No
+observed process filesystem inputs or fresh storage traffic. Trial
+peaks 92,162/92,726 MiB sampled and RSS 374,790,084 KiB. Both devices
+returned to idle. Service state was unchanged.
+
+**Reject integration.** Uploads dropped 2.41%. The trial won on
+four of six full decodes with a paired median of 0.080 ms saved per
+interval. The later portion improved on all six, but the early portion
+lost on four. A 0.28% overall change against a historical control
+does not justify extra bookkeeping. No return control, long GPU run,
+sanitizer or held-out claim for this abandoned screen.
+
+**Remaining transfer opportunity.** dec17GraceFloor/run.sh repeats
+the following command for Code/8192 and Long/21800. The striped
+scalar report now adds frequency_bytes using the same seeds and
+32-slot search as the driver. Cross-checked all twelve fresh totals
+against dec17AdaptiveMiss to 0.001 MiB per transition. No change to
+non-striped or joint replay.
+
+```sh
+python3 -B tools/replay_small_continuation.py --residency-floor \
+  "$RAW/dec17FormatCaptureCode/capture/long8192"
+```
+
+| Fixed initial bytes, MiB/transition | LRU | Frequency | Compulsory | Offline reload | Offline minimum |
+|---|---:|---:|---:|---:|---:|
+| Repository | 574.34 | 507.63 | 187.14 | 61.91 | 249.05 |
+| Long | 239.90 | 178.29 | 101.78 | 13.97 | 115.75 |
+
+The ideal policy uses future routes and can evict part of an expert.
+It is an optimistic bound, unavailable to inference. At fixed initial
+capacity the 258.58 and 62.54 MiB gaps correspond to 4.71 and 1.14 ms
+of serial service at 53.6 GiB/s. Live payload growth, staging cost and
+overlapping links preclude using these values as throughput estimates.
+Even the long-panel modeled headroom is small compared with the
+5.14 ms needed to reach 40 tok/s from 33.18. Keep the two workloads
+separate when ranking further decode work.

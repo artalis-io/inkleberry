@@ -304,6 +304,27 @@ class Decode(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reconcile"):
             residency_floor(trace, 2, [0, 1])
 
+    def test_striped_frequency_floor_holds_active_slots_and_uses_prompt_counts(self):
+        initial = [[[l, e] for l in range(48) for e in range(g, 8, 2)] for g in range(2)]
+        size = resident_bytes(0)
+        routes = [[l, list(range(8)), 0, 100, 0] for l in range(48)]
+        # First visit replaces expert 6. Prompt demand favors layer 1
+        # over 6 even though layer 1 is older in the initial stripe.
+        initial[0].append(initial[0].pop(3))
+        routes[0] = [0, [0, 1, 2, 3, 4, 5, 7, 8], size, 100, 0]
+        demand = [{str(e): 256 for e in range(8)} for _ in range(48)]
+        demand[0]["6"] = 1
+        trace = dict(initial=initial, routes=routes, striped=True, width=1, demand=demand, pinned=[])
+        a, b = residency_floor(trace, 1, [size, 0])["stripe"]
+        self.assertEqual(a["minimum"], size)
+        self.assertEqual(a["frequency_bytes"], size)
+        self.assertGreater(a["lru"], size)
+        self.assertEqual(b["frequency_bytes"], 0)
+        demand[0]["6"] = 256
+        self.assertGreater(residency_floor(trace, 1, [size, 0])["stripe"][0]["frequency_bytes"], size)
+        grown = [d["initial"] + size for d in (a, b)]
+        self.assertEqual(residency_floor(trace, 1, [size, 0], grown)["stripe"][0]["frequency_bytes"], size)
+
     def test_initial_owner_assigns_new_picks_to_layer_owner(self):
         initial = [[[l, e] for l in range(48) for e in range(8)] for _ in range(2)]
         routes = [[l, list(range(8)), 0, 100, 0] for l in range(48)]
