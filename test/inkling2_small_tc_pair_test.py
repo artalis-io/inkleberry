@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from inkling2_small_tc_pair import (alternate, prefetch_comparison, rank_prompt, qualify,
-                                     retention_comparison, stage_comparison, stage_ownership, warm_rates)
+                                     retention_comparison, stage_comparison, stage_ownership, stage_refill_comparison, warm_rates)
 
 
 class PairTest(unittest.TestCase):
@@ -147,7 +147,7 @@ class PairTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             stage_ownership(run)
 
-    def test_stage_retention_comparison(self):
+    def stage_fixture(self):
         serial, lru = self.turnover_fixture()
         for data in (serial, lru):
             data.update(prefill_profile="native-nvfp4x4-f32-v1", expert_window_rows=8192)
@@ -165,6 +165,45 @@ class PairTest(unittest.TestCase):
         frequency = deepcopy(lru)
         for run in frequency["runs"]:
             run["cache_trial"] = "stage-local-sqrt7"
+        return serial, lru, frequency
+
+    def test_overlap_with_copy_teams(self):
+        serial, _, base = self.stage_fixture()
+        for panel in (serial, base):
+            panel.update(layer_cut=24, expert_pinned_mib=0, pageable_backing="private-shard-willneed-v1")
+            panel["cache"]["head_on_first"] = True
+        for run in base["runs"]:
+            for key in ("prefill_ram", "decode_ram"):
+                run[key] = dict(evictions=0, process_storage_read_bytes=0)
+            for lane in run["lanes"]:
+                for tier in lane["prefill_expert_tiers"]:
+                    tier["pinned_upload_bytes"] = 0
+            for tier in run["decode_expert_tiers"]:
+                tier["pinned_upload_bytes"] = 0
+        trial = deepcopy(base)
+        trial["decode_stage"] = dict(cpus=list(range(14)), pinned_mib=12, chunk_mib=1, sha256="d"*64)
+        for run in trial["runs"]:
+            for tier in run["decode_expert_tiers"]:
+                tier["staged_upload_bytes"] = tier["expert_upload_bytes"]
+        result = stage_refill_comparison(serial, base, trial)
+        self.assertEqual(result["control"], result["staged"])
+        with self.assertRaises(ValueError):
+            stage_refill_comparison(serial, trial, base)
+        for change in (lambda r: r["decode_ram"].update(evictions=1),
+                       lambda r: r.pop("stage_spans"), lambda r: r.update(remote_picks=4),
+                       lambda r: r["decode_expert_tiers"][1].update(staged_upload_bytes=0),
+                       lambda r: r["lanes"][0].update(schedule="other")):
+            broken = deepcopy(trial)
+            change(broken["runs"][0])
+            with self.assertRaises(ValueError):
+                stage_refill_comparison(serial, base, broken)
+        base["runs"][0]["decode_expert_tiers"][0]["hits"] += 1
+        base["runs"][0]["decode_expert_tiers"][1]["hits"] -= 1
+        with self.assertRaisesRegex(ValueError, "local stage traffic"):
+            stage_refill_comparison(serial, base, trial)
+
+    def test_stage_retention_comparison(self):
+        serial, lru, frequency = self.stage_fixture()
         result = retention_comparison(serial, lru, frequency)
         self.assertEqual(result["lru"], result["frequency"])
         self.assertEqual(len(result["lru"]["pairs"]), 2)

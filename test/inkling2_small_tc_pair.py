@@ -36,7 +36,7 @@ def alternate(steps, records, limit, eos, start, pair=None):
     return paired_steps
 
 
-def qualify(serial, trial, *, peer=False, window8k=False):
+def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False):
     """Match each independent history against the corresponding isolated execution."""
     def settings(panel):
         return {key: value for key, value in panel.items() if key not in ("runs", "tc_interleave", "tc_pair_attention")}
@@ -66,13 +66,15 @@ def qualify(serial, trial, *, peer=False, window8k=False):
     if parallel and mode != "stripe":
         raise ValueError("Invalid parallel refill configuration")
     staged = "decode_stage" in config
+    if stage_refill and (mode != "scalar" or not staged or parallel or peer or window8k):
+        raise ValueError("Expected independent scalar stage refill")
     if "decode_stage" in serial:
         raise ValueError("Expected an unstaged serial control")
     if staged:
         tag = config.pop("decode_stage")
         cpus = tag.get("cpus") if isinstance(tag, dict) else None
         digest = tag.get("sha256") if isinstance(tag, dict) else None
-        if (parallel is not True or not isinstance(cpus, list) or len(cpus) != 14
+        if ((parallel is not True and not stage_refill) or not isinstance(cpus, list) or len(cpus) != 14
                 or any(type(cpu) is not int or not 0 <= cpu < 1024 for cpu in cpus)
                 or len(set(cpus)) != 14 or tag.get("pinned_mib") != 12 or tag.get("chunk_mib") != 1
                 or not isinstance(digest, str) or len(digest) != 64
@@ -170,6 +172,9 @@ def qualify(serial, trial, *, peer=False, window8k=False):
                 or left[0] >= right[0] or (not expected and any(a >= b for a, b in zip(left, right)))
                 or any(b >= a for b, a in zip(right, left[1:]))):
             raise ValueError("Out-of-order independent steps")
+
+        if stage_refill:
+            check_local_stages(trial, run)
 
     if peer and not any(rows for _, rows in previous):
         raise ValueError("No remote execution")
@@ -272,10 +277,24 @@ def stage_ownership(run):
                 head_reacquire_s=head_delay)
 
 
-def _stage_arm(ref, panel, alternating, overlap, cache=None):
+def check_local_stages(panel, run):
+    """The two device owners borrow a common non-evicting mapped bank."""
+    if (panel.get("layer_cut") != 24 or panel["cache"].get("head_on_first") is not True
+            or panel.get("expert_pinned_mib") != 0 or panel.get("pageable_backing") != "private-shard-willneed-v1"
+            or any(run.get(key, {}).get("evictions") != 0 for key in ("prefill_ram", "decode_ram"))
+            or "stage_spans" not in run or "remote_picks" in run or "parallel_refills" in run):
+        raise ValueError("Invalid local stage configuration")
+    transitions = sum(len(lane["tokens"]) - 1 for lane in run["lanes"])
+    for tier in run["decode_expert_tiers"]:
+        if tier["hits"] + tier["misses"] != 24 * 8 * transitions or tier["pinned_upload_bytes"]:
+            raise ValueError("Unexpected local stage traffic")
+    return stage_ownership(run)
+
+
+def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=False):
     if panel.get("tc_interleave") != "scalar" or "tc_pair_attention" in panel:
         raise ValueError("Expected independent scalar steps")
-    qualify(ref, panel)
+    qualify(ref, panel, stage_refill=stage_refill)
     for run in panel["runs"]:
         if run.get("cache_trial") != cache or (cache is None and "cache_trial" in run):
             raise ValueError("Cache trial would confound stage comparison")
@@ -289,6 +308,21 @@ def _stage_arm(ref, panel, alternating, overlap, cache=None):
                 raise ValueError("Incomplete or mistimed prompt schedule")
             check_prompt_tiers(lane)
     return pair_summary(panel)
+
+
+def stage_refill_comparison(serial, control, candidate):
+    """Vary only copy teams in the alternating-prompt, two-stage experiment."""
+    if (serial.get("prompt_prefetch") != "previous-window-yield-v1"
+            or serial.get("prefill_profile") != "native-nvfp4x4-f32-v1"
+            or "decode_stage" in control):
+        raise ValueError("Expected unmodified Small serial and stage controls")
+    ref = dict(serial, prompt_prefetch="pair-next-layer-yield-v1")
+    result = {}
+    for name, panel in (("control", control), ("staged", candidate)):
+        summary = _stage_arm(ref, panel, True, True, "stage-local-sqrt7", stage_refill=name == "staged")
+        summary["ownership"] = [check_local_stages(panel, r) for r in panel["runs"]][1:]
+        result[name] = summary
+    return result
 
 
 def retention_comparison(serial, lru, frequency):
@@ -407,9 +441,17 @@ if __name__ == "__main__":
                         metavar=("SEQUENTIAL", "OVERLAP", "ALTERNATING"),
                         help="Check combined trial against the other three schedule combinations")
     parser.add_argument("--retention-control", type=Path, help="Matched LRU control for stage-local frequency")
+    parser.add_argument("--stage-refill-control", type=Path, help="Matched scalar overlap without copy teams")
     args = parser.parse_args()
     control = json.loads(args.serial.read_text())
     panel = json.loads(args.trial.read_text())
+    if args.stage_refill_control:
+        if any((args.peer, args.window8k, args.prefetch_control, args.sequential_control,
+                args.stage_controls, args.retention_control)):
+            parser.error("Stage refill comparison requires only serial, unstaged and staged panels")
+        before = json.loads(args.stage_refill_control.read_text())
+        print(json.dumps(stage_refill_comparison(control, before, panel), allow_nan=False))
+        raise SystemExit
     if args.retention_control:
         if args.peer or args.window8k or args.prefetch_control or args.sequential_control or args.stage_controls:
             parser.error("Retention comparison requires only the serial oracle, LRU and frequency")
