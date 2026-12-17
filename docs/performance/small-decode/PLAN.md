@@ -5243,3 +5243,71 @@ happens once in 511 intervals, so even pooled p99 misses it. Replay
 dec17GateReport/run.sh to verify the new solo_phase first interval
 median and maximum against all six arms. Future work should target
 parallelism that leaves weight placement stable across phases.
+
+### What makes the slowest decode steps expensive?
+
+Replay dec17StepTail/run.sh on the three dec17MapRouteProf databases.
+The new step_tail report leaves every previous field unchanged. For
+each 511-step English trace rank whole scalar NVTX ranges by duration.
+Take the longest 26 (ceiling of 5%, earlier steps win ties). Exclude
+inter-step gaps. Reconcile expert bytes with the full trace and reject
+activity between steps. Average each group separately. The groups may
+contain different token positions across builds.
+
+| Order | Group | Step ms | Expert MiB | Expert DMA outside kernels ms | Neither GPU busy ms |
+|---|---|---:|---:|---:|---:|
+| Host | Slowest 26 | 46.94 | 512.47 | 10.66 | 14.77 |
+| Host | Other 485 | 33.98 | 141.40 | 3.03 | 9.73 |
+| Device | Slowest 26 | 46.59 | 505.13 | 10.49 | 14.60 |
+| Device | Other 485 | 33.95 | 141.86 | 3.03 | 9.72 |
+| Device plus mapped | Slowest 26 | 46.05 | 513.02 | 10.62 | 13.98 |
+| Device plus mapped | Other 485 | 33.43 | 141.44 | 3.03 | 9.25 |
+
+On the device-order trace, 7.46 ms of the 12.64 ms difference
+occurred during expert uploads with no concurrent kernel on either
+GPU. Another 4.88 ms occurred with neither kernels nor copies on
+either device. These disjoint intervals account for 98% of the
+difference. Other transfers can overlap expert DMA. Treat this as
+time attribution only. The comparison cannot show that eliminating
+a transfer would save its full duration, or that OS scheduling
+caused the idle time. Prioritize reducing exposed expert refills and
+the waiting around them. Preserve the measured cache capacity when
+testing overlap. Keep device ordering experimental.
+
+### Reverse the ordering experiment
+
+Repeat dec17OrderLong in reverse, device / host / device. The first
+wrapper stopped before inference because the current projection
+source differed from the archived one. dec17OrderReverse2/run.sh
+restores the original scratch source, checks both archived library
+hashes and reverses only the arm selection in the old launch script.
+Same seven prompts per process, one warm-up then six fresh requests
+with 21,800 inputs and 512 outputs. Use solo_rotation on each
+{before,lanes,after}/long21800/generation.json. The two panels ran
+at different times. Low-priority CPU trace replay on CPU 68 overlapped
+part of the first reverse arm.
+
+| Panel and order | Decode tok/s | Pooled p99 ms | Prefill tok/s | Six requests s |
+|---|---:|---:|---:|---:|
+| Original host | 30.608 | 48.73 | 2,131 | 161.54 |
+| Original device | 30.736 | 47.95 | 2,133 | 161.07 |
+| Original host | 30.408 | 49.02 | 2,130 | 162.23 |
+| Reverse device | 30.753 | 48.16 | 2,131 | 161.08 |
+| Reverse host | 30.381 | 48.37 | 2,123 | 162.52 |
+| Reverse device | 30.866 | 48.08 | 2,129 | 160.78 |
+
+Device minus host using the midpoint of the two outer arms gave
++0.228 and +0.428 tok/s, −0.927 and −0.249 ms p99. Across the
+three processes per build, median rate improved 30.408 → 30.753
+(+1.13%) and median pooled p99 fell 48.73 → 48.08 ms. Taking
+per-prompt medians across the three processes per build improved
+rate on 6/6 and nearest-rank p99 on 5/6. These are repeated prompts
+in the same order within each process. The 9,198 intervals per build
+are correlated. This supports a small effect on this rotation, with
+no claim of statistical significance or generalization to holdouts.
+
+All 42 generations matched archived token IDs, both logit digests,
+prompt picks and remote counts. No observed swaps or fresh process
+storage reads. Fresh expert traffic 147.13–147.15 MiB/transition.
+Reverse peak RSS 380,780,300 KiB, sampled GPU peaks 93,352/94,880
+MiB. Both cards returned to idle. No service state changes.

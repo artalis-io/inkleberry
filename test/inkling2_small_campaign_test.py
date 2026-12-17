@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -29,6 +29,19 @@ class Continuation(unittest.TestCase):
         self.assertEqual(result["decode_tps"], 1022 / (0.375 + 1020 * 0.03125))
         with self.assertRaisesRegex(ValueError, "Missing decode intervals"):
             solo_phase([rows[0], dict(rows[1], decode_seconds=[])])
+
+    def test_warm_step_tail(self):
+        steps = [(0, 100), (110, 150)]
+        events = [(5, 65, 0, 1, 80), (15, 55, 1, None, 0), (111, 121, 1, 0, 16)]
+        activity = [(a, b) for a, b, *_ in events]
+        result = warm_step_tail(steps, events, activity, 96)
+        self.assertEqual(result["slowest_5pct"], dict(calls=1, wall_s=1e-7, idle_s=4e-8,
+                                                   expert_bytes=80, exposed_expert_s=2e-8))
+        self.assertEqual(result["rest"]["expert_bytes"], 16)
+        with self.assertRaisesRegex(ValueError, "Unreconciled"):
+            warm_step_tail(steps, events, activity, 95)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            warm_step_tail(steps, events, sorted(activity + [(101, 105)]), 96)
 
     def test_synchronous_callback_gaps(self):
         spans = [(2, 20, "attention"), (23, 28, "resident"), (28, 36, "attention")]

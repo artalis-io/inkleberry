@@ -1148,6 +1148,27 @@ def check_continuation_panel(trial, control, captures, references, warm, refills
     return stripe
 
 
+def warm_step_tail(steps, events, activity, expected_bytes):
+    """Split synchronous steps by duration, counting expert DMA outside kernel time."""
+    if not steps:
+        raise ValueError("Missing decode steps")
+    slow = set(sorted(steps, key=lambda span: span[1] - span[0], reverse=True)[:(len(steps) + 19) // 20])
+    spans = [(a, b, "slowest_5pct" if (a, b) in slow else "rest") for a, b in steps]
+    start, end = steps[0][0], steps[-1][1]
+    result = stage_activity(spans, activity, start, end)
+    if any(row["idle_s"] != row["wall_s"] for row in result.values() if not row["calls"]):
+        raise ValueError("Device activity outside decode steps")
+    result = {k: row for k, row in result.items() if row["calls"]}
+    uploads = expert_uploads(steps, ((a, b, kind, n) for a, b, _, kind, n in events))
+    for (_, _, label), upload in zip(spans, uploads, strict=True):
+        row = result[label]
+        row["expert_bytes"] = row.get("expert_bytes", 0) + upload["pinned_bytes"] + upload["pageable_bytes"]
+        row["exposed_expert_s"] = row.get("exposed_expert_s", 0) + upload["exposed_s"]
+    if sum(row["expert_bytes"] for row in result.values()) != expected_bytes:
+        raise ValueError("Unreconciled step uploads")
+    return result
+
+
 def continuation(path, reference, *, warm=False, refills=False):
     """Check all generations up to the captured scalar decode."""
     trial = json.loads((path.with_suffix("") / "generation.json").read_text())
@@ -1213,6 +1234,9 @@ def continuation(path, reference, *, warm=False, refills=False):
                 rows = device_spans(db, interval)
                 spans = list(stripe_post_windows(posts, ((a, b) for a, b, _ in dma)))
                 detail["stripe_skew"] = stripe_start_skew(spans, dma)
+                detail["step_tail"] = warm_step_tail(
+                    steps, expert_events(db, interval, staged), device_spans(db, interval),
+                    uploads["pinned_bytes"] + uploads["pageable_bytes"])
                 grids = db.execute("""
                     SELECT k.start,k.end,k.deviceId,k.gridX,k.gridY,k.gridZ
                     FROM CUPTI_ACTIVITY_KIND_KERNEL k JOIN StringIds s ON s.id=k.shortName
