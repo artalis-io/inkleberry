@@ -968,18 +968,30 @@ def scalar_stripe_handoff(rows, steps, remote):
     return expected
 
 
+def check_continuation_panel(trial, control, captures, references, warm, refills):
+    """Match both warm-up and measured histories, including fresh-prompt rotation."""
+    stripe = trial.get("continuation") == "scalar-stripe-v1"
+    if stripe and (not warm or refills):
+        raise ValueError("Use --warm-continuation for striped solo decode")
+    if warm and trial.get("prompt_turnover"):
+        prompts = control["prompts"]
+        if (not stripe or len(prompts) != references or len(prompts) != 7
+                or len(set(map(tuple, prompts))) != 7 or trial["prompts"] != prompts[:2]):
+            raise ValueError("Mismatched fresh decode prefix")
+        control = dict(control, prompts=prompts[:2])
+    if (trial != control or (not stripe and trial.get("continuation") != "scalar-layer-owner-v1")
+            or captures != (2 if warm else 1) or references < captures
+            or warm and len(trial["prompts"]) != (2 if trial.get("prompt_turnover") else 1)):
+        raise ValueError("Mismatched continuation profile")
+    return stripe
+
+
 def continuation(path, reference, *, warm=False, refills=False):
     """Check all generations up to the captured scalar decode."""
     trial = json.loads((path.with_suffix("") / "generation.json").read_text())
     control = json.loads((reference / "generation.json").read_text())
     runs, original = trial.pop("runs"), control.pop("runs")
-    stripe = trial.get("continuation") == "scalar-stripe-v1"
-    if stripe and (not warm or refills):
-        raise ValueError("Use --warm-continuation for striped solo decode")
-    if (trial != control or (not stripe and trial.get("continuation") != "scalar-layer-owner-v1")
-            or len(runs) != (2 if warm else 1) or len(original) < len(runs)
-            or warm and len(trial["prompts"]) != 1):
-        raise ValueError("Mismatched continuation profile")
+    stripe = check_continuation_panel(trial, control, len(runs), len(original), warm, refills)
     for run, baseline in zip(runs, original):
         if (len(run["tokens"]) < 2 or len(run["decode_seconds"]) != len(run["tokens"]) - 1
                 or run.get("continuation_trace") or run["decode_swap_bytes"] != [0, 0]

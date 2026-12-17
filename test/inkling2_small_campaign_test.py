@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_submit import submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
-from analyze_small_campaign import stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
+from analyze_small_campaign import check_continuation_panel, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
 
 class Continuation(unittest.TestCase):
@@ -322,6 +322,25 @@ class Continuation(unittest.TestCase):
             scalar_refills(steps, spans, [(1, 3, 0, 1, mx)], tiers, 24)
         with self.assertRaisesRegex(ValueError, "cache counters"):
             scalar_refills(steps, spans, events[:-1], tiers, 24)
+
+    def test_fresh_trace_requires_ordered_prefix_of_full_solo_panel(self):
+        prompts = [[i, 42] for i in range(7)]
+        control = dict(continuation="scalar-stripe-v1", prompt_turnover=True, prompts=prompts)
+        trial = dict(control, prompts=prompts[:2])
+        self.assertTrue(check_continuation_panel(trial, control, 2, 7, True, False))
+        self.assertEqual(len(control["prompts"]), 7)
+        for candidate in (prompts[1::-1], prompts[1:3], prompts[0:3:2], prompts[:1]):
+            with self.assertRaises(ValueError):
+                check_continuation_panel(dict(trial, prompts=candidate), control, 2, 7, True, False)
+        for changes in (dict(continuation="scalar-layer-owner-v1"), dict(prompt_turnover=False)):
+            with self.assertRaises(ValueError):
+                check_continuation_panel(dict(trial, **changes), dict(control, **changes), 2, 7, True, False)
+        for panel in (prompts[:2], prompts[:-1] + prompts[:1]):
+            with self.assertRaises(ValueError):
+                check_continuation_panel(trial, dict(control, prompts=panel), 2, len(panel), True, False)
+        for args in ((1, 7, True, False), (2, 6, True, False), (2, 7, False, False), (2, 7, True, True)):
+            with self.assertRaises(ValueError):
+                check_continuation_panel(trial, control, *args)
 
     def test_warm_decode_checks_both_histories_range_and_device_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:

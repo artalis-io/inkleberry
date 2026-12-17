@@ -500,7 +500,11 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     [[ ${REPEAT:-3} = 3 || ${REPEAT:-3} = 7 ]]
     repeats=${REPEAT:-3}
     if [[ $profile = 1 && ${TC_TURNOVER:-0} = solo ]]; then
-        [[ $outputs = 1 && -z ${TC_PAIR:-} ]]
+        [[ -z ${TC_PAIR:-} ]]
+        if [[ $outputs != 1 ]]; then
+            [[ $repeats = 7 && ${SOLO_STRIPE:-0} = 1 && ${PROFILE_WARM:-0} = 1 && $n = 21800 && ${SUITE:-dev} = dev ]]
+            repeats=2
+        fi
     elif [[ $profile = 1 && ${TC_PAIR:-} = protected && ${TC_TURNOVER:-0} = corpus ]]; then
         # Capture the second decode, keeping the complete serial-oracle panel.
         [[ $repeats = 3 ]]
@@ -562,6 +566,10 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
                   --extra-prompt-ids "${c[@]:0:n}" --extra-prompt-ids "${d[@]:0:n}"
                   --extra-prompt-ids "${a[@]:n:n}" --extra-prompt-ids "${b[@]:n:n}"
                   --extra-prompt-ids "${c[@]:n:n}")
+    elif [[ ${TC_TURNOVER:-0} = solo && $profile = 1 && $outputs != 1 ]]; then
+        # Trace the first fresh decode after startup. Preserve the full control's input order.
+        [[ $repeats = 2 && ${#b[@]} -ge $n ]]
+        options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}")
     elif [[ ${TC_TURNOVER:-0} = solo || ${TC_TURNOVER:-0} = rounds ]]; then
         [[ ${SUITE:-dev} = dev && $repeats = 7 && ( $n = 8199 || $n = 21800 ) ]]
         if [[ $TC_TURNOVER = rounds ]]; then

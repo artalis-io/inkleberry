@@ -3966,3 +3966,61 @@ fall from 81.93 to 61.24 ms on C and 74.32 to 42.59 ms on docs
 just to match the scalar return. Prioritize shared target costs and
 scalar latency before investing in proposal gating. No promotion
 from these two short inputs. No Mini, public API or ABI changes.
+
+### Fresh 21,800-token handoff into scalar decode
+
+Can the earlier repeated 8K C trace predict where to optimize a fresh
+long request? On core-1 (`rtx-85b4`), replay the columns QA tail recipe
+with the same checkpoint and libraries, four-component native NVFP4
+prefill and existing scalar striped arithmetic. The first request warms
+the worker with C. The second uses unseen English prose with prefix
+reuse off. The profiler captures only its 511 transitions after the
+first prediction. This is one development trace, not a throughput trial.
+
+Raw root `/data/scratch/ifn-small-cuda-expert.w5A5zpgX/profile-src/campaign-1797288641400`.
+Use the environment in `dec17FreshLongTrace/run.sh` (CUDA 1c3d5fc14c5a,
+host fc322a34e7aa, stage f8145faad052) with a fresh OUT. Retain the
+seven-request untraced control. The trace stops after its first two
+prompts. The final runner additionally checks REPEAT=7 before capture.
+
+```bash
+export TC_OUTPUTS=512 DECODE_LOCAL_LRU=frequency LENGTH=21800 REPEAT=7 SUITE=dev
+export TC_TURNOVER=solo SOLO_STRIPE=1 OUT=$PWD/trial
+PROFILE_WARM=1 bash tools/benchmark_small_campaign.sh profile-extended
+python3 -B tools/analyze_small_campaign.py --warm-continuation \
+  trial/long21800.sqlite ../dec17ColumnsQA/tail/long21800 >summary.json
+```
+
+Reanalysis reproduced summary SHA-256 prefix f57140907a89. Both requests
+matched tokens, prefill and continuation logit hashes, selection counts
+and remote pick counts. English logit digest prefix 5ce1ea455494.
+Untraced English reached 28.17 tok/s with median/p95/p99 intervals
+34.56/42.43/50.81 ms (sorted samples at indices 255/485/505).
+Under tracing it reached 26.84 tok/s and uploaded an additional
+14,929,920 and 38,817,792 expert bytes on GPU 0 and 1 respectively.
+Exclude the trace from equal-traffic A/B comparisons.
+
+Use ordered `ifn_scalar_step` NVTX ranges from first start to last end
+of each slice, call `analyze(db, interval)` and sum the byte field of
+`expert_events(db, interval, True)` for non-null source kinds. Times
+are ms per transition, partitioned across both GPUs without overlap.
+
+| Transitions | Wall | Kernel only | Copy only | Both | Neither | Pinned expert MiB/transition |
+|---|---:|---:|---:|---:|---:|---:|
+| 1–63 | 41.79 | 21.23 | 6.24 | 0.02 | 14.31 | 263.30 |
+| 64–127 | 37.03 | 21.10 | 4.12 | 0.02 | 11.79 | 160.85 |
+| 128–511 | 36.51 | 21.14 | 3.74 | 0.02 | 11.63 | 143.39 |
+
+In the last slice 5.48 ms of the neither bucket fell inside decode
+post callbacks and 4.93 ms in the gaps preceding layer, attention
+and post callbacks. These include required CPU work and tracing.
+Across all steps, 21,068 of 24,528 post callbacks had no expert
+upload yet contributed 1.845 s of idle time. Even removing all copy-only
+time from the last slice leaves 32.78 ms per transition (~30.5 tok/s)
+at fixed other costs. The repeated C trace overstated the benefit
+available from faster copies for this workload.
+
+Next isolate resident dispatch and host residual preparation against
+the same control. Preserve the prefill profile and state handoff.
+Changing only decode arithmetic would require an independent numerical
+check. No production kernel, runtime or Mini changes in this trace.
