@@ -25,6 +25,19 @@ class Stages(unittest.TestCase):
         self.assertEqual(observed["fixed_floor"], observed["uploaded"])
         self.assertEqual(replay(self.stage, {}), dict(upload=384*self.size, fresh=0))
 
+    def test_capacity_limits(self):
+        # The complete working set fits. Only first touches outside the
+        # recorded initial set remain, or none with ideal preloading.
+        room = 192*self.size
+        stats = account(self.stage, 0, self.tier, 4, capacity=room)
+        self.assertEqual(stats["fixed_at_cap"], 184*self.size)
+        self.assertEqual(stats["ideal_at_cap"], 0)
+        tight = account(self.stage, 0, self.tier, 4, capacity=self.stage["final"])
+        self.assertEqual(tight["fixed_at_cap"], stats["fixed_floor"])
+        self.assertEqual(tight["ideal_at_cap"], 376*self.size)
+        with self.assertRaisesRegex(ValueError, "capacity"):
+            account(self.stage, 0, self.tier, 4, capacity=self.stage["final"]-1)
+
     def test_group_only_matching_ordinals(self):
         # The first owner finishes two steps before the other starts.
         spans = [[[0, a, a+1], [1, a+1, a+2], [0, a+2, a+3],
@@ -83,6 +96,10 @@ class Stages(unittest.TestCase):
         stats = analyze(trace, run, prompts, 2)
         self.assertEqual(stats["transitions"], 4)
         self.assertEqual(stats["stages"][1]["scale1"]["upload"], tier["expert_upload_bytes"])
+        run["cache_trial"] += "-mean"
+        self.assertEqual(analyze(trace, run, prompts, 2), stats)
+        with self.assertRaises(ValueError):
+            analyze(trace, dict(run, cache_trial="unknown"), prompts, 2)
         trace["demand"][5]["1"] += 1
         with self.assertRaises(ValueError):
             analyze(trace, run, prompts, 2)

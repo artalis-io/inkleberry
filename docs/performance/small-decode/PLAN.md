@@ -7519,3 +7519,81 @@ as control. Before building another scheduler, compare these required
 reductions against offline minimum demand at the actual B=4 and B=8
 capacities. For B=2 focus on simultaneous computation and movement
 within each stage, beyond advancing just the head and first attention.
+
+### Can eviction alone put stage pairs within the transfer targets?
+
+**17 December, core-1.** Repeat the B=4 sum and B=8 mean prompt
+scores from dec17BoundFour and dec17WideMean with route recording.
+The hardware, kernels, cache policy and 24/24 split stay fixed. Each
+stage handles two independent histories at a time. Record resident
+keys at prefill handoff, the sixteen ordered selections and absent
+IDs before each layer visit, then the end payload. Trace overhead
+can change pair arrival order. Use these runs for bytes only.
+
+Raw scripts, instrument.patch, stage.so and routesN.json are under
+dec17BoundTrace and dec17WideMeanTrace. Both use native.so
+effd35b61ca0, layerhost.so 00ea580dc5fa and stage.so f8145faad052
+(SHA-256 prefixes). Run the following from the repository with RAW
+pointing to the campaign root. dec17CapFull contains the replay output.
+The initial dec17CapAnalysis and dec17CapCurrent attempts stopped on
+an obsolete WindowFrequency constructor in scratch. Use the complete
+current Python tools and test helpers together.
+
+```sh
+for tag in Bound WideMean; do
+  d="$RAW/dec17${tag}Trace"
+  test -f "$d/passed" || exit 1
+  python3 -B tools/replay_small_stages.py --capacity \
+    "$d/protected/pair8192/interleaved.json" "$d" > "$tag.jsonl" || exit 1
+done
+```
+
+Exclude the first cohort. Sum both device counters and divide by
+total timed transitions, 127 per lane. Prompt length 8,192, output
+length 128. All traffic below is expert payload in MiB per transition.
+Reconcile misses, hits, total bytes and MX bytes per device before
+replay. At each visit protect the full pair union. The offline model
+can evict fractions of experts in farthest-next-use order. It knows
+every subsequent route, which a running decoder cannot do.
+
+* End payload grants each stage its recorded final payload from the
+  beginning. This is a sensitivity test since capacity varies.
+* Full cap grants all 74 and 80 GiB to the respective stages from
+  the start, preserving exactly which experts prefill left resident.
+* Ideal start also gives free choice of initial contents. Subtract
+  at most one cache fill from the empty-start minimum per GPU.
+  This is a lower bound with no charge for arranging that placement.
+
+| Width | Steps | Actual (cohort range) | First absent | Lost before first use | Reload | End payload | Full cap | Ideal start |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| B=4 | 3,048 | 922.53 (630–1,163) | 296.62 | 61.17 | 564.73 | 523.63 | 464.07 | 341.67 |
+| B=8 | 2,032 | 1,255.57 (1,080–1,431) | 205.51 | 35.70 | 1,014.36 | 669.88 | 535.26 | 462.38 |
+
+First absent means first use of an expert missing at handoff.
+Reloads account for 61% and 81% of uploads. Actual GPU 0/1 demand
+was 388/535 and 531/725 MiB. Average end payloads were 70.75/73.42
+and 66.88/69.50 GiB. Even granting end payload immediately, the best
+of the four online seed scales and unseeded replay used 898.25 and
+1,255.50 MiB. These estimates omit allocation and compute time.
+
+At 53.48 and 53.56 GiB/s aggregate staged, budget = GiB/s × 1,024
+divided by target transitions/s. B=4 at 90 allows 608.48 MiB. This
+leaves room in the offline model, but requires eliminating about
+79% of the difference from actual to the end-payload floor. B=8 at
+120 allows 457.05 MiB. Even the full-cap model with recorded initial
+contents tops out at 102.47 transitions/s for copies alone. Free
+initial placement raises that to 118.62. The latter is close enough
+that bandwidth variation could reverse the comparison. Two warm
+cohorts cannot establish a hardware ceiling.
+
+**Decision.** Stop tuning the frequency divisor for these targets.
+A B=8 experiment needs faster delivery or a change in the visit order
+or placement. At current traffic even the earlier pinned-only control
+fell short. First evaluate a bounded overlap experiment on B=2, with
+identical cache budgets and independent outputs. Keep the 24/24 control.
+No inference or scheduling changes here.
+
+All 28 B=4 and 24 B=8 lanes including warm-up matched independent
+dec17FourExtend and dec17WideOracle on prompt IDs, output IDs, both
+logit digests and recorded pick counts. Neither run reported swap.
+Both GPUs returned idle, monitoring active, inference still inactive.

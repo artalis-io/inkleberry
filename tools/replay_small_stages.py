@@ -15,7 +15,7 @@ def weight(key):
     return resident_bytes(key[0])
 
 
-def account(stage, gpu, tier, transitions):
+def account(stage, gpu, tier, transitions, *, capacity=None):
     """Check actual first visits, reloads and counters before simulating anything."""
     start = {tuple(key) for key in stage["start"]}
     if (len(start) != len(stage["start"]) or any(not (0 <= l < 48 and 0 <= e < 384) for l, e in start)
@@ -58,6 +58,16 @@ def account(stage, gpu, tier, transitions):
     counts["final"] = stage["final"]
     counts["distinct"] = sum(map(weight, seen))
     counts["fixed_floor"] = floor(groups, stage["final"], weight)["empty"] - stage["payload"]
+    if capacity is not None:
+        if type(capacity) is not int or capacity < stage["final"]:
+            raise ValueError("Invalid configured capacity")
+        # Give decoding every configured byte, even if the allocator could
+        # never make it available. Keep the actual pair visit order fixed.
+        counts["capacity"] = capacity
+        counts["fixed_at_cap"] = floor(groups, capacity, weight)["empty"] - stage["payload"]
+        counts["ideal_at_cap"] = floor(groups[1:], capacity, weight)["optimistic"]
+        if not (counts["ideal_at_cap"] <= counts["fixed_at_cap"] <= counts["uploaded"]):
+            raise ValueError("Capacity bound disagrees with trace")
     return dict(counts)
 
 
@@ -178,11 +188,11 @@ def split_demand(trace, run, cuts):
     return dict(observed=ownership, cuts=result)
 
 
-def analyze(trace, run, prompts, outputs, *, grouping=False, cuts=()):
+def analyze(trace, run, prompts, outputs, *, grouping=False, cuts=(), capacities=(None, None)):
     lanes = run["lanes"]
     if (len(lanes) not in (4, 8) or len(prompts) != len(lanes) or outputs < 2
             or any(len(lane["tokens"]) != outputs for lane in lanes)
-            or run["cache_trial"] != "stage-local-sqrt7-match32"):
+            or run["cache_trial"] not in ("stage-local-sqrt7-match32", "stage-local-sqrt7-match32-mean")):
         raise ValueError("Expected complete paired stage-local decode")
     transitions = len(lanes) * (outputs - 1)
     demand = trace["demand"]
@@ -194,8 +204,8 @@ def analyze(trace, run, prompts, outputs, *, grouping=False, cuts=()):
                              or k != str(int(k)) for k, n in row.items()) or sum(row.values()) != total):
             raise ValueError("Prompt demand does not cover this cohort")
     output = []
-    for gpu, stage in enumerate(trace["gpus"]):
-        stats = account(stage, gpu, run["decode_expert_tiers"][gpu], transitions)
+    for gpu, (stage, capacity) in enumerate(zip(trace["gpus"], capacities, strict=True)):
+        stats = account(stage, gpu, run["decode_expert_tiers"][gpu], transitions, capacity=capacity)
         local = {(l, int(e)): n for l, row in enumerate(demand) if l//24 == gpu for e, n in row.items()}
         stats["saturated"] = sum(n >= 28**2 for n in local.values())
         stats["mean_saturated"] = sum(n // len(lanes) >= 28**2 for n in local.values())
@@ -220,6 +230,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--grouping", action="store_true", help="Compare joint layer demand at mean seed")
     parser.add_argument("--cuts", nargs="+", type=int, help="Layer splits to replay at fixed expert capacity")
+    parser.add_argument("--capacity", action="store_true", help="Bound traffic at configured VRAM limits")
     args = parser.parse_args()
     panel = json.loads(args.panel.read_text())
     if panel["tc_interleave"] != "stage-pairs":
@@ -227,7 +238,11 @@ if __name__ == "__main__":
     width = len(panel["runs"][0]["lanes"])
     if width * len(panel["runs"]) != len(panel["prompts"]):
         parser.error("Inconsistent prompt inventory")
+    limits = (None, None)
+    if args.capacity:
+        limits = tuple(panel["cache"][k] << 20 for k in ("expert_vram_mib", "second_vram_mib"))
     for i, run in enumerate(panel["runs"]):
         trace = json.loads((args.directory / f"routes{i}.json").read_text())
         prompts = panel["prompts"][i*width:(i+1)*width]
-        print(json.dumps(analyze(trace, run, prompts, panel["generate"], grouping=args.grouping, cuts=args.cuts)), flush=True)
+        print(json.dumps(analyze(trace, run, prompts, panel["generate"], grouping=args.grouping,
+                                 cuts=args.cuts, capacities=limits)), flush=True)
