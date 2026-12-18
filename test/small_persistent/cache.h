@@ -1,0 +1,150 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef IFN_SMALL_PERSISTENT_CACHE_H
+#define IFN_SMALL_PERSISTENT_CACHE_H
+#include "device.h"
+#include "small/mapped.h"
+#include <cuda_runtime_api.h>
+
+/* Slots never migrate between devices or encodings. Each stripe is exclusively
+ * mutated by its uploader between route selection and the reduction barrier. */
+typedef struct {
+    uint8_t *base;
+    unsigned used, capacity;
+    int key[7680];
+    size_t stride;
+} ifn_slot_pool;
+
+typedef struct {
+    void *work, *team;
+    int gpu;
+    ifn_slot_pool pool[2];
+    uint8_t live[48][384], score[48][384];
+    uint64_t stamp[48][384], clock, hits, uploads, bytes;
+} ifn_stripe;
+
+typedef struct {
+    int ids[192];
+    unsigned count;
+    unsigned uses[384], tail[384];
+} ifn_demand;
+
+static unsigned ifn_victim(ifn_stripe *s, ifn_slot_pool *pool, int layer) {
+    if (pool->used < pool->capacity)
+        return pool->used++;
+    unsigned best = pool->capacity, low = UINT32_MAX;
+    uint64_t oldest = UINT64_MAX;
+    for (unsigned i = 0; i < pool->capacity; i++) {
+        int key = pool->key[i], l = key / 384, e = key % 384;
+        if (l == layer)
+            continue;
+        unsigned rank = s->score[l][e];
+        uint64_t age = s->stamp[l][e];
+        if (rank < low || (rank == low && age < oldest)) {
+            low = rank;
+            oldest = age;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static int ifn_upload(ifn_stripe *s, const ifn_small_mapped *m, int l, int e, bool prompt) {
+    if (s->live[l][e]) {
+        s->hits++;
+        return 0;
+    }
+    ifn_slot_pool *p = &s->pool[l >= 40];
+    unsigned slot = ifn_victim(s, p, l);
+    if (slot == p->capacity)
+        return -1;
+    int key = p->key[slot];
+    if (key >= 0) {
+        if (ifn_small_cuda_route_update(s->work, key / 384, key % 384, NULL))
+            return -1;
+        s->live[key / 384][key % 384] = 0;
+    }
+    const ifn_small_source *src = &m->expert[l][e];
+    const void *parts[4];
+    uint8_t *base = p->base + slot * p->stride;
+    void *dst = base;
+    ifn_small_descriptor desc = {.scale = {src->scale[0], src->scale[1]}, .nv = l < 40};
+    size_t offset = 0;
+    for (int i = 0; i < 4; i++) {
+        desc.addresses[i] = base + offset;
+        parts[i] = src->part[i];
+        offset += src->bytes[i];
+    }
+    if (offset != p->stride)
+        return -1;
+    int err = prompt ? ifn_small_cuda_scan_overwrite(s->work, dst, offset, parts, src->bytes, 4)
+                     : ifn_stage_upload(s->team, s->gpu, offset, parts, src->bytes, &dst);
+    if (err || dst != base || ifn_small_cuda_route_update(s->work, l, e, &desc))
+        return -1;
+    p->key[slot] = 384 * l + e;
+    s->live[l][e] = 1;
+    s->uploads++;
+    s->bytes += offset;
+    return 0;
+}
+
+static int ifn_refill(ifn_stripe *s, const ifn_small_mapped *m, int l, const ifn_demand *d,
+                      bool prompt) {
+    int error = 0;
+    for (unsigned i = 0; i < d->count; i++) {
+        int e = d->ids[i];
+        error = ifn_upload(s, m, l, e, prompt);
+        if (error)
+            break;
+        s->stamp[l][e] = ++s->clock;
+        if (prompt) {
+            unsigned rank = d->tail[e] / 32;
+            s->score[l][e] = rank < 7 ? rank : 7;
+            s->hits += d->uses[e] - 1;
+        } else {
+            unsigned score = s->score[l][e] + 4;
+            s->score[l][e] = score > 31 ? 31 : score;
+        }
+    }
+    if (prompt && ifn_small_cuda_scan_drain(s->work))
+        return -1;
+    return error;
+}
+
+static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, const int *picks,
+                           int count, bool prompt) {
+    ifn_demand d[2] = {0};
+    if (!picks)
+        return -1;
+    unsigned misses = 0;
+    for (int i = 0; i < count; i++) {
+        int e = picks[i];
+        if (e < 0 || e >= 384)
+            return -1;
+        int g = e & 1;
+        if (!d[g].uses[e]++)
+            d[g].ids[d[g].count++] = e;
+        if (i >= count - 5416 * 8)
+            d[g].tail[e]++;
+        if (!s[g].live[l][e])
+            misses |= 1u << g;
+    }
+    int errors[2] = {0};
+    if (misses == 3) {
+#pragma omp parallel for num_threads(2)
+        for (int g = 0; g < 2; g++)
+            errors[g] = ifn_refill(s + g, m, l, d + g, prompt);
+    } else {
+        for (int g = 0; g < 2; g++)
+            errors[g] = ifn_refill(s + g, m, l, d + g, prompt);
+    }
+    if (prompt) {
+        for (int e = 0; e < 384; e++) {
+            int g = e & 1;
+            unsigned n = (unsigned)sqrt(d[g].uses[e]) / 4;
+            /* Seed decode independently of the prompt scan retention rank. */
+            s[g].score[l][e] = 4 * (n > 7 ? 7 : n);
+        }
+    }
+    return errors[0] || errors[1];
+}
+#endif

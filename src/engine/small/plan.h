@@ -29,6 +29,9 @@ typedef struct {
 ifn_status ifn_small_plan_build(const ifn_small_requirements *, const ifn_small_limits *,
                                 ifn_small_plan *);
 
+ifn_status ifn_small_plan_striped(const ifn_small_requirements *, const ifn_small_limits *,
+                                  ifn_small_plan *);
+
 /* Reservation tickets are accounting only. A successful claim must have an
  * infallible matching release. No CUDA allocation occurs under this contract. */
 enum { IFN_SMALL_HOST, IFN_SMALL_PINNED, IFN_SMALL_GPU0, IFN_SMALL_GPU1, IFN_SMALL_RESOURCES };

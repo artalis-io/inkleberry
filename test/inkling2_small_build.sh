@@ -14,7 +14,9 @@ host=(-std=c11 -O2 -Wall -Wextra -Werror -fPIC -fno-fast-math -ffp-contract=off
       -Iinclude -Isrc -Isrc/core -Isrc/model -Isrc/cpu -Itest)
 gpu=(-std=c++20 -O3 --Werror all-warnings --fmad=false -Xcompiler=-fPIC -shared -Itest)
 shared=(LONG_PROMPT EXTENDED_PROMPT RESIDENT_FRAMES MACRO_PROMPT PASS_22016)
-"$nvcc" "${shared[@]/#/-DIFN_SMALL_}" "${gpu[@]}" -arch=sm_120a test/inkling2_small_cuda_frame.cu -o "$out/frame.so"
+frame=test/inkling2_small_cuda_frame.cu
+if [[ ${INKLEBERRY_SMALL_PERSISTENT:-0} == 1 ]]; then frame=test/small_persistent/frame.cu; fi
+"$nvcc" "${shared[@]/#/-DIFN_SMALL_}" "${gpu[@]}" -arch=sm_120a "$frame" -o "$out/frame.so"
 "$cc" "${host[@]}" -mavx2 -c src/cpu/avx2.c -o "$out/small-avx2.o"
 "$cc" -std=c11 -O3 -Wall -Wextra -Werror -fPIC -shared test/inkling2_small_suffix.c -o "$out/suffix.so"
 "$cc" -std=c11 -O3 -Wall -Wextra -Werror -fPIC -shared -pthread -I"$cuda/include" \
@@ -48,10 +50,17 @@ build_small_cuda() {
     local flags=("$@" "${common[@]}")
     local libs=()
     if [[ $name == plain || $name == qkv ]]; then libs=(-lcublas -lcublasLt); fi
+    local attention=test/inkling2_small_cuda_attention.cu
+    if [[ $name == persistent ]]; then attention=test/small_persistent/attention.cu; libs=(-lcublas -lcublasLt); fi
     "$nvcc" "${flags[@]/#/-DIFN_SMALL_}" "${gpu[@]}" -gencode arch=compute_120a,code=sm_120a \
-        -Icuda -Isrc test/inkling2_small_cuda_attention.cu test/inkling2_small_cuda_projections.cu \
+        -Icuda -Isrc "$attention" test/inkling2_small_cuda_projections.cu \
         cuda/kernels_gemv.cu -Xlinker=--no-undefined "${libs[@]}" -o "$out/$name.so"
 }
+if [[ ${INKLEBERRY_SMALL_PERSISTENT:-0} == 1 ]]; then
+    build_small_cuda persistent "${accelerated[@]}"
+    (cd "$out" && sha256sum ./*.so > SHA256SUMS)
+    exit 0
+fi
 build_small_cuda exact "${exact[@]}"
 build_small_cuda maya1 "${route[@]}"
 build_small_cuda plain "${accelerated[@]}"

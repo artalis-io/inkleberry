@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "small/small_checkpoint.h"
 #include "small/plan.h"
+#include "small/greedy.h"
+#include "small/mapped.h"
 #include "filesystem.h"
 #include "sha256.h"
 
@@ -82,6 +84,25 @@ static int ifn_check_plan(void) {
     r.host_fixed = mib;
     r.host_cache = UINT64_C(376090779648);
     IFN_CHECK(ifn_small_plan_build(&r, &max, &p) == IFN_OK);
+    /* The striped profile may route all 192 local experts in one window,
+     * including MXFP8 on the first device. The layer split stays 24/24. */
+    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_LIMIT);
+    for (unsigned i = 0; i < 2; i++) {
+        r.device[i].nvfp4_slots = 192;
+        r.device[i].mxfp8_slots = 192;
+    }
+    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_OK);
+    IFN_CHECK(p.expert_bytes[0] == 192ull * (17915904 + 32845824));
+    IFN_CHECK(p.expert_bytes[0] == p.expert_bytes[1]);
+    limit = p.peak;
+    limit.device[1]--;
+    IFN_CHECK(ifn_small_plan_striped(&r, &limit, &p) == IFN_LIMIT && p.peak.host == 0);
+    r.device[0].mxfp8_slots = 191;
+    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_LIMIT);
+    r.device[0].mxfp8_slots = 1537;
+    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_LIMIT);
+    r.device[0].mxfp8_slots = 1536;
+    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_OK);
     for (unsigned fail = 0; fail <= IFN_SMALL_RESOURCES; fail++) {
         ifn_trial trial = {.fail = fail};
         ifn_small_budget b = {&trial, ifn_claim, ifn_release_charge};
@@ -162,10 +183,65 @@ static int ifn_check_file(int malformed) {
     return 0;
 }
 
+typedef struct {
+    int calls, fail_at, retired;
+} ifn_fake;
+
+static ifn_status ifn_eval(void *owner, const int *in, size_t n, int *id) {
+    ifn_fake *f = owner;
+    if (++f->calls == f->fail_at)
+        return IFN_GPU_ERROR;
+    *id = in[n - 1] + 1;
+    return IFN_OK;
+}
+
+static ifn_status ifn_reset(void *owner) {
+    ifn_fake *f = owner;
+    f->retired++;
+    return f->fail_at == -1 ? IFN_GPU_ERROR : IFN_OK;
+}
+
+static int ifn_check_greedy(void) {
+    int prompt[] = {1, 2}, output[3];
+    ifn_fake f = {0};
+    ifn_small_greedy w = {&f, 2, 3, 4, 10, ifn_eval, ifn_reset, false, false};
+    ifn_small_request r = {prompt, 2, output, 3};
+    IFN_CHECK(ifn_small_generate(&w, &r) == IFN_LIMIT && !w.poisoned && !f.calls);
+    r.count = 2;
+    prompt[1] = 10;
+    IFN_CHECK(ifn_small_generate(&w, &r) == IFN_INVALID_ARGUMENT && !f.calls);
+    prompt[1] = 2;
+    w.busy = true;
+    IFN_CHECK(ifn_small_generate(&w, &r) == IFN_BUSY && !f.calls);
+    w.busy = false;
+    for (int i = 1; i <= 2; i++) {
+        IFN_CHECK(ifn_small_generate(&w, &r) == IFN_OK && output[0] == 3 && output[1] == 4);
+        IFN_CHECK(f.calls == 2 * i && f.retired == i && !w.busy);
+    }
+    for (int i = -1; i <= 2; i++) {
+        if (!i)
+            continue;
+        f = (ifn_fake){.fail_at = i};
+        ifn_small_greedy trial = w;
+        IFN_CHECK(ifn_small_generate(&trial, &r) == IFN_GPU_ERROR && trial.poisoned);
+        IFN_CHECK(output[0] == -1 && output[1] == -1 && f.retired == (i == -1));
+        int calls = f.calls;
+        IFN_CHECK(ifn_small_generate(&trial, &r) == IFN_GPU_ERROR && calls == f.calls);
+    }
+    return 0;
+}
+
 int main(void) {
+    IFN_CHECK(!ifn_check_greedy());
     IFN_CHECK(!ifn_check_plan());
     IFN_CHECK(!ifn_check_file(0));
     IFN_CHECK(!ifn_check_file(1));
-    puts("Small P0: shard validation, asymmetric budgets, exact fit and rollback passed");
+    ifn_small_mapped *model = calloc(1, sizeof *model);
+    IFN_CHECK(model);
+    IFN_CHECK(ifn_small_map(model, "", NULL) == IFN_INVALID_ARGUMENT);
+    IFN_CHECK(ifn_small_map(model, "test/small_admission.c", NULL) == IFN_IO);
+    ifn_small_unmap(model);
+    free(model);
+    puts("Small admission, rollback and greedy owner lifecycle passed");
     return 0;
 }

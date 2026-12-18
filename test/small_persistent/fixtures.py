@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Serialize pinned oracle token IDs for the standalone C qualification client."""
+import argparse
+import json
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("held", type=Path)
+parser.add_argument("code", type=Path)
+args = parser.parse_args()
+held, code = [json.loads(p.read_bytes()) for p in (args.held, args.code)]
+for x in (held, code):
+    if (x["revision"] != "885d78bfca61a7e9a498e33cfa7ad35850533b8c"
+            or x["continuation"] != "scalar-stripe-v1"
+            or x["prefill_profile"] != "native-nvfp4x4-f32-v1"
+            or x["generate"] != 512 or len(x["runs"]) != 7):
+        raise ValueError("Expected the pinned Held-plain and Code-plain oracle panels")
+
+
+def row(panel, i, length=8192, out=512):
+    run = panel["runs"][i]
+    prompt = panel["prompts"][i]
+    if len(prompt) != 8192 or len(run["tokens"]) != 512:
+        raise ValueError("Unexpected oracle dimensions")
+    full = length == 8192 and out == 512
+    print(length, out, run["prefill_logits_sha256"] if full else "-",
+          run["logits_sha256"] if full else "-", *prompt[:length],
+          *(run["tokens"] if full else [-1] * out))
+
+
+# Inject failures, then compare clean and shared worker outputs.
+print(-1, -2, -3, 0)
+for panel, i in [(held, 0), (code, 1)]:
+    print(1)
+    row(panel, i)
+print(111)
+for i in range(7):
+    row(held, i)
+row(held, 0)
+row(code, 1)
+row(held, 0)
+row(held, 0)
+for i in range(100):
+    row(held if i % 2 == 0 else code, i % 3, 32 + i % 4, 4)

@@ -21,8 +21,8 @@ static bool ifn_small_add(size_t *sum, size_t count, size_t bytes) {
     return ifn_size_mul(count, bytes, &value) && ifn_size_add(*sum, value, sum);
 }
 
-ifn_status ifn_small_plan_build(const ifn_small_requirements *r, const ifn_small_limits *limits,
-                                ifn_small_plan *out) {
+static ifn_status ifn_small_plan_layout(bool striped, const ifn_small_requirements *r,
+                                        const ifn_small_limits *limits, ifn_small_plan *out) {
     if (!out)
         return IFN_INVALID_ARGUMENT;
     *out = (ifn_small_plan){0};
@@ -52,11 +52,13 @@ ifn_status ifn_small_plan_build(const ifn_small_requirements *r, const ifn_small
         return IFN_LIMIT;
     for (unsigned i = 0; i < 2; i++) {
         const ifn_small_device_requirements *d = &r->device[i];
-        const size_t mx_layers = i ? 8 : 0;
+        /* Two expert stripes own 192 IDs in each layer. Attention stays 24/24. */
+        const size_t mx_layers = striped ? 4 : (i ? 8 : 0);
+        const size_t minimum = striped ? IFN_SMALL_EXPERTS_PER_LAYER / 2 : IFN_SMALL_TOP_K;
         if (!d->fixed || !d->workspace || !d->vendor_reserve)
             return IFN_INVALID_ARGUMENT;
         /* Keep one complete route resident for each precision on this stage. */
-        if (d->nvfp4_slots < IFN_SMALL_TOP_K || (mx_layers && d->mxfp8_slots < IFN_SMALL_TOP_K) ||
+        if (d->nvfp4_slots < minimum || (mx_layers && d->mxfp8_slots < minimum) ||
             d->nvfp4_slots > (layers - mx_layers) * IFN_SMALL_EXPERTS_PER_LAYER ||
             d->mxfp8_slots > mx_layers * IFN_SMALL_EXPERTS_PER_LAYER ||
             !ifn_small_add(&p.expert_bytes[i], d->nvfp4_slots, IFN_SMALL_NV_BYTES) ||
@@ -104,4 +106,14 @@ ifn_status ifn_small_reserve(const ifn_small_plan *p, const ifn_small_budget *b,
     }
     *r = next;
     return IFN_OK;
+}
+
+ifn_status ifn_small_plan_build(const ifn_small_requirements *r, const ifn_small_limits *limits,
+                                ifn_small_plan *p) {
+    return ifn_small_plan_layout(false, r, limits, p);
+}
+
+ifn_status ifn_small_plan_striped(const ifn_small_requirements *r, const ifn_small_limits *limits,
+                                  ifn_small_plan *p) {
+    return ifn_small_plan_layout(true, r, limits, p);
 }
