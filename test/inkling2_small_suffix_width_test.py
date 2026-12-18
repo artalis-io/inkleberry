@@ -4,6 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from analyze_small_consensus_width import draft, replay
 from analyze_small_suffix_width import footprint, proposals, resident_bytes, schedule
 
 
@@ -30,3 +31,46 @@ class Width(unittest.TestCase):
                          dict(serial=32*size, two_pairs=16*size, grouped=10*size, incremental=2*size))
         with self.assertRaises(ValueError):
             footprint(events, routes + routes)
+
+
+class ConsensusWidth(unittest.TestCase):
+    def test_tentative_overlap_and_conflict(self):
+        self.assertEqual(list(draft([7, 7, 7], 4)), [7, 7, 7])
+        self.assertEqual(list(draft([1, 2, 1, 2], 8)), [1, 2, 1, 2, 1, 2, 1])
+        self.assertEqual(list(draft([1, 2, 0, 3, 1, 2, 0, 4, 1, 2], 4)), [0])
+        self.assertEqual(list(draft([1, 2, 3] + [4]*8188 + [1, 2], 4)), [])
+
+    def test_all_commit_lengths_preserve_pair_boundaries(self):
+        for width in (4, 8):
+            for advance in range(1, width+1):
+                tokens = [7]*advance + list(range(10, 10+width+1-advance))
+                events = [[7, 2]]*(advance//2) + [[7, 1]]*(advance % 2)
+                events += [[-1, 1]]*(width-advance)
+                run = dict(tokens=tokens, suffix_events=events, step_seconds=[1]*len(events))
+                cost = replay([7, 7], run, width)
+                self.assertEqual(cost["checks"], 1)
+                self.assertEqual(cost["useful"], advance)
+                self.assertEqual(cost["replaced_s"], (advance+1)//2)
+                self.assertEqual(cost["unchanged_s"], width-advance)
+
+    def test_short_tail_and_bad_pair(self):
+        run = dict(tokens=[7]*4, suffix_events=[[7, 2], [-1, 1]], step_seconds=[2, 1])
+        self.assertEqual(replay([7, 7], run, 4)["unchanged_s"], 3)
+        run.update(tokens=[7]*5, suffix_events=[[7, 2], [8, 2]])
+        with self.assertRaises(ValueError):
+            replay([7, 7], run, 4)
+
+    def test_rollout_matches_forward_index(self):
+        from analyze_small_suffix import consensus_predictions
+        from random import Random
+        rng = Random(23)
+        for size in (2, 4, 8, 32, 8192, 8193):
+            prompt = [rng.randrange(5) for _ in range(size)]
+            for current in range(5):
+                ids = [current]
+                for _ in range(7):
+                    guess = list(consensus_predictions(prompt, ids+[0]))[-1]
+                    if guess is None:
+                        break
+                    ids.append(guess)
+                self.assertEqual(list(draft(prompt+[current], 8)), ids[1:])

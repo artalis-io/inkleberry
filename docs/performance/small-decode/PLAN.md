@@ -12123,3 +12123,66 @@ separate owner placement. Changing the mask also changes physical
 cores, so the test cannot isolate L3 effects. The inference runs
 already separate the domains. No inference speedup claimed. Both
 sessions returned to 2 / 26 MiB idle, metrics active, inference off.
+
+### 18 December · how much time can wider consensus checks replace?
+
+**Question.** Can a longer suffix draft reach 50 committed tok/s
+without requiring a speedup on unrelated positions? The earlier
+four-ID replay used scalar fallback everywhere outside a four-row
+check. Instead retain the measured two-position consensus schedule
+whenever the draft runs out of evidence or the output tail is short.
+
+**Replay only.** At 9e40356 plus tools/analyze_small_consensus_width.py,
+use the existing scalar oracle and the parallel verification arm.
+For each eligible boundary propose one ID at a time using longest
+unanimous suffixes of length 2–16 within 8,192 IDs. Include earlier
+tentative guesses in that window. Require all W−1 guesses before
+selecting width W. Selection cannot inspect future target IDs. Stop
+scoring at the first incorrect token and count one target correction
+or bonus. No extra MTP head. No inference or speedup measured here.
+
+If the first guess fails the two-row control also advances one.
+If the second fails, it advances two including the correction.
+When both match, the committed prefix entering the next pair
+equals the tentative prefix. Repeat until rejection or completion.
+This allows the replay to charge whole observed pair intervals
+even on rejection. Validate the pair proposals and boundaries,
+scalar identities and complete time partition before pricing.
+Raw dec18Wider/run.sh and Long.json, Code.json. From that directory:
+
+```bash
+export PYTHONPATH=test:tools
+python3 -B tools/analyze_small_consensus_width.py \
+  ../dec18GainSolo/long/dots/long21800/generation.json \
+  ../dec18TemporalLong/live/long21800/suffix.json
+python3 -B tools/analyze_small_consensus_width.py \
+  ../dec18GainSolo/code/dots/long8192/generation.json \
+  ../dec18TemporalCode/live/long8192/suffix.json
+```
+
+Exclude warm-up and pool 3,066 transitions in each family. Divide
+the wall time of replaced pairs by wider calls for the tie column.
+For 50 tok/s, divide (61.32 seconds minus unchanged time) by calls.
+Each budget includes proposing, verification and rollback.
+
+| Input | W | Calls | Advance counts, 1 through W | Replaced pairs | Unchanged s | Tie ms | 50 tok/s ms |
+|---|---:|---:|---|---:|---:|---:|---:|
+| Long | 4 | 653 | 73 / 0 / 0 / 580 | 1,233 | 16.279 | 77.38 | 68.98 |
+| Long | 8 | 324 | 71 / 0 / 0 / 0 / 0 / 0 / 0 / 253 | 1,083 | 22.095 | 138.00 | 121.06 |
+| Repository | 4 | 591 | 184 / 98 / 44 / 265 | 900 | 48.802 | 81.19 | 21.18 |
+| Repository | 8 | 407 | 159 / 79 / 31 / 20 / 18 / 15 / 8 / 77 | 779 | 55.344 | 101.82 | 14.68 |
+
+**Decision for review.** Four positions are the first useful
+candidate on repetitive long prompts. The budget permits 28.38 ms
+above the 40.60 ms mean for all two-position checks. The replaced
+subset itself cost 50.529 seconds. On repository inputs even a
+21.18 ms four-position check would be needed to reach 50, below
+the observed 34.00 ms scalar fallback. The long panel's all-or-
+first-rejection pattern makes it an optimistic case. In the six
+long outputs only 47–65 distinct token IDs appeared per 512 IDs,
+versus 107–262 for repository code. Require separate qualification
+on fresh tasks. A wider verifier can cause additional expert misses
+and longer emission gaps. This analysis holds remaining times fixed
+and makes no assumptions about routes after an incorrect guess.
+Keep the measured two-row path until a wider verifier demonstrates
+causal convolution, KV and rollback equivalence and a live win.
