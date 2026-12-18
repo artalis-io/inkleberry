@@ -6,7 +6,8 @@ from inkling2_small_ranges import stage
 
 
 class SuffixTarget:
-    def __init__(self, path, host, devices, prompt, outputs, *, adaptive=False, consensus=False, quad=False):
+    def __init__(self, path, host, devices, prompt, outputs, *, adaptive=False, consensus=False, quad=False,
+                 auto_width=False):
         if (len(prompt) + outputs > 32768 or host.ifn_small_text_verify_capacity() != 32768
                 or any(d.lib.ifn_small_cuda_verify_capacity() != 32768 for d in devices)):
             raise ValueError("Rebuild host and both targets with IFN_SMALL_LOOKUP_TARGET")
@@ -14,6 +15,9 @@ class SuffixTarget:
             raise ValueError("Select one suffix policy")
         if quad and not consensus:
             raise ValueError("Four-row lookup requires consensus")
+        if auto_width and not quad:
+            raise ValueError("Automatic width requires four-row lookup")
+        self.width_history = deque(maxlen=16) if auto_width else None
         self.quad = quad
         lib = C.CDLL(path)
         self.propose = lib.ifn_small_suffix_consensus if consensus else lib.ifn_small_suffix_next
@@ -38,7 +42,8 @@ class SuffixTarget:
             commit(pos + 1, pos + 1, 0)  # Scalar already recorded the logits.
         else:
             inputs = [anchor, guess]
-            if self.quad and remaining >= 4:
+            window = self.width_history
+            if self.quad and remaining >= 4 and (window is None or (len(window) == 16 and sum(window) >= 15)):
                 # The proposal length is the only visible prefix. Rejected
                 # scratch IDs outside it are overwritten before reuse.
                 for offset in (1, 2):
@@ -59,6 +64,13 @@ class SuffixTarget:
                     break
                 self.history[pos + i] = token
             commit(pos + len(inputs), pos + len(produced), len(produced))
+            if window is not None:
+                # The last prediction may be a bonus or correction. Score only
+                # committed prefixes, independent of the width that produced them.
+                for i, token in enumerate(produced):
+                    proposal = inputs[i+1] if i+1 < len(inputs) else self.propose(self.history, pos+i+1)
+                    if proposal >= 0:
+                        window.append(proposal == token)
         self.frames += len(inputs) if guess >= 0 else 1
         if self.quad:
             self.position += len(produced)

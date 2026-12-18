@@ -23,6 +23,9 @@ experiments. They cannot establish a batch scaling curve.
 | [Consensus with parallel preparation, long](small-decode/PLAN.md#18-december--parallel-preparation-for-consecutive-verification-rows) | 1 | 21,800 / 512 | 45.89 | 50 |
 | [Consensus with parallel preparation, repository](small-decode/PLAN.md#18-december--parallel-preparation-for-consecutive-verification-rows) | 1 | 8,192 / 512 | 31.68 | 50 |
 | [Four-position consensus, long](small-decode/PLAN.md#18-december--four-positions-against-repeated-pair-controls) | 1 | 21,800 / 512 | 51.90 | 50 |
+| [Automatic width, long](small-decode/PLAN.md#18-december--choose-verification-width-from-committed-predictions) | 1 | 21,800 / 512 | 51.64 | 50 |
+| [Automatic width, repository](small-decode/PLAN.md#18-december--choose-verification-width-from-committed-predictions) | 1 | 8,192 / 512 | 31.64 | 50 |
+| [Automatic width, new template passages](small-decode/PLAN.md#18-december--choose-verification-width-from-committed-predictions) | 1 | 8,192 / 512 | 59.22 | 50 |
 | [Overlapped stages](small-decode/PLAN.md#longer-output-check) | 2 | 8,192 / 512 | 34.55 | 65 |
 | [Two pairs, unpinned controls](small-decode/PLAN.md#should-the-heavier-owner-get-the-entire-pin-allowance) | 4 | 8,192 / 128 | 35.85–36.32 | 90 |
 | [Four pairs, second-stage overlap](small-decode/PLAN.md#separate-score-release-from-second-stage-overlap) | 8 | 8,192 / 128 | 32.71 median | 120 |
@@ -44,6 +47,19 @@ explain why more requests can hurt aggregate throughput. The Small
 driver still needs held-out qualification and serving lifecycle tests
 before deployment.
 
+### When should the verifier widen?
+
+[Automatic width](small-decode/PLAN.md#18-december--choose-verification-width-from-committed-predictions)
+waits for 15 correct predictions in the last 16 attempts on the same
+request. The new template passages reached **59.22 tok/s**, compared
+with 39.05 scalar and 50.21 pair. They still reward repetition. On
+repository code, automatic width matched pair throughput and raised
+the p99 gap between bursts from 91 to 108 ms. All 21 automatic
+generations across the three panels matched the scalar tokens and
+logit hashes. Keep pairs for latency-sensitive code and test automatic
+width for repetitive workloads. Neither policy changes the shipping
+engine.
+
 ### Does verifying four positions beat two?
 
 [Native four-position experiment](small-decode/PLAN.md#18-december--native-four-position-suffix-verification)
@@ -62,8 +78,8 @@ different conditions.
 [Repository code](small-decode/PLAN.md#18-december--repository-code-challenges-wider-drafting)
 gave only 265 full advances in 591 four-position checks. Expert
 uploads grew 15.7%. All 21 generations matched, but host contention
-changed across the 31.66 → 22.65 → 29.53 tok/s rotation. Keep pairs
-for code pending a quiet repeat.
+changed across the 31.66 → 22.65 → 29.53 tok/s rotation. The quiet repeat in dec18FixedCodeQuiet recovered to 31.29 tok/s
+with a 135 ms p99 burst gap. Pairs still gave the shortest gaps.
 
 ### Was Maya's 42 tok/s speculative?
 

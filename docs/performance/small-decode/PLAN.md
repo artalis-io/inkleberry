@@ -12371,7 +12371,7 @@ a declining count during the return. Unchanged scalar fallback
 took 40.68 ms versus 34.04 ms at the same positions. Peak
 sampled trial VRAM was 92,162 / 92,722 MiB. dec18QuadCodeQuiet
 refused to start while competing processes were present. Do not
-attribute the full rate difference to width. A quiet repeat is open.
+attribute the full rate difference to width. See the quiet repeat in the following section.
 
 **What the token trace establishes.** Of 591 four-position calls,
 184 advanced one token, 98 two, 44 three and 265 four. Only 44.8%
@@ -12383,3 +12383,109 @@ alone. Extra expert uploads were 231.85 GiB over the first control.
 Prefer pair verification for code until wider drafts earn their cost
 on held-out continuations. Any adaptive policy must decide from the
 committed prefix and past outcomes alone.
+
+### 18 December · choose verification width from committed predictions
+
+**Hypothesis.** Preserve wide drafting during sustained copying while
+avoiding expensive wrong continuations on repository code. With the
+previous long panel's 9.80 s of gross savings, even avoiding every
+first-position rejection there could recover only 1.88 s. The bigger
+opportunity is avoiding the code panel's 282 wide calls that did no
+more work for the user than one pair.
+
+**Change.** Base dfcad67, same native binaries as the repeated pair
+controls. In the qualification driver set INKLEBERRY_SMALL_SUFFIX_AUTO_WIDTH=1
+with INKLEBERRY_SMALL_SUFFIX_QUAD=1 and INKLEBERRY_SMALL_SUFFIX_CONSENSUS=1.
+Use pairs until at least 15 of the last 16 **available** consensus
+predictions were correct. Abstentions provide no evidence. On each
+successful commit update that request's window at every retained
+position, including the bonus token, ignoring uncommitted predictions.
+A fresh request starts empty. No timing input, prompt classification,
+CUDA change or learned drafter. An independent forward index replays the
+gate from prior token IDs. Misaligned pair boundaries fail comparison.
+
+**Development replay.** Requiring eight consecutive positions including
+abstentions to predict correctly retained just 272 full advances from
+580 on long outputs. The selected 15/16 gate retained 556. On repository
+code it reduced four-position calls from 591 to 114, of which 75 fully
+advanced. These counts come from the scalar token streams. No simulated
+rate is used.
+
+**Held-out rotation.** Freeze the gate before generating the new outputs.
+Under the raw campaign root see dec18WidthHoldout/run.sh, built,
+scalar, before, live and agreement.json. SUITE=held TC_TURNOVER=solo
+LENGTH=8192 REPEAT=7 TC_OUTPUTS=512 with the existing extended launcher.
+Start with Hungarian, then rotate through agent, math, extraction,
+legal, Hungarian and agent passages. None of their 32-token blocks
+occurred in the two development panels. The templates remain repetitive
+(46–66 unique generated token IDs per 512), so this checks generalization
+to new passages within a favorable workload class. Prefix reuse is off.
+
+| Policy | First decode | Warm tok/s | Warm min / median / max | Prefill tok/s | Mean prefill + decode s | Gap p50 / p95 / p99 ms | GPU J/token | Expert GiB |
+|---|---:|---:|---|---:|---:|---|---:|---:|
+| Scalar | 38.09 | 39.05 | 37.89 / 38.75 / 41.54 | 1,068 | 20.76 | 25 / 33 / 38 | 9.63 | 407.55 |
+| Pair | 50.27 | 50.21 | 48.38 / 49.93 / 53.77 | 1,062 | 17.89 | 34 / 46 / 53 | 8.06 | 423.41 |
+| Automatic | 60.06 | 59.22 | 55.61 / 60.01 / 63.39 | 1,064 | 16.33 | 42 / 66 / 76 | 7.01 | 445.44 |
+
+All seven automatic outputs and both logit digests matched scalar and
+pair controls. Automatic won on all six scored requests, +17.9% pooled
+over pairs. Of 578 wide calls, 546 advanced four and 32 advanced one.
+At corresponding positions the full advances saved 10.15 s and early
+rejections cost 0.75 s. Mean wide call 56.48 ms. No measured decode
+storage reads or swap in the warm panel. GPU samples peaked at
+92,160 / 92,726 MiB across all arms. The process samples found no
+competing Java job. Each arm ran once, with 3,066 useful timed tokens.
+
+From the raw root with REPO pointing to this checkout, verify with
+
+```sh
+d=dec18WidthHoldout
+python3 -B "$REPO/tools/compare_small_quad.py" \
+  "$d/scalar/long8192/generation.json" "$d/before/long8192/suffix.json" \
+  "$d/live/long8192/suffix.json"
+```
+
+**Controls on the development panels.** dec18WidthLong and
+dec18WidthCode each reuse the earlier quiet pair arm (before symlink),
+then run automatic and a fresh pair control in that order. These
+are separate processes and the first controls predate the change.
+Compare agreement.json and against-return.json for both sets of
+controls. Use the same command with the dec18GainSolo scalar paths
+above. All 14 automatic generations agreed with scalar and both
+pair runs. All measured wide call counts matched replay. The
+automatic and return runs had no observed Java processes, swap or
+warm decode storage reads.
+
+| Panel | Pair / automatic / return tok/s | Automatic first | Warm min / median / max | Prefill tok/s | Gap p50 / p95 / p99 ms | GPU J/token | Expert GiB | Peak GPU MiB |
+|---|---|---:|---|---:|---|---:|---:|---|
+| Long | 45.80 / 51.64 / 45.55 | 51.11 | 48.89 / 51.56 / 54.59 | 2,095 | 54 / 77 / 89 | 7.92 | 501.85 | 93,358 / 94,876 |
+| Code | 31.66 / 31.64 / 31.53 | 35.80 | 28.38 / 32.09 / 35.68 | 911 | 41 / 77 / 108 | 10.91 | 1,508.13 | 92,158 / 92,718 |
+
+Long inputs improved on every scored request versus both pair runs
+(+13.1% pooled versus their mean). Code was essentially flat. On code
+75 full and eight three-token advances saved 1.82 s versus the earlier
+pairs. The 20 one-token and 11 two-token advances lost 0.96 s. Scalar
+and pair fallback cost an extra 0.91 s in total. Small changes there
+include normal timing variation. The code p99 gap grew from 91 to
+108 ms. Mean prefill plus decode was 20.30 s on long and 25.14 s on
+code. Average decode board power was 409 and 345 W respectively.
+
+**Quiet repeat of fixed four-position code.** dec18FixedCodeQuiet
+reused the previous fixed-width build and the same 8,192-token inputs.
+No competing Java process in the 65 samples. All seven outputs matched
+the scalar, earlier pair and dec18WidthCode return controls. First
+36.29 tok/s, warm 31.29 (min / median / max 26.90 / 31.97 / 36.76)
+with 911 prefill tok/s. Warm gap percentiles 39 / 103 / 135 ms,
+11.01 GPU J/token, 1,712.29 GiB uploads and no decode storage reads.
+The 591 four-position calls averaged 83.44 ms versus 129.32 ms during
+contention. Do not use the contended 22.65 tok/s result as a width
+penalty. Automatic avoided 204 GiB of uploads and reduced p99 by 27 ms
+versus quiet fixed four. Pairs still offered the shortest gaps and
+lowest traffic of these policies on repository code.
+
+**Template return.** dec18WidthReturn replayed pairs after the other
+panels. The same seven prompts and outputs passed comparison. Warm
+50.20 tok/s (48.60–53.87), p99 gap 53.12 ms and 423.42 GiB uploads,
+consistent with 50.21 earlier. No competing Java samples. Keep the
+15/16 gate as an experimental control. Next targets are 45 tok/s
+ordinary and 65 tok/s favorable speculative, scored independently.

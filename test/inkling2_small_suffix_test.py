@@ -159,3 +159,35 @@ class Target(unittest.TestCase):
                                         lambda *args: self.commits.append(args)), [0, 8])
         self.assertEqual(self.commits, [(11, 11, 2)])
         self.assertEqual(target.events, [[[0], 2]])
+
+    def test_auto_width_scores_only_committed_prefixes(self):
+        from compare_small_quad import validate
+        target = SuffixTarget(self.lib, self.host, [self.device]*2, [7, 7], 64,
+                              consensus=True, quad=True, auto_width=True)
+        for _ in range(8):
+            target.advance(7, 64, [], None, lambda ids: ids, lambda *args: None)
+        self.assertEqual(target.events, [[[7], 2]]*8)
+        self.assertEqual(list(target.width_history), [True]*16)
+        with self.assertRaises(RuntimeError):
+            target.advance(7, 8, [], None, lambda ids: [8]*4,
+                           lambda *args: (_ for _ in ()).throw(RuntimeError()))
+        self.assertEqual(list(target.width_history), [True]*16)
+        target.advance(7, 8, [], None, lambda ids: [7, 8, 8, 8], lambda *args: None)
+        self.assertEqual(target.events[-1], [[7]*3, 2])
+        self.assertEqual(list(target.width_history), [True]*15+[False])
+        run = dict(tokens=[7]*18+[8, 9, 10], suffix_events=target.events+[[[], 1], [[], 1]],
+                   step_seconds=[1]*11)
+        self.assertEqual(validate([7, 7], run, auto_width=True)["calls4"], 1)
+        with self.assertRaises(ValueError):
+            validate([7, 7], run)
+
+    def test_auto_width_threshold_and_reset(self):
+        for misses, width in ((2, 2), (1, 4)):
+            target = SuffixTarget(self.lib, self.host, [self.device]*2, [7, 7], 64,
+                                  consensus=True, quad=True, auto_width=True)
+            self.assertFalse(target.width_history)
+            target.width_history.extend([True]*(16-misses)+[False]*misses)
+            target.advance(7, 4, [], None, lambda ids: ids, lambda *args: None)
+            self.assertEqual(target.events[-1], [[7]*(width-1), width])
+        with self.assertRaises(ValueError):
+            SuffixTarget(self.lib, self.host, [self.device]*2, [7, 7], 64, auto_width=True)

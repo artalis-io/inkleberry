@@ -578,6 +578,17 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
         # Trace the first fresh decode after startup. Preserve the full control's input order.
         [[ $repeats = 2 && ${#b[@]} -ge $n ]]
         options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}")
+    elif [[ ${SUITE:-dev} = held && ${TC_TURNOVER:-0} = solo ]]; then
+        # Keep the scored passages outside the 21,800-token development prefixes.
+        [[ $n = 8192 && $repeats = 7 && $outputs -gt 1 && ${TC_VERIFY:-0} = 0 ]]
+        read -ra agent <held/agent
+        [[ ${#a[@]} -ge 2*n && ${#agent[@]} -ge 2*n ]]
+        options+=(--prompt-turnover --alternate-prompt-ids "${agent[@]:0:n}")
+        for file in held/math held/extraction held/legal held/hungarian held/agent; do
+            read -ra next_ids <"$file"
+            [[ ${#next_ids[@]} -ge 21800+n ]]
+            options+=(--extra-prompt-ids "${next_ids[@]: -n}")
+        done
     elif [[ ${SUITE:-dev} = corpus && ${TC_TURNOVER:-0} = solo ]]; then
         # Rotate families in one process. Never replay the startup C passage.
         [[ $n = 8192 && $repeats = 7 && $outputs -gt 1 && ${TC_VERIFY:-0} = 0 ]]

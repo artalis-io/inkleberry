@@ -2494,7 +2494,8 @@ def generate(args, library, loader, profile, caches, refill=None):
                 if trace_enabled or continuation_trace:
                     raise ValueError("Suffix qualification excludes tracing")
                 target = SuffixTarget(args.suffix_target, library, loader.cuda_attention, prompt, args.generate,
-                                      adaptive=args.suffix_adaptive, consensus=args.suffix_consensus, quad=args.suffix_quad)
+                                      adaptive=args.suffix_adaptive, consensus=args.suffix_consensus, quad=args.suffix_quad,
+                                      auto_width=args.suffix_auto_width)
                 step, evaluate, commit = step
             # Diagnostic only. Trace I/O is inside TTFT, so never use these
             # runs as performance samples.
@@ -2935,7 +2936,8 @@ def write_generation(args, library, loader, results):
     name = "interleaved.json" if args.tc_interleave else "generation.json"
     if getattr(args, "suffix_target", None):
         name = "suffix.json"
-        numerical["continuation"] = ("suffix2-16-quad-v1" if args.suffix_quad else
+        numerical["continuation"] = ("suffix2-16-width15of16-v1" if args.suffix_auto_width else
+                                     "suffix2-16-quad-v1" if args.suffix_quad else
                                      "suffix2-16-consensus-v1" if args.suffix_consensus else
                                      "suffix4-14of16-v1" if args.suffix_adaptive else "suffix4-stripe-v1")
     if any("oracle_ns" in row for row in results):
@@ -3656,6 +3658,9 @@ if __name__ == "__main__":
     args.suffix_adaptive = os.getenv("INKLEBERRY_SMALL_SUFFIX_ADAPTIVE") == "1"
     args.suffix_consensus = os.getenv("INKLEBERRY_SMALL_SUFFIX_CONSENSUS") == "1"
     args.suffix_quad = os.getenv("INKLEBERRY_SMALL_SUFFIX_QUAD") == "1"
+    args.suffix_auto_width = os.getenv("INKLEBERRY_SMALL_SUFFIX_AUTO_WIDTH") == "1"
+    if args.suffix_auto_width and not args.suffix_quad:
+        parser.error("Automatic width requires four-row lookup")
     if args.suffix_quad and not args.suffix_consensus:
         parser.error("Four-row lookup requires consensus")
     if args.suffix_consensus and (not args.suffix_target or args.suffix_adaptive):
