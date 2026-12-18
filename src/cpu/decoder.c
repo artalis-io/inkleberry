@@ -165,8 +165,9 @@ static ifn_status ifn_cpu_layer_advance(ifn_cpu_lane *lane, unsigned visit,
                                  attn[0]);
     if (!status)
         status = ifn_cpu_rmsnorm(attn[0], layer->mlp_norm, IFN_CPU_H, attn[0]);
+    /* Attention has consumed the K/V inputs. Reuse one row for each expert. */
     if (!status)
-        status = ifn_cpu_moe(lane->profile, layer, attn[0], projected);
+        status = ifn_cpu_moe(lane->profile, layer, attn[0], attn[1], projected);
     if (!status)
         status =
             ifn_cpu_static_conv(layer->mlp_taps, 8 * IFN_CPU_H, history->mlp_conv, 3 * IFN_CPU_H,

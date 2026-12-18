@@ -21,6 +21,27 @@ static void ifn_test_bf16(void) {
     assert(out == 9.5f);
 }
 
+static void ifn_test_depth_mix(void) {
+    // Unequal scores and cancellation make row order visible. Already
+    // normalized rows must reach the weighted sum without another RMS pass.
+    const uint8_t query[] = {0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0};
+    const float a[] = {1, 0.125f, -0.75f}, b[] = {-1, -2, 1}, c[] = {0, 1, 0.5f};
+    const float *rows[] = {a, b, c};
+    float scores[3], decoded[3], actual[3];
+    assert(ifn_cpu_depth_normalized(query, rows, 3, 3, 1.0f, scores, decoded, actual) == IFN_OK);
+    float weights[3], total = 0.0f;
+    for (size_t i = 0; i < 3; ++i) {
+        weights[i] = expf(rows[i][0] - 1.0f);
+        total += weights[i];
+    }
+    for (size_t d = 0; d < 3; ++d) {
+        float expected = 0.0f;
+        for (size_t i = 0; i < 3; ++i)
+            expected += (weights[i] / total) * rows[i][d];
+        assert(actual[d] == expected);
+    }
+}
+
 static void ifn_test_expert(void) {
     uint8_t weights[64];
     memset(weights, 0, sizeof weights);
@@ -263,6 +284,7 @@ int main(int argc, char **argv) {
     }
     assert(argc == 1);
     ifn_test_bf16();
+    ifn_test_depth_mix();
     ifn_test_expert();
     ifn_test_forward_ops();
     puts("CPU projections: FP32 dot order, expert row addressing, extents and failure passed");

@@ -1,0 +1,148 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -855,67 +855,70 @@
+             before = self.uploaded + (self.ep_peer.uploaded if striped else 0)
+         peer = self.ep_peer if striped else None
+         try:
+-            router = gpu.router_address(layer, weights)
+-            if count == 1:
+-                gpu.check(gpu.lib.ifn_small_cuda_solo_stripe(
+-                    gpu.work, peer.projections.work, layer, router, bias, rows, routes, peer.live[layer]))
+-            elif striped:
+-                flags = (C.c_uint8 * EXPERTS)()
+-                for expert in range(EXPERTS):
+-                    flags[expert] = (layer, expert) in peer.entries
+-                gpu.check(gpu.lib.ifn_small_cuda_pair_stripe(
+-                    gpu.work, peer.projections.work, layer, router, bias, rows, routes, flags))
+-            else:
+-                gpu.check(gpu.lib.ifn_small_cuda_pair_routes(gpu.work, layer, router, bias, rows, routes))
+-            picks = [expert for route in routes for expert in route.ids]
+-            expected = getattr(loader, "resident_routes", None)
+-            if expected is not None and picks != expected[layer][1]:
+-                raise RuntimeError("Pair selections differ from resident replay")
+-            held = {(layer, expert) for expert in picks}
+-            order = None
+-            if striped:
+-                stripe = (self, peer) if gpu.gpu == 0 else (peer, self)
+-                targets = [stripe[expert & 1] for expert in picks]
+-            else:
+-                targets = [self] * len(picks)
+-            if trace is not None and striped:
+-                fill_start = time.monotonic_ns()
+-            # Shared RAM views must remain valid until both workers return.
+-            # A RAM miss can evict a view, so keep that case on the owner.
+-            if (parallel and striped and self.ep_pool and loader.expert_ram
+-                    and all(key in loader.expert_ram.entries for key in held)
+-                    and all(any(e & 1 == i and (layer, e) not in cache.entries for e in picks)
+-                            for i, cache in enumerate(stripe))):
+-                self.stage_stripes(loader, layer, stripe, picks, held=held)
+-                loader.parallel_refills += 1
+-            else:
+-                for target, expert in zip(targets, picks):
+-                    if target.access(loader, layer, expert, held=held) is not None:
+-                        raise RuntimeError("Small paired experts exceed device capacity")
+-            if striped:
+-                if trace is not None:
+-                    # Each uploader owns one device. The owner has joined
+-                    # both workers here. Never sum their overlapping calls.
+-                    loader.fill_ns.append([fill_start, time.monotonic_ns(),
+-                                           stripe[0].trace_calls, stripe[1].trace_calls])
+-                if self.finish_stripes is None:
+-                    gpu.check(gpu.lib.ifn_small_cuda_ep_join(gpu.work, peer.projections.work))
+-                loader.remote_picks += sum(t is peer for t in targets)
+-            elif sum(route.missing.bit_count() for route in routes) in (0, len(picks)):
+-                order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
+-            if striped and self.finish_stripes is not None:
+-                post = (None, None, 0, None)
+-                if temporal is not None:
++            with mark(b"ifn_cost_dispatch"):
++                router = gpu.router_address(layer, weights)
++                if count == 1:
++                    gpu.check(gpu.lib.ifn_small_cuda_solo_stripe(
++                        gpu.work, peer.projections.work, layer, router, bias, rows, routes, peer.live[layer]))
++                elif striped:
++                    flags = (C.c_uint8 * EXPERTS)()
++                    for expert in range(EXPERTS):
++                        flags[expert] = (layer, expert) in peer.entries
++                    gpu.check(gpu.lib.ifn_small_cuda_pair_stripe(
++                        gpu.work, peer.projections.work, layer, router, bias, rows, routes, flags))
++                else:
++                    gpu.check(gpu.lib.ifn_small_cuda_pair_routes(gpu.work, layer, router, bias, rows, routes))
++            with mark(b"ifn_cost_cache"):
++                picks = [expert for route in routes for expert in route.ids]
++                expected = getattr(loader, "resident_routes", None)
++                if expected is not None and picks != expected[layer][1]:
++                    raise RuntimeError("Pair selections differ from resident replay")
++                held = {(layer, expert) for expert in picks}
++                order = None
++                if striped:
++                    stripe = (self, peer) if gpu.gpu == 0 else (peer, self)
++                    targets = [stripe[expert & 1] for expert in picks]
++                else:
++                    targets = [self] * len(picks)
++                if trace is not None and striped:
++                    fill_start = time.monotonic_ns()
++                # Shared RAM views must remain valid until both workers return.
++                # A RAM miss can evict a view, so keep that case on the owner.
++                if (parallel and striped and self.ep_pool and loader.expert_ram
++                        and all(key in loader.expert_ram.entries for key in held)
++                        and all(any(e & 1 == i and (layer, e) not in cache.entries for e in picks)
++                                for i, cache in enumerate(stripe))):
++                    self.stage_stripes(loader, layer, stripe, picks, held=held)
++                    loader.parallel_refills += 1
++                else:
++                    for target, expert in zip(targets, picks):
++                        if target.access(loader, layer, expert, held=held) is not None:
++                            raise RuntimeError("Small paired experts exceed device capacity")
++                if striped:
++                    if trace is not None:
++                        # Each uploader owns one device. The owner has joined
++                        # both workers here. Never sum their overlapping calls.
++                        loader.fill_ns.append([fill_start, time.monotonic_ns(),
++                                               stripe[0].trace_calls, stripe[1].trace_calls])
++                    if self.finish_stripes is None:
++                        gpu.check(gpu.lib.ifn_small_cuda_ep_join(gpu.work, peer.projections.work))
++                    loader.remote_picks += sum(t is peer for t in targets)
++                elif sum(route.missing.bit_count() for route in routes) in (0, len(picks)):
++                    order = (C.c_int * len(picks))(*sorted(range(len(picks)), key=picks.__getitem__))
++            with mark(b"ifn_cost_join"):
++                if striped and self.finish_stripes is not None:
++                    post = (None, None, 0, None)
++                    if temporal is not None:
++                        sequence, taps, position = temporal
++                        post = (sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
++                    gpu.check(self.finish_stripes(gpu.work, peer.projections.work, layer, output, count, *post))
++                elif temporal is None:
++                    gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, order, output, count))
++                else:
+                     sequence, taps, position = temporal
+-                    post = (sequence.lib.ifn_small_cuda_mlp_post, sequence.sequence, position, taps)
+-                gpu.check(self.finish_stripes(gpu.work, peer.projections.work, layer, output, count, *post))
+-            elif temporal is None:
+-                gpu.check(gpu.lib.ifn_small_cuda_prompt_project(gpu.work, layer, order, output, count))
+-            else:
+-                sequence, taps, position = temporal
+-                gpu.check(gpu.lib.ifn_small_cuda_prompt_project_post(
+-                    gpu.work, layer, order, output, count, sequence.lib.ifn_small_cuda_mlp_post,
+-                    sequence.sequence, position, taps))
++                    gpu.check(gpu.lib.ifn_small_cuda_prompt_project_post(
++                        gpu.work, layer, order, output, count, sequence.lib.ifn_small_cuda_mlp_post,
++                        sequence.sequence, position, taps))
+             loader.shared_picks += len(picks) - len(held)
+             if trace is not None:
+                 uploaded = self.uploaded + (peer.uploaded if peer else 0) - before
+@@ -2172,9 +2175,11 @@
+                     raise RuntimeError(f"Native Small generation failed: {status}")
+             if not predict:
+                 return None
+-            if inspect is not None:
+-                inspect(logits)
+-            token_id = library.ifn_small_text_greedy(logits)
++            with mark(b"ifn_cost_hash"):
++                if inspect is not None:
++                    inspect(logits)
++            with mark(b"ifn_cost_greedy"):
++                token_id = library.ifn_small_text_greedy(logits)
+             if not 0 <= token_id < VOCAB:
+                 raise RuntimeError("Invalid Small logits")
+             return token_id

@@ -1,0 +1,18 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -814 +814 @@
+-        if count != 4 or striped or temporal is not None or parallel:
++        if count != 2 or striped or temporal is not None or parallel:
+@@ -832 +832 @@
+-                gpu.check(gpu.lib.ifn_small_cuda_cohort_routes(gpu.work, layer, router, bias, rows, routes,count))
++                gpu.check(gpu.lib.ifn_small_cuda_pair_routes(gpu.work, layer, router, bias, rows, routes))
+@@ -2781 +2781,2 @@
+-                                caches[held].pair(second,l,w,b,both,4)
++                                caches[held].pair(second,l,w,b,both,2)
++                                caches[held].pair(second,l,w,b,C.byref(both,size2),2)
+@@ -2911 +2912 @@
+-            record["stage_trial"] = "two-quartet-experiment"
++            record["stage_trial"] = "two-quartet-split-experiment"
+@@ -2998 +2999 @@
+-        numerical["tc_interleave"] = "stage-quartets"
++        numerical["tc_interleave"] = "stage-quartets-split"

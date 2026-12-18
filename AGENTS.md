@@ -126,6 +126,15 @@ change clocks/power limits, install global toolchains or modify inference servic
 Use isolated workspaces and external model inputs. If no idle device is available,
 complete independent checks and report native verification pending.
 
+## Inference performance
+
+For every inference optimization, read and apply the pinned
+[inference optimisation skill](https://github.com/sybil-solutions/inference-optimisation-skill/blob/fda968e7fc1996aa23c67139c755fe541c9d4be0/skills/inference-optimisation/SKILL.md).
+Review any external scripts before use. Start with a measured baseline and a
+workload-specific ceiling. Isolate each change between matched controls,
+check numerical agreement and record regressions as well as wins. For Small,
+follow the [experiment contract](docs/design/inkling2-small-optimization.md#experiment-contract).
+
 ## Audits
 
 Use the repository-local `.claude/skills/c-audit/SKILL.md` for `/c-audit`.

@@ -1,0 +1,24 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -2736,11 +2736,8 @@
+                                 assert held == 1-g
+                                 if g == 1:
+                                     crossings[i].append(time.monotonic()-start)
+-                                    if not locks[1].acquire(timeout=15):
+-                                        raise RuntimeError("Handoff timeout")
+                                     release()
+-                                    held = 1
+-                                    entered = time.monotonic()
++                                    enter(1)
+                                 else:
+                                     release()
+                                     enter(0)
+@@ -2828,7 +2825,7 @@
+                 runs[-1]["peer_cumulative"] = [[c.peer_groups, c.peer_rows] for c in caches]
+             runs[-1]["cache_trial"] = "stage-local-sqrt7-match32-mean"
+             runs[-1]["handoff_complete"] = crossings
+-            runs[-1]["release_policy"] = "coupled"
++            runs[-1]["release_policy"] = "early"
+             runs[-1]["stage_admission"] = "fifo"
+             runs[-1]["stage_spans"] = [[[g, begin - start, stop - start] for g, begin, stop in lane] for lane in spans]
+             print(f"Interleave {iteration + 1}: {count} transitions in {end - decode_start:.3f}s", flush=True)

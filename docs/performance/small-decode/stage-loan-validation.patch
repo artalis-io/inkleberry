@@ -1,0 +1,46 @@
+--- a/test/inkling2_small_tc_pair.py
++++ b/test/inkling2_small_tc_pair.py
+@@ -296,4 +296,36 @@
+     # The two lists have disjoint intervals internally. Intersect them
+     # once so time with both stages held is counted only once.
++    if run.get("stage_admission") in ("two-second", "two-turn"):
++        # The second stage now reports admission, not exclusive execution.
++        # Check its capacity and merge its union for the overlap calculation.
++        if not paired or width != 8 or run["release_policy"] != "early":
++            raise ValueError("Unexpected shared stage")
++        live = peak = 0
++        merged = []
++        for stamp, change in sorted(e for a, b in stages[1] for e in ((a, 1), (b, -1))):
++            if not live:
++                begin = stamp
++            live += change
++            peak = max(peak, live)
++            if not live:
++                merged.append((begin, stamp))
++        if live or peak != 2:
++            raise ValueError("Invalid second stage occupancy")
++        stages[1] = merged
++        windows = []
++        for grants, history in zip(run["stage_grants"], spans, strict=True):
++            if not grants or grants != sorted(grants):
++                raise ValueError("Missing or unordered loans")
++            for a, b, c in grants:
++                if not any(g == 1 and x <= a < b <= c <= y for g, x, y in history):
++                    raise ValueError("Loan outside admission")
++                windows.append((a, b, c))
++        windows.sort()
++        if any(x[2] > y[0] for x, y in zip(windows, windows[1:])):
++            raise ValueError("Overlapping uploader loans")
++        if run["stage_admission"] == "two-turn":
++            loans, turns = run["stage_handoffs"]
++            if loans != len(windows) or not 0 < turns <= loans:
++                raise ValueError("Invalid handoff count")
+     for intervals in stages:
+         intervals.sort()
+@@ -399,5 +431,5 @@
+     summary["cache_trial"] = policy
+     policies = {r.get("stage_admission", "mutex") for r in panel["runs"]}
+-    if len(policies) != 1 or not policies <= {"mutex", "fifo"}:
++    if len(policies) != 1 or not policies <= {"mutex", "fifo", "two-second", "two-turn"}:
+         raise ValueError("Inconsistent admission policy")
+     summary["admission"] = policies.pop()

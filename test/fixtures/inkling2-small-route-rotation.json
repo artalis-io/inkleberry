@@ -1,0 +1,18 @@
+{
+  "merge": {
+    "prompt": "Implement merge_ranges(ranges) in Python. Each element is a pair of integers describing a half-open interval. Drop empty intervals, reject reversed intervals with ValueError, and merge overlaps and touching endpoints. Return a new list of tuples sorted by start. The input may be a generator. Include tests for nested ranges and negative coordinates. Explain the complexity after the code.",
+    "continuation": "\ndef merge_ranges(ranges):\n    ordered = []\n    for start, end in ranges:\n        if start > end:\n            raise ValueError('reversed interval')\n        if start < end:\n            ordered.append((start, end))"
+  },
+  "harbor": {
+    "prompt": "Write a short radio report for a harbor on the first morning after a storm. The northern channel is open to small craft. The ferry resumes at noon. Two fishing boats are waiting outside the breakwater and the harbor master has asked crews to report floating debris. Begin with the sound of the lighthouse bell. Include all four facts and finish with one useful instruction for people on the pier.",
+    "continuation": "\nThe lighthouse bell rings across the harbor this morning. The northern channel is open to small craft, and the ferry will resume at noon."
+  },
+  "ledger": {
+    "prompt": "Read the following maintenance ledger and produce a JSON array with one object per open ticket. Each object should have the fields ticket, room, owner and action. T14 in Maple belongs to Inez and needs a new lamp. T19 in Oak was closed by Tomas. T23 in Pine belongs to Sol and needs a filter change. T14 is still open. T31 in Birch belongs to Uma and needs a lock replaced. Preserve first appearance order.",
+    "continuation": "\n[{\"ticket\":\"T14\",\"room\":\"Maple\",\"owner\":\"Inez\",\"action\":\"replace lamp\"}]"
+  },
+  "inventory": {
+    "prompt": "A store begins Monday with 144 notebooks. It sells 27 on Monday and receives six boxes containing twelve notebooks each on Tuesday morning. On Tuesday afternoon a school buys one third of the stock then on hand. On Wednesday the manager sets aside 18 notebooks as samples. How many notebooks can the store still sell? Show a separate line of arithmetic for each event and check the answer by accounting for every notebook.",
+    "continuation": "\nMonday ends with 144 - 27 = 117 notebooks. Tuesday morning brings 6 × 12 = 72 more."
+  }
+}

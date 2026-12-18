@@ -12,7 +12,7 @@ application.
 
 [Download v0.5.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0) ·
 [Quickstart](#quickstart) · [Vision](#ask-about-a-screenshot) ·
-[Benchmarks](#measured-performance) · [C SDK](#embed-in-your-application)
+[Benchmarks](#measured-performance) · [Small research](#inkling-2-small--experimental-text-inference) · [C SDK](#embed-in-your-application)
 
 ## Choose how to serve
 
@@ -94,6 +94,8 @@ text users need low latency. [Vision request examples, limits, and Pi setup](doc
 
 ## Measured performance
 
+### Inkling-2-Mini · text generation
+
 Native single-stream measurements used NVFP4 weights, FP8 KV, and CUDA graphs.
 The exact-copy workload used **8,199 prompt tokens** and **897 generated tokens**.
 Figures are medians of five measured runs after warm-up.
@@ -119,6 +121,35 @@ The RTX miss was a 1080p answer that reached that limit. On DGX Spark, a
 separate text GPU reduced median response time during UHD requests from
 **20.51 s to 0.23 s**. The image response took about 21 s in both configurations.
 [Vision qualification and shared-worker measurements](docs/serving-vision.md#keep-interactive-text-responsive)
+
+### Inkling-2-Small · experimental text inference
+
+The Small research driver runs the original checkpoint on a dual-GPU
+workstation. Its 363 GiB of weights exceed the 192 GB of installed VRAM,
+so the driver keeps frequently used experts on the GPUs and fetches
+missing experts from host memory. The packaged server and public C SDK
+still serve **Inkling-2-Mini**.
+
+On two RTX PRO 6000 Blackwell Max-Q cards with 512 GB of host RAM,
+we measured one request at a time with 8,192 input tokens and 512
+generated tokens. Each rate pools six warm requests with prefix reuse
+disabled and excludes the first token produced during prefill.
+
+| Small workload | Ordinary decode | Speculative decode |
+| --- | ---: | ---: |
+| Held-out agent templates | 40.25 tok/s | 60.75 tok/s |
+| Repository code and documentation | 29.54 tok/s | 32.40 tok/s |
+
+Repeated passages give the suffix predictor more chances to propose
+several correct tokens at once. The GPU verifies those positions within
+one request. [Independent request benchmarks](docs/performance/inkling2-small-results.md#decode-qualification--18-december-2026)
+measure concurrent users separately.
+
+A [separate prefill experiment](docs/performance/inkling2-small-competitive-assessment.md#matched-native-nvfp4x4-rotation-after-prompt-scan-changes)
+processed fresh 21,800-token prompts at **2,344 tok/s** with a median
+9.29 seconds to first token on an initialized engine.
+[Decode measurements and reproduction](docs/performance/small-decode/frame-mix.md) ·
+[Checkpoint and memory layout](docs/design/inkling2-small.md#checkpoint-and-hardware-evidence)
 
 ## What has been qualified
 

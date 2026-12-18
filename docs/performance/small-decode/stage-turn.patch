@@ -1,0 +1,277 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -2688,5 +2688,6 @@
+                             def __init__(self):
+                                 self.ready = Condition()
+-                                self.held = False
++                                self.held = 0
++                                self.capacity = 1
+                                 self.waiters = deque()
+                             def acquire(self, timeout):
+@@ -2695,18 +2696,22 @@
+                                     self.waiters.append(ticket)
+                                     try:
+-                                        if not self.ready.wait_for(lambda: not self.held and self.waiters[0] is ticket, timeout):
++                                        if not self.ready.wait_for(lambda: self.held < self.capacity and self.waiters[0] is ticket, timeout):
+                                             return False
+-                                        self.held = True
++                                        self.held += 1
+                                         return True
+                                     finally:
+                                         self.waiters.remove(ticket)
+-                                        if not self.held:
++                                        if self.held < self.capacity:
+                                             self.ready.notify_all()
+                             def release(self):
+                                 with self.ready:
+                                     assert self.held
+-                                    self.held = False
++                                    self.held -= 1
+                                     self.ready.notify_all()
+                         locks = [FairLock(), FairLock()]
++                        locks[1].capacity = 2
++                        from inkling2_small_turn import StageTurn
++                        compute = StageTurn()
++                        grants = [[] for _ in paired_calls]
+                         first = Event()
+                         spans = [[] for _ in paired_calls]; crossings = [[] for _ in paired_calls]
+@@ -2732,4 +2737,44 @@
+                                 held = g
+                                 entered = time.monotonic()
++                            has_compute = False
++                            def drop():
++                                nonlocal has_compute
++                                assert has_compute
++                                has_compute = False
++                                compute.release()
++
++                            def acquire(lock):
++                                nonlocal has_compute
++                                if not lock.acquire(15):
++                                    raise RuntimeError("Stage resource timeout")
++                                if lock is compute:
++                                    has_compute = True
++
++                            # Only the second stage lends its dense/attention lane.
++                            # The MoE owner keeps route scratch, cache and uploader
++                            # until projection completion or a drained abort.
++                            lending = False
++                            @contextmanager
++                            def exclusive():
++                                nonlocal lending
++                                with compute.route():
++                                    try:
++                                        lending = True
++                                        yield
++                                    finally:
++                                        lending = False
++
++                            def stage_upload(device, *args):
++                                nonlocal lending
++                                if device != 1 or not lending:
++                                    return refill(device, *args)
++                                assert held == 1
++                                lending = False
++                                begin = time.monotonic()
++                                with compute.lend():
++                                    refill(device, *args)
++                                    finish = time.monotonic()
++                                grants[i].append((begin-start, finish-start, time.monotonic()-start))
++
+                             def switch(g):
+                                 nonlocal held, entered
+@@ -2739,8 +2784,12 @@
+                                     release()
+                                     enter(1)
++                                    acquire(compute)
+                                 else:
++                                    drop()
+                                     release()
+                                     enter(0)
+                             loader.owner_switch = switch
++                            loader.stage_exclusive = exclusive
++                            loader.decode_stage = stage_upload
+                             try:
+                                 if i != 0 and not first.wait(15):
+@@ -2760,6 +2809,9 @@
+                                     partner["emissions"].append(emitted)
+                             finally:
++                                if has_compute:
++                                    drop()
+                                 release()
+-                                del loader.owner_switch
++                                del loader.owner_switch, loader.stage_exclusive
++                                loader.decode_stage = refill
+                         with ThreadPoolExecutor(width) as pool:
+                             futures = [pool.submit(work,i) for i in range(len(paired_calls))]
+@@ -2827,5 +2879,7 @@
+             runs[-1]["handoff_complete"] = crossings
+             runs[-1]["release_policy"] = "early"
+-            runs[-1]["stage_admission"] = "fifo"
++            runs[-1]["stage_admission"] = "two-turn"
++            runs[-1]["stage_grants"] = grants
++            runs[-1]["stage_handoffs"] = [compute.loans, compute.handoffs]
+             runs[-1]["stage_spans"] = [[[g, begin - start, stop - start] for g, begin, stop in lane] for lane in spans]
+             print(f"Interleave {iteration + 1}: {count} transitions in {end - decode_start:.3f}s", flush=True)
+@@ -3274,6 +3328,8 @@
+             if spans is not None:
+                 begin = time.monotonic_ns()
+-            caches[owner(layer)].pair(loader, layer, weights, bias, rows, count,
+-                                      striped=args.tc_interleave == "stripe", parallel=args.tc_parallel_refill)
++            gate = getattr(loader, "stage_exclusive", None)
++            with gate() if gate and owner(layer) == 1 else nullcontext():
++                caches[owner(layer)].pair(loader, layer, weights, bias, rows, count,
++                                          striped=args.tc_interleave == "stripe", parallel=args.tc_parallel_refill)
+             if spans is not None:
+                 spans.append(time.monotonic_ns() - begin)
+--- /dev/null
++++ b/test/inkling2_small_turn.py
+@@ -0,0 +1,77 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Qualification only. Two admitted pair threads share one stage's compute lane."""
++from contextlib import contextmanager
++from threading import Condition, get_ident
++
++
++class StageTurn:
++    def __init__(self):
++        self.cv = Condition()
++        self.owner = self.projecting = self.next_route = self.next_prefix = None
++        self.loans = self.handoffs = 0
++
++    def acquire(self, timeout):
++        with self.cv:
++            if not self.cv.wait_for(lambda: self.owner is None, timeout):
++                return False
++            self.owner = get_ident()
++            return True
++
++    def release(self):
++        with self.cv:
++            assert self.owner == get_ident() and self.projecting != self.owner
++            self.owner = None
++            self.cv.notify_all()
++
++    @contextmanager
++    def route(self):
++        me = get_ident()
++        with self.cv:
++            assert self.owner == me
++            if self.projecting is not None:
++                # The other pair lent us compute during its first refill.
++                # It retains the pending projection until abort or completion.
++                assert self.next_route is self.next_prefix is None
++                self.next_route = me
++                self.owner = None
++                self.cv.notify_all()
++                self.cv.wait_for(lambda: self.owner == me)
++            assert self.projecting is None
++            self.projecting = me
++        try:
++            yield
++        finally:
++            with self.cv:
++                assert self.owner == self.projecting == me
++                self.projecting = None
++                if self.next_route is not None:
++                    # Give the next router priority. Resume this pair when
++                    # that router either lends compute or has no refill.
++                    self.handoffs += 1
++                    self.next_prefix = me
++                    self.owner, self.next_route = self.next_route, None
++                    self.cv.notify_all()
++                    self.cv.wait_for(lambda: self.owner == me)
++                elif self.next_prefix is not None:
++                    # No loan (all hits or aborted). Wake the old owner.
++                    # Let it finish its prefix and wake us at its next loan
++                    # or stage exit. Never hold the routing resource here.
++                    self.owner, self.next_prefix = self.next_prefix, None
++                    self.cv.notify_all()
++                    self.cv.wait_for(lambda: self.owner is None)
++                    self.owner = me
++
++    @contextmanager
++    def lend(self):
++        me = get_ident()
++        with self.cv:
++            assert self.owner == self.projecting == me
++            self.loans += 1
++            self.owner, self.next_prefix = self.next_prefix, None
++            self.cv.notify_all()
++        try:
++            yield
++        finally:
++            with self.cv:
++                self.cv.wait_for(lambda: self.owner is None)
++                self.owner = me
+--- /dev/null
++++ b/test/inkling2_small_turn_test.py
+@@ -0,0 +1,68 @@
++import threading as T
++import unittest
++from concurrent.futures import ThreadPoolExecutor
++from time import sleep
++from inkling2_small_turn import StageTurn
++
++
++class Turn(unittest.TestCase):
++    def test_return(self):
++        for mode in ("hit", "miss", "abort", "cancel"):
++            stage = StageTurn()
++            ready = T.Event()
++            entered = T.Event()
++            def worker():
++                assert ready.wait(2)
++                assert stage.acquire(2)
++                try:
++                    entered.set()
++                    if mode == "cancel":
++                        return
++                    with stage.route():
++                        if mode != "hit":
++                            with stage.lend():
++                                if mode == "abort":
++                                    raise OSError("copy failed")
++                except OSError:
++                    assert mode == "abort"
++                finally:
++                    stage.release()
++            with ThreadPoolExecutor(1) as pool:
++                f = pool.submit(worker)
++                self.assertTrue(stage.acquire(2))
++                with stage.route():
++                    with stage.lend():
++                        ready.set()
++                        self.assertTrue(entered.wait(2))
++                stage.release()
++                f.result(timeout=2)
++            self.assertEqual(stage.handoffs, int(mode != "cancel"))
++            self.assertIsNone(stage.owner)
++            self.assertIsNone(stage.projecting)
++            self.assertIsNone(stage.next_route)
++            self.assertIsNone(stage.next_prefix)
++
++    def test_mixed(self):
++        stage = StageTurn()
++        def run(offset):
++            for i in range(25):
++                assert stage.acquire(2)
++                try:
++                    for layer in range(24):
++                        assert stage.owner == T.get_ident()
++                        with stage.route():
++                            assert stage.owner == stage.projecting == T.get_ident()
++                            if (layer+i+offset) % 4:
++                                with stage.lend():
++                                    sleep(0.00001)
++                            assert stage.owner == stage.projecting == T.get_ident()
++                finally:
++                    stage.release()
++        with ThreadPoolExecutor(2) as pool:
++            list(pool.map(run, range(2)))
++        self.assertEqual(stage.loans, 900)
++
++
++if __name__ == "__main__":
++    unittest.main()
++

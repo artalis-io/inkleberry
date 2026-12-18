@@ -2,6 +2,9 @@
 #include "cpu/decoder.h"
 #include <assert.h>
 #include <math.h>
+#if defined(__linux__)
+#include <pthread.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -17,13 +20,41 @@ static int ifn_test_window_sign(size_t position) {
     return signs[position % (sizeof signs / sizeof *signs)];
 }
 
-static void ifn_test_window_fixture(size_t capacity, size_t start) {
+/* Each fixture matrix row has at most one nonzero entry. This makes the
+ * rollover test inexpensive at full Small projection dimensions. */
+static ifn_status ifn_test_sparse_projection(const uint8_t *weights, size_t bytes,
+                                             const float *input, size_t count, float *out) {
+    if (bytes != 2 * count)
+        return IFN_INVALID_ARGUMENT;
+    if (weights[1] == 0x3f) {
+        *out = input[0];
+    } else if (count == IFN_CPU_SMALL_HEADS * IFN_CPU_HEAD &&
+               weights[2 * 5 * IFN_CPU_HEAD + 1] == 0x3f) {
+        *out = input[5 * IFN_CPU_HEAD];
+    } else {
+        *out = 0.0f;
+    }
+    return IFN_OK;
+}
 
-    static uint8_t zero[2 * IFN_INKLING_QUERY * IFN_CPU_H];
-    static uint8_t value_weights[2 * IFN_INKLING_KV * IFN_CPU_H];
-    static uint8_t output_weights[2 * IFN_CPU_H * IFN_INKLING_QUERY];
-    value_weights[0] = output_weights[0] = 0x80;
-    value_weights[1] = output_weights[1] = 0x3f;
+static void ifn_test_window_fixture(size_t capacity, size_t start, bool small,
+                                    ifn_cpu_bf16_dot_fn dot) {
+    enum {
+        IFN_TEST_SMALL_WIDTH = IFN_CPU_SMALL_HIDDEN,
+        IFN_TEST_SMALL_QUERY = IFN_CPU_SMALL_HEADS * IFN_CPU_HEAD
+    };
+
+    static uint8_t zero[2 * IFN_TEST_SMALL_QUERY * IFN_TEST_SMALL_WIDTH];
+    static uint8_t value_weights[2 * IFN_INKLING_KV * IFN_TEST_SMALL_WIDTH];
+    static uint8_t output_weights[2 * IFN_TEST_SMALL_WIDTH * IFN_TEST_SMALL_QUERY];
+    value_weights[0] = 0x80;
+    value_weights[1] = 0x3f;
+    /* Small head 5 belongs to KV head 0. A divisor of three would map
+     * it to an empty KV head and fail the rolling oracle. */
+    output_weights[0] = small ? 0 : 0x80;
+    output_weights[1] = small ? 0 : 0x3f;
+    output_weights[2 * 5 * IFN_CPU_HEAD] = small ? 0x80 : 0;
+    output_weights[2 * 5 * IFN_CPU_HEAD + 1] = small ? 0x3f : 0;
     ifn_cpu_layer layer = {.q = zero,
                            .k = zero,
                            .v = value_weights,
@@ -37,8 +68,14 @@ static void ifn_test_window_fixture(size_t capacity, size_t start) {
                            .key_taps = zero,
                            .value_taps = zero};
     static float keys[IFN_CPU_WINDOW * IFN_INKLING_KV], values[IFN_CPU_WINDOW * IFN_INKLING_KV];
-    ifn_cpu_visit_state history = {.keys = keys, .values = values, .capacity = capacity};
-    float input[IFN_CPU_H] = {0}, scores[IFN_CPU_WINDOW], output[IFN_CPU_H];
+    /* Fixture storage is independent of the stack under test. Run serially. */
+    static ifn_cpu_visit_state history;
+    memset(&history, 0, sizeof history);
+    history.keys = keys;
+    history.values = values;
+    history.capacity = capacity;
+    static float input[IFN_TEST_SMALL_WIDTH] = {0}, scores[IFN_CPU_WINDOW],
+                 output[IFN_TEST_SMALL_WIDTH];
     const float *inputs[] = {input, input, input};
     const double amplitude = 1.0 / sqrt(5.0) / sqrt(1.0 / (5.0 * IFN_CPU_HEAD) + 1e-6);
     /* Prime the known cache directly so the production window boundary
@@ -49,8 +86,11 @@ static void ifn_test_window_fixture(size_t capacity, size_t start) {
     }
     for (size_t position = start; position < start + 7; ++position) {
         input[0] = (float)ifn_test_window_sign(position);
-        assert(ifn_cpu_attention(ifn_cpu_bf16_dot, &layer, &history, position, inputs, scores,
-                                 output) == IFN_OK);
+        ifn_status status =
+            small ? ifn_cpu_small_attention(ifn_test_sparse_projection, &layer, &history, position,
+                                            inputs, scores, output)
+                  : ifn_cpu_attention(dot, &layer, &history, position, inputs, scores, output);
+        assert(status == IFN_OK);
         size_t first = position < capacity ? 0 : position + 1 - capacity;
         int sum = 0;
         for (size_t i = first; i <= position; ++i)
@@ -59,15 +99,40 @@ static void ifn_test_window_fixture(size_t capacity, size_t start) {
          * logits, the output projection sees one half of the weighted sum. */
         const double expected = 0.5 * amplitude * sum / (double)(position + 2 - first);
         assert(fabs((double)output[0] - expected) < 2e-4);
-        for (size_t i = 1; i < IFN_CPU_H; ++i)
+        for (size_t i = 1; i < (small ? IFN_TEST_SMALL_WIDTH : IFN_CPU_H); ++i)
             assert(output[i] == 0.0f);
     }
 }
 
+static void *ifn_test_mini_stack(void *unused) {
+    (void)unused;
+    ifn_test_window_fixture(3, 0, false, ifn_cpu_bf16_dot);
+    ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, false, ifn_cpu_bf16_dot);
+    if (ifn_cpu_avx2_available()) {
+        const ifn_cpu_profile *profile =
+            ifn_cpu_profile_find(IFN_CPU_AVX2_PROFILE, sizeof IFN_CPU_AVX2_PROFILE - 1);
+        assert(profile);
+        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, false, profile->bf16);
+        puts("Mini AVX2 attention passed");
+    }
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--window-fixture")) {
-        ifn_test_window_fixture(3, 0);
-        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2);
+#if defined(__linux__)
+        pthread_attr_t attr;
+        pthread_t thread;
+        assert(!pthread_attr_init(&attr));
+        assert(!pthread_attr_setstacksize(&attr, 64 * 1024));
+        assert(!pthread_create(&thread, &attr, ifn_test_mini_stack, NULL));
+        assert(!pthread_attr_destroy(&attr));
+        assert(!pthread_join(thread, NULL));
+        puts("Mini attention passed on a 64 KiB thread stack");
+#else
+        ifn_test_mini_stack(NULL);
+#endif
+        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, true, NULL);
         puts("CPU attention: partial, full and wrapped local windows match the rolling reference");
         return 0;
     }

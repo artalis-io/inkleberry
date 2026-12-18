@@ -1,0 +1,14 @@
+{
+  "sql": {
+    "prompt": "Write SQL that lists customers with two or more completed orders, sorted by order count. The orders table has customer_id and status columns.",
+    "continuation": "\nSELECT customer_id, COUNT(*) AS order_count\nFROM orders\nWHERE status = 'completed'\nGROUP BY customer_id\nHAVING COUNT(*) >= 2\nORDER BY order_count DESC;"
+  },
+  "dispatch": {
+    "prompt": "Write a short update for a warehouse team. Truck 17 will arrive late, dock 3 is free, and the cold room must stay closed until inspection ends.",
+    "continuation": "\nTruck 17 is delayed. Keep dock 3 available for its arrival. Please leave the cold room closed until the inspection team gives clearance."
+  },
+  "calendar": {
+    "prompt": "Extract a JSON array with date and owner fields. Test rollout: March 12, Robin. Final review: March 15, Quinn. Ignore the earlier draft dates.",
+    "continuation": "\n[{\"date\":\"March 12\",\"owner\":\"Robin\"},{\"date\":\"March 15\",\"owner\":\"Quinn\"}]"
+  }
+}

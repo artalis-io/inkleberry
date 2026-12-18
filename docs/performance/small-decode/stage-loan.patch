@@ -1,0 +1,130 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -2688,5 +2688,6 @@
+                             def __init__(self):
+                                 self.ready = Condition()
+-                                self.held = False
++                                self.held = 0
++                                self.capacity = 1
+                                 self.waiters = deque()
+                             def acquire(self, timeout):
+@@ -2695,18 +2696,21 @@
+                                     self.waiters.append(ticket)
+                                     try:
+-                                        if not self.ready.wait_for(lambda: not self.held and self.waiters[0] is ticket, timeout):
++                                        if not self.ready.wait_for(lambda: self.held < self.capacity and self.waiters[0] is ticket, timeout):
+                                             return False
+-                                        self.held = True
++                                        self.held += 1
+                                         return True
+                                     finally:
+                                         self.waiters.remove(ticket)
+-                                        if not self.held:
++                                        if self.held < self.capacity:
+                                             self.ready.notify_all()
+                             def release(self):
+                                 with self.ready:
+                                     assert self.held
+-                                    self.held = False
++                                    self.held -= 1
+                                     self.ready.notify_all()
+                         locks = [FairLock(), FairLock()]
++                        locks[1].capacity = 2
++                        compute, moe = FairLock(), FairLock()
++                        grants = [[] for _ in paired_calls]
+                         first = Event()
+                         spans = [[] for _ in paired_calls]; crossings = [[] for _ in paired_calls]
+@@ -2732,4 +2736,50 @@
+                                 held = g
+                                 entered = time.monotonic()
++                            has_compute = False
++                            def drop():
++                                nonlocal has_compute
++                                assert has_compute
++                                has_compute = False
++                                compute.release()
++
++                            def acquire(lock):
++                                nonlocal has_compute
++                                if not lock.acquire(15):
++                                    raise RuntimeError("Stage resource timeout")
++                                if lock is compute:
++                                    has_compute = True
++
++                            # Only the second stage lends its dense/attention lane.
++                            # The MoE owner keeps route scratch, cache and uploader
++                            # until projection completion or a drained abort.
++                            lending = False
++                            @contextmanager
++                            def exclusive():
++                                nonlocal lending
++                                drop()
++                                acquire(moe)
++                                try:
++                                    acquire(compute)
++                                    lending = True
++                                    yield
++                                finally:
++                                    lending = False
++                                    moe.release()
++
++                            def stage_upload(device, *args):
++                                nonlocal lending
++                                if device != 1 or not lending:
++                                    return refill(device, *args)
++                                assert held == 1
++                                lending = False
++                                begin = time.monotonic()
++                                drop()
++                                try:
++                                    refill(device, *args)
++                                finally:
++                                    finish = time.monotonic()
++                                    acquire(compute)
++                                    grants[i].append((begin-start, finish-start, time.monotonic()-start))
++
+                             def switch(g):
+                                 nonlocal held, entered
+@@ -2739,8 +2789,12 @@
+                                     release()
+                                     enter(1)
++                                    acquire(compute)
+                                 else:
++                                    drop()
+                                     release()
+                                     enter(0)
+                             loader.owner_switch = switch
++                            loader.stage_exclusive = exclusive
++                            loader.decode_stage = stage_upload
+                             try:
+                                 if i != 0 and not first.wait(15):
+@@ -2760,6 +2814,9 @@
+                                     partner["emissions"].append(emitted)
+                             finally:
++                                if has_compute:
++                                    drop()
+                                 release()
+-                                del loader.owner_switch
++                                del loader.owner_switch, loader.stage_exclusive
++                                loader.decode_stage = refill
+                         with ThreadPoolExecutor(width) as pool:
+                             futures = [pool.submit(work,i) for i in range(len(paired_calls))]
+@@ -2827,5 +2884,6 @@
+             runs[-1]["handoff_complete"] = crossings
+             runs[-1]["release_policy"] = "early"
+-            runs[-1]["stage_admission"] = "fifo"
++            runs[-1]["stage_admission"] = "two-second"
++            runs[-1]["stage_grants"] = grants
+             runs[-1]["stage_spans"] = [[[g, begin - start, stop - start] for g, begin, stop in lane] for lane in spans]
+             print(f"Interleave {iteration + 1}: {count} transitions in {end - decode_start:.3f}s", flush=True)
+@@ -3274,6 +3332,8 @@
+             if spans is not None:
+                 begin = time.monotonic_ns()
+-            caches[owner(layer)].pair(loader, layer, weights, bias, rows, count,
+-                                      striped=args.tc_interleave == "stripe", parallel=args.tc_parallel_refill)
++            gate = getattr(loader, "stage_exclusive", None)
++            with gate() if gate and owner(layer) == 1 else nullcontext():
++                caches[owner(layer)].pair(loader, layer, weights, bias, rows, count,
++                                          striped=args.tc_interleave == "stripe", parallel=args.tc_parallel_refill)
+             if spans is not None:
+                 spans.append(time.monotonic_ns() - begin)

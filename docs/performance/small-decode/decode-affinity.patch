@@ -1,0 +1,31 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -2505,6 +2505,10 @@
+     args.prompts.extend(json.load(open('../dec17WideOracle/prompts.json')))
+     assert len(set(map(tuple,args.prompts))) == 24 and all(len(p) in (8191,8192) for p in args.prompts)
+     args.repeat=3
++    from small_cohort_order import partition
++    for start in range(8,24,8):
++        original = args.prompts[start:start+8]
++        args.prompts[start:start+8] = [original[i] for i in partition(original)]
+     ram = owner.expert_ram
+     if ram is not child.expert_ram:
+         raise ValueError("Interleaved histories require a shared RAM tier")
+@@ -2771,6 +2775,9 @@
+                             for base in range(1, args.generate, quantum):
+                                 limit = min(base + quantum, args.generate)
+                                 for offset in (0, 2):
++                                    if offset == 2 and os.environ["IFN_RESET_WAVE"] == "1":
++                                        for cache in caches:
++                                            cache.frequency.reset(cache.entries)
+                                     first.clear()
+                                     futures = [pool.submit(work, i, limit) for i in (offset, offset+1)]
+                                     for f in futures:
+@@ -2840,6 +2847,7 @@
+             runs[-1]["release_policy"] = "coupled"
+             runs[-1]["stage_admission"] = "fifo"
+             runs[-1]["decode_wave_steps"] = quantum
++            runs[-1]["wave_reset"] = bool(int(os.environ["IFN_RESET_WAVE"]))
+             runs[-1]["stage_spans"] = [[[g, begin - start, stop - start] for g, begin, stop in lane] for lane in spans]
+             print(f"Interleave {iteration + 1}: {count} transitions in {end - decode_start:.3f}s", flush=True)
+     if os.getenv("IFN_STAGE_OVERLAP"):

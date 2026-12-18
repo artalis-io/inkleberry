@@ -1,0 +1,48 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -2711,11 +2711,14 @@
+                         first = Event()
+                         spans = [[] for _ in paired_calls]; crossings = [[] for _ in paired_calls]
+-                        def work(i):
++                        quantum = int(os.environ["IFN_WAVE_STEPS"])
++                        assert len(paired_calls) == 4 and 1 <= quantum < args.generate
++                        for lane in records:
++                            lane["emissions"] = [lane["ttft"]]
++                        def work(i, limit):
+                             loader, step, record = loaders[2*i], paired_calls[i], records[2*i]
+                             partner = records[2*i+1]
+-                            partner['emissions'] = [partner['ttft']]
+                             tokens = record['tokens']
+-                            record["emissions"] = [record["ttft"]]
++                            assert limit > len(tokens) == len(partner["tokens"])
+                             held = None
+                             entered = None
+                             def release():
+@@ -2748,5 +2752,5 @@
+-                                if i != 0 and not first.wait(15):
++                                if i % 2 and not first.wait(15):
+                                     raise RuntimeError("Missing lane zero")
+-                                while len(tokens) < args.generate and tokens[-1] not in eos:
++                                while len(tokens) < limit and tokens[-1] not in eos:
+                                     enter(0)
+                                     first.set()
+@@ -2766,5 +2770,11 @@
+-                        with ThreadPoolExecutor(width) as pool:
+-                            futures = [pool.submit(work,i) for i in range(len(paired_calls))]
+-                            for f in futures: f.result()
++                        with ThreadPoolExecutor(2) as pool:
++                            for base in range(1, args.generate, quantum):
++                                limit = min(base + quantum, args.generate)
++                                for offset in (0, 2):
++                                    first.clear()
++                                    futures = [pool.submit(work, i, limit) for i in (offset, offset+1)]
++                                    for f in futures:
++                                        f.result()
++                                assert all(len(lane["tokens"]) == limit for lane in records)
+                         del ram.bank_lock
+                         assert not ram.evictions
+@@ -2829,3 +2839,4 @@
+             runs[-1]["release_policy"] = "coupled"
+             runs[-1]["stage_admission"] = "fifo"
++            runs[-1]["decode_wave_steps"] = quantum
+             runs[-1]["stage_spans"] = [[[g, begin - start, stop - start] for g, begin, stop in lane] for lane in spans]
