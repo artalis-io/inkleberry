@@ -8993,3 +8993,999 @@ credible trial needs bounded partial buffers, useful prefix retention
 and demand priority, with an explicit charge for the two extra router
 passes. Neither activation estimates nor their schedules are enabled.
 Both devices returned idle and the service state stayed unchanged.
+
+### Can requests share more resident experts by changing cohort membership?
+
+**18 December, core-1.** Earlier experiments kept the same requests
+together. Grouping all eight rows within a layer reduced modeled PCIe
+traffic by less than 1%. Instead, consider an offline queue of eight
+independent waiting requests. Is there a partition into two successive
+groups of four that puts fewer distinct demands on the cache?
+
+**Rule.** Use only the token IDs in each prompt. The affinity of two
+prompts is the sum over token IDs of the minimum of their two counts.
+For each of 35 partitions, sum this affinity over the six pairs inside
+each group. Maximize the sum, break ties lexicographically, keep the
+oldest request in the first cohort and retain queue order within each
+group. Never wait for more requests in this model. Never move a request
+across a window. The warmup cohort stays first. The three resulting
+zero-based permutations relative to the window are 0346/1257,
+0137/2456 and 0357/1246. This is a benchmark choice only.
+
+**Offline screen.** Raw dec18Grouping/screen.jsonl. Reconcile
+dec17BoundTrace with its two device counters and shared picks. Join the
+two halves of each pair by step. Count each selected expert once per
+paired layer visit. For each candidate cohort and GPU use all future
+counts to select an ideal static set of whole experts by bytes avoided
+at the configured 74/80 GiB limits. Charge each visit outside the set,
+giving placement and transient slots for free. This model ignores
+eviction and prompt state. Its best partition minimizes only this static
+cost. Dynamic caching can do better or worse. No future information
+enters the prompt rule. Each window contributes 1,016 transitions.
+
+| Window | FIFO MiB/transition | Prompt rule | Best | Worst | Rule rank / 35 |
+|---|---:|---:|---:|---:|---:|
+| 1 | 642.67 | 408.25 | 408.25 | 671.43 | 1 |
+| 2 | 433.19 | 380.35 | 377.97 | 456.70 | 2 |
+| 3 | 490.36 | 383.83 | 383.83 | 538.95 | 1 |
+| Combined | 522.07 | 390.81 | 390.02 | 555.70 | |
+
+**GPU experiment.** Raw dec18Cohort/run.sh and config.sh. Use the
+dec17BoundFour driver c8da8c2884ac, CUDA dec17LocalQual4/native.so,
+host dec17RowLive/layerhost.so and stage f8145faad052. Test driver
+639757151628 adds the order override immediately after loading the
+28 prompts. All three arms use the same test driver. Run under the
+existing guards with the dec17BoundTrace/measure.sh environment,
+TC_PAIR=scalar, TC_TURNOVER=transitions, IFN_STAGE_OVERLAP=1,
+TC_OUTPUTS=128, REPEAT=7. Here scalar is the harness argument, which
+the fixture maps to stage-pairs. The panel checker requires four
+independent lanes and two executing pairs. For each arm set a fresh
+OUT and run bash tools/benchmark_small_campaign.sh extended. Set
+IFN_REORDER_PANEL=1 for the middle arm only. The permutation is
+generated outside request timing. No prefix reuse.
+
+```sh
+python3 -B tools/small_cohort_order.py "$RAW/dec17BoundTrace"
+for arm in before grouped after; do
+  opts=()
+  if [[ $arm = grouped ]]; then opts=(--grouped); fi
+  python3 -B tools/small_cohort_order.py "$RAW/dec18Cohort/$arm/pair8192/interleaved.json" \
+    --serial "$RAW/dec17FourExtend/combined.json" "${opts[@]}"
+done
+```
+
+Charge waiting time under the assumption that all eight requests in
+each window arrive at its start and cohorts execute back to back. Add
+the measured first cohort wall time to the second cohort's TTFT and
+map back to original request IDs. This excludes real arrival gaps,
+admission overhead and HTTP service time. All totals below exclude
+warmup and cover 24 requests, 3,048 decode transitions per arm.
+
+| Warm metric | FIFO | Grouped | FIFO return |
+|---|---:|---:|---:|
+| Aggregate committed decode tok/s | 36.261 | 41.656 | 36.134 |
+| Aggregate prefill tok/s | 1,773 | 1,700 | 1,771 |
+| Output tok/s with prefill | 15.756 | 16.267 | 15.720 |
+| Decode upload MiB/transition | 922.62 | 714.10 | 922.61 |
+| GPU 0 / 1 MiB/transition | 387.97 / 534.65 | 295.06 / 419.04 | 387.97 / 534.65 |
+| Shared picks / selections | 2.83% | 4.57% | 2.83% |
+| ITL p50/p95/p99/max ms | 106/152/247/687 | 91/137/237/641 | 106/153/254/704 |
+| Mean TTFT inside cohort s | 18.34 | 19.13 | 18.36 |
+| Queued TTFT mean / max s | 35.08 / 52.80 | 35.03 / 53.22 | 35.17 / 52.95 |
+| Board J/transition | 9.63 | 9.03 | 9.80 |
+
+All 84 lane runs matched their isolated references on IDs, prompt and
+decode logit hashes and prompt picks. Maximum progress skew one token
+inside a cohort. No sampled process swap or warm process storage reads.
+Peak observed GPU memory 90,870 / 91,270 MiB, peak RSS 387,158,516 KiB.
+Both devices idle at release. Service state unchanged.
+
+Against the control midpoint, decode improved 15.08%, with 22.60%
+fewer uploaded bytes. All three eight-request windows improved decode
+against both controls. Prefill fell 4.05%. Including prefill, throughput
+improved 3.36%. Window two took 62.73 s against 62.25 and 62.26.
+Mean queued TTFT masks the cost to individual users. Five requests
+waited over ten seconds longer than the control midpoint. The largest
+increase was 34.31 s and the largest decrease 33.77 s. Grouping
+therefore requires an explicit allowance for changing admission order.
+
+**Reverse order, new excerpts.** Raw dec18QueueCheck/run.sh, inputs.py
+and results.sh. Keep the four warmup prompts. Take the remaining
+non-overlapping 8,192-token blocks from dev/{c,english,json,typescript}
+and held/{agent,extraction,hungarian,legal,math}, in that order. Exclude
+blocks already used (including the 8,191-token alternate). Shuffle the
+remaining 16 with Python random.Random(20261218). Panel JSON SHA-256
+3c94a3372e3af1d3b088c7a3c444839964c131f7c09a1af801a9e8e57cd2c6a9.
+This is a new partition of existing source files. The sources have
+also appeared in development measurements.
+
+First run TC_PAIR=serial with the dec17FourExtend standalone fixture
+using these 20 inputs (driver 75abeb5eded4). Require all 128 output
+IDs per request and matching hashes and picks for the common warmup.
+Use the same four-lane setup as above with five cohorts, test driver
+c806ffed46e4 and the unchanged prompt rule. Window orders 0246/1357
+and 0236/1457. Check grouped, fifo and return with the same tool,
+passing --serial serial/pair8192/generation.json and --grouped for the
+outer two arms. Reconcile all 60 lane runs against isolated predictions,
+prompt and decode hashes and pick counts. All passed.
+
+| Warm metric | Grouped | FIFO | Grouped return |
+|---|---:|---:|---:|
+| Aggregate committed decode tok/s | 49.616 | 46.396 | 49.186 |
+| Aggregate prefill tok/s | 1,841 | 1,832 | 1,805 |
+| Output tok/s with prefill | 18.257 | 17.754 | 17.974 |
+| Decode upload MiB/transition | 494.91 | 576.35 | 495.02 |
+| GPU 0 / 1 MiB/transition | 164.58 / 330.33 | 200.08 / 376.28 | 164.58 / 330.44 |
+| Shared picks / selections | 6.37% | 4.82% | 6.37% |
+| ITL p50/p95/p99/max ms | 75/116/184/559 | 80/122/210/601 | 76/118/186/558 |
+| Mean TTFT inside cohort s | 17.66 | 17.74 | 18.01 |
+| Queued TTFT mean / max s | 32.38 / 47.22 | 32.19 / 46.78 | 32.95 / 48.34 |
+| Board J/transition | 8.22 | 8.51 | 8.20 |
+
+Over 2,032 measured transitions per process, the grouped midpoint
+improved aggregate decode 6.48%, reduced transfers 14.12% and improved
+output including prefill 2.04%. Both windows beat FIFO on decode in
+both grouped processes. The second window took 57.50 s on return
+against FIFO's 57.07 s. Three requests waited over ten seconds longer
+against FIFO, up to 29.59 s. Peak sampled GPU memory 90,870 / 91,266 MiB,
+RSS 385,584,436 KiB. No sampled process swap or warm process storage
+reads. Maximum lane skew within a cohort one token. Both cards returned
+idle and the inference service remained inactive with metrics active.
+
+**Decision.** Keep as an offline throughput experiment. It reduced
+uploads and improved decode across all five windows. Queue time for
+individual requests can regress by an entire cohort. Preserve FIFO
+for interactive traffic. No change to serving, kernel arithmetic,
+public interfaces or Mini. These fixed cohorts remain below the B=4
+90 tok/s target. The two panels contain too few windows for a
+general serving claim.
+
+### Can we keep FIFO admission and change just the execution partners?
+
+Replay the six warm dec17BoundTrace cohorts with each of the three
+matchings of four lanes. Fix the oldest lane first and keep the two
+remaining lanes in FIFO order. Hold the recorded post-prefill cache,
+prompt scores and routes fixed. Count a selected bank once per pair
+and layer for logical operand bytes. Replay actual cache slot matching
+for estimated uploads. Each cohort contributes 4 × 127 transitions.
+
+```sh
+python3 -B tools/small_cohort_order.py "$campaign/dec17BoundTrace" --partners >check.jsonl
+```
+
+All 18 rows matched dec18Partners/results.txt from the scratch
+replay, including both-device totals and GPU 1 uploads. Average
+MiB per committed transition across the 3,048 transitions per policy:
+
+| Partners | Logical expert operands | Estimated H2D | GPU 1 H2D |
+|---|---:|---:|---:|
+| FIFO | 7,258.32 | 922.46 | 534.45 |
+| Largest prompt token multiset overlap | 7,132.03 | 922.17 | 534.26 |
+| Independent minimum per column | 7,132.03 | 922.00 | 534.20 |
+
+Prompt overlap minimized logical operands in all six cohorts. Most
+of those shared operands would already hit the cache. Even selecting
+the best matching for total uploads with hindsight saved only 0.05%.
+The last row allows different choices per column. It bounds just these
+three fixed pairings under the replay assumptions. Preserve FIFO.
+No live latency, bandwidth or throughput inference from this replay.
+
+### Would releasing per-lane attention scratch materially improve residency?
+
+**18 December, CPU replay on core-1.** Repeat the dec18Room measurements
+with the Bound and WideMean commands in the popularity section, retaining
+`--capacity` and dropping `--counts`. Skip cohort zero. The new
+frequency_at_cap field uses the same slot search and prompt seed as
+the measured panel (scale1 at four lanes, scale8 at eight). Start with
+identical keys, admit only actual misses, and allow growth to the
+configured cap. Compare with replay at the recorded final payload
+granted from the start. Sum upload bytes and divide by 3,048 or 2,032
+committed transitions. The gap column averages capacity minus final
+payload across cohorts. All units are MiB.
+
+| Lanes | GPU | Gap | Actual/step | Replay/step | At cap/step | At cap offline floor/step |
+|---|---:|---:|---:|---:|---:|---:|
+| 4 | 0 | 3,330 | 387.95 | 388.02 | 346.72 | 201.73 |
+| 4 | 1 | 6,739 | 534.58 | 534.45 | 441.98 | 262.34 |
+| 8 | 0 | 7,294 | 530.92 | 530.92 | 432.32 | 229.22 |
+| 8 | 1 | 10,754 | 724.66 | 724.59 | 552.86 | 306.03 |
+
+The cap is hypothetical. The allocator also protects an 8 GiB reserve.
+Even granting all the gap as free space, the heaviest B=8 cohort
+requires 511.91 + 628.28 MiB per transition. At 120 transitions/s
+that requires 133.6 GiB/s aggregate and 73.6 GiB/s on GPU 1 alone,
+above the measured 107.1 aggregate and about 53.6 on one link.
+The offline floor permits future knowledge and fractional eviction.
+
+**Scratch sensitivity.** dec18Room/scratch.py and scratch.txt repeat
+the replay with a smaller credit. Use the allocation formula from
+dec17LocalQual4/test/inkling2_small_cuda_attention.cu,
+ifn_small_cuda_sequence_create_range, at 8,320 reserved positions.
+For each device set final to the recorded endpoint plus
+`(lanes - 2) * 4 * (512 * 29520 + 128 * 48 * 8320)` bytes.
+This models retaining two 252.65625 MiB workspaces with free sharing
+of the remainder. No KV, convolution state or precision changes.
+The total traffic drops from 922.46 to 908.45 MiB/transition at
+B=4 and from 1,255.50 to 1,206.13 at B=8. Avoid a new shared
+scratch lifetime for these 1.52% and 3.93% reductions. No GPU
+execution, memory reserve changes or latency claims in this test.
+
+### Can one resident expert dispatch replace two or four pairs?
+
+**18 December · core-1 · qualification only.** Keep the layer on its
+current owner. Group four or eight independent FP32 inputs in one
+router call and one slot reservation window. Launch the existing
+4/2/1 expert tiles, including separate resident and refill waves for
+mixed residency. Reduce each row in its original rank order. The
+independent path bypasses temporal prefill tensor-core dispatch.
+There is no temporal convolution, striped join or sequence scheduler
+in this experiment.
+
+The first dec18JointTest attempt stopped at the compact 16-slot guard.
+The opt-in build keeps the guard and reserves 64 slots. The additional
+activation scratch is 48 × 2,304 × 4 bytes, 432 KiB per workspace.
+dec18JointWideTest exposed only one device through the single-device
+launcher and stopped at device 1. dec18JointBoth and dec18JointIrregular
+check the two GPU UUIDs separately before each two-device process
+under the campaign lock. No system configuration changes.
+
+Rebuild in the source tree from the dec17LocalQual4/native.sh recipe
+with -DIFN_SMALL_COHORT_EXPERTS added to -DIFN_SMALL_PAIR_EXPERTS.
+Raw dec18JointWide/native.sh, CUDA 13.5, sm_120a, fmad disabled.
+SHA-256 prefixes 2734604ae4bf for native.so, 474cfaaf455e for
+inkling2_small_cuda_ep.py and 800b955f6524 for inkling2_small_text.py.
+Use dec18JointIrregular/run.sh and report.py. After the UUID checks:
+
+```sh
+taskset -c 16 python3 -B test/inkling2_small_cuda_ep.py "$PWD/native.so" --time-cohort
+taskset -c 16 python3 -B test/inkling2_small_cuda_ep.py "$PWD/native.so" --check-joint
+taskset -c 16 compute-sanitizer --tool memcheck --leak-check full --error-exitcode 40 \
+  python3 -B test/inkling2_small_cuda_ep.py "$PWD/native.so" --check-cohort
+```
+
+**Workload.** Synthetic weights and inputs, real CUDA dispatch. From
+dec18Room/routes.py, match dec17BoundTrace and dec17WideMeanTrace by
+pair, step and layer. Excluding startup, merging pair sets reduces
+distinct expert visits by 6.30/6.11% at four rows and 15.23/15.28%
+at eight (NVFP4/MXFP8). No visit shared all eight picks across all
+lanes. The mixed fixture uses 31 → 29 and 62 → 53 distinct visits.
+It approximates this overlap only. Also check zero, two and eight
+common picks. Force a failed reservation during a split and retry.
+Require exact scalar IDs, coefficients and every output byte, distinct
+lanes, one miss per absent key and no new uploads in resident samples.
+
+Alternate repeated pairs and one cohort. Time from Python dispatch to
+synchronous return, including route selection, host cache access, scatter
+and output copy. Five warm-ups then 50 samples per arm, three processes.
+Median of process p50s and p95s in µs for all rows, mixed fixture:
+
+| Layer | GPU | Rows | Pair p50/p95 | Group p50/p95 | Rate gain at p50 |
+|---|---:|---:|---:|---:|---:|
+| 0 | 0 | 4 | 604/606 | 546/549 | 10.6% |
+| 0 | 1 | 4 | 606/609 | 547/555 | 10.8% |
+| 40 | 0 | 4 | 911/914 | 841/843 | 8.4% |
+| 40 | 1 | 4 | 914/923 | 841/844 | 8.7% |
+| 0 | 0 | 8 | 1,211/1,307 | 997/1,100 | 21.5% |
+| 0 | 1 | 8 | 1,214/1,319 | 998/1,113 | 21.6% |
+| 40 | 0 | 8 | 1,878/2,172 | 1,614/1,873 | 16.3% |
+| 40 | 1 | 8 | 1,897/2,185 | 1,589/1,887 | 19.4% |
+
+Mixed median times improved on 24/24 comparisons. Disjoint medians
+improved 1.3–9.6% across processes and configurations. The large
+all-shared speedups are unrepresentative. Keep the optional local
+expert operation for a staged execution trial. Wider dispatch ties
+histories together and can reduce concurrency between stages. Include
+missing weights, head, attention, independent histories and both
+pipeline owners before claiming a committed decode rate improvement.
+
+All numerical and retry checks passed, including the original pair
+regression on layers 0 and 40 on both GPUs. Compute Sanitizer memcheck
+reported zero errors and zero leaked allocations. Both GPUs returned
+to idle with 2/26 MiB used. Metrics stayed active and inference inactive.
+
+### Four-row experts in an eight-request pipeline
+
+**18 December · core-1 · full checkpoint.** Test whether the resident
+gain survives demand loading and a wider coordination barrier. All
+arms have eight independent sequences, pairwise attention with private
+queries, convolution histories and output heads. No speculative steps
+or prefix hits. Keep stage-local 24/24 ownership and the dec17WideMean
+prompt scoring, memory limits, prefetch and FIFO admission. Run the
+same enlarged CUDA workspace in every arm. Host and stage SHA-256
+prefixes 00ea580dc5fa and f8145faad052, CUDA 2734604ae4bf.
+Keep the engine, installed interfaces and Mini untouched.
+
+* Pairs use four workers. Each owns one pair across a stage.
+* Quartets use two groups of four. Inside a group one pair yields at
+  the expert boundary, the other supplies the remaining two rows.
+  A private four-row buffer gathers and scatters. Only one of the
+  two pair workers runs at a time under the group’s stage lock. Finish
+  both post-convolutions before releasing a stage. Publish four
+  outputs together after both heads return. Both groups can advance
+  on different cards. This is a fixed-length qualification harness.
+* Split uses the same coordination and buffer with two successive
+  pair projections. Each dispatch protects only its own working set.
+
+**Reproduction.** Use dec18QuadBefore/run.sh with the dec17WideMean
+driver (8c16e96760b1). In a disposable copy apply
+[quartet.patch](quartet.patch) with `git apply --unidiff-zero`
+to that exact Python file for the grouped arm (cb2154937912).
+Apply [quartet-split.patch](quartet-split.patch) on top for the
+split arm (8abe7c18679a). Both patches reproduced their measured
+driver hashes. These are experimental changes against the archived
+driver, unsuitable for direct application to the maintained driver.
+Keep normal Python assertions and the GPU reservation and health
+checks in each run.sh. Run the extended campaign inside the scratch
+copy. Validate each result from the maintained checkout:
+
+```sh
+python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17WideOracle/combined.json" \
+  "$RAW/dec18QuadTrial/protected/pair8192/interleaved.json" --pipeline-width 8 --mean-demand
+```
+
+**Accounting.** Per process, exclude the first eight requests. Each
+of the next two cohorts contributes 8 × 127 transitions, with the
+first output token charged to prefill. Pool 2,032 transitions and
+780,288 expert selections. A triple uses a pair tile and a scalar
+tile. A quad uses a single four-row tile. Check all rows against
+isolated tokens, prefill and continuation logit hashes and prefill
+dispatch counts, including startup. Require synchronous emissions
+within each group, non-overlapping ownership on each card, and
+nonzero simultaneous ownership across cards. Ownership spans can
+include host waits. They do not measure simultaneous GPU activity.
+
+Raw directories under the campaign root have prefix dec18Quad and
+the column suffix below. Run the same command with each suffix.
+dec18QuadSrc/{report,table,gaps}.py summarize the panels. The two
+measured cohorts per process repeat the same 16 prompts across arms,
+8,191–8,192 inputs and 128 outputs. These are development results,
+below the six-warm-cohort promotion threshold.
+
+| Warm metric | Before | Trial | After | Split | Return |
+|---|---:|---:|---:|---:|---:|
+| Schedule | Pairs | Quartets | Pairs | Split | Quartets |
+| Aggregate prefill tok/s | 2,134 | 2,233 | 2,133 | 2,236 | 2,236 |
+| Aggregate decode tok/s | 28.828 | 29.523 | 28.692 | 29.117 | 29.528 |
+| Output/s including prefill | 15.525 | 16.059 | 15.483 | 15.947 | 16.069 |
+| Mean TTFT s | 30.39 | 29.03 | 30.41 | 29.00 | 28.99 |
+| ITL p50/p95/p99 ms | 235/456/542 | 265/328/499 | 235/458/573 | 268/332/500 | 265/328/500 |
+| Expert MiB/transition | 1,255.52 | 1,251.19 | 1,255.50 | 1,251.66 | 1,251.20 |
+| GPU J/transition | 11.12 | 10.80 | 11.27 | 11.18 | 10.79 |
+| Worst lane lead, tokens | 1 | 1 | 1 | 1 | 1 |
+| GPU 0/1 peak sampled MiB | 90,696/93,424 | 90,700/93,420 | 90,694/91,260 | 90,702/93,420 | 90,698/91,258 |
+
+**Result.** Trial improved aggregate decode 2.65% against the two pair
+controls' midpoint. The quartet midpoint beat Split by 1.40% in
+decode and 0.73% including prefill. The prompt implementation was
+unchanged. Its measured rate varied between processes, so avoid
+crediting that difference to decode. Grouping increased duplicate
+picks from 20,598 to 68,453 across the same measured selections.
+Only 613 quad tiles ran, with 5,333 triples. Transfers fell just
+0.037% against Split. Many shared weights already hit VRAM.
+
+**Latency.** The median gap rose by 30 ms versus pairs. P95 dropped
+by 129 ms. The interval from output one to two includes the wait for
+the last prefill. Excluding that interval per lane leaves 2,016 gaps
+per process. P99 then ran 490/354/493/356/354 ms, with 318/16/326/16/16
+gaps over 400 ms. Split recovered most of the tail benefit, consistent
+with a scheduling effect. Intervals within each group are correlated.
+
+**Limits.** Stage 1 held its device for 32.08 and 32.14 ms per
+aggregate transition across the two quartet arms. For the individual
+cohorts the fixed-service ceilings were 28.33 and 34.65 tok/s in
+Trial, 28.25 and 34.61 on Return. These divide committed transitions
+by the larger of stage 0 plus head time and stage 1 time, assuming
+perfect scheduling at the measured service costs. The second card
+carried 723 MiB/transition. This schedule alone cannot approach
+120 tok/s. Keep it experimental. Next measure which stage service
+costs can actually shrink with concurrent expert reads and compute.
+
+All five processes passed isolated reference and ownership checks
+on 120 generations (15,360 output IDs counting repeats). No detected
+boundary swaps or warm process filesystem reads. Peak process RSS
+398,494,812 KiB. Both cards returned idle, monitoring remained active
+and inference remained inactive. No HTTP, cancellation or general
+continuous batching qualification is implied.
+
+### How much quartet DMA overlaps computation on its destination?
+
+Run dec18QuadTrace/run.sh from the campaign root. Same quartet driver,
+model, staging and launch configuration as Trial. Apply the dec18FourNs
+harness selection for profiling scalar stage transitions with seven
+source pairs, then run profile-extended. Capture only the first warm
+eight-request cohort. The two leaders alternate with two partners.
+Each partner owns 48 joint expert calls per step for 127 steps. All
+24 generations passed the independent serial comparisons on both logit
+hashes, predictions and prefill picks without swap. Both GPUs returned
+idle (2/26 MiB), metrics active, inference inactive.
+
+Reproduce from the raw campaign root with IFN pointing at the checkout:
+
+```sh
+for pair in FourNs:RollingA QuadTrace:QuadTrial; do
+  PYTHONPATH="$IFN/test" python3 -B "$IFN/tools/analyze_small_pair_idle.py" \
+    "dec18${pair%:*}/protected/pair8192.sqlite" \
+    "dec18${pair#*:}/protected/pair8192/interleaved.json"
+done
+```
+
+Raw reductions in dec18QuadSrc/{four,eight}-idle.json. Reconcile
+the transfer size histogram and callback bytes per device. Intersect
+the union of expert DMA intervals with the union of kernels on that
+device inside each callback. Divide by 508 or 1,016 committed decode
+transitions across all lanes. The two GPUs can run simultaneously.
+The B=4 trace provides context on a different workload.
+
+| Requests | GPU | Refill calls of 6,096 | MiB/transition | DMA alone ms | DMA with kernels ms | Overlap | Callback ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 0 | 5,329 | 473.70 | 11.429 | 0.616 | 5.12% | 19.557 |
+| 4 | 1 | 5,283 | 592.07 | 13.806 | 0.658 | 4.55% | 23.384 |
+| 8 | 0 | 6,074 | 616.09 | 15.004 | 1.216 | 7.50% | 24.784 |
+| 8 | 1 | 6,063 | 811.04 | 18.659 | 1.572 | 7.77% | 30.215 |
+
+**Observer effect.** The profiled interval took 70.257 s versus
+37.633 and 37.635 s uninstrumented (27.00 aggregate tok/s in each).
+The slower capture can change overlap. DMA alone means no concurrent
+local kernel. It can overlap peer work and CPU activity. These times
+cannot be subtracted from the uninstrumented run.
+
+**Traffic limit.** The two uninstrumented runs sent 810.71 and
+810.74 MiB per transition to GPU 1. At 120 aggregate tok/s this card
+alone would require 95.0 GiB/s. Even pooling both cards perfectly
+would require 167.2 GiB/s against 107.1 GiB/s measured concurrently.
+At that optimistic ceiling the budget is 914 MiB across both cards,
+requiring at least 36% fewer bytes than the observed 1,427 MiB before
+allowing for host contention. Overlap alone cannot meet this target.
+Prioritize a traffic-reduction experiment on heterogeneous prompts
+before changing the quartet scheduling implementation.
+
+### Can lossless packing reduce transfer volume and improve residency?
+
+18 December, core-1. CPU-only screen on the original 885d78bfca61
+checkpoint. Use the paired stage traces because these include the
+initial resident keys and every visit. No changes to runtime storage,
+kernels or precision. Reproduce from the checkout with RAW set to
+the campaign root:
+
+```sh
+PYTHONPATH=test python3 -B tools/analyze_small_packing.py \
+  /data/models/safetensors/inkling-2-small-885d78bfca61 \
+  "$RAW/dec17WideMeanTrace" "$RAW/dec17BoundTrace"
+```
+
+Raw dec18PackFinal/{final,repeat}.jsonl matched byte for byte.
+dec18Packing/results.json retains per-block measurements. Sample
+one aligned 64 KiB block relative to each selected bank component,
+random seed 885. For all 48 layers and four streams (w13, w2 and
+their scales), use the four experts with most misses in B=8 cohort
+one and four independently sampled IDs per stream. All 1,536 blocks
+round-tripped exactly with zlib 1.3 level 1. Use raw size if smaller.
+Weight stream ratios by full component size.
+
+| Fraction of original bytes | NVFP4 missed | NVFP4 uniform | MXFP8 missed | MXFP8 uniform |
+|---|---:|---:|---:|---:|
+| zlib | 94.75% | 94.75% | 81.74% | 81.73% |
+| Empirical byte entropy / 8 | 92.96% | 92.96% | 79.37% | 79.35% |
+
+Model the missed-bank ratios by format. Wire-only scales reconciled
+device misses. Cache plus wire replays the same visits under the
+original score and 32-slot victim search with smaller banks from
+handoff onward. Preserve initial keys, leave recovered room empty,
+grant final capacity immediately and ignore fragmentation, metadata,
+codec cost and scratch. Entropy estimates independent byte coding
+with a free per-block distribution. They cannot bound more elaborate
+codecs. No compressed inference or latency measurement.
+
+| MiB per aggregate transition | B=4 wire | B=4 cache + wire | B=8 wire | B=8 cache + wire |
+|---|---:|---:|---:|---:|
+| Original | 922.53 | 922.46 | 1,255.57 | 1,255.50 |
+| zlib size model | 842.53 | 681.40 | 1,146.18 | 959.22 |
+| Byte entropy model | 824.60 | 633.58 | 1,121.75 | 898.43 |
+
+**Decision.** Skip a runtime codec. B=8 zlib sizes would still
+require 112.4 GiB/s at 120 tok/s with both optimizations. Even the
+entropy model needs 1,040.60 MiB per transition in the first warm
+cohort (about 122 GiB/s). GPU 1 alone needs 63.1 GiB/s in that cohort.
+The mean hides this difference between workloads. The B=4 modeled
+reduction merits reconsideration only with a credible cheap decoder
+and an unpacked working set that fits alongside compressed storage.
+
+### Can prompt rank buy a cheaper first decode?
+
+CPU replay on core-1, dec18PlacementLocal/{Bound,WideMean}.jsonl.
+Reconcile route and tier counters as for the stage-local eviction
+experiment. From the checkout with RAW set to the campaign root:
+
+```sh
+for tag in Bound WideMean; do
+  d="$RAW/dec17${tag}Trace"
+  PYTHONPATH=test python3 -B tools/replay_small_stages.py --placement \
+    "$d/protected/pair8192/interleaved.json" "$d" > "$tag.jsonl"
+done
+```
+
+Exclude warmup. Keep recorded start bytes as the placement budget,
+grant the recorded end payload during decode and use identical score
+seeds, victim search and demand in each arm. Rank whole banks by
+prompt picks, prefer a local hit on ties and skip banks too large
+for the remaining bytes. Peer restricts choices to either card's
+resident set. Prompt permits all prompt picks. Replace retains every
+bank belonging to the local 24 layers in its original relative order,
+then uses only space recovered from the other stage. Future fills in
+first-use order with unavailable future knowledge. It is a diagnostic,
+not an optimal eviction policy.
+
+Decode columns show cumulative expert MiB per committed transition
+at N, 8N and 127N transitions for N requests. These are aggregate
+prefixes in recorded pair order, without assuming equal lane progress.
+Placement columns show additional GiB per cohort. Count a bank once
+from the peer if present there or from host otherwise. Charged adds
+both to full decode before dividing by 127N. This compares payload
+volume only, ignoring extra hops, timing, slot fragmentation, possible
+overlap and changes to the following prompt's residency.
+
+| N | Placement | Peer GiB | Host GiB | N | 8N | 127N | Charged |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 4 | Recorded | 0 | 0 | 3,083 | 1,684 | 922.46 | 922.46 |
+| 4 | Peer | 6.86 | 0 | 2,906 | 1,614 | 906.36 | 920.20 |
+| 4 | Prompt | 3.08 | 54.33 | 1,003 | 871 | 846.03 | 961.74 |
+| 4 | Replace | 0.36 | 15.90 | 2,138 | 1,333 | 883.96 | 916.75 |
+| 4 | Future | 3.24 | 60.47 | 0 | 0 | 794.26 | 922.69 |
+| 8 | Recorded | 0 | 0 | 3,583 | 1,765 | 1,255.50 | 1,255.50 |
+| 8 | Peer | 6.94 | 0 | 3,435 | 1,717 | 1,241.31 | 1,248.30 |
+| 8 | Prompt | 2.42 | 51.47 | 1,684 | 1,282 | 1,213.33 | 1,267.64 |
+| 8 | Replace | 0.23 | 13.68 | 2,834 | 1,578 | 1,232.22 | 1,246.23 |
+| 8 | Future | 2.52 | 60.45 | 0 | 898 | 1,190.61 | 1,254.08 |
+
+**Decision.** Avoid a synchronous preload. Replace saved bytes on
+all six four-lane and both eight-lane cohorts after charging placement,
+but only 0.62% and 0.74% on average. At 8N even this selective preload
+still costs more than demand loading. Prompt cut B=8 first-prefix
+traffic by 53% before the placement bill. That result would matter
+if the final prefill could leave the right banks in place for free.
+A separate reload would move the wait into the first token interval.
+
+### Can the existing prefill stripes retain experts on their decode owner?
+
+18 December, core-1. Compare binary scan retention against eight demand
+bands with format tie-breaking. Keep the 24/24 decode split and the
+prompt's even/odd expert stripes. When both uploaders join, rank the
+completed stripe using the cumulative picks through the current lane
+divided by 256 (eight lanes times 32 picks), capped at seven. Give
+the other GPU's decode layers band zero. Preserve the active and
+prefetched layers and fall back to existing eviction order. No extra
+placement pass. The hypothesis is that local prompt hits will reduce
+the burst of expert uploads as all four pairs begin decoding.
+
+Raw dec18Local{Before,Trial,After}/run.sh, protected/pair8192,
+paired.json and dec18StageSrc/{report.py,measured.txt}. Reproduce
+from the campaign root using the same launch scripts. Trial applies
+[stage-retain.patch](stage-retain.patch) to the scratch-only B=8
+driver dec17WideMean/test/inkling2_small_text.py (8c16e96760b1 →
+4f1b9b657eee, SHA-256 prefixes). Use only with this fixed shape.
+Same native.so 2734604ae4bf, layerhost.so 00ea580dc5fa, stage.so
+f8145faad052 and prefill profile native-nvfp4x4-f32-v1 throughout.
+
+```sh
+cd dec18StageSrc
+PYTHONPATH=../dec18QuadSrc/test:../dec18LocalBefore/test \
+  python3 -B report.py Before Trial After
+```
+
+All 72 independent generations matched the dec17WideOracle serial
+token IDs, both logit digests and prompt picks. Exclude one warmup
+cohort per process. Two measured cohorts per arm, 8,192 inputs and
+128 outputs per lane, 2,032 timed decode transitions. No swap or
+process storage reads observed during the measured runs. No lane
+led by more than one token. Both GPUs returned idle with metrics
+running and inference inactive. The 90 host refill tests passed.
+
+| Metric | Before | Trial | After |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,139 | 2,146 | 2,132 |
+| Mean TTFT s | 30.328 | 30.226 | 30.415 |
+| Aggregate decode tok/s | 28.685 | 29.161 | 28.588 |
+| Output tok/s including prefill | 15.499 | 15.660 | 15.451 |
+| ITL p50/p95/p99 ms | 235/458/566 | 234/453/514 | 236/460/571 |
+| Prompt expert GiB | 589.67 | 600.57 | 589.65 |
+| Decode expert MiB/transition | 1,255.53 | 1,239.14 | 1,255.53 |
+| Decode board J/transition | 11.07 | 11.16 | 11.31 |
+| Sampled peak MiB GPU 0/1 | 90,876/93,424 | 90,702/93,418 | 90,702/93,424 |
+
+**Distribution.** Time from decode start until every lane emitted
+token two fell from 1.173 to 0.863 s and 0.976 to 0.730 s against
+the controls' midpoint. Across both cohorts, 0.77 s of the 1.28 s
+decode gain arrived by the time all lanes had emitted token nine.
+Prompt transfers rose by 10.91 GiB while decode saved 32.51 GiB.
+The net saving was just 0.70% of all expert payload.
+
+**Decision.** Preserve as a qualification experiment. Pooled decode
+rose 1.83%, pooled p99 fell 9.59% and total output rate rose 1.20%.
+The first measured cohort took 69.69 s versus 67.83 and 68.13 s.
+Its prefill took 31.75 s versus 29.24 and 29.35 s. The second cohort
+finished in 61.08 s versus 64.31 and 64.42 s. One candidate process
+cannot distinguish placement from prefill timing variation. No
+promotion or claim of improved time to first token. The remaining
+steady-state reloads still dominate the traffic.
+
+### Can exact power-of-two expansion shorten the scalar expert step?
+
+18 December, core-1. Recheck dec17BlendTrace/{Long,Code} with
+dec18Scale/cost.py. Identify the two indirect single-row linear
+instantiations by demangled name. Require 640 NVFP4 and 128 MXFP8
+grid-Y picks per transition for 511 steps each (up and down).
+The MXFP8 kernel union across both GPUs took 1.169 / 1.202 ms per
+transition and NVFP4 took 3.903 / 4.126 ms. Each union can overlap
+other work. Even eliminating the entire MXFP8 product leaves most of
+the gap to 40 tok/s.
+
+**Experiment.** Use dec18Scale/run.sh in a new sibling of dec18JointWide.
+Change only indirect MXFP8 expansion. Split the signed scale exponent
+into two parts with an arithmetic shift by one and the remainder.
+Construct two normal FP32 powers of two from their biased exponents.
+Multiply the decoded E4M3 value first by the smaller exponent's factor,
+then by the other. The first product of a nonzero finite code stays
+normal and exact. Keep the final FP32 rounding, signed zero, channel
+order, fused multiply-add sequence and warp sum. Both GPUs matched
+ldexpf bitwise for all 254 finite codes times 256 scale bytes including
+the extremes. No lookup tables, persistent memory or API changes.
+
+Build SHA-256 prefixes 2734604ae4bf and 2f74ad604135, CUDA 13.5
+sm_120a with --fmad=false. Run the existing --time-parallel fixture
+on CPU 16 in control / trial / trial / control order. Exclude 20 warm
+calls then take 200 per cell. Average the reported cell medians and
+p95s across owners and two sharing cases, in µs. The scalar inputs
+reuse the first row of each sharing fixture.
+
+| Resident MXFP8 | Control | Trial | Trial | Control |
+|---|---:|---:|---:|---:|
+| One row median | 198.12 | 185.51 | 183.90 | 190.86 |
+| One row p95 | 201.85 | 195.13 | 195.48 | 201.78 |
+| Two rows median | 282.83 | 272.91 | 270.76 | 277.97 |
+| Two rows p95 | 292.25 | 280.79 | 282.07 | 285.34 |
+
+**Isolate device work.** Run dec18ScalePanel/run.sh using
+dec17FixedShape3 and dec18Scale/test/scale.cuh. Compare the original
+linear against the above MXFP8 expansion. Separately test packed
+FP32 pair multiplies with __fmul2_rn for NVFP4 scale then outer.
+Both preserve row order and keep the original two-warps-per-block
+grid. Rotate control / trial / trial / control, reversing index order
+each round. Three warm rounds and 12 measured rounds with 32 launches
+per sample. Each final buffer matched control bytes. Run read.py in
+the output directory. Sum the up and down CUDA event medians per arm
+across the two matching slots, µs for four picks.
+
+| GPU | MXFP8 control | MXFP8 trial | NVFP4 control | NVFP4 trial |
+|---|---:|---:|---:|---:|
+| 0 | 144.91 | 142.60 | 84.27 | 93.57 |
+| 1 | 145.41 | 142.49 | 85.40 | 94.80 |
+
+**Decision.** Reject packed NVFP4. It was slower at 2, 4, 6 and 8
+picks on both devices. Defer MXFP8. Even the best sampled reduction
+of 7.94% at one pick applied to the entire MXFP8 union would save
+only about 0.095 ms per transition at fixed overlap. Four picks
+improved 1.59–2.00%. No throughput, energy or full-model claims.
+Both GPUs returned idle with metrics active and inference inactive.
+
+### Can recent routes choose better quartets at each decode step?
+
+Replay dec17WideMeanTrace on core-1. From the checkout run:
+
+```sh
+PYTHONPATH=test python3 -B tools/small_cohort_order.py \
+  "$RAW/dec17WideMeanTrace" --quartets
+```
+
+Raw dec18Affinity/result.jsonl. Reconcile all stage counters and
+shared picks for the two warm cohorts. Reconstruct the individual
+histories from the two devices' distinct pair orders. At a token
+barrier, partition all eight into two four-row dispatches. Always
+put lane zero first, retain FIFO inside each group and advance
+everyone exactly once. Maximum lead is one token. This assumes free
+reassignment, sorting and barriers. No new request admission.
+
+Score each of 35 partitions by the logical bytes consumed by expert
+tiles. Charge two reads for three occurrences (pair and single), one
+for one, two or four occurrences. The recent rule starts from prompt
+token overlap, then minimizes the rolling sum of tile bytes across
+completed steps only, keeping the previous grouping on ties. The two
+offline minima see all routes for either a fixed or a per-step choice.
+They optimize tile traffic. The upload column independently replays
+the same initial cache, final payload and mean prompt scores as the
+original stage experiment. Units are MiB per transition across 2,032
+committed transitions. No measured latency or DRAM counters.
+
+| Rule | Partition changes by cohort | Logical tile bytes in MiB | Estimated upload MiB |
+|---|---:|---:|---:|
+| FIFO | 0 / 0 | 6,866.92 | 1,250.77 |
+| Prompt | 0 / 0 | 6,778.36 | 1,249.82 |
+| Last step | 84 / 92 | 6,748.37 | 1,249.65 |
+| Last eight | 9 / 33 | 6,752.61 | 1,249.87 |
+| Last 32 | 9 / 19 | 6,768.52 | 1,250.47 |
+| Offline fixed | 0 / 0 | 6,764.15 | 1,250.97 |
+| Offline per step | 84 / 92 | 6,684.64 | 1,249.52 |
+
+**Decision.** Skip dynamic partner selection. Even the per-step
+minimum saves only 2.65% of tile bytes. All three causal history
+windows save under 0.1% of uploads. The numerical qualification
+required for moving live histories between workers would outweigh
+the opportunity observed here. Next compare the cost of admitting
+all eight at once against serving the identical queue in two waves.
+
+### Should eight simultaneous requests run in two FIFO waves?
+
+18 December, core-1. Compare archived dec18LocalBefore and
+dec18LocalAfter B=8 controls to a fresh B=4 dec18FourMean process.
+The two controls ran first. No interleaved timing claim. Shared CUDA
+2734604ae4bf, host 00ea580dc5fa, stage f8145faad052. dec18FourMean/run.sh
+adapts dec17BoundFour to divide demand by lane count as in B=8.
+Driver 36df2a7dfe79, same cache limits, private histories, lockstep
+prompt layers, two-row dispatch, no prefix reuse or speculation.
+
+Match prompts 8–23 in original order against dec17FourExtend. Exclude
+the first eight requests on both paths and the last four unique to
+the narrower panel. All 28 generations in the new run matched serial
+prediction IDs, both logit digests and picks. Recheck both B=8 controls
+against the same reference for their shared 24 prompts. No swap or
+warm process storage reads observed. Both GPUs returned idle, metrics
+active and inference inactive. From the campaign root:
+
+```sh
+cd dec18Affinity
+PYTHONPATH=../dec18QuadSrc/test:../dec18LocalBefore/test \
+  python3 -B burst.py dec18LocalBefore dec18FourMean dec18LocalAfter
+python3 prefix.py
+```
+
+Two bursts of eight arrivals. For B=4 add the entire first wave wall
+time to second-wave TTFT and completion. No gap between waves. ITL
+uses only intervals between successive emissions within each lane.
+Prefill here includes wall time before the timed decode. All rates
+are aggregate, with 2,032 decode transitions and 2,048 outputs.
+
+| Metric | B=8 first | B=8 second | Two B=4 waves |
+|---|---:|---:|---:|
+| Prefill tok/s | 2,138 | 2,132 | 1,768 |
+| Decode tok/s | 28.685 | 28.588 | 36.912 |
+| Output tok/s with prefill | 15.499 | 15.451 | 15.856 |
+| Prompt expert GiB | 589.67 | 589.65 | 1,108.55 |
+| Decode expert MiB/transition | 1,255.53 | 1,255.53 | 910.59 |
+| ITL p50/p95/p99 ms | 235/458/566 | 236/460/571 | 104/146/252 |
+| Arrival to first token mean/max s | 30.33/32.05 | 30.42/32.12 | 34.17/52.77 |
+| Arrival to final token mean/max s | 66.03/67.83 | 66.24/68.13 | 48.07/66.76 |
+| Decode s / total s | 70.84/132.14 | 71.08/132.55 | 55.05/129.17 |
+| Both boards prefill + decode kJ | 48.40 | 49.41 | 47.87 |
+| Peak sampled MiB GPU 0/1 | 90,876/93,424 | 90,702/93,424 | 90,870/91,270 |
+
+**Output length sensitivity.** Sum the last lane's emission time at
+each output ordinal across waves. This reuses the recorded 128-token
+runs. It assumes zero cleanup and unchanged cache state in later waves,
+so it does not measure a new run at a shorter length. At 64 outputs,
+B=8 took 97.18 and 97.47 s versus B=4 at 103.28 s. At 96 outputs
+B=8 still led by 1.42–1.76 s. The first and sustained crossover was
+output 107 against both controls. Never hard-code this length.
+
+**Decision.** Smaller simultaneous working sets improved aggregate
+decode by 28.9% and reduced mean completion time by 27.3% on these
+bursts. Additional prompt work consumed 12.73 of 15.91 s saved during
+decode, leaving a 2.46% output rate gain. The second wave waited
+up to 52.77 s for its first token. Preserve the existing serving policy.
+A useful experiment would retain the single wide prefill while splitting
+decode service, measuring the extra wait between tokens one and two.
+
+### Wide prefill followed by narrower decode
+
+18 December, core-1. Retain all eight independent histories and
+prefill them together. Use two pairs at a time for decode. Advance
+lanes 0–3 by Q transitions each, wait for both pairs to publish, then
+advance lanes 4–7 by the same amount. Repeat for the remaining rows.
+Keep both devices' slots and scores across switches. All eight first
+tokens are emitted during prefill. Measure the first gap separately.
+
+Raw dec18Wave127 and dec18Wave8/run.sh. In a disposable copy of
+dec17WideMean apply [decode-waves.patch](decode-waves.patch) with
+git apply to test/inkling2_small_text.py (8c16e96760b1 → 503d5cdb55c2).
+Run the same guarded extended campaign with IFN_WAVE_STEPS=127
+then 8. The latter ends with seven transitions per lane. Controls
+are the earlier dec18LocalBefore and dec18LocalAfter. Same inputs,
+host 00ea580dc5fa, CUDA 2734604ae4bf, stage f8145faad052 and mean
+prompt scoring. Serial oracle dec17WideOracle. All 48 new generations
+matched output tokens, both logit hashes and prompt picks. Check
+wave boundaries against device ownership and emission timestamps
+including warmup with the updated validation helper:
+
+```sh
+for q in 127 8; do
+  python3 -B test/inkling2_small_tc_pair.py "$RAW/dec17WideOracle/combined.json" \
+    "$RAW/dec18Wave$q/protected/pair8192/interleaved.json" --pipeline-width 8 --mean-demand
+done
+cd "$RAW/dec18WaveSrc"
+PYTHONPATH=test python3 -B report.py LocalBefore LocalAfter Wave127 Wave8
+```
+
+Raw measured.txt. Exclude one warmup, pool two bursts of eight
+8,192-token requests with 128 outputs each. Time 2,032 committed
+transitions per process. Report first gaps by lane group including
+any remaining prefill. Later gaps exclude just that first interval
+per request. No measured warm storage reads or swap. Both GPUs
+returned idle, inference inactive and metrics active.
+
+| Metric | Fair first | Fair second | Q=127 | Q=8 |
+|---|---:|---:|---:|---:|
+| Prefill tok/s | 2,139 | 2,132 | 2,233 | 2,237 |
+| Aggregate decode tok/s | 28.685 | 28.588 | 32.437 | 28.865 |
+| Output tok/s with prefill | 15.499 | 15.451 | 16.878 | 15.878 |
+| MiB/transition | 1,255.53 | 1,255.53 | 1,115.75 | 1,254.59 |
+| Board J/transition | 11.07 | 11.31 | 10.45 | 11.23 |
+| Mean first / second token s | 30.33 / 31.46 | 30.42 / 31.54 | 29.03 / 37.04 | 28.97 / 30.53 |
+| First gap lanes 0–3 / 4–7 s | 1.22 / 1.04 | 1.21 / 1.04 | 0.95 / 15.09 | 0.93 / 2.18 |
+| ITL p50/p95/p99 ms | 235/458/566 | 236/460/571 | 119/172/262 | 133/1,331/1,552 |
+| Maximum ITL ms | 1,400 | 1,399 | 17,575 | 2,449 |
+| Later gaps over 1 s / 2,016 | 0 | 0 | 0 | 228 |
+| Maximum lead in tokens | 1 | 1 | 127 | 8 |
+| Mean finish s | 66.03 | 66.24 | 52.34 | 63.99 |
+| Peak GPU 0/1 MiB | 90,876/93,424 | 90,702/93,424 | 90,876/91,266 | 90,876/91,264 |
+
+**Decision.** Preserve fair dispatch for streaming. Full waves cut
+expert traffic by 11.1% and improved decode 13.3% over the control
+midpoint. Both individual bursts beat both controls. P99 misses the
+first-gap stall affecting half the requests because just eight out
+of 2,032 gaps are affected. Q=8 recovered little throughput and
+caused repeated stalls. Full waves remain an offline candidate for
+non-streamed work with an explicit completion-order policy. One
+process per candidate. Prefill code was unchanged, so do not credit
+its speed variation to scheduling. No serving changes.
+
+### Can similar prompts and a score reset improve offline waves?
+
+**18 December, core-1.** Keep the single wide prefill and run two
+waves to completion, Q=127. Compare FIFO and prompt affinity, each
+with and without a popularity reset. No change to Mini, arithmetic,
+cache size or service policy. The affinity pass runs before timing
+and changes the order of both prefill and decode. Its effect includes
+any change to initial residency. Use only prompt tokens, keep request
+zero in the first wave and preserve FIFO within each group. Orders
+for the two measured windows were 0256/1347 and 0127/3456. A reset
+clears frequency scores once both first-wave workers have joined,
+keeps every resident slot and rebuilds ties in LRU order. Its cost
+is inside decode time.
+
+Replay dec18Affinity/narrow.py against dec17WideMeanTrace first.
+Use the original per-GPU prompt scores and slots. Replay paired
+visits in the new order, resetting after 127 × 48 visits per GPU
+when selected. The replay cannot model prefill reordering or the
+exact worker interleaving. Mean predicted MiB per transition were
+1,115.35 FIFO, 1,037.78 grouped, 962.71 grouped with reset and
+1,067.48 FIFO with reset.
+
+**Reproduction.** Same guarded Q=127 recipe as above. Apply
+[decode-affinity.patch](decode-affinity.patch) after decode-waves.patch
+to the archived driver. Copy tools/small_cohort_order.py to its
+test directory. The resulting SHA-256 starts 0bd0c422681e.
+Use IFN_RESET_WAVE=0 or 1. For reset alone skip the reordering
+loop (dec18WaveOnly uses an empty range). Original controls omit
+the second patch. Each run.sh in the five directories retains
+the exact launch and verification commands. The first FIFO run
+predates Q=8. The next four processes ran consecutively.
+
+```sh
+cd "$RAW/dec18WaveCheck"
+bash compare.sh Wave127 WaveGroup WaveReset WaveOnly WaveReturn
+# Example using the repository checker for the combined arm
+python3 -B tools/small_cohort_order.py \
+    ../dec18WaveReset/protected/pair8192/interleaved.json \
+    --serial ../dec17WideOracle/combined.json --waves --grouped --reset
+```
+
+Exclude the unchanged eight-request warmup. Pool two independent
+bursts of eight, 8,192 inputs and 128 outputs per lane. Preserve
+original request identity for completion and wait comparisons.
+Rates count 2,032 committed decode transitions or 2,048 outputs
+including prefill. ITL includes the first gap. The worker admits
+eight histories and advances four at once in pairs.
+
+| Metric | FIFO | Group | Group + reset | Reset | FIFO return |
+|---|---:|---:|---:|---:|---:|
+| Decode tok/s | 32.437 | 33.077 | 35.272 | 33.385 | 32.143 |
+| Burst 1 / 2 | 29.83/35.55 | 31.46/34.87 | 34.23/36.38 | 31.11/36.02 | 29.64/35.10 |
+| Upload MiB/transition | 1,115.75 | 1,046.90 | 972.62 | 1,068.42 | 1,115.78 |
+| Board J/transition | 10.45 | 10.22 | 9.96 | 10.31 | 10.55 |
+| Prefill tok/s | 2,233 | 2,239 | 2,236 | 2,133 | 2,233 |
+| Output tok/s with prefill | 16.878 | 17.071 | 17.621 | 16.741 | 16.797 |
+| Mean finish s | 52.34 | 51.91 | 50.95 | 53.28 | 52.58 |
+| Mean second wave first gap s | 15.09 | 15.03 | 14.94 | 15.09 | 15.28 |
+| P99 / max ITL ms | 262/17,575 | 369/18,341 | 257/18,254 | 254/17,558 | 259/17,726 |
+
+Raw dec18WaveCheck/measured.txt. All 120 generations including
+warmups matched isolated tokens, both logit digests and prompt
+routing counts. Verified wave barriers and reset tags. No measured
+storage reads or swap. Peak sampled GPU 0/1 usage across arms
+90,876/91,268 MiB. Both cards returned idle, metrics active and
+inference still inactive. Reapplying both patches reproduced the
+combined driver byte for byte.
+
+**Decision.** Grouping plus reset beat both FIFO runs on both
+bursts. Versus the control midpoint, expert traffic fell 12.8%,
+decode rose 9.2% and output rate including prefill rose 4.7%.
+At 972.62 MiB/transition even ideal transfers at 107.1 GiB/s cap
+aggregate decode at 112.8 tok/s before compute. GPU 1 alone still
+took 556.48 MiB/transition. Reset alone lost end-to-end due to
+prefill variability. Avoid attributing prefill changes to a reset
+inside decode.
+
+Relative to the first FIFO run, 11/16 requests finished earlier
+with both changes. One finished 15.61 s later. The second wave
+still waited almost 15 s after token one on average. Keep this
+for offline investigation only. A single process per candidate on
+two development bursts does not establish a general improvement.
+Do not implement reordering in serving on these results.
+
+### Would free access to the other GPU's expert cache help?
+
+**18 December, core-1, offline replay.** Keep all independent requests
+active, preserving pair identities and the recorded stage order. Pool
+the two final payload budgets and grant that space immediately. At
+handoff retain the union of resident experts, paying for duplicates
+only once. Model peer reads, movement, allocation and synchronization
+as free. The local comparison uses the same fixed final budgets.
+No change to the running decoder.
+
+```sh
+for tag in Bound WideMean; do
+  d="$RAW/dec17${tag}Trace"
+  test -f "$d/passed" || exit 1
+  python3 -B tools/replay_small_stages.py --pool \
+    "$d/protected/pair8192/interleaved.json" "$d" > "$tag.jsonl" || exit 1
+done
+```
+
+Raw dec18SharedEmpty/{run.sh,report.py,measured.txt} and
+dec18SharedClock/run.sh. Replay script SHA-256 prefix 9280c8d8fdd6.
+Check hits, misses, bytes, paired routes and ownership before
+interpreting the model. Serialize each 24-layer dispatch by its
+recorded start or end time, excluding the head. Both orders gave
+identical totals on each cohort. Neither reconstructs individual
+kernel times. Compare after warmup over 3,048 and 2,032 committed
+transitions respectively. Figures are expert MiB per transition.
+
+| Scenario | B=4 | B=8 |
+|---|---:|---:|
+| Measured stage-local traffic | 922.53 | 1,255.57 |
+| Local replay, ordinary aging | 922.46 | 1,255.50 |
+| Shared, ordinary aging | 880.39 | 1,220.90 |
+| Shared, matched aging | 900.67 | 1,234.58 |
+| Local, empty handoff | 1,060.29 | 1,301.31 |
+| Shared, empty handoff, matched aging | 1,056.09 | 1,294.43 |
+| Local future-aware byte floor, recorded start | 523.63 | 669.88 |
+| Shared future-aware byte floor, union start | 507.93 | 659.39 |
+
+A single queue sees twice as many touches. Compare the original
+65,536-touch local results to the shared replay with 131,072 touches
+between halvings. Only take the shared columns from the longer-clock
+scratch run. Keep the driver's prompt seed scale (sum at four,
+mean at eight), 32-slot victim search and full pair protection.
+At matched aging the modeled reduction drops to 2.36% and 1.67%.
+Charging all first accesses by starting both alternatives empty
+leaves just 0.40% and 0.53%. Duplicate initial bytes per transition
+were 14.77/4.31 MiB and peer-only banks 18.06/9.72 MiB. The
+future-aware floors allow fractional eviction and are conditional on
+the chosen ordering. They cannot establish a speedup.
+
+**Decision.** Keep stage-local ownership. Shared placement alone
+has little leverage here even with free cross-device access. The
+matched-clock replay also changes tie order and victim selection.
+Actual hardware would need additional synchronization and a way
+to access or execute remote experts. No GPU benchmark or service
+change for this experiment.
+
+**Control for score age.** Keep both caches separate and halve the
+scores after 8,192 / 16,384 / 32,768 / 65,536 / 131,072 touches.
+Raw dec18SharedEmpty/clock.py and clock-fixed.txt. First launch
+selected the archived replay module and failed to import pair_inputs.
+Run with tools first on PYTHONPATH. Verify the 65,536 arm against
+both devices' original byte totals for every cohort. Means from
+rounded MiB per transition in the five arms were 1,047.43 / 934.98 /
+900.57 / 922.46 / 930.94 at four and 1,405.80 / 1,285.34 / 1,241.99 /
+1,255.51 / 1,295.93 at eight. The shorter 32,768 interval alone
+explains much of the apparent shared-queue gain. It regressed one
+of six four-lane cohorts. Leave the actual policy unchanged.

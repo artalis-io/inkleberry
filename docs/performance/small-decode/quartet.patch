@@ -1,0 +1,165 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -814 +814 @@
+-        if count != 2 or (parallel and not striped):
++        if count != 4 or striped or temporal is not None or parallel:
+@@ -817 +817 @@
+-        routes = (Route * 2)()
++        routes = (Route * count)()
+@@ -832 +832 @@
+-                gpu.check(gpu.lib.ifn_small_cuda_pair_routes(gpu.work, layer, router, bias, rows, routes))
++                gpu.check(gpu.lib.ifn_small_cuda_cohort_routes(gpu.work, layer, router, bias, rows, routes,count))
+@@ -875,0 +876 @@
++            loader.triples += sum(n == 3 for n in Counter(picks).values())
+@@ -2154 +2155,5 @@
+-            if hasattr(loader,'owner_switch'): loader.owner_switch(0)
++            try:
++                loader.owner_switch(0)
++            except Exception as error:
++                loader.error=error
++                return ABORTED
+@@ -2542 +2547 @@
+-                loaders[j].shared_picks = 0
++                loaders[j].shared_picks = loaders[j].triples = 0
+@@ -2712 +2717 @@
+-                        spans = [[] for _ in paired_calls]; crossings = [[] for _ in paired_calls]
++                        spans = [[],[]]; crossings = [[],[]]
+@@ -2714,2 +2719,2 @@
+-                            loader, step, record = loaders[2*i], paired_calls[i], records[2*i]
+-                            partner = records[2*i+1]
++                            loader, step, record = loaders[4*i], paired_calls[2*i], records[4*i]
++                            partner = records[4*i+1]
+@@ -2747,22 +2752,90 @@
+-                            loader.owner_switch = switch
+-                            try:
+-                                if i != 0 and not first.wait(15):
+-                                    raise RuntimeError("Missing lane zero")
+-                                while len(tokens) < args.generate and tokens[-1] not in eos:
+-                                    enter(0)
+-                                    first.set()
+-                                    loader.copies = 0
+-                                    left, right = step(tokens[-1],partner['tokens'][-1])
+-                                    assert loader.copies == 2
+-                                    tokens.append(left)
+-                                    partner['tokens'].append(right)
+-                                    assert held == 0
+-                                    release()
+-                                    emitted = time.monotonic()-start
+-                                    record["emissions"].append(emitted)
+-                                    partner["emissions"].append(emitted)
+-                            finally:
+-                                release()
+-                                del loader.owner_switch
+-                        with ThreadPoolExecutor(width) as pool:
+-                            futures = [pool.submit(work,i) for i in range(len(paired_calls))]
++                            second = loaders[4*i+2]
++                            lanes4 = records[4*i:4*i+4]
++                            for r in lanes4:
++                                r['emissions']=[r['ttft']]
++                            both=(C.c_float*(4*HIDDEN))()
++                            size2=C.sizeof(both)//2
++                            rendezvous=Condition()
++                            turn=0
++                            failure=False
++                            index=None
++                            answer=None
++                            def handoff(who, label):
++                                nonlocal turn,index
++                                with rendezvous:
++                                    if failure or turn!=who: raise RuntimeError("lost ownership")
++                                    index=label
++                                    turn=1-who
++                                    rendezvous.notify_all()
++                                    if not rendezvous.wait_for(lambda: failure or turn==who,30) or failure:
++                                        raise RuntimeError("failed rendezvous")
++                                    if who==0 and index!=label: raise RuntimeError("phase mismatch")
++                            def lead(l,w,b,rows):
++                                if held!=l//24: raise RuntimeError("bad device")
++                                C.memmove(both,rows,size2)
++                                handoff(0,l)
++                                C.memmove(rows,both,size2)
++                            def follow(l,w,b,rows):
++                                if index!=l or held!=l//24: raise RuntimeError("bad stage")
++                                C.memmove(C.byref(both,size2),rows,size2)
++                                caches[held].pair(second,l,w,b,both,4)
++                                C.memmove(rows,C.byref(both,size2),size2)
++                                handoff(1,l)
++                            def change(g):
++                                handoff(0,48+g)
++                                switch(g)
++                            def reply(g):
++                                if index!=48+g: raise RuntimeError("bad handoff")
++                                handoff(1,48+g)
++                            loader.owner_switch,second.owner_switch=change,reply
++                            loader.quad,second.quad=lead,follow
++                            def stop():
++                                nonlocal failure
++                                with rendezvous:
++                                    failure=True
++                                    rendezvous.notify_all()
++                            def partner_work():
++                                nonlocal answer,turn,index
++                                try:
++                                    for j in range(1,args.generate):
++                                        with rendezvous:
++                                            if not rendezvous.wait_for(lambda: failure or turn==1,30) or failure:
++                                                raise RuntimeError("peer stopped")
++                                        second.copies=0
++                                        answer=paired_calls[2*i+1](*(r["tokens"][-1] for r in lanes4[2:]))
++                                        if second.copies!=2 or index!=50: raise RuntimeError("bad peer return")
++                                        with rendezvous:
++                                            index=50
++                                            turn=0
++                                            rendezvous.notify_all()
++                                except BaseException:
++                                    stop()
++                                    raise
++                            with ThreadPoolExecutor(1) as peer:
++                                other=peer.submit(partner_work)
++                                try:
++                                    if i and not first.wait(15): raise RuntimeError("start timeout")
++                                    for j in range(1,args.generate):
++                                        if any(r["tokens"][-1] in eos for r in lanes4):
++                                            raise RuntimeError("early EOS")
++                                        enter(0)
++                                        first.set()
++                                        loader.copies=0
++                                        pair=step(tokens[-1],partner['tokens'][-1])
++                                        if loader.copies!=2 or held!=0: raise RuntimeError("bad lead return")
++                                        handoff(0,50)
++                                        release()
++                                        emitted=time.monotonic()-start
++                                        for r,token in zip(lanes4,(*pair,*answer),strict=True):
++                                            r['tokens'].append(token)
++                                            r['emissions'].append(emitted)
++                                finally:
++                                    stop()
++                                    try:
++                                        other.result()
++                                    finally:
++                                        release()
++                                        for l in (loader,second):
++                                            del l.owner_switch,l.quad
++                        with ThreadPoolExecutor(2) as pool:
++                            futures = [pool.submit(work,i) for i in range(2)]
+@@ -2805,3 +2878,4 @@
+-                                  for u, v in zip(before, after)) for key in ("single", "pair", "tc_picks")}
+-                if (tiles["pair"] != owner.shared_picks or tiles["tc_picks"] or
+-                        tiles["single"] + 2 * tiles["pair"] != 2 * 48 * TOP_K * paired_steps):
++                                  for u, v in zip(before, after)) for key in ("single", "pair", "quad", "tc_picks")}
++                runs[-1]["triples"]=sum(x.triples for x in loaders[::2])
++                if (tiles["pair"] + 3*tiles["quad"] + runs[-1]["triples"] != owner.shared_picks or tiles["tc_picks"] or
++                        tiles["single"] + 2 * tiles["pair"] + 4*tiles["quad"] != 2 * 48 * TOP_K * paired_steps):
+@@ -2837 +2911 @@
+-            record["stage_trial"] = "four-pair-pipeline-v1"
++            record["stage_trial"] = "two-quartet-experiment"
+@@ -2924 +2998 @@
+-        numerical["tc_interleave"] = "stage-pairs"
++        numerical["tc_interleave"] = "stage-quartets"
+@@ -3270,0 +3345 @@
++            lib.ifn_small_cuda_cohort_routes.argtypes = [*lib.ifn_small_cuda_pair_routes.argtypes,C.c_int]
+@@ -3279,2 +3354,2 @@
+-            caches[owner(layer)].pair(loader, layer, weights, bias, rows, count,
+-                                      striped=args.tc_interleave == "stripe", parallel=args.tc_parallel_refill)
++            if count!=2: raise RuntimeError("expected pair preparation")
++            loader.quad(layer, weights, bias, rows)

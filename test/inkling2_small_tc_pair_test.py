@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 
-from inkling2_small_tc_pair import (alternate, pipeline_summary, prefetch_comparison, rank_prompt, qualify,
+from inkling2_small_tc_pair import (alternate, check_waves, pipeline_summary, prefetch_comparison, rank_prompt, qualify,
                                      retention_comparison, stage_comparison, stage_ownership, stage_refill_comparison, warm_rates)
 
 
@@ -249,6 +249,66 @@ class PairTest(unittest.TestCase):
             for i, lane in enumerate(run["lanes"]):
                 lane["emissions"][1] = width + 1.75 + i // 2
         return serial, panel
+
+    def test_wave_barrier_and_short_tail(self):
+        run = dict(wall_seconds=20, decode_seconds=20, decode_wave_steps=2,
+                   stage_spans=[], lanes=[])
+        for i in range(4):
+            times = [0, 1, 4] if i < 2 else [2, 3, 5]
+            run["stage_spans"].append([[0, t, t+1] for t in times for _ in range(3)])
+            run["lanes"].extend([dict(emissions=[0]+[t+1 for t in times]) for _ in range(2)])
+        check_waves(run, 2, 3)
+        with self.assertRaisesRegex(ValueError, "wave size"):
+            check_waves(run, 1, 3)
+        run["stage_spans"][3][6][1] = 4.9
+        with self.assertRaisesRegex(ValueError, "emission barrier"):
+            check_waves(run, 2, 3)
+
+    def test_wave_tags_require_matching_schedule(self):
+        serial, panel = self.grouped_fixture(8)
+        for run in panel["runs"]:
+            run["decode_wave_steps"] = 1
+        with self.assertRaisesRegex(ValueError, "emission barrier"):
+            pipeline_summary(serial, panel, 8)
+        panel["runs"][0]["decode_wave_steps"] = True
+        with self.assertRaisesRegex(ValueError, "configuration"):
+            pipeline_summary(serial, panel, 8)
+
+    def test_quartet_owners(self):
+        serial, panel = self.grouped_fixture(8)
+        panel["tc_interleave"] = "stage-quartets"
+        for run in panel["runs"]:
+            run.update(stage_trial="two-quartet-experiment", triples=1, shared_picks=6,
+                       decode_tiles=dict(single=384*8 - 8, pair=2, quad=1, tc_picks=0))
+            run["stage_spans"] = run["stage_spans"][:2]
+            run["handoff_complete"] = run["handoff_complete"][:2]
+            for i, lane in enumerate(run["lanes"]):
+                lane["emissions"][1] = 9.75 + i // 4
+        report = pipeline_summary(serial, panel, 8)
+        self.assertEqual(report["rows_per_worker"], 4)
+        self.assertEqual(report["ownership"][0]["transitions"], 8)
+        self.assertEqual(report["expert_selections"], 8*384)
+        for mutate in (lambda r: r["lanes"][2]["emissions"].__setitem__(1, 10),
+                       lambda r: r.update(triples=0), lambda r: r.update(triples=3, shared_picks=8),
+                       lambda r: r["decode_tiles"].update(tc_picks=1),
+                       lambda r: r["decode_tiles"].update(quad=2),
+                       lambda r: r.update(stage_trial="four-pair-pipeline-v1"),
+                       lambda r: r["stage_spans"].pop()):
+            bad = deepcopy(panel)
+            mutate(bad["runs"][1])
+            with self.assertRaises(ValueError):
+                pipeline_summary(serial, bad, 8)
+
+        panel["tc_interleave"] = "stage-quartets-split"
+        with self.assertRaises(ValueError):
+            pipeline_summary(serial, panel, 8)
+        for run in panel["runs"]:
+            run["stage_trial"] = "two-quartet-split-experiment"
+        with self.assertRaisesRegex(ValueError, "across dispatches"):
+            pipeline_summary(serial, panel, 8)
+        for run in panel["runs"]:
+            run.update(triples=0, shared_picks=4, decode_tiles=dict(single=384*8 - 8, pair=4, quad=0, tc_picks=0))
+        self.assertEqual(pipeline_summary(serial, panel, 8)["rows_per_worker"], 4)
 
     def test_pair_owners(self):
         for width in (4, 8):

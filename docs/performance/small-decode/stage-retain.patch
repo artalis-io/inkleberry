@@ -1,0 +1,75 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -369,4 +369,30 @@
+
+
++class ScanBands:
++    """Rank only completed prompt layers. DeviceExperts still owns all slots."""
++
++    def __init__(self):
++        self.by_key = {}
++        self.queues = [OrderedDict() for _ in range(16)]
++
++    def forget(self, key):
++        queue = self.by_key.pop(key, None)
++        if queue is not None:
++            del queue[key]
++
++    def rank(self, key, band):
++        self.forget(key)
++        queue = self.queues[2 * min(7, band) + int(key[0] >= 40)]
++        queue[key] = None
++        self.by_key[key] = queue
++
++    def victims(self, layer, fallback):
++        # Prefer a matching slot only within a tie. Never skip a colder band.
++        first = int(layer >= 40)
++        for i in range(len(self.queues)):
++            yield self.queues[i ^ first]
++        yield fallback
++
++
+ class DeviceExperts:
+     def __init__(self, projections, budget, reserve, cleanup, device_route=False,
+@@ -424,5 +450,5 @@
+         self.scan_keep_rows = 0
+         self.scan_keep_pinned = False
+-        self.scan_cold = OrderedDict()
++        self.scan_bands = ScanBands()
+         self.scan_mx_percent = 0
+         self.scan_bytes = [0, 0]
+@@ -530,7 +556,5 @@
+             key = (layer, expert)
+             if key in self.entries:
+-                self.scan_cold.pop(key, None)
+-                if counts[expert] < self.scan_keep_rows or (not self.scan_keep_pinned and key in pinned):
+-                    self.scan_cold[key] = None
++                self.scan_bands.rank(key, counts[expert] // (8 * self.scan_keep_rows))
+
+     def evict(self, reuse_bytes=0, pinned=None, held=(), *, scan_layer=None, pool=None):
+@@ -548,5 +572,5 @@
+             # In a cyclic sweep the layer just visited has the longest
+             # distance to its next use. Protect every chunk of this layer.
+-            queues = (self.scan_cold, order) if self.scan_keep_rows else (order,)
++            queues = self.scan_bands.victims(scan_layer, order)
+             key = next((k for queue in queues for k in reversed(queue)
+                         if k[0] != scan_layer and k[0] not in self.scan_pair
+@@ -583,5 +607,5 @@
+         del self.entries[key]
+         if self.scan_keep_rows:
+-            self.scan_cold.pop(key, None)
++            self.scan_bands.forget(key)
+         if self.frequency:
+             self.frequency.forget(key)
+@@ -1088,6 +1112,10 @@
+                     cache.hits += check[expert] - 1
+                 if self.scan_keep_rows:
++                    # The prefill stripe fixes placement. Only the local
++                    # stage can reuse these slots in the paired decode.
++                    demand = loader.prompt_demand[layer] + check
+                     for cache in stripe:
+-                        cache.rank_scan(layer, check, ram.pinned)
++                        scores = demand if cache.projections.gpu == layer // 24 else Counter()
++                        cache.rank_scan(layer, scores, ram.pinned)
+             else:
+                 self.stage_stripes(loader, layer, stripe, picks)

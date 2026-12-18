@@ -103,11 +103,13 @@ class RollingFrequency(WindowFrequency):
                 self.queues[score][old] = None
 
 
-def replay(stage, seeds, *, rolling=False, resets=()):
+def replay(stage, seeds, *, rolling=False, resets=(), ahead=0, bank_size=resident_bytes, reserved=None):
     """Use the driver's frequency queues and 32-slot search at a fixed payload."""
+    if reserved is not None and (ahead or len(reserved) != len(stage["visits"])):
+        raise ValueError("Invalid in-flight reservations")
     if rolling and resets:
         raise ValueError("Rolling history cannot use score resets")
-    order = OrderedDict((tuple(k), (None, weight(k))) for k in stage["start"])
+    order = OrderedDict((tuple(k), (None, bank_size(k[0]))) for k in stage["start"])
     policy = RollingFrequency if rolling else WindowFrequency
     scores = policy(match_slots=True)
     scores.scores.update(seeds)
@@ -116,12 +118,26 @@ def replay(stage, seeds, *, rolling=False, resets=()):
     # Grant observed growth up front to every policy. A final allocation is
     # a sensitivity assumption, not a measured per-visit available budget.
     free = stage["final"] - stage["payload"]
+    if bank_size is not resident_bytes:
+        free += sum(weight(key) - entry[1] for key, entry in order.items())
+    if free < 0:
+        raise ValueError("Initial banks exceed replay budget")
     moved = fresh = 0
-    for index, (layer, picks, _) in enumerate(stage["visits"]):
+    protected = set()
+    visits = stage["visits"]
+    for index, (layer, picks, _) in enumerate(visits):
         if index in resets:
             scores.reset(order)
-        size = resident_bytes(layer)
+        size = bank_size(layer)
         held = {(layer, e) for e in picks}
+        if ahead and index % 24 == 0:
+            # Offline only. Retain the next N stage-pair dispatches' picks.
+            protected = {(l, e) for l, row, _ in visits[index+24:index+24*(ahead+1)] for e in row}
+        if reserved is not None:
+            protected = reserved[index]
+            if not all(key in order for key in protected):
+                raise ValueError("Missing in-flight bank")
+        keep = held | protected if protected else held
         for e in picks:
             key = layer, e
             if key in order:
@@ -129,7 +145,8 @@ def replay(stage, seeds, *, rolling=False, resets=()):
             else:
                 matched = False
                 while free < size:
-                    victim = scores.victim(held, entries=order, reuse_bytes=size)
+                    safe = keep if reserved is not None or len(keep) < len(order) else held
+                    victim = scores.victim(safe, entries=order, reuse_bytes=size)
                     scores.forget(victim)
                     n = order.pop(victim)[1]
                     free += n
@@ -140,6 +157,71 @@ def replay(stage, seeds, *, rolling=False, resets=()):
                 order[key] = (None, size)
             scores.touch(key, order, False)
     return dict(upload=moved, fresh=fresh)
+
+
+def popularity(stage, prior, *, mode, horizon=128):
+    """Fixed-capacity traffic experiment. Only the two oracle arms read ahead."""
+    from heapq import heappop, heappush, heapify
+
+    if mode not in ("forecast", "total", "remaining") or horizon not in (32, 128):
+        raise ValueError("Invalid popularity model")
+    visits = stage["visits"]
+    # One access per bank per visit, including when both rows select it.
+    if mode == "forecast":
+        scores = dict(prior)
+    else:
+        scores = Counter((l, e) for l, picks, _ in visits for e in set(picks))
+    current = {}
+    heap = []
+    stamp = 0
+
+    def publish(key):
+        nonlocal stamp
+        stamp += 1
+        entry = scores.get(key, 0), stamp, key
+        current[key] = entry
+        heappush(heap, entry)
+
+    for key in stage["start"]:
+        publish(tuple(key))
+    free = stage["final"] - stage["payload"]
+    moved = 0
+    for i, (layer, picks, _) in enumerate(visits):
+        keys = [(layer, e) for e in dict.fromkeys(picks)]
+        # Exclude the whole active union until publication. Keep the oldest
+        # touch first on ties. Charge whole banks, without format matching.
+        for key in keys:
+            if key not in current:
+                free -= weight(key)
+                moved += weight(key)
+            else:
+                del current[key]
+        while free < 0:
+            if not heap:
+                raise ValueError("Active union exceeds stage capacity")
+            entry = heappop(heap)
+            key = entry[2]
+            if entry == current.get(key):
+                del current[key]
+                free += weight(key)
+        # Scale the new observation up rather than aging every stored score.
+        # Renormalize periodically to keep the heap and exponent bounded.
+        step = 2 * (i // 24)
+        if i % 24 == 0 and step and step % (16 * horizon) == 0 and mode == "forecast":
+            scores = {k: v / 65536 for k, v in scores.items()}
+            current = {k: (v[0] / 65536, v[1], k) for k, v in current.items()}
+            heap = list(current.values())
+            heapify(heap)
+        for key in keys:
+            if mode == "forecast":
+                scores[key] = scores.get(key, 0) + 2 ** ((step % (16 * horizon)) / horizon)
+            elif mode == "remaining":
+                scores[key] -= 1
+            publish(key)
+        if len(heap) > 2 * len(current):
+            heap = list(current.values())
+            heapify(heap)
+    return moved
 
 
 def grouped_demand(stage, spans, gpu, seeds):
@@ -211,8 +293,7 @@ def dispatch_order(pairs, steps, active, quantum):
                     yield pair, step
 
 
-def rotation_demand(trace, run, steps, quanta):
-    """Hold pair membership and stage split fixed. Screen ordering and score resets."""
+def pair_inputs(trace, run, steps):
     from inkling2_small_tc_pair import stage_ownership
 
     width = len(run["lanes"])
@@ -226,6 +307,78 @@ def rotation_demand(trace, run, steps, quanta):
     seeds = [{(l, int(e)): 4 * min(7, isqrt(n // scale) // 4)
               for l, row in enumerate(trace["demand"]) if l // 24 == gpu for e, n in row.items()}
              for gpu in range(2)]
+    return pairs, halves, seeds
+
+
+def pooled_demand(trace, run, steps):
+    """Price a shared cache with free peer access under two stage serializations."""
+    stages = trace["gpus"]
+    _, halves, seeds = pair_inputs(trace, run, steps)
+    prior = {**seeds[0], **seeds[1]}
+    # Charge one copy of each bank, even when both prefill stripes retained it.
+    banks = [dict.fromkeys(map(tuple, stage["start"])) for stage in stages]
+    start = list(banks[0] | banks[1])
+    payload = sum(map(weight, start))
+    capacity = sum(stage["final"] for stage in stages)
+    if capacity < payload:
+        raise ValueError("Invalid shared capacity")
+    result = dict(duplicate=sum(stage["payload"] for stage in stages) - payload,
+                  remote=sum(weight(k) for k in start if k not in banks[k[0] // 24]))
+    # Empty-start controls remove all placement and initial tie-order effects.
+    def cold(stage, seed):
+        return replay(dict(stage, start=[], payload=0), seed)["upload"]
+
+    result["local_empty"] = sum(cold(s, prior) for s in stages)
+    for label, edge in (("begin", 1), ("end", 2)):
+        # The spans contain two layer owners and one head visit per pair step.
+        # Neither edge gives measured times for individual layer accesses.
+        events = sorted((span[edge], gpu, pair, step)
+                        for pair, lane in enumerate(run["stage_spans"])
+                        for gpu in (0, 1) for step, span in enumerate(lane[gpu::3]))
+        visits = [row for _, gpu, pair, step in events for row in halves[gpu][pair, step]]
+        groups = [start] + [{(layer, e) for e in picks} for layer, picks, _ in visits]
+        shared = dict(start=start, payload=payload, final=capacity, visits=visits)
+        result[label] = dict(fixed_floor=floor(groups, capacity, weight)["empty"] - payload,
+                             frequency=replay(shared, prior)["upload"],
+                             shared_empty=cold(shared, prior))
+    return result
+
+
+def temporal_demand(trace, run, steps, depths):
+    """Assume every draft is correct. Compare identical turns with and without shared loads."""
+    pairs, halves, seeds = pair_inputs(trace, run, steps)
+    results = []
+    for depth in depths:
+        if depth not in (1, 2, 4, 8, 16):
+            raise ValueError("Invalid temporal depth")
+        turns = [list(range(start, min(start + depth, steps)))
+                 for start in range(0, steps, depth)]
+        arms = []
+        for gpu, stage in enumerate(trace["gpus"]):
+            separate, grouped = [], []
+            for turn in turns:
+                for pair in range(pairs):
+                    passes = [halves[gpu][pair, i] for i in turn]
+                    for block in passes:
+                        separate.extend(block)
+                    for j, visits in enumerate(zip(*passes, strict=True)):
+                        layer = 24 * gpu + j
+                        if any(l != layer or len(ids) != 16 for l, ids, _ in visits):
+                            raise ValueError("Invalid temporal pair")
+                        grouped.append((layer, [e for _, ids, _ in visits for e in ids], None))
+            def measure(visits):
+                arm = replay(dict(stage, visits=visits), seeds[gpu])
+                arm["operands"] = sum(len(set(ids))*resident_bytes(l) for l, ids, _ in visits)
+                return arm
+            arms.append(dict(separate=measure(separate), grouped=measure(grouped)))
+        results.append(dict(depth=depth, turns=pairs*len(turns), devices=arms))
+    return results
+
+
+def rotation_demand(trace, run, steps, quanta):
+    """Hold pair membership and stage split fixed. Screen ordering and score resets."""
+    stages = trace["gpus"]
+    pairs, halves, seeds = pair_inputs(trace, run, steps)
     result = []
     # The single-pair extreme loses pipeline parallelism. At B=8
     # compare all three partitions that keep two pairs active.
@@ -288,7 +441,50 @@ def split_demand(trace, run, cuts):
     return dict(observed=ownership, cuts=result)
 
 
-def analyze(trace, run, prompts, outputs, *, grouping=False, cuts=(), capacities=(None, None)):
+def handoff(stage, local, seeds, peer, width):
+    """Test starting placement separately from ongoing admission and charge transfers."""
+    start = [tuple(k) for k in stage["start"]]
+    owned = set(start)
+    shared = owned | {tuple(k) for k in peer}
+    first = {}
+    for layer, picks, _ in stage["visits"]:
+        for e in picks:
+            key = layer, e
+            first.setdefault(key, len(first))
+
+    def fill(order):
+        free = stage["payload"]
+        keys = []
+        for key in order:
+            if weight(key) <= free:
+                keys.append(key)
+                free -= weight(key)
+        # Least preferred first in the victim lists.
+        return keys[::-1]
+
+    ranked = sorted(local, key=lambda k: (-local[k], k not in owned, k))
+    # Preserve even locally owned banks with zero prompt selections.
+    keep = [k for k in start if k[0]//24 == stage["visits"][0][0]//24]
+    replace = fill(keep + [k for k in ranked if k not in owned])
+    # Keep existing ties in their recorded order. New keys are oldest.
+    replace = [k for k in replace if k not in owned] + keep
+    choices = dict(recorded=start, replace=replace, peer=fill(k for k in ranked if k in shared),
+                   prompt=fill(ranked), future=fill(first))
+    result = {}
+    for name, keys in choices.items():
+        new = set(keys) - owned
+        arm = dict(stage, start=keys, payload=sum(map(weight, keys)))
+        prefixes = {}
+        # Count aggregate pair dispatches, without assuming round-robin scheduling.
+        for n in sorted({width//2, 8*width//2, len(stage["visits"])//24}):
+            if n*24 <= len(stage["visits"]):
+                prefixes[2*n] = replay(dict(arm, visits=stage["visits"][:24*n]), seeds)["upload"]
+        result[name] = dict(retained=arm["payload"], peer_bytes=sum(map(weight, new & shared)),
+                            host_bytes=sum(map(weight, new - shared)), uploads=prefixes)
+    return result
+
+
+def analyze(trace, run, prompts, outputs, *, grouping=False, counts=False, placement=False, cuts=(), capacities=(None, None)):
     lanes = run["lanes"]
     if (len(lanes) not in (4, 8) or len(prompts) != len(lanes) or outputs < 2
             or any(len(lane["tokens"]) != outputs for lane in lanes)
@@ -313,11 +509,27 @@ def analyze(trace, run, prompts, outputs, *, grouping=False, cuts=(), capacities
             seeds = {k: 4 * min(7, isqrt(n // scale) // 4) for k, n in local.items()}
             stats[f"scale{scale}"] = replay(stage, seeds)
             if scale == (len(lanes) if run["cache_trial"].endswith("-mean") else 1):
+                if capacity is not None:
+                    # Grant unused headroom as empty slots, never as free expert hits.
+                    stats["frequency_at_cap"] = replay(dict(stage, final=capacity), seeds)
                 stats["rolling"] = replay(stage, seeds, rolling=True)
+                if placement:
+                    stats["handoff"] = handoff(stage, local, seeds, trace["gpus"][1-gpu]["start"], len(lanes))
+                if counts:
+                    stats["ahead"] = {n: replay(stage, seeds, rolling=True, ahead=n)["upload"]
+                                      for n in (1, 2, 4, 8)}
             if grouping and scale == len(lanes):
                 if len(run["stage_spans"])*2 != len(lanes):
                     raise ValueError("Missing paired ownership")
                 stats["grouped"] = grouped_demand(stage, run["stage_spans"], gpu, seeds)
+        if counts:
+            prior = {k: 32 * n / (total // 8) for k, n in local.items()}
+            stats["popularity"] = {
+                "forecast32": popularity(stage, prior, mode="forecast", horizon=32),
+                "forecast128": popularity(stage, prior, mode="forecast"),
+                "total": popularity(stage, {}, mode="total"),
+                "remaining": popularity(stage, {}, mode="remaining"),
+            }
         stats["unseeded"] = replay(stage, {})
         output.append(stats)
     report = dict(transitions=transitions, stages=output)
@@ -330,9 +542,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("panel", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--placement", action="store_true", help="Price initial placement by prompt rank")
+    parser.add_argument("--counts", action="store_true", help="Compare causal and oracle popularity")
     parser.add_argument("--grouping", action="store_true", help="Compare joint layer demand at mean seed")
     parser.add_argument("--cuts", nargs="+", type=int, help="Layer splits to replay at fixed expert capacity")
+    parser.add_argument("--temporal", nargs="+", type=int, help="Perfect draft depths including current row")
     parser.add_argument("--quanta", nargs="+", type=int, help="Pair dispatch windows in transitions")
+    parser.add_argument("--pool", action="store_true", help="Replay a shared cache with free peer reads")
     parser.add_argument("--capacity", action="store_true", help="Bound traffic at configured VRAM limits")
     args = parser.parse_args()
     panel = json.loads(args.panel.read_text())
@@ -348,7 +564,11 @@ if __name__ == "__main__":
         trace = json.loads((args.directory / f"routes{i}.json").read_text())
         prompts = panel["prompts"][i*width:(i+1)*width]
         report = analyze(trace, run, prompts, panel["generate"], grouping=args.grouping,
-                         cuts=args.cuts, capacities=limits)
+                         cuts=args.cuts, counts=args.counts, placement=args.placement, capacities=limits)
+        if args.pool:
+            report["pool"] = pooled_demand(trace, run, panel["generate"] - 1)
+        if args.temporal:
+            report["temporal"] = temporal_demand(trace, run, panel["generate"] - 1, args.temporal)
         if args.quanta:
             report["rotations"] = rotation_demand(trace, run, panel["generate"] - 1, args.quanta)
         print(json.dumps(report), flush=True)

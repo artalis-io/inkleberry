@@ -55,9 +55,11 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False, wi
     mode = trial.get("tc_interleave")
     if mode in ("dense", "joint", "stripe") and trial.get("tc_pair_attention", "legacy") not in ("legacy", "private-query-v1", "private-query-v2"):
         raise ValueError("Unexpected pair attention profile")
-    if mode == "stage-pairs" and (width not in (4, 8) or trial.get("tc_pair_attention") != "private-query-v2"):
+    if GROUP_ROWS.get(mode) == 4 and width != 8:
+        raise ValueError("Expected two groups of four")
+    if mode in GROUP_ROWS and (width not in (4, 8) or trial.get("tc_pair_attention") != "private-query-v2"):
         raise ValueError("Expected independent pairs with private queries")
-    if mode not in ("scalar", "dense", "joint", "stripe", "stage-pairs") or "tc_interleave" in serial:
+    if mode not in ("scalar", "dense", "joint", "stripe", *GROUP_ROWS) or "tc_interleave" in serial:
         raise ValueError("Invalid interleaving mode")
     config = settings(trial)
     if window8k:
@@ -70,7 +72,7 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False, wi
     if parallel and mode != "stripe":
         raise ValueError("Invalid parallel refill configuration")
     staged = "decode_stage" in config
-    if stage_refill and (mode not in ("scalar", "stage-pairs") or not staged or parallel or peer or window8k):
+    if stage_refill and (mode not in ("scalar", *GROUP_ROWS) or not staged or parallel or peer or window8k):
         raise ValueError("Expected independent scalar stage refill")
     if "decode_stage" in serial:
         raise ValueError("Expected an unstaged serial control")
@@ -152,8 +154,8 @@ def qualify(serial, trial, *, peer=False, window8k=False, stage_refill=False, wi
             starts = [lane["ttft"] for lane in run["lanes"]]
             if any(a >= b for a, b in zip(starts, starts[1:])) or "peer_cumulative" in run:
                 raise ValueError("Unexpected multi-history dispatch")
-            if mode == "stage-pairs":
-                check_pair_groups(run)
+            if mode in GROUP_ROWS:
+                check_pair_groups(run, GROUP_ROWS[mode])
             elif run["paired_steps"] != 0 or "shared_picks" in run or "decode_tiles" in run:
                 raise ValueError("Unexpected multi-history dispatch")
             check_local_stages(trial, run, width)
@@ -252,8 +254,13 @@ STAGE_TRIAL = {2: "two-stage-handoff-v1", 4: "four-history-pipeline-v1", 8: "eig
 PAIR_TRIAL = {4: "two-pair-pipeline-v1", 8: "four-pair-pipeline-v1"}
 
 
-def check_pair_groups(run):
-    """Independent pair workers, each sharing a head launch and expert tiles."""
+QUARTET_TRIALS = {"stage-quartets": "two-quartet-experiment",
+                  "stage-quartets-split": "two-quartet-split-experiment"}
+GROUP_ROWS = {"stage-pairs": 2, **dict.fromkeys(QUARTET_TRIALS, 4)}
+
+
+def check_pair_groups(run, rows=2):
+    """Private attention pairs can share one expert dispatch across two pairs."""
     steps = 0
     for a, b in zip(run["lanes"][::2], run["lanes"][1::2], strict=True):
         if a["emissions"][1:] != b["emissions"][1:]:
@@ -261,6 +268,23 @@ def check_pair_groups(run):
         steps += len(a["emissions"]) - 1
     shared = run.get("shared_picks")
     picks = 48 * 8 * steps
+    if rows == 4:
+        lanes = run["lanes"]
+        if any(lanes[i]["emissions"][1:] != lanes[i+2]["emissions"][1:] for i in (0, 4)):
+            raise ValueError("Quartet partners must emit together")
+        tiles = run.get("decode_tiles")
+        if not isinstance(tiles, dict) or set(tiles) != {"single", "pair", "quad", "tc_picks"}:
+            raise ValueError("Missing or unexpected quartet tile widths")
+        single, pair, quad, triples = tiles["single"], tiles["pair"], tiles["quad"], run.get("triples")
+        if run.get("stage_trial") == QUARTET_TRIALS["stage-quartets-split"] and (quad or triples):
+            raise ValueError("Pairs cannot share projections across dispatches")
+        # Three equal picks produce one pair tile plus one scalar tile.
+        if (steps <= 0 or type(run.get("paired_steps")) is not int or run["paired_steps"] != steps
+                or any(type(n) is not int or n < 0 for n in (single, pair, quad, triples, shared))
+                or triples > min(single, pair) or tiles["tc_picks"] != 0
+                or single + 2*pair + 4*quad != 2*picks or pair + 3*quad + triples != shared):
+            raise ValueError("Inconsistent quartet expert dispatch")
+        return
     if (steps <= 0 or type(run.get("paired_steps")) is not int or run["paired_steps"] != steps
             or type(shared) is not int
             or not 0 <= shared <= picks or run.get("decode_tiles") !=
@@ -268,11 +292,17 @@ def check_pair_groups(run):
         raise ValueError("Inconsistent local pair dispatch")
 
 
-def stage_ownership(run, width=2, *, paired=False):
+def stage_ownership(run, width=2, *, paired=False, rows=None):
     """Check exclusive stage intervals and measure concurrent ownership, not GPU busy time."""
     spans = run["stage_spans"]
-    owners = run["lanes"][::2] if paired else run["lanes"]
-    tag = (PAIR_TRIAL if paired else STAGE_TRIAL).get(width)
+    if rows is None:
+        rows = 2 if paired else 1
+    if rows not in (1, 2, 4) or (paired and rows != 2):
+        raise ValueError("Invalid stage grouping")
+    owners = run["lanes"][::rows]
+    tag = (PAIR_TRIAL if rows == 2 else STAGE_TRIAL).get(width)
+    if rows == 4:
+        tag = run.get("stage_trial") if width == 8 and run.get("stage_trial") in QUARTET_TRIALS.values() else None
     if (not tag or len(spans) != len(owners)
             or len(run["lanes"]) != width or run.get("stage_trial") != tag):
         raise ValueError("Unexpected staged history count or protocol")
@@ -315,7 +345,7 @@ def stage_ownership(run, width=2, *, paired=False):
     report = dict(held_s=held, both_s=both, neither_s=run["decode_seconds"] - sum(held) + both,
                   head_reacquire_s=head_delay)
     if "handoff_complete" in run or "release_policy" in run:
-        report.update(handoff_budget(run, 2 if paired else 1))
+        report.update(handoff_budget(run, rows))
     return report
 
 
@@ -359,15 +389,16 @@ def check_local_stages(panel, run, width=2):
         if (tier["hits"] + tier["misses"] != 24 * 8 * transitions or tier["pinned_upload_bytes"]
                 or type(tier.get("reused_slots")) is not int or not 0 <= tier["reused_slots"] <= tier["misses"]):
             raise ValueError("Unexpected local stage traffic")
-    return stage_ownership(run, width, paired=panel["tc_interleave"] == "stage-pairs")
+    return stage_ownership(run, width, rows=GROUP_ROWS.get(panel["tc_interleave"], 1))
 
 
 def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=False, width=2):
-    paired = width in PAIR_TRIAL and panel.get("tc_interleave") == "stage-pairs"
+    paired = width in PAIR_TRIAL and panel.get("tc_interleave") in GROUP_ROWS
     if not paired and (panel.get("tc_interleave") != "scalar" or "tc_pair_attention" in panel):
         raise ValueError("Expected independent scalar steps")
     qualify(ref, panel, stage_refill=stage_refill, width=width)
     tag = (PAIR_TRIAL if paired else STAGE_TRIAL)[width]
+    tag = QUARTET_TRIALS.get(panel["tc_interleave"], tag)
     for run in panel["runs"]:
         if run.get("cache_trial") != cache or (cache is None and "cache_trial" in run):
             raise ValueError("Cache trial would confound stage comparison")
@@ -383,6 +414,19 @@ def _stage_arm(ref, panel, alternating, overlap, cache=None, *, stage_refill=Fal
     return pair_summary(panel)
 
 
+def check_waves(run, quantum, steps):
+    """Require both pairs to publish before the next wave begins either stage."""
+    if type(run.get("decode_wave_steps")) is not int or run["decode_wave_steps"] != quantum:
+        raise ValueError("Inconsistent decode wave size")
+    previous = run["wall_seconds"] - run["decode_seconds"]
+    for start in range(0, steps, quantum):
+        end = min(start + quantum, steps)
+        for group in ((0, 1), (2, 3)):
+            if any(run["stage_spans"][i][3*start][1] < previous for i in group):
+                raise ValueError("Decode wave crossed an emission barrier")
+            previous = max(run["lanes"][2*i]["emissions"][end] for i in group)
+
+
 def pipeline_summary(serial, panel, width, *, mean_demand=False):
     """Measure independent histories, including each request's worst emission gap."""
     if (width not in (4, 8) or serial.get("prompt_prefetch") != "previous-window-yield-v1"
@@ -392,22 +436,32 @@ def pipeline_summary(serial, panel, width, *, mean_demand=False):
     ref = dict(serial, prompt_prefetch="pair-next-layer-yield-v1")
     policy = "stage-local-sqrt7-match32"
     if mean_demand:
-        if panel.get("tc_interleave") != "stage-pairs":
+        if panel.get("tc_interleave") not in GROUP_ROWS:
             raise ValueError("Mean demand requires paired stage owners")
         policy += "-mean"
     summary = _stage_arm(ref, panel, True, True, policy, stage_refill=True, width=width)
+    if any("decode_wave_steps" in r for r in panel["runs"]):
+        quantum = panel["runs"][0].get("decode_wave_steps")
+        if (width != 8 or panel.get("tc_interleave") != "stage-pairs" or type(quantum) is not int
+                or not 1 <= quantum < panel["generate"]):
+            raise ValueError("Invalid decode wave configuration")
+        for run in panel["runs"]:
+            check_waves(run, quantum, panel["generate"] - 1)
+        summary["decode_wave_steps"] = quantum
+        summary["first_gap_ms"] = [1000 * (b - a) for a, b in zip(
+            summary["ttft"], summary["second_token"], strict=True)]
     summary["cache_trial"] = policy
     policies = {r.get("stage_admission", "mutex") for r in panel["runs"]}
     if len(policies) != 1 or not policies <= {"mutex", "fifo"}:
         raise ValueError("Inconsistent admission policy")
     summary["admission"] = policies.pop()
     warm = panel["runs"][1:]
-    paired = panel["tc_interleave"] == "stage-pairs"
-    summary["rows_per_worker"] = 2 if paired else 1
-    if paired:
+    rows = GROUP_ROWS.get(panel["tc_interleave"], 1)
+    summary["rows_per_worker"] = rows
+    if rows > 1:
         summary["shared_expert_tiles"] = sum(r["shared_picks"] for r in warm)
         summary["expert_selections"] = 2 * 48 * 8 * sum(r["paired_steps"] for r in warm)
-    summary["ownership"] = [stage_ownership(r, width, paired=paired) for r in warm]
+    summary["ownership"] = [stage_ownership(r, width, rows=rows) for r in warm]
     summary["max_gap_ms"] = []
     summary["max_progress_skew"] = []
     for run in warm:
