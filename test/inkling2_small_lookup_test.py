@@ -9,10 +9,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from analyze_small_lookup import schedule, summarize
+from compare_small_suffix import verify_events
 from analyze_small_suffix import Suffix, check_native, matches
 
 
 class ShortSuffix(unittest.TestCase):
+    def test_reject_incorrect_event_accounting(self):
+        prompt = [1, 2, 3, 4, 0, 1, 2, 3]
+        tokens = [4, 0, 7, 8]
+        verify_events(prompt, tokens, [[0, 2], [-1, 1]], [.04, .03])
+        for events, times in (([[0, 2]], [.04]), ([[0, 2], [-1, 1]], [.04, 0]),
+                              ([[1, 2], [-1, 1]], [.04, .03]),
+                              ([[0, 1], [-1, 1]], [.04, .03])):
+            with self.assertRaises(ValueError):
+                verify_events(prompt, tokens, events, times)
+
     def test_latest_match_overlap_and_window(self):
         for length, window in [(0, 5), (4, 4)]:
             with self.assertRaises(ValueError):

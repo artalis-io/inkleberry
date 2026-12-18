@@ -1130,7 +1130,7 @@ ifn_small_cuda_sequence_share_dense(ifn_small_cuda_sequence *child,
 }
 
 // Only the long-prompt build allocates distinct slots beyond the local window.
-#if defined(IFN_SMALL_DRAFT_2048) && defined(IFN_SMALL_LONG_PROMPT)
+#if defined(IFN_SMALL_LOOKUP_TARGET) || (defined(IFN_SMALL_DRAFT_2048) && defined(IFN_SMALL_LONG_PROMPT))
 constexpr int ifn_small_rewind_limit = IFN_SMALL_VERIFY_CONTEXT;
 extern "C" int ifn_small_cuda_verify_capacity(void) { return ifn_small_rewind_limit; }
 #else

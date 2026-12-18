@@ -2217,11 +2217,12 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
                 raise RuntimeError("Invalid Small logits")
             return token_id
 
-        if peer is None and (taps is None or args.target_width == 1):
+        suffix = getattr(args, "suffix_target", None)
+        if not suffix and peer is None and (taps is None or args.target_width == 1):
             yield step
             return
 
-        width = 2 if peer else args.target_width
+        width = 2 if peer or suffix else args.target_width
         scores = ((C.c_float * VOCAB) * width)()
         device = loader.head_device
         heads = device.lib.ifn_small_cuda_head_rows
@@ -2288,7 +2289,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
         run.argtypes = library.ifn_small_text_step.argtypes[:5] + [
             head_type, C.c_size_t, C.c_void_p, C.c_size_t, C.c_void_p, C.c_void_p]
         grouped_run = None
-        if getattr(args, "verify_grouped", False):
+        if suffix or getattr(args, "verify_grouped", False):
             grouped_run = library.ifn_small_text_verify_grouped
             grouped_run.argtypes = [*run.argtypes, PromptPost]
         seal = library.ifn_small_text_commit
@@ -2477,6 +2478,13 @@ def generate(args, library, loader, profile, caches, refill=None):
         with (energy_context as read_energy,
               loader.lane(library, len(prompt) + args.generate, profile, args.layer_cut) as lane,
               token_step(args, library, loader, lane, inspect=record if digest else None) as step):
+            target = None
+            if getattr(args, "suffix_target", None):
+                from inkling2_small_suffix import SuffixTarget
+                if trace_enabled or continuation_trace:
+                    raise ValueError("Suffix qualification excludes tracing")
+                target = SuffixTarget(args.suffix_target, library, loader.cuda_attention, prompt, args.generate)
+                step, evaluate, commit = step
             # Diagnostic only. Trace I/O is inside TTFT, so never use these
             # runs as performance samples.
             trace = ((args.output / f"prompt-{run}.jsonl").open("x")
@@ -2501,6 +2509,8 @@ def generate(args, library, loader, profile, caches, refill=None):
                         cache.frequency.reset(cache.entries)
                 with ram.pageable_prompt() if getattr(args, "pin_decode", False) else nullcontext():
                     tokens = [first_token(step, prompt, args.prefill_width, args.prompt_last)]
+                    if target:
+                        commit(len(prompt), len(prompt), 0)
                     if loader.prefetch:
                         # Both descriptor tables must be back with the owner
                         # before exposing the decode rings or changing policy.
@@ -2545,7 +2555,7 @@ def generate(args, library, loader, profile, caches, refill=None):
                     scoped.callback(delattr, loader, "decode_stage")
                 if energy:
                     decode_mj = read_energy()
-                for _ in range(1, args.generate):
+                while len(tokens) < args.generate:
                     if tokens[-1] in eos:
                         break
                     start = time.monotonic()
@@ -2562,7 +2572,11 @@ def generate(args, library, loader, profile, caches, refill=None):
                                 scoped.enter_context(cache.protect_decode_hits(95))
                             elif args.tc_prompt_frequency:
                                 scoped.enter_context(cache.local_frequency(loader.prompt_demand, args.layer_cut, stage))
-                    tokens.append(decode_step(tokens[-1], True))
+                    if target:
+                        tokens.extend(target.advance(tokens[-1], args.generate - len(tokens), eos,
+                                                     decode_step, evaluate, commit))
+                    else:
+                        tokens.append(decode_step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
                 if (args.tc_protect_hits or args.tc_prompt_frequency) and latencies:
                     # Include cache teardown in the final interval.
@@ -2572,8 +2586,9 @@ def generate(args, library, loader, profile, caches, refill=None):
                 if energy:
                     end_mj = read_energy()
             loader.decode_trace = None
-            if args.continue_tc and (loader.handoff.calls - before_calls != len(latencies) or
-                                     loader.handoff.bytes - before_bytes != len(latencies) * 5 * HIDDEN * 4):
+            frames = len(latencies) + (sum(g >= 0 for g, _ in target.events) if target else 0)
+            if args.continue_tc and (loader.handoff.calls - before_calls != frames or
+                                     loader.handoff.bytes - before_bytes != frames * 5 * HIDDEN * 4):
                 raise RuntimeError("Unexpected scalar frame handoff count")
             after = [cache.report() for cache in caches]
             results.append(dict(tokens=tokens, prefill_seconds=ttft, decode_seconds=latencies,
@@ -2619,6 +2634,9 @@ def generate(args, library, loader, profile, caches, refill=None):
                 results[-1]["decode_ram"] = ram_traffic(ready, ram.counters())
             if digest:
                 results[-1]["logits_sha256"] = digest.hexdigest()
+            if target:
+                results[-1]["suffix_events"] = target.events
+                results[-1]["step_seconds"] = results[-1].pop("decode_seconds")
             if loader.handoff:
                 loader.handoff.verify()
             print(f"Generation {run + 1}: {len(tokens)} output tokens, {sum(latencies):.3f}s decode", flush=True)
@@ -2904,6 +2922,9 @@ def write_generation(args, library, loader, results):
 
     numerical = numerical_settings(args, library, loader)
     name = "interleaved.json" if args.tc_interleave else "generation.json"
+    if getattr(args, "suffix_target", None):
+        name = "suffix.json"
+        numerical["continuation"] = "suffix4-stripe-v1"
     if any("oracle_ns" in row for row in results):
         name = "resident-diagnostic.json"
         numerical["diagnostic"] = "future-picks-v1"
@@ -3228,7 +3249,7 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         if loader.prefetch:
             loader.prefetch.join()
         stage = owner(layer)
-        if native_group and position:
+        if native_group and position and (not suffix or hasattr(loader, "decode_stage")):
             # One request, two temporal rows. Keep decode expert arithmetic
             # and advance one convolution history in position order.
             caches[stage].pair(loader, layer, weights, bias, rows, count,
@@ -3237,8 +3258,9 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
         else:
             caches[stage].prompt(loader, layer, weights, bias, rows, count, (attention[stage], taps, position))
 
-    native_group = getattr(args, "verify_grouped", False) and args.continue_tc
-    striped_verify = native_group and getattr(args, "verify_striped", False)
+    suffix = getattr(args, "suffix_target", None)
+    native_group = (suffix or getattr(args, "verify_grouped", False)) and args.continue_tc
+    striped_verify = native_group and (suffix or getattr(args, "verify_striped", False))
     if native_group:
         loader.shared_picks = 0
     if native_group or getattr(args, "tc_interleave", None) in ("joint", "stripe"):
@@ -3611,6 +3633,11 @@ if __name__ == "__main__":
     parser.add_argument("--decode-stage", type=Path)
     parser.add_argument("--stage-cpus", type=int, nargs="+")
     args = parser.parse_args()
+    args.suffix_target = os.getenv("INKLEBERRY_SMALL_SUFFIX_TARGET")
+    if args.suffix_target and not (args.solo_stripe and args.decode_stage and args.logit_digest
+                                   and args.continue_tc and args.no_peer_access and args.prompt_last
+                                   and not args.verify_mtp and not args.tc_interleave and not args.split_head):
+        parser.error("Suffix target requires digested striped scalar continuation and parallel refill")
     if bool(args.decode_stage) != bool(args.stage_cpus):
         parser.error("--decode-stage and --stage-cpus must be used together")
     if args.decode_stage:

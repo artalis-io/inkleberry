@@ -10979,3 +10979,56 @@ For sanitized replay replace -O3 with -O1 -fsanitize=address,undefined
 
 - dd2908e572b3d410580d54a10a277e9390318f6d68e09a5acf07ac7f3137e61f
 - 022a468f05b067bb57256589fe68f13853eea7321cd1d5a45b1865b3858cd3bb
+
+### 18 December · real suffix verification with 21,800 input tokens
+
+Use the four-ID replay above as a causal proposal, with an exact two-row
+target and no draft model. This is one request. The first output comes
+from prefill. Each decode step submits the last emitted token and, if
+available, one guess. Keep the second row only when the guess matches
+the first prediction and that prediction is not a stop. A correction
+rewinds both device histories and the host cursor by one. The final
+single transition always goes through scalar decode. Include proposer
+search, commits and frequency policy teardown in the measured steps.
+The target stores full FP32 KV for every layer and a six-slot history
+for each short convolution. No local KV recycling or MTP tap capture.
+
+Build the dec17BlendLong control with IFN_SMALL_LOOKUP_TARGET added
+to both the C and CUDA flag sets. Compile the proposer separately.
+
+```bash
+cc -std=c11 -O3 -Wall -Wextra -Werror -fPIC -shared \
+  test/inkling2_small_suffix.c -o suffix.so
+export INKLEBERRY_SMALL_SUFFIX_TARGET=$PWD/suffix.so
+export LENGTH=21800 REPEAT=7 SUITE=dev TC_TURNOVER=solo TC_OUTPUTS=512
+export SOLO_STRIPE=1 DECODE_LOCAL_LRU=frequency SCAN_FORMAT_BANDS=1
+# With the rest of the guarded dec17BlendLong format environment
+bash tools/benchmark_small_campaign.sh extended
+PYTHONPATH=test:tools python3 -B tools/compare_small_suffix.py \
+  ../dec17BlendLong/format/long21800/generation.json "$OUT/long21800/suffix.json"
+```
+
+The suffix output records seconds per target call and each proposal
+and commit length separately. Count committed transitions per second.
+A two-token emission has one step interval. Step quantiles therefore
+describe stalls between emissions. They cannot be compared directly
+with per-token quantiles of a scalar request.
+
+**Reject the original peer-gate layout for this workload.** The
+dec18ShortRun rotation passed all seven exact token, prefill and
+decode logit digest and prompt TC pick checks. All 1,213 offers and
+1,116 accepts on six fresh prompts agreed with causal replay.
+3,066 transitions took 301.61 s (10.17 tok/s). Two-row checks averaged
+229.72 ms, scalar steps 31.16 ms. Fresh expert H2D was 455.3 GiB
+versus the archived scalar 428.9 GiB.
+
+The expert counters omit BF16 projection traffic. In the control,
+ifn_small_attention_run uses retained peer weights only on scalar
+calls. Each temporal check traverses layers 0–47 and replaces the
+one-layer staged gate, relative and sink matrices on each owner.
+The requested uploads total 48 × 6,960 × 4,608 × 2 bytes per check,
+or 3.397 TiB over the fresh panel, calculated from dispatch geometry.
+The first check begins at layers 0 and 24, different from the last
+prefill layers 23 and 47. Scalar calls leave the staging slots intact.
+Other CPU workloads ran during this test. Treat the observed time as
+diagnostic and avoid inferring sustainable PCIe bandwidth from it.

@@ -15,7 +15,12 @@ enum {
     // Only the verifier can rewind. Wider committed tiles are opt-in.
     IFN_SMALL_TEMPORAL_ROWS = 4,
     // Extended verification requires a full KV bank in every target layer.
-#ifdef IFN_SMALL_DRAFT_2048
+#ifdef IFN_SMALL_LOOKUP_TARGET
+#if !defined(IFN_SMALL_EXTENDED_PROMPT) || !defined(IFN_SMALL_LONG_PROMPT) || defined(IFN_SMALL_LOCAL_KV) || defined(IFN_SMALL_CAPTURE_TAPS)
+#error "Suffix verification requires full long KV and no MTP draft"
+#endif
+    IFN_SMALL_VERIFY_CONTEXT = 32768,
+#elif defined(IFN_SMALL_DRAFT_2048)
     IFN_SMALL_VERIFY_CONTEXT = 2048,
 #elif defined(IFN_SMALL_DRAFT_1024)
     IFN_SMALL_VERIFY_CONTEXT = 1024,

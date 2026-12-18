@@ -896,13 +896,21 @@ __attribute__((visibility("default"))) int ifn_small_text_verify_capacity(void) 
     return IFN_SMALL_VERIFY_CONTEXT;
 }
 
+static bool ifn_small_target_ready(const ifn_small_text_lane *lane) {
+#ifdef IFN_SMALL_LOOKUP_TARGET
+    return lane && !lane->taps;
+#else
+    return lane && lane->taps;
+#endif
+}
+
 /* One outstanding temporal block. Caller owns 2 * count frames of scratch. */
 __attribute__((visibility("default"))) ifn_status
 ifn_small_text_verify(ifn_small_text_lane *lane, const ifn_small_text_weights *text,
                       ifn_small_load_layer_fn load_layer, ifn_small_load_expert_fn load_expert,
                       const ifn_small_projection_ops *ops, ifn_small_heads_fn heads, size_t count,
                       ifn_small_frame *scratch, size_t bytes, float *final, float *logits) {
-    if (!lane || !lane->taps || !lane->device_attention || !heads || !logits || !final ||
+    if (!ifn_small_target_ready(lane) || !lane->device_attention || !heads || !logits || !final ||
         !count || count > IFN_SMALL_TEMPORAL_ROWS || !scratch || bytes < 2 * count * sizeof(*scratch) ||
         lane->committed != lane->position || lane->capacity > IFN_SMALL_VERIFY_CONTEXT)
         return IFN_INVALID_ARGUMENT;
@@ -930,7 +938,7 @@ ifn_small_text_verify_grouped(ifn_small_text_lane *lane, const ifn_small_text_we
 
 __attribute__((visibility("default"))) ifn_status
 ifn_small_text_commit(ifn_small_text_lane *lane, size_t end, size_t keep) {
-    if (!lane || !lane->device_attention || !lane->taps || lane->failed || lane->capacity > IFN_SMALL_VERIFY_CONTEXT ||
+    if (!ifn_small_target_ready(lane) || !lane->device_attention || lane->failed || lane->capacity > IFN_SMALL_VERIFY_CONTEXT ||
         end != lane->position || keep <= lane->committed || keep > end || end - keep > 3)
         return IFN_INVALID_ARGUMENT;
     lane->committed = lane->position = keep;
