@@ -11289,3 +11289,59 @@ Unconditional reuse reduced unmatched allocations from 2,622 to
 whole-bank transfers with no payload growth. This CPU replay makes
 no inference about live throughput or tail latency. No GPU or
 service changes.
+
+### 18 December · can prompt history identify missing experts early?
+
+Capture the full prompt routes and decode fills together on the
+dec17FormatCaptureCode build. Use its run.sh through the extended
+campaign invocation with INKLEBERRY_SMALL_TRACE_PROMPT=1 in a fresh
+dec18PromptHistory directory. Keep the same checkpoint, GPU guards,
+NVFP4x4 prefill, FP32 history, 8,192 inputs and 512 outputs. CUDA
+7f29667ce345, host 893193a77653, driver script f46100e309c5.
+From dec18PromptAnalysis run
+
+```sh
+PYTHONPATH=test:tools taskset -c 68 nice -n18 python3 -B tools/analyze_small_prompt_history.py \
+  ../dec17FormatBandsCode/format/long8192 ../dec18PromptHistory/capture/long8192 >votes.jsonl
+```
+
+All seven token streams and prefill and decode logit digests matched
+the untraced control. Prompt histograms and striped fills reconciled.
+Exclude warm-up and pool 3,066 transitions from six requests. Each
+request uses its own prompt and completed decode rows only. Choose
+the latest previous occurrence of the input token or the earlier
+position sharing most (layer, expert) picks through the indicated
+layer count. Break ties by recency. A match can predict only later
+layers. Count one vote per distinct position even if several cuts
+choose it. Do not rank using future selections.
+
+Actual uploads averaged 455.80 MiB per transition. Count each
+correctly predicted missing bank as fully hidden even if there is
+insufficient lead time. For wrong guesses count only unselected
+banks absent from the initial decode cache and never filled so far.
+This understates immediate unused traffic for unfiltered dispatch
+because evictions are ignored. A later layer visit could reuse a
+speculative fill. No claims about net bytes or wall time with a
+changed cache.
+
+| Predictor | Covered MiB/step | Coverage | Unused MiB/step at least |
+|---|---:|---:|---:|
+| Same input token | 65.58 | 14.39% | 76.00 |
+| First layer | 81.39 | 17.86% | 142.63 |
+| First layer, exact eight picks | 15.96 | 3.50% | 23.59 |
+| First four | 86.23 | 18.92% | 129.89 |
+| First twelve | 68.70 | 15.07% | 96.51 |
+| First 24 | 45.60 | 10.01% | 65.39 |
+| Union | 139.45 | 30.59% | 328.96 |
+| Two votes | 39.46 | 8.66% | 14.79 |
+| Three votes | 8.72 | 1.91% | 1.11 |
+
+**Keep offline.** The two-vote rule covered 5.02–9.95% across
+requests. At 40 GiB/s serial DMA, 39.46 MiB represents about 0.96 ms
+of transfer service per transition before prediction, contention
+and overlap. Even perfectly hiding this component alone would leave
+most of the coding deficit. Reject unfiltered nearest-neighbor
+prefetch. The vote result warrants comparison with a very cheap
+predictor if routing history is already available on device. No GPU
+lookup implementation or speed claim. Both boards returned idle at
+2 and 26 MiB, metrics active, inference still inactive.
