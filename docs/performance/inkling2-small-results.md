@@ -15,7 +15,7 @@ experiments. They cannot establish a batch scaling curve.
 |---|---:|---|---:|---:|
 | [Scalar, repository](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 8,192 / 512 | 29.05 | 40 |
 | [Scalar, long prompts](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 21,800 / 512 | 35.96 | 40 |
-| [Four-ID suffix lookup](small-decode/PLAN.md#18-december--vector-gain-application-in-small-frame-preparation) | 1 | 21,800 / 512 | 41.32 | 50 |
+| [Four-ID suffix lookup](small-decode/PLAN.md#18-december--reuse-peer-residency-for-two-position-verification) | 1 | 21,800 / 512 | 42.18 | 50 |
 | [Overlapped stages](small-decode/PLAN.md#longer-output-check) | 2 | 8,192 / 512 | 34.55 | 65 |
 | [Two pairs, unpinned controls](small-decode/PLAN.md#should-the-heavier-owner-get-the-entire-pin-allowance) | 4 | 8,192 / 128 | 35.85–36.32 | 90 |
 | [Four pairs, second-stage overlap](small-decode/PLAN.md#separate-score-release-from-second-stage-overlap) | 8 | 8,192 / 128 | 32.71 median | 120 |

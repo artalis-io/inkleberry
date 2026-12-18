@@ -825,6 +825,16 @@ class DeviceExperts:
         if self.live is not None:
             self.live[key[0]][key[1]] = descriptor is not None
 
+    def pair_residency(self, layer):
+        # The stripe dispatcher consumes the mask before either uploader
+        # can mutate the directory. Suffix verification already maintains it.
+        if self.live is not None:
+            return self.live[layer]
+        flags = (C.c_uint8 * EXPERTS)()
+        for expert in range(EXPERTS):
+            flags[expert] = (layer, expert) in self.entries
+        return flags
+
     def enable_solo_stripe(self):
         if self.entries or self.live is not None:
             raise ValueError("Enable striped decode before publishing slots")
@@ -894,9 +904,7 @@ class DeviceExperts:
                 gpu.check(gpu.lib.ifn_small_cuda_solo_stripe(
                     gpu.work, peer.projections.work, layer, router, bias, rows, routes, peer.live[layer]))
             elif striped:
-                flags = (C.c_uint8 * EXPERTS)()
-                for expert in range(EXPERTS):
-                    flags[expert] = (layer, expert) in peer.entries
+                flags = peer.pair_residency(layer)
                 gpu.check(gpu.lib.ifn_small_cuda_pair_stripe(
                     gpu.work, peer.projections.work, layer, router, bias, rows, routes, flags))
             elif count == 2:

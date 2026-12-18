@@ -521,6 +521,33 @@ class RefillTest(unittest.TestCase):
         self.assertEqual(self.cache.misses, TOP_K)
         self.assertEqual(lib.ifn_small_cuda_prompt_project.call_args.args[-1], 8)
 
+    def test_pair_residency_tracks_recycling_and_layer_ownership(self):
+        cache = self.cache
+        cache.enable_solo_stripe()
+        cache.reuse_slots = True
+        mask = cache.pair_residency(0)
+        for expert in range(TOP_K):
+            cache.access(self.loader, 0, expert)
+        cache.access(self.loader, 1, TOP_K)
+        self.assertIs(mask, cache.pair_residency(0))
+        self.assertEqual(cache.reused, 1)
+        self.assertEqual(list(mask[:TOP_K+1]), [0]+[1]*(TOP_K-1)+[0])
+        self.assertEqual(cache.pair_residency(1)[TOP_K], 1)
+        cache.close()
+        self.assertFalse(any(mask))
+        self.assertFalse(any(cache.pair_residency(1)))
+
+    def test_pair_residency_without_live_directory_uses_snapshot(self):
+        cache = self.cache
+        cache.access(self.loader, 1, 7)
+        snapshot = cache.pair_residency(1)
+        self.assertEqual(sum(snapshot), 1)
+        self.assertEqual(snapshot[7], 1)
+        self.assertFalse(any(cache.pair_residency(0)))
+        cache.close()
+        self.assertEqual(snapshot[7], 1)
+        self.assertFalse(any(cache.pair_residency(1)))
+
     def test_striped_decode_completion_and_failed_return(self):
         def select(work, peer, layer, weights, bias, rows, routes, *unused):
             for route in routes:
@@ -535,7 +562,7 @@ class RefillTest(unittest.TestCase):
             peer = DeviceExperts(Mock(lib=lib, gpu=1), 32, 0, stack, device_route=True)
             peer.projections.factors.return_value = (0, 0)
             self.cache.bind_stripe(peer)
-            peer.live = [[0] * EXPERTS]
+            peer.enable_solo_stripe()
 
             def run(count, temporal=None):
                 self.cache.decode_rows(self.loader, 0, None, None, None, count, 37,
@@ -552,6 +579,8 @@ class RefillTest(unittest.TestCase):
                              [self.gpu.work, peer.projections.work])
             finish.side_effect = None
             run(2)
+            self.assertIs(lib.ifn_small_cuda_pair_stripe.call_args.args[-1], peer.live[0])
+            self.assertEqual(list(peer.live[0][:TOP_K]), [i % 2 for i in range(TOP_K)])
             finish.assert_called_with(self.gpu.work, peer.projections.work, 0, 37, 2,
                                       None, None, 0, None)
             lib.ifn_small_cuda_ep_join.assert_not_called()

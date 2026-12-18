@@ -11575,3 +11575,52 @@ to reach 40 tok/s. On the same prompts the earlier combined suffix
 run delivered 41.323 tok/s, 14.91% above this scalar measurement.
 The two modes ran in separate experiments. No claim that this
 multiplier transfers to other workloads or a faster scalar engine.
+
+### 18 December · reuse peer residency for two-position verification
+
+**Hypothesis.** The striped scalar path already maintains a byte per
+expert on publication and eviction. The suffix verifier rebuilt the
+same mask by testing 384 keys at each of 48 layers. A CPU 16 screen
+on core-1 with 96 entries per layer timed 100 complete sweeps in
+each of five rounds. Rebuilding cost 1.176–1.179 ms/sweep. Reading
+the published arrays cost about 0.003 ms. That is roughly 2.7% of
+one 44 ms check. Only 1,213 of the 1,950 calls per warm rotation
+check two positions.
+
+**Change.** DeviceExperts.pair_residency borrows the peer layer's
+existing array when live masks are enabled. ifn_small_start_stripes
+in test/inkling2_small_cuda_ep.cuh reads it synchronously into pending
+slots before returning to the Python owner. Refills start afterwards.
+No new cross-thread use or storage. Keep the snapshot loop for
+other paired callers. Tests in test/inkling2_small_refill.py cover
+mask identity, same-size recycling across layers, close, fallback
+and paired retry. No change to Mini, scalar dispatch, kernels, cache
+policy or ABI.
+
+**Reproduction.** Raw dec18MaskLong/run.sh, report.sh and
+{before,live,after}/long21800/suffix.json. Use the guarded
+dec18GainLong environment and the same combined host library
+6c8862fed7a6 for all arms, CUDA 42f0a8238d0d and the fixed suffix
+proposer 6e501db81807. Only test/inkling2_small_text.py changes
+from 44358f472188 to 4f974107138b and back. Run the extended
+campaign and compare_small_suffix.py against dec18ShortAfter's
+scalar rotation for each arm. Seven requests per process, exclude
+the first. Same timing boundaries as the frame gain experiment.
+
+| Arm | Decode tok/s | Request min / median / max | Prefill tok/s | Check / scalar ms | Emission p50 / p95 / p99 ms | Board J/token |
+|---|---:|---|---:|---|---|---:|
+| Before | 41.492 | 40.149 / 40.863 / 44.895 | 2,079 | 43.850 / 28.090 | 38.80 / 53.52 / 61.86 | 9.31 |
+| Live | 42.179 | 41.014 / 41.346 / 45.502 | 2,089 | 42.756 / 28.260 | 37.52 / 52.71 / 61.27 | 9.37 |
+| Return | 41.502 | 40.400 / 40.897 / 44.668 | 2,091 | 43.829 / 28.102 | 38.91 / 53.46 / 61.50 | 9.45 |
+
+**Retain in the qualification driver.** All 21 generations matched
+scalar tokens, both logit digests and prompt picks. Every warm
+rotation accepted 1,116 of 1,213 proposals. Across 3,066 committed
+transitions, throughput rose 1.64% over the control mean. Live won
+six of six against both controls. Mean checks saved 1.084 ms and
+scalar fallbacks cost 0.164 ms more. Expert uploads were 455.63–455.71
+GiB with zero warm process storage reads and no recorded decode
+swap. Maximum sampled MiB per GPU 93,354 / 94,880. One crossover
+does not establish an energy or tail-latency win. The 50 tok/s
+goal requires a further 3.71 ms per committed token on this panel.
+Both devices returned idle, metrics active, inference inactive.
