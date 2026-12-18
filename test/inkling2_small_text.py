@@ -875,7 +875,7 @@ class DeviceExperts:
         self.decode_rows(loader, layer, weights, bias, rows, count, rows, striped, parallel, temporal)
 
     def decode_rows(self, loader, layer, weights, bias, rows, count, output, striped, parallel, temporal):
-        if count not in (1, 2) or (count == 1 and not striped):
+        if count not in ((1, 2) if striped else (2, 4, 8)) or (count > 2 and temporal is not None):
             raise ValueError("Invalid decode shape")
         gpu = self.projections
         routes = (Route * count)()
@@ -899,8 +899,12 @@ class DeviceExperts:
                     flags[expert] = (layer, expert) in peer.entries
                 gpu.check(gpu.lib.ifn_small_cuda_pair_stripe(
                     gpu.work, peer.projections.work, layer, router, bias, rows, routes, flags))
-            else:
+            elif count == 2:
                 gpu.check(gpu.lib.ifn_small_cuda_pair_routes(gpu.work, layer, router, bias, rows, routes))
+            else:
+                select = gpu.lib.ifn_small_cuda_cohort_routes
+                select.argtypes = [*gpu.lib.ifn_small_cuda_route_group.argtypes[:6], C.c_int]
+                gpu.check(select(gpu.work, layer, router, bias, rows, routes, count))
             picks = [expert for route in routes for expert in route.ids]
             expected = getattr(loader, "resident_routes", None)
             if expected is not None and picks != expected[layer][1]:

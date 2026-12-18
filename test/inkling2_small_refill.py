@@ -486,6 +486,41 @@ class RefillTest(unittest.TestCase):
                 self.cache.prompt(self.loader, 0, None, None, None, 2)
             lib.ifn_small_cuda_ep_begin.assert_not_called()
 
+    def test_local_cohort_dispatch_and_abort(self):
+        def select(work, layer, weights, bias, rows, routes, count):
+            self.assertEqual(len(routes), count)
+            for route in routes:
+                route.ids[:] = range(TOP_K)
+                route.missing = (1 << TOP_K) - 1 if not self.resident else 0
+
+        def run(count, striped=False, temporal=None):
+            self.cache.decode_rows(self.loader, 0, None, None, None, count, 37,
+                                   striped, False, temporal)
+
+        lib = self.gpu.lib
+        self.loader.shared_picks = 0
+        lib.ifn_small_cuda_route_group.argtypes = [None] * 8
+        lib.ifn_small_cuda_cohort_routes.side_effect = select
+        for n in (0, 3, 5, 6, 7, 9):
+            with self.assertRaises(ValueError):
+                run(n)
+        for n in (4, 8):
+            with self.assertRaises(ValueError):
+                run(n, striped=True)
+            with self.assertRaises(ValueError):
+                run(n, temporal=object())
+        lib.ifn_small_cuda_cohort_routes.assert_not_called()
+        lib.ifn_small_cuda_prompt_project.side_effect = RuntimeError("scatter failed")
+        with self.assertRaisesRegex(RuntimeError, "scatter failed"):
+            run(8)
+        lib.ifn_small_cuda_prompt_abort.assert_called_once_with(self.gpu.work)
+        lib.ifn_small_cuda_prompt_project.side_effect = None
+        run(4)
+        run(8)
+        self.assertEqual(self.loader.shared_picks, 10 * TOP_K)
+        self.assertEqual(self.cache.misses, TOP_K)
+        self.assertEqual(lib.ifn_small_cuda_prompt_project.call_args.args[-1], 8)
+
     def test_striped_decode_completion_and_failed_return(self):
         def select(work, peer, layer, weights, bias, rows, routes, *unused):
             for route in routes:

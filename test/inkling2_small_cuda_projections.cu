@@ -150,7 +150,9 @@ struct ifn_small_prompt_work {
 #endif
     // A projection owns at most one assignment per token. Both GEMMs
     // and the subsequent peer sum reuse up on the same stream.
-#ifdef IFN_SMALL_PAIR_EXPERTS
+#ifdef IFN_SMALL_COHORT_EXPERTS
+    static constexpr int decode_slots = 8 * ifn_small_router_top;
+#elif defined(IFN_SMALL_PAIR_EXPERTS)
     static constexpr int decode_slots = 2 * ifn_small_router_top;
 #else
     static constexpr int decode_slots = ifn_small_router_top;
@@ -1510,8 +1512,20 @@ ifn_small_cuda_prompt_overlap(ifn_small_cuda_work *work, int layer, const uint8_
 }
 
 #ifdef IFN_SMALL_PAIR_EXPERTS
-// Two concurrent histories always use decode arithmetic. A temporal
-// two-row tail still takes the regular tensor-core prefill path.
+#ifdef IFN_SMALL_COHORT_EXPERTS
+// Independent histories use decode arithmetic even when a temporal
+// prompt tile of the same width would select tensor cores.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_cohort_routes(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
+                             const float *bias, const float *input, ifn_small_route *routes, int count) {
+    if (count != 4 && count != 8)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_cuda_prompt_routes(work, layer, matrix, bias, input, routes, count));
+    work->independent_pair = true;
+    return ifn_small_begin_split(work, routes, count);
+}
+#endif
+
 extern "C" __attribute__((visibility("default"))) int
 ifn_small_cuda_pair_routes(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
                            const float *bias, const float *input, ifn_small_route *routes) {

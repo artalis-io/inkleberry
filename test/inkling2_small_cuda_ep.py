@@ -105,6 +105,99 @@ def time_stripe(layer, cache, loader, matrix, bias, inputs, references, shared):
               statistics.median(samples) / 1000, p95 / 1000)
 
 
+def cohort_decode(layer, cache, loader, matrix, timed):
+    """One local expert union versus consecutive pairs on the same owner."""
+    gpu = cache.projections
+    lib = gpu.lib
+    lib.ifn_small_cuda_pair_routes.argtypes = lib.ifn_small_cuda_route_group.argtypes[:6]
+    loader.shared_picks = 0
+    weights = (C.c_uint16 * (EXPERTS * HIDDEN)).from_buffer(matrix)
+    vector = C.c_float * HIDDEN
+    inputs = (vector * 8)()
+    for i, row in enumerate(inputs):
+        row[i] = 1 + i / 16
+        for rank in range(TOP_K):
+            weights[((i + 1) * TOP_K + rank) * HIDDEN + i] = 0x3E00 + 24 * rank
+    # Irregular sharing close to the captured mean distinct counts.
+    # B=4 has 31 distinct across pairs, 29 together. B=8 has 62 and 53.
+    irregular = ((), (8,), (9,), (16,), (10, 17), (11, 24), (12, 25), (32, 56))
+    mixed = (vector * 8)()
+    for i, common in enumerate(irregular):
+        mixed[i][8+i] = 1 + i / 16
+        for rank, expert in enumerate((*common, *range(8*(i+1), 8*(i+2)-len(common)))):
+            weights[expert * HIDDEN + 8+i] = 0x3E00 + 24 * rank
+    address = C.addressof(matrix)
+    router = gpu.router_address(layer, address)
+    cache.budget = 3 << 30
+    for width in (4, 8):
+        for shared in (0, 2, 8, "mixed"):
+            source = mixed if shared == "mixed" else inputs
+            cache.close()
+            bias = (C.c_float * EXPERTS)() if shared == "mixed" else (C.c_float * EXPERTS)(*([2] * shared))
+            result = (vector * width)()
+
+            def run(chunk):
+                routes = []
+                for i in range(0, width, chunk):
+                    routes.extend(cache.decode_rows(loader, layer, address, bias,
+                                  C.byref(source, i * C.sizeof(vector)), chunk,
+                                  C.byref(result, i * C.sizeof(vector)), False, False, None))
+                return routes
+
+            # Force resident work before a failed refill. Retry with cold slots.
+            if shared == 2:
+                cache.access(loader, layer, 0)
+                cache.budget = cache.resident
+                try:
+                    run(width)
+                except RuntimeError as error:
+                    if "active expert selection exceeds budget" not in str(error):
+                        raise
+                else:
+                    raise AssertionError("Expected cohort reservation failure")
+                finally:
+                    cache.budget = 3 << 30
+            before = cache.misses
+            routes = run(width)
+            if shared == "mixed":
+                expected = 29 if width == 4 else 53
+                distinct = sum(len(set(routes[j].ids) | set(routes[j+1].ids)) for j in range(0, width, 2))
+                if distinct != (31 if width == 4 else 62):
+                    raise AssertionError("Unexpected irregular pair overlap")
+            else:
+                expected = shared + (TOP_K - shared) * width
+            if len(cache.entries) != expected or cache.misses - before != expected - int(shared == 2):
+                raise AssertionError("Unexpected expert upload count")
+            for i, route in enumerate(routes):
+                ref, scalar = vector(), Route()
+                gpu.check(lib.ifn_small_cuda_route_group(
+                    gpu.work, layer, router, bias, source[i], C.byref(scalar), None, ref))
+                if (scalar.missing or bytes(route.ids) != bytes(scalar.ids)
+                        or bytes(route.coefficients) != bytes(scalar.coefficients)
+                        or bytes(result[i]) != bytes(ref) or not all(map(math.isfinite, ref))):
+                    raise AssertionError((layer, gpu.gpu, width, shared, i))
+            if len({bytes(row) for row in result}) != width:
+                raise AssertionError("Fixture must distinguish lanes")
+            reference = bytes(result)
+            uploaded = cache.uploaded
+            samples = {2: [], width: []}
+            for repeat in range(55 if timed else 1):
+                for chunk in ((2, width) if repeat % 2 == 0 else (width, 2)):
+                    C.memset(result, 0xff, C.sizeof(result))
+                    start = time.perf_counter_ns()
+                    run(chunk)
+                    elapsed = time.perf_counter_ns() - start
+                    if bytes(result) != reference or cache.uploaded != uploaded:
+                        raise AssertionError("Warm cohort differs")
+                    if repeat >= 5:
+                        samples[chunk].append(elapsed)
+            if timed:
+                for chunk, ns in samples.items():
+                    print(layer, gpu.gpu, width, shared, chunk, statistics.median(ns)/1000,
+                          sorted(ns)[math.ceil(.95 * len(ns))-1]/1000)
+    print("Cohort projections match scalar", layer, gpu.gpu)
+
+
 def joint_decode(layer, cache, loader, matrix, striped=None, timed=False):
     """Check cold, resident and split pairs against two independent scalar reductions."""
     gpu = cache.projections
@@ -286,7 +379,7 @@ def exercise(library, layer, resident=False):
         # The device upload is synchronous. Consecutive slots get different
         # weights so returning a different rank or row changes the sum.
         pattern = (0x11 * (1 + slot % 5)) if nvfp4 else (0x38 + slot % 7)
-        C.memset(weights, pattern if slot < 2 * TOP_K else 0, size)
+        C.memset(weights, pattern if slot < 2 * TOP_K or resident in ("cohort", "time-cohort") else 0, size)
         for bank in range(2):
             views[bank] = View(C.addressof(weights), C.addressof(scales), C.addressof(outer),
                                size >> bank, C.sizeof(scales) >> bank, 4, 1, HIDDEN, HIDDEN >> bank,
@@ -309,6 +402,10 @@ def exercise(library, layer, resident=False):
                 raise AssertionError("Invalid synthetic projection")
             return bytes(rows)
 
+        if resident in ("cohort", "time-cohort"):
+            for device in (0, 1):
+                cohort_decode(layer, make(device, decode=True), loader, matrix, resident == "time-cohort")
+            return
         timed = resident == "time-parallel"
         if timed:
             resident = "parallel"
@@ -455,6 +552,10 @@ if __name__ == "__main__":
                        help="report layer, owner, remote mask, samples, p50 and p95 microseconds")
     modes.add_argument("--check-resident", dest="resident_decode", action="store_const", const="check",
                        help="exercise the same inputs and masks once for CUDA memory checking")
+    modes.add_argument("--check-cohort", dest="resident_decode", action="store_const", const="cohort",
+                       help="compare four and eight independent expert rows with scalar projection")
+    modes.add_argument("--time-cohort", dest="resident_decode", action="store_const", const="time-cohort",
+                       help="resident layer, owner, rows, shared experts, dispatch width, p50 and p95 µs")
     modes.add_argument("--check-joint", dest="resident_decode", action="store_const", const="joint",
                        help="compare two independent expert rows with scalar projection")
     modes.add_argument("--check-stripe", dest="resident_decode", action="store_const", const="stripe",
