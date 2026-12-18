@@ -2296,7 +2296,6 @@ class WidthTrace(unittest.TestCase):
         for name in ('ifn_small_qkv_rows', 'ifn_cuda_linear_bf16_nosmem_t_kernel'):
             self.assertEqual(kernel_group(name), 'dense')
 
-
     def test_staged_exposure_preserves_kernel_overlap_and_whole_misses(self):
         from analyze_small_width_trace import stripe_exposure
         phases = [(20*i, 20*i+18, "1_experts") for i in range(48)]
@@ -2316,6 +2315,22 @@ class WidthTrace(unittest.TestCase):
             stripe_exposure(phases, [(801, 811, 0, 1, n)], rows)
         with self.assertRaisesRegex(ValueError, "outside callbacks"):
             stripe_exposure(phases, events[1:], rows)
+
+    def test_gate_wait_uses_last_local_dependency(self):
+        from analyze_small_qkv import gate_times
+        records = []
+        for layer in range(48):
+            local = ([(1, 2, 0, "qkv", 2048)] if (layer + 1) % 6 else
+                     [(1, 2, 0, "k", 256), (2, 3, 0, "v", 256), (4, 5, 0, "q", 1536)])
+            rows = local + [(1, 2, 1, "gate", 1536), (3, 4, 0, "ifn_small_prepare_kv", 1),
+                            (4, 6, 1, "return", 55680), (7, 8, 0, "upload", 55680)]
+            records.extend((10*layer+a, 10*layer+b, *rest) for a, b, *rest in sorted(rows))
+        self.assertEqual(gate_times(records, True)[2],
+                         dict(layers=40, projection_us=.001, late_return_us=.002, upload_gap_us=.003))
+        with self.assertRaisesRegex(ValueError, "layout"):
+            gate_times(records, False)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            gate_times(records[:-1], True)
 
     def test_partial_advance_still_charges_full_width(self):
         from analyze_small_width_trace import classify

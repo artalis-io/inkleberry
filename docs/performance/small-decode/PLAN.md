@@ -12589,3 +12589,49 @@ both first and second generations. Width choice is frozen. Prioritize
 shared BF16 projections, exact expert products and exposed expert
 uploads, especially on repository code. No kernel optimization is
 claimed from these measurements.
+
+### 18 December · share static QKV projections
+
+[Both A/B/A rotations, kernel timing, numerical checks and the peer
+dependency](shared-qkv.md). Retain the compile-time experiment only.
+Ordinary decode improved on both panels. Wider checks now spend
+more time waiting for the peer. Keep 15/16 and the cost alternative
+unchanged.
+
+### 18 December · can packed exact expansion reduce NVFP4 expert time?
+
+Only in the isolated resident fixture. With no cache reuse, reading
+320 NVFP4 experts of 17.086 MiB each once at 2 × 1,792 GB/s takes
+1.60 ms. The earlier 3.90–4.13 ms scalar NVFP4 kernel union leaves
+about 2.3–2.5 ms even for an ideal balanced implementation in that
+model. This includes other costs besides weight expansion.
+
+Reproduce with dec18UnpackExact/run.sh in a fresh sibling of
+dec18ScalePanel, CUDA 13.5 sm_120a, --fmad=false, benchmark hash
+e09fe4a6681d. Duplicate each scale byte into a pair, decode E4M3
+and E2M1 using the existing packed intrinsics and multiply the two
+pairs with __hmul2 before widening. Finite nonzero products range
+from 2^-10 to 2,688 with at most six significant bits. This temporary
+representation is exact. Keep checkpoint bytes, outer scaling,
+accumulation and reductions unchanged. Compare against the original
+FP32 expansion for every packed value and finite scale, including
+signed zero. Both cards matched all 256 × 254 combinations and all
+fixture output bytes. No implementation change retained.
+
+Use the same rotating 64-bank scalar fixture as dec18ScalePanel.
+Three warm-ups, 12 measured ABBA rounds of 32 calls per sample
+with CUDA events. Sum of gate/up and down medians in µs.
+
+| Picks | GPU 0 original / trial | GPU 1 original / trial |
+|---:|---:|---:|
+| 1 | 19.07 / 18.78 | 19.04 / 18.78 |
+| 2 | 43.97 / 44.49 | 44.05 / 44.57 |
+| 4 | 86.61 / 86.97 | 87.18 / 87.39 |
+| 6 | 125.40 / 125.84 | 127.83 / 127.63 |
+| 8 | 166.84 / 166.85 | 169.76 / 169.92 |
+
+Reject. Even extrapolating the best isolated 1.52% saving to all
+4.13 ms would save only 0.063 ms. Two and four picks regressed on
+both GPUs. No extra storage. No model latency or tail claim. Both
+GPUs returned to 0% utilization and 2 / 26 MiB occupied. Metrics
+remained active, the inference service remained inactive.

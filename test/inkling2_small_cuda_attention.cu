@@ -3,6 +3,9 @@
 #include "inkling2_small_handoff.h"
 #include "inkling2_small_cuda_post.cuh"
 #include "kernels.hpp"
+#ifdef IFN_SMALL_SHARED_QKV
+#include "inkling2_small_qkv.cuh"
+#endif
 #ifdef IFN_SMALL_WIDE_DENSE
 #include "kernels_common.cuh"
 #endif
@@ -1426,11 +1429,34 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
                                    device_rows ? cudaMemcpyDeviceToDevice : cudaMemcpyHostToDevice,
                                    s->stream);
         };
+#ifdef IFN_SMALL_SHARED_QKV
+        static_assert(ifn_small_q == 6144 && ifn_small_kv == 1024 && IFN_SMALL_WIDTH == 4608);
+        const bool shared_qkv = packed && !dynamic && inputs[0] == inputs[1] && inputs[1] == inputs[2] &&
+                                (count == 1 || count == 2 || count == 4) &&
+                                constants->matrix[layer][0] && constants->matrix[layer][1] &&
+                                constants->matrix[layer][2];
+        if (shared_qkv) {
+            IFN_SMALL_CUDA_TRY(upload(0));
+            auto **m = constants->matrix[layer];
+            // Result storage stays unused until after both convolutions.
+            if (count == 1)
+                ifn_small_qkv_rows<1><<<2048, 128, 0, s->stream>>>(m[0], m[1], m[2], input, query, projected, result);
+            else if (count == 2)
+                ifn_small_qkv_rows<2><<<2048, 128, 0, s->stream>>>(m[0], m[1], m[2], input, query, projected, result);
+            else
+                ifn_small_qkv_rows<4><<<2048, 128, 0, s->stream>>>(m[0], m[1], m[2], input, query, projected, result);
+            IFN_SMALL_CUDA_TRY(cudaGetLastError());
+        }
+#else
+        constexpr bool shared_qkv = false;
+#endif
         for (int i = 0; i < 2; ++i) {
-            if (i == 0 || inputs[2] != inputs[1])
-                IFN_SMALL_CUDA_TRY(upload(i + 1));
-            IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[i + 1], ifn_small_kv, input,
-                                                     IFN_SMALL_WIDTH, projected, layer, i + 1, count));
+            if (!shared_qkv) {
+                if (i == 0 || inputs[2] != inputs[1])
+                    IFN_SMALL_CUDA_TRY(upload(i + 1));
+                IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[i + 1], ifn_small_kv, input,
+                                                         IFN_SMALL_WIDTH, projected, layer, i + 1, count));
+            }
 #ifdef IFN_SMALL_KEY_FIRST
             // The peer consumes the original query input, independent of K.
             // Hide its submission behind the first owner projection. The
@@ -1450,7 +1476,7 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
                 float *history = sequence(row)->kv_conv +
                     (2 * (layer - s->first) + i) * ifn_small_history_slots * ifn_small_kv;
                 ifn_small_state_conv<true><<<ifn_small_conv_grid(ifn_small_kv, group), 128, 0, s->stream>>>(
-                    projected + row * ifn_small_kv, filter, dynamic ? taps + row * 32 : nullptr,
+                    (shared_qkv && i == 1 ? result : projected) + row * ifn_small_kv, filter, dynamic ? taps + row * 32 : nullptr,
                     history, slot(i, row), ifn_small_kv, cursor(row), group);
                 IFN_SMALL_CUDA_TRY(cudaGetLastError());
             }
@@ -1459,10 +1485,12 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
             ifn_small_prepare_kv<<<group, ifn_small_kv_heads, 0, s->stream>>>(slot(0, row), slot(1, row));
             IFN_SMALL_CUDA_TRY(cudaGetLastError());
         }
-        if (inputs[0] != inputs[2])
-            IFN_SMALL_CUDA_TRY(upload(0));
-        IFN_SMALL_CUDA_TRY(
-            ifn_small_device_bf16(s, w[0], ifn_small_q, input, IFN_SMALL_WIDTH, query, layer, 0, count));
+        if (!shared_qkv) {
+            if (inputs[0] != inputs[2])
+                IFN_SMALL_CUDA_TRY(upload(0));
+            IFN_SMALL_CUDA_TRY(
+                ifn_small_device_bf16(s, w[0], ifn_small_q, input, IFN_SMALL_WIDTH, query, layer, 0, count));
+        }
         if (!packed) {
             IFN_SMALL_CUDA_TRY(ifn_small_device_bf16(s, w[3], ifn_small_heads * ifn_small_rel, input,
                                                      IFN_SMALL_WIDTH, relative, layer, 3, count));

@@ -4360,3 +4360,11 @@ accounts for 511 transitions per warm request. Exposed expert copies
 take 10.83 ms per ordinary token in the repository trace and 3.00 ms
 in the held template trace. BF16 projections alone occupy about 6.3 ms
 in both. No production settings or numerical profiles changed.
+
+[Shared QKV qualification](small-decode/shared-qkv.md) reached
+39.89 ordinary and 59.86 speculative tok/s on held templates,
+29.40 and 31.99 on repository inputs. The ordinary gain was
+1.22–1.57% against bracketing controls. Smaller speculative gains,
+the code p99 and prefill measurements argue against promotion.
+[Whole-expert transfer accounting](small-decode/width-critical-path.md#how-much-can-reassignment-of-whole-experts-recover)
+also shows why balancing the same misses alone is insufficient.
