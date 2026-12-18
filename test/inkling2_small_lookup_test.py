@@ -9,6 +9,40 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from analyze_small_lookup import schedule, summarize
+from analyze_small_suffix import Suffix, check_native, matches
+
+
+class ShortSuffix(unittest.TestCase):
+    def test_latest_match_overlap_and_window(self):
+        for length, window in [(0, 5), (4, 4)]:
+            with self.assertRaises(ValueError):
+                Suffix(length, window)
+        index = Suffix(2, 5)
+        for t in (1, 2, 0, 1, 2):
+            index.push(t)
+        self.assertEqual(index.predict(), 0)
+        index.push(1)
+        self.assertIsNone(index.predict())
+        index.push(2)
+        self.assertEqual(index.predict(), 1)
+        self.assertEqual(list(matches([1]*4, [1, 1, 2, 1], 4, 8192)), [1, 0, -1])
+
+    @unittest.skipUnless(shutil.which("cc"), "C compiler required")
+    def test_native_suffix_isolation_and_expiry(self):
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "suffix"
+            subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                            "-DIFN_SMALL_SUFFIX_REPLAY", ROOT / "test/inkling2_small_suffix.c",
+                            "-o", exe], check=True)
+            prefix = [1, 2, 3, 4, 0]
+            requests = [(prefix + [9]*n + prefix[:3], {"tokens": [4, 0, 9]})
+                        for n in (8183, 8184)]
+            requests.extend([([1, 2, 3], {"tokens": [4, 0]}),
+                             ([0]*9000, {"tokens": [0]*100}),
+                             (prefix*10, {"tokens": [4, 0, 1, 2, 3, 4, 8]})])
+            check_native(requests, exe)
+            for data in ("1 2 0 1", "1 2 0 -1 1", "32767 2"):
+                self.assertNotEqual(subprocess.run([exe], input=data, text=True).returncode, 0)
 
 
 class Lookup(unittest.TestCase):
