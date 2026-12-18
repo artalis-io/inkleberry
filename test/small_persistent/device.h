@@ -21,6 +21,7 @@ typedef int ifn_small_post(void *, int, int, int, const uint8_t *, int, const fl
                            void *);
 int ifn_small_cuda_mlp_post(void *, int, int, int, const uint8_t *, int, const float *, float *,
                             void *);
+struct ifn_small_frames;
 int ifn_small_frames_length(struct ifn_small_frames *, int);
 size_t ifn_small_gate_pinned(const void *);
 int ifn_small_sequence_abort(void *, int, int, int);

@@ -60,6 +60,16 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
                 if name in logger_seams:
                     assert binding.strip() == logger_seams[name], (path, binding)
                     continue
+            if path == root/'test/small_persistent/faults.c':
+                # Private fault injection seams in this test translation unit only.
+                seams = {'ifn_small_cuda_scan_overwrite': 'ifn_copy_fault',
+                         'ifn_small_cuda_finish_stripes': 'ifn_stage_fault',
+                         'ifn_small_cuda_head': 'ifn_head_fault',
+                         'ifn_small_sequence_reset': 'ifn_reset_fault',
+                         'ifn_worker_close': 'ifn_lost_ack'}
+                if name in seams:
+                    assert binding.strip() == seams[name], (path, binding)
+                    continue
             if path == root/'test/formal_ring.c' and name in ('atomic_load_explicit', 'atomic_store_explicit'):
                 assert binding.strip() == ('IFN_RING_LOAD' if name == 'atomic_load_explicit' else 'IFN_RING_STORE'), (path, binding)
                 continue

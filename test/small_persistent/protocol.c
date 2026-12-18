@@ -45,6 +45,8 @@ ifn_status ifn_small_worker_open(ifn_small_worker **p, const ifn_small_mapped *m
 }
 
 ifn_status ifn_small_worker_close(ifn_small_worker **p) {
+    if (!*p)
+        return IFN_OK;
     IFN_CHECK(*p == &worker);
     if (fail_close)
         return IFN_GPU_ERROR;
@@ -163,6 +165,14 @@ int main(void) {
     IFN_INFER_INIT(res);
     IFN_CHECK(!api->request_result(current, &res, NULL) && res.finish_reason == IFN_FINISH_EOS_V1);
     IFN_CHECK(!api->request_close(&current, NULL));
+    id = 42;
+    /* Keep a sealed success and an unstarted sibling across a fatal drain. */
+    ifn_infer_request *sealed = NULL, *pending = NULL;
+    IFN_CHECK(!api->request_create(s, &in, &c, &pending, NULL));
+    IFN_CHECK(!api->request_create(s, &in, &c, &sealed, NULL));
+    current = sealed;
+    IFN_CHECK(!api->request_run(sealed, ifn_emit, NULL, NULL));
+    current = NULL;
     fail_drain = true;
     id = 42;
     IFN_CHECK(!api->request_create(s, &in, &c, &current, NULL));
@@ -175,12 +185,27 @@ int main(void) {
               res.finish_reason == IFN_FINISH_ERROR_V1 && res.cancel_requested);
     IFN_CHECK(!api->request_close(&current, NULL));
     IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_INFER_NOT_READY);
+    size_t before = steps, delivered = emissions;
+    IFN_CHECK(api->request_run(pending, ifn_emit, NULL, &error) == IFN_GPU_ERROR);
+    IFN_CHECK(!api->request_result(pending, &res, NULL) && res.status == IFN_GPU_ERROR &&
+              !res.generated_tokens);
+    IFN_CHECK((error.flags & IFN_INFER_ERR_SESSION_POISONED) &&
+              !(error.flags & IFN_INFER_ERR_OUTPUT_STARTED));
+    IFN_CHECK(!api->request_cancel(pending, &reply, NULL) && reply == IFN_CANCEL_TOO_LATE);
+    IFN_CHECK(!api->request_result(sealed, &res, NULL) && res.status == IFN_OK &&
+              res.generated_tokens == 1);
+    IFN_CHECK(steps == before && emissions == delivered);
+    IFN_CHECK(!api->request_close(&pending, NULL));
+    IFN_CHECK(!api->request_close(&sealed, NULL));
     IFN_CHECK(!api->request_close(&old, NULL));
     fail_close = true;
     IFN_CHECK(api->session_close(&s, &error) == IFN_GPU_ERROR && s &&
               (error.flags & IFN_INFER_ERR_CLEANUP_PENDING));
     IFN_CHECK(api->model_close(&m, NULL) == IFN_BUSY);
     fail_close = false;
+    IFN_CHECK(!api->session_close(&s, NULL));
+    IFN_CHECK(!api->session_create(m, &sc, &s, NULL));
+    IFN_CHECK(api->session_prepare(s, NULL) == IFN_BUSY);
     IFN_CHECK(!api->session_close(&s, NULL));
     IFN_CHECK(!api->model_close(&m, NULL));
     puts("P2 host schedules passed");

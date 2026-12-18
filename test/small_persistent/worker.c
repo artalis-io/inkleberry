@@ -7,6 +7,7 @@ struct ifn_small_worker {
     ifn_executor engine;
     bool (*cancelled)(void *);
     void *context;
+    bool teardown_failed;
 };
 
 _Static_assert((int)IFN_P1_PROMPT == (int)IFN_SMALL_INPUT_LIMIT &&
@@ -45,16 +46,23 @@ ifn_status ifn_small_worker_plan(ifn_small_plan *plan) {
 ifn_status ifn_small_worker_close(ifn_small_worker **ptr) {
     if (!*ptr)
         return IFN_OK;
+    /* A destructive teardown may partially consume resources. Retrying
+     * it or treating a NULL worker as proof of reclamation is unsafe. */
+    if ((*ptr)->teardown_failed)
+        return IFN_GPU_ERROR;
     ifn_executor *w = &(*ptr)->engine;
     /* Do not free buffers when device work may still refer to them. */
     for (int g = 0; g < 2; ++g)
         if (cudaSetDevice(g) || cudaDeviceSynchronize())
             return IFN_GPU_ERROR;
     ifn_options a = w->allocator;
-    int failed = ifn_worker_close(w);
+    if (ifn_worker_close(w)) {
+        (*ptr)->teardown_failed = true;
+        return IFN_GPU_ERROR;
+    }
     a.release(a.context, *ptr);
     *ptr = NULL;
-    return failed ? IFN_GPU_ERROR : IFN_OK;
+    return IFN_OK;
 }
 
 ifn_status ifn_small_worker_open(ifn_small_worker **ptr, const ifn_small_mapped *weights,

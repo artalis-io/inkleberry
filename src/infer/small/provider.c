@@ -381,6 +381,15 @@ static ifn_status ifn_run_small(ifn_infer_request *r, ifn_infer_emit_fn emit, vo
     ifn_infer_session *s = r->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_reply(e, IFN_BUSY, IFN_STAGE_VALIDATE);
+    /* Siblings created before a fatal run still own their input. Seal
+     * each on dispatch without touching the poisoned worker or emitting. */
+    if (s->state == IFN_HANDLE_POISONED && atomic_load(&r->phase) == IFN_REQUEST_PREPARED) {
+        ifn_decode_stats empty = {0};
+        ifn_infer_request_start(r, emit, ctx);
+        ifn_status error = ifn_infer_request_publish(r, &empty, IFN_GPU_ERROR, e, NULL);
+        ifn_infer_unlock(&s->busy);
+        return error;
+    }
     if (s->state != IFN_HANDLE_READY || atomic_load(&r->phase) != IFN_REQUEST_PREPARED) {
         ifn_status rc =
             s->state != IFN_HANDLE_READY ? IFN_INFER_NOT_READY : IFN_INFER_INVALID_STATE;
