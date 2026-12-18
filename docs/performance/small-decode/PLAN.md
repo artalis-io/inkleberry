@@ -12349,3 +12349,37 @@ python3 -B "$REPO/tools/compare_small_quad.py" \
   dec18GainSolo/long/dots/long21800/generation.json \
   "$d/before/long21800/suffix.json" "$d/live/long21800/suffix.json"
 ```
+
+### 18 December · repository code challenges wider drafting
+
+Repeat the preceding test with LENGTH=8192 SUITE=corpus using
+dec18QuadCodeABA/run.sh. For the offline command substitute
+dec18QuadCodeABA, dec18GainSolo/code and long8192. All 21 complete
+generations matched the scalar control, including token sequences,
+prompt selection counts and logit hashes. The trial exercised all
+four commit lengths in the same session. No warm decode storage reads.
+
+| Width | Cold tok/s | Warm tok/s | Warm min / median / max | Prefill tok/s | p50 / p95 / p99 gap ms | Decode GPU J/token | Expert uploads GiB |
+|---|---:|---:|---|---:|---|---:|---:|
+| 2 | 35.48 | 31.66 | 28.21 / 31.99 / 34.98 | 912 | 41 / 70 / 91 | 10.84 | 1,480.42 |
+| up to 4 | 28.02 | 22.65 | 19.23 / 22.49 / 26.21 | 641 | 48 / 165 / 206 | 13.19 | 1,712.27 |
+| 2 return | 30.18 | 29.53 | 24.70 / 30.23 / 32.62 | 809 | 43 / 76 / 103 | 11.37 | 1,480.47 |
+
+**Timing confound.** The three-second samples found zero Java
+processes in the first control, up to 16 during the trial and
+a declining count during the return. Unchanged scalar fallback
+took 40.68 ms versus 34.04 ms at the same positions. Peak
+sampled trial VRAM was 92,162 / 92,722 MiB. dec18QuadCodeQuiet
+refused to start while competing processes were present. Do not
+attribute the full rate difference to width. A quiet repeat is open.
+
+**What the token trace establishes.** Of 591 four-position calls,
+184 advanced one token, 98 two, 44 three and 265 four. Only 44.8%
+advanced four versus 88.8% on the long panel. For 282 of those calls
+the pair would have advanced just as far in a single call. Across
+3,066 useful transitions the wider policy scored 3,884 rows
+(1,186 scalar, 167 pairs and 591 quartets), versus 3,320 for pairs
+alone. Extra expert uploads were 231.85 GiB over the first control.
+Prefer pair verification for code until wider drafts earn their cost
+on held-out continuations. Any adaptive policy must decide from the
+committed prefix and past outcomes alone.

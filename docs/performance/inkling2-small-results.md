@@ -59,6 +59,12 @@ for repetitive long outputs with opt-in suffix drafting. Ordinary
 decode and prefill still trail Maya's published figures under
 different conditions.
 
+[Repository code](small-decode/PLAN.md#18-december--repository-code-challenges-wider-drafting)
+gave only 265 full advances in 591 four-position checks. Expert
+uploads grew 15.7%. All 21 generations matched, but host contention
+changed across the 31.66 → 22.65 → 29.53 tok/s rotation. Keep pairs
+for code pending a quiet repeat.
+
 ### Was Maya's 42 tok/s speculative?
 
 The [original table](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#L172-L199)
