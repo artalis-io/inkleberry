@@ -34,8 +34,9 @@ ifn_status ifn_cpu_expert_project(ifn_cpu_nvfp4_fn dot, const ifn_cpu_expert_vie
         float gate, up;
         ifn_status status =
             ifn_cpu_expert_dot_profile(dot, w13, expert, 2 * i, input, width, &gate);
-        if (!status)
-            status = ifn_cpu_expert_dot_profile(dot, w13, expert, 2 * i + 1, input, width, &up);
+        if (status)
+            return status;
+        status = ifn_cpu_expert_dot_profile(dot, w13, expert, 2 * i + 1, input, width, &up);
         if (status)
             return status;
         activation[i] =
