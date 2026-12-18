@@ -11345,3 +11345,61 @@ prefetch. The vote result warrants comparison with a very cheap
 predictor if routing history is already available on device. No GPU
 lookup implementation or speed claim. Both boards returned idle at
 2 and 26 MiB, metrics active, inference still inactive.
+
+### 18 December · how fast must a four-position verifier be?
+
+Test a single request proposing three consecutive IDs after the
+latest previous occurrence of its four-ID suffix. The window remains
+8,192. If the source overlaps the target, repeat the committed period.
+Score matches only to the first rejection, include one correction or
+bonus and run scalar if fewer than four transitions remain. Test the
+same scheduler at width two against every actual pair decision.
+
+Raw dec18PromptAnalysis/code-width.json and long-width.json. From
+that directory with the checkout's test and tools directories:
+
+```sh
+export PYTHONPATH=test:tools
+python3 -B tools/analyze_small_suffix_width.py \
+  ../dec18PolicyScalar/format/long8192/generation.json \
+  ../dec18PolicyAfter/format/long8192/suffix.json \
+  ../dec17FormatCaptureCode/capture/long8192
+python3 -B tools/analyze_small_suffix_width.py \
+  ../dec18ShortAfter/format/long21800/generation.json \
+  ../dec18ShortScoresRun/format/long21800/suffix.json \
+  ../dec17FormatCaptureLong/capture/long21800
+```
+
+All 14 streams, prompts and both logit digests matched across
+scalar, pair and scalar route capture. Reconcile measured fills
+before replay. Exclude warm-up. Each panel has 3,066 transitions.
+Subtract the recorded scalar times at uncovered positions from
+each wall-time target and divide by proposed checks. Hold those
+scalar costs fixed. A changed schedule may alter cache contents.
+
+| Check metric | Code 8192 | Long 21800 |
+|---|---:|---:|
+| Proposed four-row checks | 577 | 649 |
+| Advance 1 / 2 / 3 / 4 | 168 / 98 / 63 / 248 | 60 / 30 / 36 / 523 |
+| Committed transitions per check | 2.678 | 3.575 |
+| Scalar transitions left | 1,521 | 746 |
+| Measured two-row mean ms | 59.82 | 46.56 |
+| Four-row ms to tie scalar | 96.08 | 102.54 |
+| Four-row ms to tie measured pairs | 91.80 | 87.06 |
+| Four-row ms for 40 tok/s | 38.96 | 84.84 |
+| Four-row ms for 50 tok/s | 12.39 | 61.22 |
+
+For fully accepted blocks only, count distinct expert payload per
+layer in adjacent pairs and across all four positions. Code drops
+from 26,334 to 22,275 MiB per block (15.4%), Long from 26,422 to
+22,854 (13.5%). These are logical weights. They do not measure DMA,
+cache misses or kernel reads. Rejected rows have unknown routes.
+No four-row GPU timing or numerical qualification in this replay.
+
+**Decision.** Wider verification could help repeated long prompts.
+Even charging the current mean two-row cost for all four rows would
+miss 40 tok/s on code. Prioritize reducing execution cost shared
+by scalar and verified steps. A future four-position test must
+qualify temporal attention, striped expert reduction and three-row
+rollback together. The independent cohort kernel alone cannot
+verify a sequence.
