@@ -103,8 +103,10 @@ class RollingFrequency(WindowFrequency):
                 self.queues[score][old] = None
 
 
-def replay(stage, seeds, *, rolling=False):
+def replay(stage, seeds, *, rolling=False, resets=()):
     """Use the driver's frequency queues and 32-slot search at a fixed payload."""
+    if rolling and resets:
+        raise ValueError("Rolling history cannot use score resets")
     order = OrderedDict((tuple(k), (None, weight(k))) for k in stage["start"])
     policy = RollingFrequency if rolling else WindowFrequency
     scores = policy(match_slots=True)
@@ -115,7 +117,9 @@ def replay(stage, seeds, *, rolling=False):
     # a sensitivity assumption, not a measured per-visit available budget.
     free = stage["final"] - stage["payload"]
     moved = fresh = 0
-    for layer, picks, _ in stage["visits"]:
+    for index, (layer, picks, _) in enumerate(stage["visits"]):
+        if index in resets:
+            scores.reset(order)
         size = resident_bytes(layer)
         held = {(layer, e) for e in picks}
         for e in picks:
@@ -178,10 +182,7 @@ def grouped_demand(stage, spans, gpu, seeds):
     return result
 
 
-def recut(stages, spans, cut):
-    """Move complete layers. Keep each owner's observed pair service order."""
-    if type(cut) is not int or not 0 < cut < 48:
-        raise ValueError("Invalid layer split")
+def paired_visits(stages, spans):
     # Match the two halves by sequence pair and transition, never by
     # chronological rank. The owners need not acquire pairs in the same order.
     orders = []
@@ -195,6 +196,72 @@ def recut(stages, spans, cut):
         halves.append({key: stage["visits"][i*24:i*24+24] for i, key in enumerate(orders[-1])})
     if halves[0].keys() != halves[1].keys():
         raise ValueError("Unmatched layer halves")
+    return orders, halves
+
+
+def dispatch_order(pairs, steps, active, quantum):
+    """Cycle through groups without advancing a pair past its next token."""
+    if (len(pairs) not in (2, 4) or sorted(pairs) != list(range(len(pairs)))
+            or active not in (1, 2) or steps < 1 or quantum < 1):
+        raise ValueError("Invalid pair rotation")
+    for start in range(0, steps, quantum):
+        for i in range(0, len(pairs), active):
+            for step in range(start, min(start + quantum, steps)):
+                for pair in pairs[i:i + active]:
+                    yield pair, step
+
+
+def rotation_demand(trace, run, steps, quanta):
+    """Hold pair membership and stage split fixed. Screen ordering and score resets."""
+    from inkling2_small_tc_pair import stage_ownership
+
+    width = len(run["lanes"])
+    stage_ownership(run, width, paired=True)
+    stages = trace["gpus"]
+    orders, halves = paired_visits(stages, run["stage_spans"])
+    pairs = width // 2
+    if set(orders[0]) != {(p, i) for p in range(pairs) for i in range(steps)}:
+        raise ValueError("Incomplete paired steps")
+    scale = width if run["cache_trial"].endswith("-mean") else 1
+    seeds = [{(l, int(e)): 4 * min(7, isqrt(n // scale) // 4)
+              for l, row in enumerate(trace["demand"]) if l // 24 == gpu for e, n in row.items()}
+             for gpu in range(2)]
+    result = []
+    # The single-pair extreme loses pipeline parallelism. At B=8
+    # compare all three partitions that keep two pairs active.
+    variants = [(tuple(range(pairs)), 1)]
+    if pairs == 4:
+        variants += [((0, 1, 2, 3), 2), ((0, 2, 1, 3), 2), ((0, 3, 1, 2), 2)]
+    for sequence, active in variants:
+        for quantum in quanta:
+            order = list(dispatch_order(sequence, steps, active, quantum))
+            last = [-1] * pairs
+            wait = 0
+            for index, (pair, _) in enumerate(order):
+                wait = max(wait, index - last[pair] - 1)
+                last[pair] = index
+            # At a group switch, retire scores but keep the resident
+            # bytes in place. The final rotation may be shorter.
+            resets = {i * 24 for i, (p, step) in enumerate(order)
+                      if i and p in sequence[::active] and step % quantum == 0}
+            arms = []
+            for gpu in range(2):
+                visits = [visit for key in order for visit in halves[gpu][key]]
+                stage = dict(stages[gpu], visits=visits)
+                arm = replay(stage, seeds[gpu])
+                if quantum > 1:
+                    arm["reset"] = replay(stage, seeds[gpu], resets=resets)
+                arms.append(arm)
+            result.append(dict(sequence=sequence, active=active, quantum=quantum,
+                               max_skipped=wait, devices=arms))
+    return result
+
+
+def recut(stages, spans, cut):
+    """Move complete layers. Keep each owner's observed pair service order."""
+    if type(cut) is not int or not 0 < cut < 48:
+        raise ValueError("Invalid layer split")
+    orders, halves = paired_visits(stages, spans)
     for order, section in zip(orders, (slice(0, cut), slice(cut, 48)), strict=True):
         yield [(layer, picks, None) for key in order
                for layer, picks, _ in (halves[0][key] + halves[1][key])[section]]
@@ -265,6 +332,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--grouping", action="store_true", help="Compare joint layer demand at mean seed")
     parser.add_argument("--cuts", nargs="+", type=int, help="Layer splits to replay at fixed expert capacity")
+    parser.add_argument("--quanta", nargs="+", type=int, help="Pair dispatch windows in transitions")
     parser.add_argument("--capacity", action="store_true", help="Bound traffic at configured VRAM limits")
     args = parser.parse_args()
     panel = json.loads(args.panel.read_text())
@@ -279,5 +347,8 @@ if __name__ == "__main__":
     for i, run in enumerate(panel["runs"]):
         trace = json.loads((args.directory / f"routes{i}.json").read_text())
         prompts = panel["prompts"][i*width:(i+1)*width]
-        print(json.dumps(analyze(trace, run, prompts, panel["generate"], grouping=args.grouping,
-                                 cuts=args.cuts, capacities=limits)), flush=True)
+        report = analyze(trace, run, prompts, panel["generate"], grouping=args.grouping,
+                         cuts=args.cuts, capacities=limits)
+        if args.quanta:
+            report["rotations"] = rotation_demand(trace, run, panel["generate"] - 1, args.quanta)
+        print(json.dumps(report), flush=True)

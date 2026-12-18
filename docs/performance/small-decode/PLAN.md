@@ -8106,3 +8106,61 @@ A useful alternative must overlap a cold expert with other transfers
 without degrading their throughput, and match the GPU math contract
 before integration. No engine changes. Both GPUs returned idle,
 monitoring active and inference inactive.
+
+### Can longer turns reduce expert reloads without starving other requests?
+
+**18 December, core-1, 6c5588a plus replay tools.** Use the two
+validated route captures from the capacity study. Reconstruct each
+GPU's ownership order separately, map each 24-layer visit to its
+pair and token ordinal, then replay both stages in a common dispatch
+order. Keep pair membership, all picks, slot matching, initial
+residency and final payload budgets fixed. Initialize scores from
+the prompt sum at B=4 and mean at B=8. The replay reconciles original
+device counters before changing order. No future route informs dispatch.
+
+A turn gives each active pair Q steps, alternating individual steps
+within the group. Then the next group runs. The last turn can be
+short. Count the largest number of other pair dispatches before a
+pair's first or next step. This measures a fairness cost in work
+units only. Wall time depends on actual contention and pipeline
+overlap. The optional reset clears scores at each group switch and
+keeps resident bytes in LRU order. Q=1 is the fair comparison with
+scores retained.
+
+From a checkout with RAW set to the campaign root:
+
+```sh
+for tag in Bound WideMean; do
+  d="$RAW/dec17${tag}Trace"
+  test -f "$d/passed" || exit 1
+  python3 -B tools/replay_small_stages.py --quanta 1 4 16 64 127 -- \
+    "$d/protected/pair8192/interleaved.json" "$d" > "$tag.jsonl" || exit 1
+done
+```
+
+Sum both devices' upload bytes excluding cohort zero and divide by
+3,048 or 2,032 timed transitions. Raw results in dec18RotationReset
+and dec18RotationConfirm. B=8 with two active pairs reports the range
+over the three partitions of four pairs. No dynamic partner selection.
+
+| Requests | Active pairs | Q | Max skipped | Keep scores MiB/transition | Reset MiB/transition |
+|---|---:|---:|---:|---:|---:|
+| 4 | 1 | 1 | 1 | 922.46 | — |
+| 4 | 1 | 4 | 4 | 922.47 | 1,247.02 |
+| 4 | 1 | 16 | 16 | 914.63 | 1,265.97 |
+| 4 | 1 | 64 | 64 | 871.76 | 953.97 |
+| 4 | 1 | 127 | 127 | 774.13 | 767.54 |
+| 8 | 2 | 1 | 3 | 1,255.31–1,255.95 | — |
+| 8 | 2 | 4 | 9 | 1,253.83–1,256.57 | 1,620.81–1,624.25 |
+| 8 | 2 | 16 | 33 | 1,249.47–1,257.47 | 1,584.52–1,607.81 |
+| 8 | 2 | 64 | 129 | 1,198.25–1,204.80 | 1,183.75–1,201.46 |
+| 8 | 2 | 127 | 255 | 1,115.35–1,122.51 | 1,067.47–1,091.47 |
+| 8 | 1 | 127 | 381 | 1,033.74 | 890.33 |
+
+**Decision.** Keep fair dispatch. At Q=16 the largest traffic saving
+among these two-pair partitions is below 0.5%, while the longest
+wait rises from 3 to 33 dispatches. Even serializing complete pairs
+with score resets leaves 768 / 890 MiB against budgets of 608 / 457
+and sacrifices inter-pair pipeline overlap. Short turns benefit from
+retaining scores across requests. Reject an inference trial of these
+policies. No latency or throughput was measured in this CPU replay.

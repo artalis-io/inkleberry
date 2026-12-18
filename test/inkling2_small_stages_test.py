@@ -4,7 +4,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from replay_small_stages import RollingFrequency, account, analyze, grouped_demand, recut, replay, resident_bytes
+from replay_small_stages import (RollingFrequency, account, analyze, dispatch_order, grouped_demand,
+                                 recut, replay, resident_bytes, rotation_demand)
 
 
 class Stages(unittest.TestCase):
@@ -45,6 +46,8 @@ class Stages(unittest.TestCase):
         self.assertEqual(observed["reload"], 192*self.size)
         self.assertEqual(observed["fixed_floor"], observed["uploaded"])
         self.assertEqual(replay(self.stage, {}), dict(upload=384*self.size, fresh=0))
+        with self.assertRaisesRegex(ValueError, "Rolling history"):
+            replay(self.stage, {}, rolling=True, resets={24})
 
     def test_capacity_limits(self):
         # The complete working set fits. Only first touches outside the
@@ -93,6 +96,40 @@ class Stages(unittest.TestCase):
         stages[1]["visits"].pop()
         with self.assertRaisesRegex(ValueError, "Incomplete stage"):
             list(recut(stages, spans, 25))
+
+    def test_pair_rotation_keeps_order_through_partial_turns(self):
+        order = list(dispatch_order((0, 2, 1, 3), 5, 2, 3))
+        self.assertEqual(order[:6], [(0, 0), (2, 0), (0, 1), (2, 1), (0, 2), (2, 2)])
+        for p in range(4):
+            self.assertEqual([step for pair, step in order if pair == p], list(range(5)))
+        for args in (((1, 1), 2, 1, 1), ((0, 1), 2, 0, 1), ((0, 1), 2, 1, 0)):
+            with self.assertRaises(ValueError):
+                list(dispatch_order(*args))
+
+    def test_pair_rotation_traffic_and_wait(self):
+        spans = [[[0, a, a+1], [1, a+1, a+2], [0, a+2, a+3],
+                  [0, a+4, a+5], [1, a+5, a+6], [0, a+6, a+7]] for a in (0, 1)]
+        lanes = [dict(emissions=[0, a+3, a+7]) for a in (0, 1) for _ in range(2)]
+        run = dict(stage_spans=spans, lanes=lanes, stage_trial="two-pair-pipeline-v1",
+                   cache_trial="stage-local-sqrt7-match32", wall_seconds=8, decode_seconds=8)
+        stages = []
+        for g in range(2):
+            layers = range(g*24, g*24+24)
+            capacity = sum(resident_bytes(l) for l in layers) * 8
+            visits = [(l, list(range(e, e+8))*2, []) for e in (0, 8, 0, 8) for l in layers]
+            stages.append(dict(visits=visits, start=[], payload=0, final=capacity))
+        trace = dict(gpus=stages, demand=[{} for _ in range(48)])
+        fair, serial = rotation_demand(trace, run, 2, [1, 2])
+        self.assertEqual((fair["max_skipped"], serial["max_skipped"]), (1, 2))
+        for g, stage in enumerate(stages):
+            self.assertEqual(fair["devices"][g], replay(stage, {}))
+            # Pair 0 hits on its second pass. Its higher scores then
+            # displace the new pair's entries, so pair 1 misses twice.
+            self.assertEqual(fair["devices"][g]["upload"], 4 * stage["final"])
+            self.assertEqual(serial["devices"][g]["upload"], 3 * stage["final"])
+            self.assertEqual(serial["devices"][g]["reset"]["upload"], 2 * stage["final"])
+        with self.assertRaisesRegex(ValueError, "Incomplete paired steps"):
+            rotation_demand(trace, run, 3, [1])
 
     def test_invalid_captures(self):
         for key, value in (("gpu", 1), ("hits", 383), ("expert_upload_bytes", 0), ("mxfp8_upload_bytes", 1)):
