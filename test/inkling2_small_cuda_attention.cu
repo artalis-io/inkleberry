@@ -586,8 +586,15 @@ __device__ __forceinline__ void ifn_small_value_row(const float *scores, const f
 // Eight warps load the next tile into registers while publishing products.
 // Warp eight consumes the previous tile in causal order. The block barrier
 // publishes one buffer and retires the other. The last iteration drains it.
+template<bool Temporal = false>
 __global__ void ifn_small_pipeline_values(const float *scores, const float *values, const float *gate,
                                           float *out, int capacity, int position, bool dynamic) {
+    if constexpr (Temporal) {
+        position += blockIdx.z;
+        scores += size_t(blockIdx.z) * ifn_small_heads * capacity;
+        gate += blockIdx.z * ifn_small_q;
+        out += blockIdx.z * ifn_small_q;
+    }
     constexpr int tile = 128, lanes = 8;
     __shared__ float partial[2][tile][32];
     const int head = blockIdx.x;
@@ -791,6 +798,18 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
             ifn_small_value_products<<<dim3(ifn_small_heads, ifn_small_head / 32), dim3(32, 8), 0, stream>>>(
                 scores, values, gate, out, capacity, position, dynamic);
 #endif
+            return cudaGetLastError();
+        }
+#endif
+#ifdef IFN_SMALL_SUFFIX_VALUES
+#if !defined(IFN_SMALL_LOOKUP_TARGET) || !defined(IFN_SMALL_VALUE_LOOKAHEAD)
+#error "Temporal values require the suffix target and pipelined scalar products"
+#endif
+        // Both score rows are normalized. Each temporal query sees a different
+        // causal prefix of the same KV bank, including at a sliding boundary.
+        if (count == 2) {
+            ifn_small_pipeline_values<true><<<dim3(ifn_small_heads, ifn_small_head / 32, 2), dim3(32, 9), 0, stream>>>(
+                scores, values, gate, out, capacity, position, dynamic);
             return cudaGetLastError();
         }
 #endif

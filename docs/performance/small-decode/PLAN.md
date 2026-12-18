@@ -11072,3 +11072,65 @@ Both resident layouts avoid repeated full gate uploads and move
 difference against staging includes changing host contention. No
 isolated attribution of the entire elapsed difference to H2D.
 Keep the peer layout for the next experiment to match scalar placement.
+
+#### Temporal value products
+
+For long-context two-row checks, the generic value kernel assigned
+each channel's ordered accumulation to a single thread, sharing loads
+between heads. Test the scalar pipelined product kernel twice, then
+dispatch both rows in one grid using blockIdx.z. Each row reads its
+own normalized scores and gate, advances its causal endpoint by its
+row index and writes its own output. Both share the same KV allocation.
+This change requires IFN_SMALL_SUFFIX_VALUES plus IFN_SMALL_LOOKUP_TARGET
+and IFN_SMALL_VALUE_LOOKAHEAD. Keep the two-row score matrix, FP32
+product order, checkpoint and prefill policy unchanged.
+
+Build test/inkling2_small_attention_bench.cu with IFN_SMALL_BENCH_TEMPORAL
+in place of IFN_SMALL_BENCH_SINGLE_QUERY. Compare against scalar attention
+for local and full heads at 14 endpoints from 32 to 32,768 including
+8,192 and 8,193. Three warm-ups and twelve timed CUDA event repetitions
+per case, all byte equal. Weight median times by 40 local and eight
+full layers. At 21,800 the estimate fell from 25.09 to 8.81 ms with
+two launches. A second comparison gave 8.83 vs 7.93 ms for two launches
+vs one grid. The 8,192 case still uses the original short-score path.
+These estimates exclude projections, convolution, staging and the head.
+
+Use dec18ShortValues/{control,candidate,values}.sh for the two-launch
+study and dec18ShortZ/{candidate,values}.sh for the combined grid.
+In both cases run the same dec18ShortPeer schedule against the new
+library. The final combined build is
+e3eff2fc9dce22acc2e70362cf848c749a4238779b6085ce2b2c05a43fe65804.
+Each run directory holds run.sh, session.log, format/gpu.csv, the
+expanded format/long*.cmd and the raw generation.json or suffix.json
+in format/long*/. Use tools/compare_small_suffix.py as above.
+
+| Panel and run | Decode tok/s | Request min / median / max | Step p50 / p95 / p99 ms | Prefill tok/s | Expert H2D GiB |
+|---|---:|---|---|---:|---:|
+| Long archived dec17BlendLong | 35.17 | 33.71 / 34.93 / 37.69 | 27.36 / 36.31 / 42.73 | 2,096 | 428.9 |
+| Long two launches dec18ShortValuesRun | 38.36 | 37.33 / 37.96 / 41.00 | 42.94 / 57.88 / 64.88 | 2,082 | 455.7 |
+| Long combined dec18ShortZRun | 39.04 | 37.90 / 38.38 / 41.88 | 42.00 / 56.64 / 64.63 | 2,093 | 455.6 |
+| Long same build scalar dec18ShortAfter | 34.79 | 33.08 / 34.52 / 37.32 | 27.69 / 36.38 / 43.37 | 2,091 | 428.9 |
+| Repository archived dec17BlendCode | 28.27 | 26.83 / 27.96 / 30.82 | 33.16 / 52.12 / 65.39 | 916 | 1,364.7 |
+| Repository combined dec18ShortCode | 28.56 | 27.07 / 27.90 / 31.72 | 39.95 / 74.43 / 94.92 | 915 | 1,480.8 |
+
+All seven requests in each rotation including warm-up matched the
+scalar output IDs, both full logit digests and prompt TC pick counts.
+The combined grid averaged 47.00 ms per check on long prompts
+(1,116 accepts from 1,213), 59.98 ms on repository prompts (659/888).
+All six fresh long requests improved over the fresh scalar comparison.
+The 12.2% aggregate gain still missed 40 tok/s. The repository result
+is within 1.1% of the archived control, with lower median request
+throughput and longer stalls. No fresh process storage reads in
+decode. Long combined peak sampled device use was 93,354 / 94,880 MiB.
+The value kernel reuses existing buffers.
+
+Keep the experiment opt-in. One rotation per setup cannot establish
+repeatability. The repository panel has much higher expert traffic
+and less predictable continuations. A universal lookup policy would
+risk tail regressions. These results cover one greedy sequence with
+two temporal positions and provide no independent batching claim.
+
+dec18ShortSan ran the two-row operator benchmark with compute-sanitizer
+--tool memcheck and --tool initcheck, filtering the combined grid by
+--kernel-name kns=ifn_small_pipeline_values. Both reported zero errors.
+Full end-to-end CUDA sanitizer coverage remains outstanding.
