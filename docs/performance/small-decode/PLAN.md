@@ -10773,3 +10773,160 @@ and learned controls indicate B=4 could fit the direct-pinned link
 budget on average, with little room on heavier cohorts. Investigate
 how much of that bandwidth is accessible under bounded pinning and
 concurrent compute. These are traffic estimates only.
+
+### Should the heavier owner get the entire pin allowance?
+
+18 December, core-1. GPU 1 holds the last 24 layers including all
+eight MXFP8 layers. Test whether spending all 61,420 MiB of expert
+pins there reduces the slower owner's elapsed time. Keep both 3 MiB
+staging rings per team within the previous host allowance. Compare
+fully staged sources, reselecting missing GPU 1 banks by current
+prompt frequency, and a set chosen **only** by GPU 1 upload counts
+on cohort zero. The fixed set has no measured-cohort lookahead.
+Both policies use the existing whole-bank size-aware selection. The
+fixed sets contain 2,978 banks at B=4 and 2,883 at B=8, each totaling
+64,401,702,912 bytes. No change to device replacement or admission.
+
+**Link replay.** Use the dec18PinWide build and commands above with
+`--second-owner` added to both invocations of analyze_small_pins.py.
+Raw dec18PinSkew/bench.sh, inputs and outputs. Binary bab58d75168f.
+dec18SkewCheck at db8062b reproduced every exported schedule and
+input summary byte for byte. Verified all owner masks, timestamps,
+miss counts and bytes against both recorded panels and the earlier
+global allocation controls. Four reversing rounds, synthetic buffers,
+one drain per bank. Each device runs without waiting for the other
+until round end. Take the median of matched sums over all warm
+cohorts, 3,048 and 2,032 aggregate transitions respectively.
+
+| Lanes | Source | Direct / total GiB | GPU 0 s | Elapsed s (range) | GiB/s | Transfer-only transitions/s |
+|---|---|---:|---:|---:|---:|---:|
+| 4 | Staged | 0 / 2,746 | 38.95 | 48.071 (48.020–48.140) | 57.12 | 63.41 |
+| 4 | Prompt | 826 / 2,746 | 31.74 | 41.167 (40.844–41.624) | 66.70 | 74.04 |
+| 4 | Fixed | 700 / 2,746 | 33.25 | 42.195 (41.805–42.473) | 65.08 | 72.24 |
+| 8 | Staged | 0 / 2,492 | 34.86 | 42.661 (42.638–42.941) | 58.40 | 47.63 |
+| 8 | Prompt | 617 / 2,492 | 30.12 | 37.687 (37.617–37.859) | 66.11 | 53.92 |
+| 8 | Fixed | 705 / 2,492 | 29.50 | 37.075 (37.007–37.260) | 67.20 | 54.81 |
+
+GPU 1 finished last in all 96 arm/cohort/round observations. GPU 0
+also got faster at identical staged bytes, consistent with reduced
+contention for host memory bandwidth. The replay excludes provisioning
+and compute. Reselecting prompt pins would refresh 202.84 / 51.88 GiB
+over the two rotations. At the previous 46.01 GiB/s copy rate that
+would add 4.41 / 1.13 s if synchronous. The fixed policy avoids
+refresh. Test that arm with actual pinned weights before considering
+a runtime policy.
+
+**Real B=4 intervention.** Use dec18AheadA's grouped driver at
+c8da8c2884ac, dec17LocalQual4/native.so effd35b61ca0,
+dec17RowLive/layerhost.so 00ea580dc5fa and stage.so f8145faad052.
+The starting 28 prompts match dec17FourExtend. Generate the fixed
+list from the earlier calibration cohort only, with the db8062b tools
+and PYTHONPATH=test:tools. The remaining six cohorts never contribute
+to pin selection.
+
+```sh
+python3 -B - "$RAW/dec17BoundTrace/routes0.json" <<'PY'
+import json, sys
+from analyze_small_pins import second_owner_pins
+pins = second_owner_pins(json.load(open(sys.argv[1])), 61420 << 20)
+with open("pins.json", "x") as f:
+    json.dump(sorted(pins), f)
+PY
+```
+
+Raw dec18StaticB/setup.sh creates pin.patch dc941f01d9f0. It checks
+the B=4 calibration digest 72ae4a8ebce4, limits first-touch pin
+allocations to that list and keeps pinned banks eligible for the
+same prefill residency as pageable banks. Controls and candidate
+use that same test driver 550111555019. The calibrated checker
+explicitly accounts for the changed host pin configuration against
+the unpinned serial reference. Require no RAM evictions, no GPU 0
+decode pins, positive GPU 1 direct bytes in every cohort, and full
+reconciliation of both traffic paths. Preserve the existing checks
+on independent histories, emissions, ownership, picks and logits.
+
+Run in distinct scratch directories with the same guard, native07
+environment, dec18AheadA/measure.sh and pinned model as the earlier
+B=4 experiments. The scripts call
+`bash tools/benchmark_small_campaign.sh extended` with TC_PAIR=scalar
+(mapped to stage-pairs in this fixture). Set EXPERT_PINNED_MIB to 0,
+61420 and 0 in the respective copies. Raw dec18StaticA, dec18StaticB
+and dec18StaticReturn. dec18StaticC copied B's modified script and
+failed before inference on missing pins.json. Discard that attempt.
+Use the explicitly checked zero-pin script from A for the return.
+
+| Metric | A | Fixed GPU 1 | Return |
+|---|---:|---:|---:|
+| Initial first lane TTFT s | 30.57 | 42.21 | 30.60 |
+| Initial cohort wall s | 46.37 | 58.12 | 46.56 |
+| Warm prefill tok/s | 1,760 | 1,764 | 1,732 |
+| Aggregate decode tok/s | 36.315 | 36.209 | 35.850 |
+| Output tok/s incl. prefill | 15.697 | 15.698 | 15.472 |
+| ITL p50/p95/p99/max ms | 106/151/256/697 | 105/150/247/658 | 107/154/257/693 |
+| Decode GiB via pins / total | 0 / 2,746 | 703 / 2,755 | 0 / 2,746 |
+| GPU 1 stage held s | 77.98 | 78.09 | 79.11 |
+| Decode elapsed s | 83.93 | 84.18 | 85.02 |
+| Board J/transition | 9.78 | 9.77 | 9.84 |
+| GPU peaks MiB | 90,870/91,270 | 90,874/91,268 | 90,870/91,270 |
+
+All 84 generations checked against independent serial tokens, prompt
+and decode logit digests and TC pick counts. No observed swaps or
+warm process storage reads. The candidate provisioned exactly the
+predicted 59.98 GiB, redirected 44.1% of second-owner transfers and
+beat both controls on three warm cohorts while losing on three.
+The link replay savings did not carry over. GPU 1 stage wall time
+includes overlapped work and must not be added to GPU 0 time.
+The small tail improvement has only one process sample. Reject the
+synchronous pin path for its startup cost and inconclusive warm gain.
+
+**Copy submission and repeat controls.** The link fixture sends four
+direct extents to a nonblocking stream and drains once per expert.
+The checkpoint driver calls ifn_small_copy_chunks, using four
+synchronous cudaMemcpy calls. Test that difference in a scratch
+build. dec18AsyncB/run.sh applies direct.patch b749ab109c9a on
+top of dec18StaticB. Only pinned decode uploads bypass the CPU ring
+and use four cudaMemcpyAsync calls on the owner's existing transfer
+stream. Drain before publishing the expert. Keep pinned bytes separate
+from staged bytes. Rebuild both sides of the private stage shim
+together (driver e5ee46f1bb43 and stage.so 4675fd96d928).
+Use the same pinned list and invocation as B. Follow with fresh
+copies of B and A using dec18SyncReturn and dec18ZeroReturn,
+respectively. These are isolated experiments on the earlier fixture,
+with no changes to the maintained native or provider ABI.
+
+| Metric | Async fixed | Sync fixed repeat | Zero-pin repeat |
+|---|---:|---:|---:|
+| Initial first lane TTFT s | 42.22 | 42.21 | 30.70 |
+| Initial cohort wall s | 57.42 | 57.37 | 46.37 |
+| Warm prefill tok/s | 1,921 | 1,917 | 1,764 |
+| Aggregate decode tok/s | 37.334 | 37.400 | 36.182 |
+| Output tok/s incl. prefill | 16.693 | 16.688 | 15.696 |
+| ITL p50/p95/p99/max ms | 102/146/249/670 | 102/147/243/667 | 106/152/248/702 |
+| Decode GiB via pins / total | 703 / 2,756 | 703 / 2,756 | 0 / 2,746 |
+| GPU 1 stage held s | 75.40 | 75.48 | 78.45 |
+| Decode elapsed s | 81.64 | 81.50 | 84.24 |
+| Board J/transition | 9.63 | 9.62 | 9.81 |
+| GPU peaks MiB | 90,696/91,268 | 90,698/91,264 | 90,692/91,254 |
+
+**Decision.** Reject the async shim. The synchronous repeat was
+0.18% faster on decode. Both later pinned runs beat all three unpinned
+controls on every warm cohort, but the first synchronous run did not.
+The two synchronous runs used the same code and calibration and
+differed by 8.7% in warm prefill. The cause remains unresolved.
+Do not attribute the prefill difference to decode submission.
+
+Sum all seven cohort wall intervals, including initial provisioning
+within the first cohort but excluding process startup and teardown.
+Unpinned totals were 242.076, 245.120 and 242.085 s. Synchronous
+pinned totals were 253.806 and 241.451 s. Async took 241.441 s.
+The best observed spread against the fastest unpinned run was
+0.635 s (0.26%) for nearly 60 GiB of locked RAM. Retain the
+unpinned driver. A steady service case would need longer independent
+rotations, stable placement and a measured amortization point.
+
+Rechecked all 168 generations across the six complete panels against
+serial tokens, both logit digests and prompt picks. Maximum observed
+progress lead one token. No sampled process swap or warm process
+storage reads. Both GPUs returned idle (2 / 26 MiB), metrics active,
+inference service still inactive. No service changes, CUDA sanitizer
+qualification of the discarded shim, or B=8 generation in this study.
