@@ -20,6 +20,8 @@ experiments. They cannot establish a batch scaling curve.
 | [Four-ID suffix lookup](small-decode/PLAN.md#18-december--parallel-query-clipping-for-temporal-checks) | 1 | 21,800 / 512 | 43.29 | 50 |
 | [Consensus suffix lookup, long](small-decode/PLAN.md#18-december--only-draft-an-unambiguous-continuation) | 1 | 21,800 / 512 | 45.23 | 50 |
 | [Consensus suffix lookup, repository](small-decode/PLAN.md#18-december--only-draft-an-unambiguous-continuation) | 1 | 8,192 / 512 | 31.23 | 50 |
+| [Consensus with parallel preparation, long](small-decode/PLAN.md#18-december--parallel-preparation-for-consecutive-verification-rows) | 1 | 21,800 / 512 | 45.89 | 50 |
+| [Consensus with parallel preparation, repository](small-decode/PLAN.md#18-december--parallel-preparation-for-consecutive-verification-rows) | 1 | 8,192 / 512 | 31.68 | 50 |
 | [Overlapped stages](small-decode/PLAN.md#longer-output-check) | 2 | 8,192 / 512 | 34.55 | 65 |
 | [Two pairs, unpinned controls](small-decode/PLAN.md#should-the-heavier-owner-get-the-entire-pin-allowance) | 4 | 8,192 / 128 | 35.85–36.32 | 90 |
 | [Four pairs, second-stage overlap](small-decode/PLAN.md#separate-score-release-from-second-stage-overlap) | 8 | 8,192 / 128 | 32.71 median | 120 |
@@ -54,6 +56,32 @@ record the mode actually selected on each host. Maya's published
 UD-Q4_K_XL weights and FP16 KV differ from this checkpoint and FP32
 history. The 42 figure comes from upstream. Its exact decode prompt,
 output count and initial cache state are unknown.
+
+### How much would a faster base decoder buy us?
+
+The [scalar](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover)
+and [consensus](small-decode/PLAN.md#18-december--only-draft-an-unambiguous-continuation)
+runs produced identical tokens on each of six warm requests per
+panel. Drafting improved all twelve. Each rate pools 3,066 useful
+transitions, with prefill excluded.
+
+| Panel | Ordinary → lookup tok/s | Gain | Accepted / proposed | Mean check | Check budget for 42 tok/s |
+|---|---:|---:|---:|---:|---:|
+| Long | 35.96 → 45.23 | 25.8% | 1,288 / 1,361 | 41.35 ms | 45.19 ms |
+| Repository | 29.05 → 31.23 | 7.5% | 813 / 1,067 | 54.31 ms | 30.73 ms |
+
+For a target rate R, subtract total fallback seconds from 3,066 / R
+and divide by the number of proposals. A rejection still consumes
+a check. Measured fallback time was 11.499 s on long prompts and
+40.209 s on repository inputs. See dec18TemporalLong/parity.py
+under the raw campaign root for the per-request comparison.
+
+If ordinary decode reached 42 tok/s and verification and fallback
+accelerated proportionally, these ratios would imply 52.83 and
+45.16 tok/s respectively. These are sensitivity calculations.
+Speeding up only the scalar path can shrink the benefit of drafting.
+An engine comparison still needs matched inputs and separate
+ordinary and drafted results on both engines.
 
 ## Four-component NVFP4 at a glance
 

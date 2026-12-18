@@ -12011,3 +12011,61 @@ higher throughput and higher p99 gaps. Improvement depends on
 prompt repetition, and these development panels informed the
 choice of policy. The 50 tok/s objective remains open. Address
 the cost per useful position before further policy tuning.
+
+### 18 December · parallel preparation for consecutive verification rows
+
+**Hypothesis.** Two consecutive positions in one history can prepare
+their row inputs concurrently within a layer. They must still respect
+causal attention, convolution and the accept/reject boundary. Reuse
+the independent pair's OpenMP loops in ifn_small_layer_window and join
+before each device callback. Leave the callback sequence, expert order,
+suffix policy, scalar decode and Mini unchanged. Use two workers within
+the existing eight-thread limit. No additional device buffers.
+
+**Recipe.** From 619b2bb plus this experiment, repeat the consensus
+rotation above with INKLEBERRY_SMALL_SUFFIX_CONSENSUS=1 throughout.
+Use the named row dots and vector gain build from dec18GainHost
+(dots.so 6c8862fed7a6) on either side of the same host build with
+-DIFN_SMALL_VERIFY_ROWS (dec18Temporal/host.sh, layerhost.so
+2f262d7633bb). Keep the window CUDA binary 4f88e19d7d8e and suffix
+library a14783654d3f. Run bash tools/benchmark_small_campaign.sh
+extended for each arm. Raw commands, logs, comparisons and report.py
+in dec18TemporalLong and dec18TemporalCode. One cold request then
+six different warm prompts per arm, each generating 512 IDs. Exclude
+the first ID from decode. Gaps measure emission events, including
+the time to verify a pair that may deliver two tokens together.
+
+| Long 21,800 | Pooled tok/s | Request min / median / max | Mean check / fallback ms | Gap p50 / p95 / p99 ms | Mean TTFT / complete s | GPU J/token |
+|---|---:|---|---|---|---|---:|
+| Serial | 45.008 | 42.936 / 44.938 / 48.009 | 41.566 / 27.699 | 38.15 / 52.17 / 60.02 | 10.48 / 21.83 | 8.714 |
+| Parallel | 45.892 | 44.039 / 45.667 / 48.998 | 40.596 / 27.715 | 37.37 / 50.93 / 58.16 | 10.43 / 21.57 | 8.832 |
+| Serial return | 44.756 | 42.982 / 44.555 / 48.470 | 41.830 / 27.755 | 38.11 / 52.86 / 62.48 | 10.58 / 21.99 | 8.940 |
+
+All six warm inputs beat both controls (+2.25% pooled against
+their midpoint). CPU utilization across the job was 218 / 222 / 217%.
+Checks accepted 1,288 of 1,361 proposals. Expert uploads during warm
+decode stayed within 458.08–458.17 GiB. Peak sampled GPU memory
+93,354 / 94,880 MiB. Prefill 2,081 / 2,090 / 2,061 tok/s and cold
+decode 42.04 / 43.18 / 42.24 tok/s. No clear energy advantage.
+
+| Repository 8,192 | Pooled tok/s | Request min / median / max | Mean check / fallback ms | Gap p50 / p95 / p99 ms | Mean TTFT / complete s | GPU J/token |
+|---|---:|---|---|---|---|---:|
+| Serial | 31.025 | 27.164 / 31.375 / 34.728 | 54.587 / 34.215 | 41.58 / 70.70 / 92.59 | 9.02 / 25.49 | 10.952 |
+| Parallel | 31.678 | 28.166 / 31.986 / 35.058 | 52.921 / 33.995 | 40.56 / 69.32 / 91.76 | 8.96 / 25.09 | 10.932 |
+| Serial return | 30.870 | 27.889 / 30.958 / 34.531 | 55.014 / 34.249 | 41.57 / 71.96 / 93.78 | 9.00 / 25.56 | 11.137 |
+
+All six warm repository inputs beat both controls (+2.36% against
+their midpoint). CPU utilization 338 / 345 / 340%. Checks accepted
+813 of 1,067 proposals. Warm decode uploaded 1,480.42–1,480.47 GiB,
+3.23 times the long panel's traffic for the same 3,066 useful
+transitions. Peak sampled GPU memory 92,158 / 92,726 MiB. Prefill
+908 / 914 / 910 tok/s and cold decode 33.40 / 35.35 / 34.74 tok/s.
+
+**Decision.** Retain as an opt-in Small experiment. All 42 runs
+passed scalar comparison and replay. Within each panel all three
+arms agreed on token IDs, logit hashes, prefill logit hashes, TC
+picks and suffix events. No reported swap or warm decode process
+storage reads. Both GPUs returned to idle at 2 / 26 MiB, metrics
+active and inference inactive. One rotation per panel establishes
+a development result. The remaining gap to 50 tok/s on long inputs
+requires checks around 36.57 ms at the observed fallback cost.

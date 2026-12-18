@@ -6,8 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(IFN_SMALL_PAIR_ROWS) && !defined(IFN_SMALL_PARALLEL_ROWS)
-#error "IFN_SMALL_PAIR_ROWS requires IFN_SMALL_PARALLEL_ROWS"
+#if (defined(IFN_SMALL_PAIR_ROWS) || defined(IFN_SMALL_VERIFY_ROWS)) && !defined(IFN_SMALL_PARALLEL_ROWS)
+#error "Two-row teams require IFN_SMALL_PARALLEL_ROWS"
 #endif
 #ifdef IFN_SMALL_PARALLEL_ROWS
 #ifndef _OPENMP
@@ -479,10 +479,15 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
 #endif
     // Two independent decode histories may share the row-private
     // preparation loops. Keep all device calls on the execution owner.
+    bool paired_rows = false;
 #ifdef IFN_SMALL_PAIR_ROWS
-    const bool paired_rows = peer && count == 2 && lane->attention_post && lane->prompt_moe;
-#else
-    const bool paired_rows = false;
+    paired_rows = peer && count == 2 && lane->attention_post && lane->prompt_moe;
+#endif
+#ifdef IFN_SMALL_VERIFY_ROWS
+    // Within a temporal pair only the row-private inputs are independent.
+    // Join before attention and expert callbacks advance the shared history.
+    if (!peer && count == 2 && base_position && lane->attention_post && lane->prompt_post)
+        paired_rows = true;
 #endif
 #ifdef IFN_SMALL_PARALLEL_ROWS
     const int limit = ifn_small_row_threads();
