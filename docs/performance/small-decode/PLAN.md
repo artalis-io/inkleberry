@@ -11715,3 +11715,88 @@ layer-weighted estimates in ms were 5.603 / 1.916 / 5.603,
 both paths already tile. This scratch change needs short-prompt
 generation and prefill-tail controls. It is absent from the table's
 CUDA binaries and the checked-in dispatch.
+
+### 18 December · two-position dispatch at the local window
+
+**Hypothesis.** The old attention threshold came from prompt
+processing. At 2,050–2,177 keys, a suffix check still launched
+the direct kernel even though both temporal score rows can reuse
+a key tile. The preceding operator screen at 1,024 and 4,096
+suggests saving about 4–6 ms per two-position check. On the fixed
+scalar outputs, lookup replay predicted 288 such checks, 268 hits,
+20 rejected guesses and 206 scalar calls in 762 transitions.
+Saving 4 ms on each check at unchanged fallback cost would move
+the first control from 38.14 to about 40.47 tok/s.
+
+**Implementation.** IFN_SMALL_SUFFIX_WINDOW uses the tiled path
+for two adjacent queries when the local end reaches 1,024. The
+original longer-context condition remains in force. No new kernel,
+weight, scratch or reduction change. Independent sequences still
+pass a single row per call. Leave the untiled build available.
+The attention probe adds 1,023 to the existing 1,024 and 1,025
+boundary fixtures. The 2,050-token campaign uses one 4,096-row
+prefill window with --prompt-last. Four 512-row attention chunks
+leave two rows. That tail and each two-position decode check
+exercise the new dispatch. Compare the prefill logit digest as
+well as the full generation.
+
+**Reproduction.** Start from 19f0238. Build dec18WindowBuild using
+dec18ClipBuild/{candidate,values}.sh with -DIFN_SMALL_SUFFIX_WINDOW
+added. Operator SHA-256 prefix 2a636925b4ed and shared object
+4f88e19d7d8e. Compare against f59351629f34. Keep decoder host
+6c8862fed7a6 and suffix proposer 6e501db81807. Raw dec18WindowQA
+contains run.sh, report.py, candidate.log, each launch command and
+the four arms. The guarded dec18ClipQA environment changes to
+LENGTH=2050 TC_OUTPUTS=128 SUITE=dev TC_TURNOVER=solo REPEAT=7.
+Unset INKLEBERRY_SMALL_SUFFIX_TARGET for scalar alone. Use fixed
+suffix lookup for before, live and after. Only live changes CUDA.
+
+```bash
+bash tools/benchmark_small_campaign.sh extended
+# After all four arms, from dec18WindowQA
+for arm in before live after; do
+  PYTHONPATH=test:tools python3 -B tools/compare_small_suffix.py \
+    scalar/long2050/generation.json "$arm/long2050/suffix.json"
+done
+python3 -B report.py
+```
+
+C warms each process. Time the fresh English, TypeScript, JSON,
+math, legal and extraction prompts. This reuses the established
+rotation and is development evidence. Count 127 committed tokens
+per request after the first prediction. Emission intervals measure
+time between groups, which may contain two tokens.
+
+| Arm | Decode tok/s | Request min / median / max | Mean check ms | Gap p50 / p95 / p99 ms | Prefill tok/s | Mean TTFT / complete s | W | J/token |
+|---|---:|---|---:|---|---:|---|---:|---:|
+| Scalar | 35.487 | 33.369 / 35.472 / 39.238 | — | 26.91 / 38.64 / 45.63 | 350.50 | 5.849 / 9.428 | 347 | 9.788 |
+| Before | 38.136 | 37.237 / 38.132 / 39.538 | 49.281 | 40.64 / 62.72 / 72.83 | 349.98 | 5.857 / 9.188 | 349 | 9.143 |
+| Window | 42.024 | 40.520 / 41.780 / 44.099 | 43.030 | 35.50 / 55.72 / 69.92 | 350.89 | 5.842 / 8.864 | 364 | 8.673 |
+| Return | 37.801 | 36.751 / 37.613 / 38.986 | 49.650 | 41.16 / 63.86 / 72.23 | 349.39 | 5.867 / 9.227 | 352 | 9.313 |
+
+**Retain for qualification.** All six warm inputs beat both controls.
+The pooled rate improved 10.68% over the control mean and 18.42%
+over scalar. Mean checks saved 6.44 ms. Average prefill plus decode
+fell 3.73% against the two controls. The p99 gap remained 53% higher
+than scalar. Combined board power rose while measured joules per
+committed transition fell. These rates are native driver timings,
+excluding process initialization and network delivery. The 21,800
+case already used tiling. This change cannot explain any gain there.
+
+All 28 generations matched the scalar predictions, logit digests
+and prompt picks, including the first prediction after the two-row
+tail. Each suffix arm matched all proposals and retained counts
+across the rotation, including all 20 warm rejections. Fresh
+uploads totaled 185.13 GiB per speculative arm versus 180.13 GiB
+scalar. No warm process storage reads during decode or reported
+swap. Peak samples across all arms reached 91,618 / 91,756 MiB.
+The smaller peak samples in the window arm cannot establish
+a memory saving. Startup request decode was 32.82 / 36.62 /
+40.64 / 36.51 tok/s in table order.
+
+dec18WindowCheck/run.sh ran compute-sanitizer memcheck and
+initcheck on the operator probe with filters for ifn_small_clip_one,
+ifn_small_decode_scores and ifn_small_pipeline_values. Both reported
+zero errors. All 30 local and full attention fixtures passed the
+byte comparison. Both GPUs returned to 2 / 26 MiB. Metrics stayed
+active and inference inactive.

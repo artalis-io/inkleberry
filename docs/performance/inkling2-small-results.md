@@ -15,6 +15,8 @@ experiments. They cannot establish a batch scaling curve.
 |---|---:|---|---:|---:|
 | [Scalar, repository](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 8,192 / 512 | 29.05 | 40 |
 | [Scalar, long prompts](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 21,800 / 512 | 35.96 | 40 |
+| [Scalar, short rotation](small-decode/PLAN.md#18-december--two-position-dispatch-at-the-local-window) | 1 | 2,050 / 128 | 35.49 | 40 |
+| [Four-ID suffix lookup, window dispatch](small-decode/PLAN.md#18-december--two-position-dispatch-at-the-local-window) | 1 | 2,050 / 128 | 42.02 | 50 |
 | [Four-ID suffix lookup](small-decode/PLAN.md#18-december--parallel-query-clipping-for-temporal-checks) | 1 | 21,800 / 512 | 43.29 | 50 |
 | [Overlapped stages](small-decode/PLAN.md#longer-output-check) | 2 | 8,192 / 512 | 34.55 | 65 |
 | [Two pairs, unpinned controls](small-decode/PLAN.md#should-the-heavier-owner-get-the-entire-pin-allowance) | 4 | 8,192 / 128 | 35.85–36.32 | 90 |

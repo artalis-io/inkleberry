@@ -99,7 +99,7 @@ int main() {
     ifn_check(cudaEventCreate(&start));
     ifn_check(cudaEventCreate(&stop));
     for (bool global : {false, true}) {
-        for (int end : {32, 129, 1024, 1039, 4096, 8192, 8193, 16384, 21800, 32768, 33, 1025, 8195, 21801}) {
+        for (int end : {32, 129, 1023, 1024, 1039, 4096, 8192, 8193, 16384, 21800, 32768, 33, 1025, 8195, 21801}) {
 #ifdef IFN_SMALL_BENCH_TEMPORAL
             constexpr int count = 2;
 #elif defined(IFN_SMALL_BENCH_SINGLE_QUERY)

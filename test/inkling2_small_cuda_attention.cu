@@ -773,6 +773,14 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
     bool tiled = count > 2 || end + origin > 8192;
 #ifdef IFN_SMALL_DECODE_PRODUCTS
     tiled |= count == 1 && end >= ifn_small_window;
+#ifdef IFN_SMALL_SUFFIX_WINDOW
+#if !defined(IFN_SMALL_SUFFIX_SCORES) || !defined(IFN_SMALL_SUFFIX_VALUES) || !defined(IFN_SMALL_SUFFIX_CLIP)
+#error "Window dispatch needs two-position clipping, scores and values"
+#endif
+    // Include a two-row prefill tail. The second query can slide one key
+    // farther than the first, even at the first full local window.
+    tiled |= count == 2 && end >= ifn_small_window;
+#endif
 #endif
     if (end > 32 && tiled) {
 #ifdef IFN_SMALL_DECODE_CLIP

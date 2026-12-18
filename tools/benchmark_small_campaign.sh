@@ -505,6 +505,8 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     n=${LENGTH:?}
     case $n in
         2048|8192|16384|21800|32768) width=$n ;;
+        # Exercise the first short temporal window and a two-row prefill tail.
+        2050) [[ -z ${TC_PAIR:-} && ${TC_TURNOVER:-0} = solo ]]; width=4096 ;;
         # One full 8K scan followed by a seven-row tail in the same forward.
         8199) [[ -z ${TC_PAIR:-} ]]; width=16384 ;;
         *) exit 2 ;;
@@ -585,7 +587,7 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
                   --extra-prompt-ids "${a[@]:n:n}" --extra-prompt-ids "${b[@]:n:n}"
                   --extra-prompt-ids "${c[@]:n:n}")
     elif [[ ${TC_TURNOVER:-0} = solo || ${TC_TURNOVER:-0} = rounds ]]; then
-        [[ ${SUITE:-dev} = dev && $repeats = 7 && ( $n = 8199 || $n = 21800 ) ]]
+        [[ ${SUITE:-dev} = dev && $repeats = 7 && ( $n = 2050 || $n = 8199 || $n = 21800 ) ]]
         if [[ $TC_TURNOVER = rounds ]]; then
             repeats=$((3 * repeats))
             options+=(--prompt-rotation)
