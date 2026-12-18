@@ -11800,3 +11800,83 @@ ifn_small_decode_scores and ifn_small_pipeline_values. Both reported
 zero errors. All 30 local and full attention fixtures passed the
 byte comparison. Both GPUs returned to 2 / 26 MiB. Metrics stayed
 active and inference inactive.
+
+### 18 December · share the output head during verification
+
+**Hypothesis.** In dec18SuffixTrace/Long/long21800.sqlite the 213
+B=2 vocabulary launches (50,015 blocks) took 239 ms, 1.12 ms per
+check, about the same as the scalar head. With one matrix read split
+evenly between the two cards the ideal kernel saving is 0.56 ms per
+call. At 1,950 calls per 3,066 committed transitions, perfect scaling
+of just this operation could take 43.29 to about 43.95 tok/s. Each
+half still needs submission, input and readback. The changed expert
+cache placement can also affect prompt and decode times.
+
+**Experiment.** Extend the private scalar split projection to one or
+two consecutive positions. Each GPU submits the same BF16 kernel
+over its own contiguous vocabulary partition. Each warp still consumes
+one entire dot product in the existing order. Restore the full row
+stride on readback before softcap, greedy selection, commit and
+digest. Preserve the existing drains and reject unsupported counts
+before allocation. One worker owns both devices. Keep the existing
+full head as default and the scalar entry point intact. No new
+buffers beyond the pre-existing four-row output capacities.
+The split transfers 100,026 BF16 rows of 4,608 columns to GPU 1
+at initialization instead of storing those rows on GPU 0.
+
+**Reproduction.** Base eda54c5. Rebuild with dec18WindowBuild/values.sh
+in dec18VerifyHead. Shared object SHA-256 prefix 8510d8639c2a;
+same host, proposer and C++ flags as the window study.
+dec18VerifyHeadLong/run.sh uses the guarded long recipe with
+TC_OUTPUTS=512 LENGTH=21800 REPEAT=7. All arms use the same
+CUDA binary. Test the split scalar build first. Then run the fixed
+suffix proposer with SPLIT_HEAD=0, 1, 0. After the dual UUID checks,
+test/inkling2_small_cuda_head.py compares both rows byte for byte
+with independent full projections, including error handling and
+scalar reuse. Its plain, compute-sanitizer memcheck and initcheck
+runs passed. Launch and check from the campaign directory.
+
+```bash
+bash tools/benchmark_small_campaign.sh extended
+export PYTHONPATH=test:tools
+base=../dec18GainSolo/long/dots/long21800/generation.json
+split=scalar/long21800/generation.json
+python3 -B tools/benchmark_small_campaign.py compare-solo-window --split-head "$base" "$split"
+for arm in before live after; do
+  ref=$base
+  if [ "$arm" = live ]; then ref=$split; fi
+  python3 -B tools/compare_small_suffix.py "$ref" "$arm/long21800/suffix.json"
+done
+python3 -B report.py
+```
+
+Use the archived dec18VerifyHeadLong/split.patch (SHA-256 prefix
+14951733f01d) on eda54c5 to reproduce the experiment. After the
+warm-up, each process handled the same six fresh 21,800-token
+prompts with 512 outputs. Pool 3,066 committed transitions.
+
+| Arm | Decode tok/s | Request min / median / max | Mean check / fallback ms | Gap p50 / p95 / p99 ms | Mean TTFT / complete s | W | J/token |
+|---|---:|---|---|---|---|---:|---:|
+| Split scalar | 36.760 | 35.177 / 36.405 / 39.345 | — | 26.16 / 34.76 / 41.47 | 10.416 / 24.317 | 395 | 10.754 |
+| Full | 43.310 | 41.639 / 42.934 / 47.044 | 41.162 / 28.308 | 36.25 / 51.61 / 58.81 | 10.562 / 22.361 | 401 | 9.259 |
+| Split | 43.622 | 41.616 / 43.002 / 47.521 | 41.065 / 27.780 | 35.81 / 51.13 / 60.89 | 10.442 / 22.156 | 402 | 9.213 |
+| Full return | 43.354 | 42.102 / 42.850 / 46.486 | 41.210 / 28.132 | 36.43 / 50.83 / 58.47 | 10.404 / 22.191 | 401 | 9.260 |
+
+**Reject the temporal split.** The rate gain over the control mean
+was 0.67%. Fallback saved 0.44 ms, but verification saved only
+0.12 ms. The candidate beat both controls on four of six prompts.
+JSON lost 0.62 ms per token against the control mean. The split
+increased measured p99 and saved only 35 ms per request against
+the return control including prefill. The earlier opt-in scalar
+split remains available. Its 36.76 tok/s here was a single run
+against an archived reference, without contemporary full-head
+scalar controls.
+
+All 28 generations matched scalar IDs, logit digests and prompt
+picks. Each suffix arm accepted the same 1,116 / 1,213 warm
+proposals. Prefill in table order measured 2,093 / 2,064 / 2,088 /
+2,095 tok/s. Warm decode uploads changed from 239.65 / 216.00 GiB
+to 229.12 / 226.06 GiB across GPUs 0 / 1. No fresh decode process
+storage reads or recorded swaps. Peak samples 93,356 / 94,880 MiB.
+Both boards returned to 2 / 26 MiB at handoff. Metrics active,
+inference inactive.
