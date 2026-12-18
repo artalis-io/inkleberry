@@ -2,6 +2,37 @@
 
 [Assessment](inkling2-small-competitive-assessment.md) · [Experiment contract](../design/inkling2-small-optimization.md#experiment-contract)
 
+## Decode qualification · 18 December 2026
+
+On core-1, two RTX PRO 6000 Blackwell cards hold a cache of Small's
+experts. The original weights remain available in host memory. These
+native development runs time committed tokens after the first token,
+excluding prefill. Each row links to its controls, launch recipe and
+limitations. Different prompts and output lengths make these separate
+experiments. They cannot establish a batch scaling curve.
+
+| Execution | Independent histories | Inputs / outputs per request | Decode tok/s, aggregate | Initial goal |
+|---|---:|---|---:|---:|
+| [Scalar, repository](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 8,192 / 512 | 29.05 | 40 |
+| [Four-ID suffix lookup](small-decode/PLAN.md#18-december--vector-gain-application-in-small-frame-preparation) | 1 | 21,800 / 512 | 41.32 | 50 |
+| [Overlapped stages](small-decode/PLAN.md#longer-output-check) | 2 | 8,192 / 512 | 34.55 | 65 |
+| [Two pairs, unpinned controls](small-decode/PLAN.md#should-the-heavier-owner-get-the-entire-pin-allowance) | 4 | 8,192 / 128 | 35.85–36.32 | 90 |
+| [Four pairs, second-stage overlap](small-decode/PLAN.md#separate-score-release-from-second-stage-overlap) | 8 | 8,192 / 128 | 32.71 median | 120 |
+
+Suffix lookup checks two consecutive positions of **one** request.
+It benefits from repeated text. The other multi-row entries advance
+separate histories. Eight active requests reached a median gap of
+237 ms between tokens in the second-stage overlap experiment. The
+[offline two-wave schedule](inkling2-small-batching.md#offline-scheduling--18-december)
+achieved higher throughput but made half the requests wait about
+15 seconds for token two.
+
+[Measured transfer stalls](small-decode/PLAN.md#what-sets-the-sustained-decode-tail)
+and [per-device bandwidth requirements](small-decode/PLAN.md#how-much-pcie-traffic-can-phase-specific-memory-reuse-remove)
+explain why more requests can hurt aggregate throughput. The Small
+driver still needs held-out qualification and serving lifecycle tests
+before deployment.
+
 ## Four-component NVFP4 at a glance
 
 These are Small qualification runs on two RTX PRO 6000 Blackwell

@@ -11494,3 +11494,62 @@ range. No energy claim. This rotation does not requalify the separate
 remains open, as do ordinary scalar and code crossover tests. Both
 GPUs returned idle at 2 / 26 MiB. Metrics remained active and
 inference inactive.
+
+### 18 December · scalar frame preparation crossover
+
+**Question.** Does the gain from vector normalization and named
+depth scores persist on ordinary autoregressive decode? Use the
+same host and CUDA binaries as the [suffix experiment](#18-december--vector-gain-application-in-small-frame-preparation).
+Disable speculation for every arm. One request at a time, original
+checkpoint, native NVFP4x4 prompt, FP32 history, no prefix reuse.
+The control uses the standard Small host with verification capacity
+compiled in. The experiment changes only the host library.
+
+**Reproduction.** Source ca9a0d2. Raw dec18GainSolo/run.sh,
+report.sh, code/{before,dots,after} and code/stats.json. Run under
+the guarded dec18GainLong environment with reserved GPUs and the
+same expert cache and stage workers. From a new campaign directory:
+
+```bash
+unset INKLEBERRY_SMALL_SUFFIX_TARGET INKLEBERRY_SMALL_SUFFIX_ADAPTIVE
+export TC_OUTPUTS=512 TC_TURNOVER=solo REPEAT=7 SCAN_FORMAT_BANDS=1
+export LENGTH=8192 SUITE=corpus
+family=code
+for arm in before dots after; do
+  export OUT="$PWD/$family/$arm" HOST="$RAW/dec18GainHost/base.so"
+  if [[ $arm = dots ]]; then export HOST="$RAW/dec18GainHost/dots.so"; fi
+  mkdir -p "$family"
+  bash tools/benchmark_small_campaign.sh extended
+done
+PYTHONPATH=test:tools python3 -B tools/benchmark_small_campaign.py \
+  compare-solo-crossover --matched "$family"/{before,dots,after}/long$LENGTH/generation.json
+```
+
+All arms must additionally match the archived same-panel control
+on configuration, generated tokens, both logit digests, tensor-core
+prompt picks and remote expert pick counts. Discard one request per
+process only for warm metrics. First tokens count toward prefill.
+Each warm rate pools six fresh requests and 3,066 transitions.
+ITL covers individual tokens, including the first gap after prefill.
+Board energy excludes host work. Each crossover uses one process per
+arm, so differences between prompts do not measure run-to-run noise.
+
+**Repository, 8,192 inputs.** All 21 generations matched
+dec18PolicyScalar/format/long8192. Decode and prefill in tok/s.
+Early covers transitions 1–128 and late 129–511.
+
+| Arm | Decode | Request min / median / max | Early / late | Prefill | ITL p50 / p95 / p99 ms | J/token |
+|---|---:|---|---|---:|---|---:|
+| Before | 27.963 | 26.582 / 27.638 / 30.396 | 27.425 / 28.148 | 913 | 33.62 / 52.79 / 65.25 | 12.07 |
+| Combined | 29.048 | 27.578 / 28.700 / 31.628 | 28.503 / 29.234 | 914 | 32.24 / 50.66 / 63.73 | 11.95 |
+| Return | 27.738 | 26.162 / 27.563 / 30.297 | 27.251 / 27.904 | 910 | 33.84 / 53.38 / 67.10 | 12.20 |
+
+The combined host beat both controls on all six fresh requests.
+Throughput rose 4.30% over their mean, with 1.30–1.70 ms saved per
+transition by request. The improvement persisted past transition 128.
+First request decode was 29.44 / 30.47 / 29.47 tok/s. Expert uploads
+were 455.79–455.80 MiB per transition, with zero warm process storage
+reads during decode. Maximum sampled GPU use across arms reached
+92,162 / 92,728 MiB. Keep the host option for qualification. The
+40 tok/s scalar target still requires cutting around 9.43 ms per
+transition on this workload.
