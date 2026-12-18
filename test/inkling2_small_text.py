@@ -2483,7 +2483,8 @@ def generate(args, library, loader, profile, caches, refill=None):
                 from inkling2_small_suffix import SuffixTarget
                 if trace_enabled or continuation_trace:
                     raise ValueError("Suffix qualification excludes tracing")
-                target = SuffixTarget(args.suffix_target, library, loader.cuda_attention, prompt, args.generate)
+                target = SuffixTarget(args.suffix_target, library, loader.cuda_attention, prompt, args.generate,
+                                      adaptive=args.suffix_adaptive)
                 step, evaluate, commit = step
             # Diagnostic only. Trace I/O is inside TTFT, so never use these
             # runs as performance samples.
@@ -2924,7 +2925,7 @@ def write_generation(args, library, loader, results):
     name = "interleaved.json" if args.tc_interleave else "generation.json"
     if getattr(args, "suffix_target", None):
         name = "suffix.json"
-        numerical["continuation"] = "suffix4-stripe-v1"
+        numerical["continuation"] = "suffix4-14of16-v1" if args.suffix_adaptive else "suffix4-stripe-v1"
     if any("oracle_ns" in row for row in results):
         name = "resident-diagnostic.json"
         numerical["diagnostic"] = "future-picks-v1"
@@ -3634,6 +3635,9 @@ if __name__ == "__main__":
     parser.add_argument("--stage-cpus", type=int, nargs="+")
     args = parser.parse_args()
     args.suffix_target = os.getenv("INKLEBERRY_SMALL_SUFFIX_TARGET")
+    args.suffix_adaptive = os.getenv("INKLEBERRY_SMALL_SUFFIX_ADAPTIVE") == "1"
+    if args.suffix_adaptive and not args.suffix_target:
+        parser.error("Adaptive suffix evaluation requires the suffix target")
     if args.suffix_target and not (args.solo_stripe and args.decode_stage and args.logit_digest
                                    and args.continue_tc and args.no_peer_access and args.prompt_last
                                    and not args.verify_mtp and not args.tc_interleave and not args.split_head):

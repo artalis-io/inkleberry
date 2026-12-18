@@ -64,6 +64,30 @@ class Target(unittest.TestCase):
         self.assertEqual(self.target.events, [])
         self.assertEqual(self.target.position, 8)
 
+    def test_adaptive_observes_scalar_and_interior_tokens(self):
+        target = SuffixTarget(self.lib, self.host, [self.device]*2, [0]*5, 64, adaptive=True)
+        for _ in range(16):
+            target.advance(0, 10, [], lambda *args: 0, None, lambda *args: None)
+        self.assertEqual(target.events, [[-1, 1]]*16)
+        target.advance(0, 10, [], None, lambda pair: [0, 1], lambda *args: None)
+        self.assertEqual(target.events[-1], [0, 2])
+        self.assertEqual(list(target.recent), [True]*15 + [False])
+
+    def test_adaptive_threshold_and_recovery(self):
+        target = SuffixTarget(self.lib, self.host, [self.device]*2, [0]*5, 64, adaptive=True)
+        target.recent.extend([False]*3 + [True]*13)
+        target.advance(0, 4, [], lambda *args: 0, None, lambda *args: None)
+        self.assertEqual(target.events[-1], [-1, 1])
+        target.advance(0, 3, [], None, lambda pair: [1, 2], lambda *args: None)
+        self.assertEqual(target.events[-1], [0, 1])
+        self.assertEqual(list(target.recent), [False] + [True]*14 + [False])
+        before = list(target.recent)
+        def fail(*args):
+            raise RuntimeError("abort")
+        with self.assertRaises(RuntimeError):
+            target.advance(1, 2, [], lambda *args: 0, None, fail)
+        self.assertEqual(list(target.recent), before)
+
     def test_refuse_short_rewind(self):
         short = SimpleNamespace(lib=SimpleNamespace(ifn_small_cuda_verify_capacity=lambda: 2048))
         with self.assertRaises(ValueError):

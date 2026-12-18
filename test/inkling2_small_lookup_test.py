@@ -9,11 +9,41 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from analyze_small_lookup import schedule, summarize
-from compare_small_suffix import verify_events
+from compare_small_suffix import matched_costs, metrics, verify_events
 from analyze_small_suffix import Suffix, check_native, matches
 
 
 class ShortSuffix(unittest.TestCase):
+    def test_match_costs_and_burst_accounting(self):
+        control = dict(decode_seconds=[.03, .04, .02, .05])
+        row = dict(tokens=[0]*5, suffix_events=[[1, 2], [2, 1], [-1, 1]],
+                   step_seconds=[.05, .06, .04], decode_board_mj=[750, 250],
+                   decode_expert_tiers=[dict(gpu=i, expert_upload_bytes=1 << 29) for i in range(2)],
+                   decode_swap_bytes=[0, 0], decode_ram=dict(process_storage_read_bytes=0))
+        result, oracle = matched_costs([control], [row])
+        self.assertAlmostEqual(oracle, .12)
+        self.assertAlmostEqual(result["hit"], .02)
+        self.assertAlmostEqual(result["reject"], -.04)
+        self.assertAlmostEqual(result["scalar"], .01)
+        report = metrics([row], "step_seconds")
+        self.assertEqual(report["emission_ms"], [50, 60, 60])
+        self.assertEqual(report["board_j_per_token"], .25)
+        self.assertEqual(report["expert_gib"], 1.)
+        with self.assertRaises(ValueError):
+            metrics([dict(row, decode_board_mj=[750])], "step_seconds")
+        with self.assertRaises(ValueError):
+            metrics([dict(row, decode_swap_bytes=[1, 0])], "step_seconds")
+        with self.assertRaises(ValueError):
+            matched_costs([dict(decode_seconds=[.03])], [row])
+
+    def test_adaptive_events_cannot_claim_early_acceptance(self):
+        events = [[-1, 1]]*16 + [[0, 2]]
+        verify_events([0]*5, [0]*19, events, [.05]*17, adaptive=True)
+        with self.assertRaises(ValueError):
+            verify_events([0]*5, [0]*19, events[::-1], [.05]*17, adaptive=True)
+        with self.assertRaises(ValueError):
+            verify_events([0]*5, [0]*19, [[-1, 1]]*18, [.05]*18, adaptive=True)
+
     def test_reject_incorrect_event_accounting(self):
         prompt = [1, 2, 3, 4, 0, 1, 2, 3]
         tokens = [4, 0, 7, 8]

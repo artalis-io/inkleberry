@@ -11166,3 +11166,88 @@ initcheck on the temporal fixture (kns=ifn_small_decode_scores)
 reported zero errors. Both GPUs returned idle at 2 and 26 MiB.
 Metrics remained active and the previously inactive inference service
 stayed inactive.
+
+### 18 December · can recent matches decide when to speculate?
+
+A four-token suffix often occurs in repository prompts without a
+predictable next token. At 3fb7eb6 on core-1, add a per-request
+history of the last 16 available guesses. Require 14 correct before
+dispatching a two-row target. This is a conservative development
+threshold selected from replay. Include scalar fallback observations
+and the interior of a kept pair, always after successful commit.
+No update for a missing guess, no learning from discarded logits
+and no confidence transfer between requests.
+
+The Python checker independently reconstructs all proposal positions
+from committed IDs, requires exact scalar tokens, prefill and decode
+digests and prompt TC counts, and apportions observed time differences
+at aligned token boundaries. That includes all downstream effects of
+different routing and cache contents. A separate hindsight sensitivity
+picks the lesser of each measured check and its matching scalar
+interval, leaving other scalar positions at control time. It holds
+the offer schedule fixed and grants free foresight, with no simulation
+of subsequent cache changes. It is not a realizable policy or an upper
+bound for alternative proposal schedules.
+
+**Reproduction.** Same checkpoint, two guarded RTX cards, unchanged
+dec18ShortScores build 42f0a8238d0d and the previous 512-output
+rotation settings. Raw dec18Policy{Before,Code,After,Scalar} each
+contain run.sh, format.log, format/long8192.cmd, format/gpu.csv and
+format/long8192/{suffix,generation}.json as applicable. In the
+established guarded shell use SUITE=corpus LENGTH=8192 REPEAT=7 and
+TC_OUTPUTS=512 with the identical suffix library. Set
+INKLEBERRY_SMALL_SUFFIX_ADAPTIVE to 0, 1, 0 respectively before
+running bash tools/benchmark_small_campaign.sh extended. Unset the
+suffix library variable for Scalar. One warm-up, six fresh requests
+per process. Check all suffix runs against the same fresh scalar run.
+
+```bash
+export PYTHONPATH=test:tools
+for arm in Before Code After; do
+  python3 -B tools/compare_small_suffix.py \
+    "$RAW/dec18PolicyScalar/format/long8192/generation.json" \
+    "$RAW/dec18Policy$arm/format/long8192/suffix.json"
+done
+```
+
+| Repository | Accept / verify | Committed tok/s | Emission p50 / p95 / p99 ms | Expert GiB | Both boards J/token |
+|---|---:|---:|---|---:|---:|
+| Fixed before | 659 / 888 | 28.61 | 39.88 / 74.00 / 95.11 | 1,480.84 | 11.36 |
+| Adaptive | 206 / 253 | 28.35 | 34.34 / 61.12 / 78.46 | 1,390.01 | 11.95 |
+| Fixed after | 659 / 888 | 28.62 | 40.01 / 73.80 / 95.54 | 1,480.67 | 11.66 |
+| Scalar | — | 27.97 | 33.61 / 52.54 / 65.89 | 1,364.74 | 12.17 |
+
+On 3,066 useful transitions fixed checks saved 8.30 / 8.29 s
+on matches and cost 5.91 / 5.91 s on rejections. Adaptive checks
+saved 2.56 s on matches and cost 1.24 s on rejections. The fixed
+schedule hindsight comparison reached 30.26 tok/s in both controls.
+Reject a default switch. Adaptive reduces fixed-policy p99 by 17–18%,
+but still stalls longer than scalar, uses more energy than fixed and
+misses the 40 tok/s objective even under that hindsight sensitivity.
+
+**Long-prompt cross-check.** Repeat with LENGTH=21800 SUITE=dev,
+adaptive enabled, in dec18PolicyLong. Compare with dec18ShortAfter
+scalar and dec18ShortScoresRun fixed on the identical CUDA build.
+Adaptive gave 39.25 tok/s against 39.26 fixed and 34.79 scalar.
+It skipped 48 successful guesses and prevented no rejections
+(1,068/1,165). The mean check time fell from 46.56 to 45.87 ms.
+One rotation cannot separate run variability from policy effects.
+Emission p50/p95/p99 was 40.59/55.30/63.07 ms. Energy was 9.75
+board J/token, versus 9.66 fixed and 11.20 scalar. Energy excludes
+CPU, prefill and host RAM. Adaptive expert uploads were 455.63 GiB.
+
+| Rotation | Min / median / max request tok/s | Prefill tok/s | Sampled peak MiB per board |
+|---|---|---:|---|
+| Before | 27.06 / 27.96 / 31.83 | 915 | 91,760 / 90,714 |
+| Code | 26.93 / 27.85 / 31.57 | 912 | 92,162 / 92,716 |
+| After | 27.04 / 27.98 / 31.81 | 914 | 92,162 / 92,716 |
+| Scalar | 26.60 / 27.63 / 30.50 | 910 | 91,728 / 91,436 |
+| Long | 38.17 / 38.57 / 42.49 | 2,084 | 93,354 / 94,880 |
+
+All five rotations matched all seven token sequences and logit
+digests per panel including warm-up. No sampled process swap or
+fresh decode storage reads. Recomputed comparisons in dec18PolicyReport.
+Both GPUs returned idle, metrics active, inference still inactive.
+No service changes. Keep this policy in qualification only. Future
+work should target per-step costs on both scalar and speculative
+paths, particularly the cost of serving missing experts.
