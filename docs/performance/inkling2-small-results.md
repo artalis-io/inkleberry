@@ -14,6 +14,7 @@ experiments. They cannot establish a batch scaling curve.
 | Execution | Independent histories | Inputs / outputs per request | Decode tok/s, aggregate | Initial goal |
 |---|---:|---|---:|---:|
 | [Scalar, repository](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 8,192 / 512 | 29.05 | 40 |
+| [Scalar, long prompts](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 21,800 / 512 | 35.96 | 40 |
 | [Four-ID suffix lookup](small-decode/PLAN.md#18-december--vector-gain-application-in-small-frame-preparation) | 1 | 21,800 / 512 | 41.32 | 50 |
 | [Overlapped stages](small-decode/PLAN.md#longer-output-check) | 2 | 8,192 / 512 | 34.55 | 65 |
 | [Two pairs, unpinned controls](small-decode/PLAN.md#should-the-heavier-owner-get-the-entire-pin-allowance) | 4 | 8,192 / 128 | 35.85–36.32 | 90 |
@@ -32,6 +33,20 @@ and [per-device bandwidth requirements](small-decode/PLAN.md#how-much-pcie-traff
 explain why more requests can hurt aggregate throughput. The Small
 driver still needs held-out qualification and serving lifecycle tests
 before deployment.
+
+### Was Maya's 42 tok/s speculative?
+
+The [original table](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/docs/INKLING2.md#L172-L199)
+reports 42 tok/s on two GPUs with expert parallelism. At that
+revision the [expert-parallel path required two GPUs](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2612)
+and [the drafter required one](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3024-L3029).
+Use ordinary single-request decode as the comparator for that result.
+The [later automatic policy](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/docs/INKLING2.md#L781-L783)
+can choose MTP, prompt lookup or plain decode. For a new comparison,
+record the mode actually selected on each host. Maya's published
+UD-Q4_K_XL weights and FP16 KV differ from this checkpoint and FP32
+history. The 42 figure comes from upstream. Its exact decode prompt,
+output count and initial cache state are unknown.
 
 ## Four-component NVFP4 at a glance
 

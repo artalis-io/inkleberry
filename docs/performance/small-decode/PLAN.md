@@ -11553,3 +11553,25 @@ reads during decode. Maximum sampled GPU use across arms reached
 92,162 / 92,728 MiB. Keep the host option for qualification. The
 40 tok/s scalar target still requires cutting around 9.43 ms per
 transition on this workload.
+
+**Long, 21,800 inputs.** Repeat with LENGTH=21800 SUITE=dev and
+family=long. Raw dec18GainSolo/long. All 21 generations matched
+dec18ShortAfter/format/long21800. Same timing boundaries as Code.
+
+| Arm | Decode | Request min / median / max | Early / late | Prefill | ITL p50 / p95 / p99 ms | J/token |
+|---|---:|---|---:|---|---|---:|
+| Before | 34.705 | 33.355 / 34.494 / 37.006 | 32.967 / 35.327 | 2,091 | 27.76 / 36.65 / 43.53 | 11.26 |
+| Combined | 35.962 | 34.709 / 35.594 / 38.748 | 34.342 / 36.538 | 2,091 | 26.74 / 35.59 / 42.31 | 11.06 |
+| Return | 34.643 | 33.317 / 34.473 / 37.157 | 33.035 / 35.216 | 2,092 | 27.78 / 36.40 / 43.07 | 11.27 |
+
+Again the combined arm beat both controls on six of six fresh
+requests. The aggregate gain was 3.71% versus the control mean.
+First request decode was 31.65 / 32.77 / 31.27 tok/s. Warm uploads
+were 143.23–143.26 MiB/transition, with zero process storage reads
+during decode. Peaks across arms reached 93,358 / 94,880 MiB.
+Both boards returned idle at 2 / 26 MiB, metrics active, inference
+inactive. The scalar candidate needs to save 3.76 ms/transition
+to reach 40 tok/s. On the same prompts the earlier combined suffix
+run delivered 41.323 tok/s, 14.91% above this scalar measurement.
+The two modes ran in separate experiments. No claim that this
+multiplier transfers to other workloads or a faster scalar engine.
