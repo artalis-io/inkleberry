@@ -1022,3 +1022,18 @@ check: cpu-context-check
 
 $(BUILD_DIR)/cpu-simd$(EXE): test/cpu_simd.c src/cpu/simd.c src/cpu/weights.c src/cpu/weight_decode.c $(CPU_REFERENCE_HEADERS) $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(IFN_CPU_SELECTOR_FLAGS),$< src/cpu/simd.c src/cpu/weights.c src/cpu/weight_decode.c $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+# Private Small qualification only. No dependency from Mini or installed consumers.
+$(BUILD_DIR)/small_checkpoint_pins.inc: tools/small_checkpoint_pins.py tools/inkling2_small_reference.json | $(BUILD_DIR)
+	$(PYTHON) $< > $@.tmp && mv $@.tmp $@
+
+.PHONY: small-preflight
+small-preflight: $(BUILD_DIR)/small-preflight
+$(BUILD_DIR)/small-preflight: test/small_preflight.c src/model/small/small_checkpoint.c src/model/small/small_checkpoint.h $(BUILD_DIR)/small_checkpoint_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_SMALL_OMP) -I$(BUILD_DIR) test/small_preflight.c src/model/small/small_checkpoint.c $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
+
+.PHONY: small-admission-check
+small-admission-check: $(BUILD_DIR)/small-admission
+	$<
+$(BUILD_DIR)/small-admission: test/small_admission.c test/filesystem.h src/engine/small/plan.c src/engine/small/plan.h src/model/small/small_checkpoint.c src/model/small/small_checkpoint.h $(BUILD_DIR)/small_checkpoint_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR) test/small_admission.c src/engine/small/plan.c src/model/small/small_checkpoint.c $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
