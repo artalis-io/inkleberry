@@ -518,7 +518,7 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
         [[ -z ${TC_PAIR:-} ]]
         if [[ $outputs != 1 ]]; then
             [[ $repeats = 7 && ${SOLO_STRIPE:-0} = 1 && ${PROFILE_WARM:-0} = 1 &&
-               ( ( $n = 21800 && ${SUITE:-dev} = dev ) || ( $n = 8192 && ${SUITE:-dev} = corpus ) ) ]]
+               ( ( $n = 21800 && ${SUITE:-dev} = dev ) || ( $n = 8192 && ( ${SUITE:-dev} = corpus || ${SUITE:-dev} = held ) ) ) ]]
             repeats=2
         fi
     elif [[ $profile = 1 && ${TC_PAIR:-} = protected && ${TC_TURNOVER:-0} = corpus ]]; then
@@ -576,6 +576,7 @@ if [[ ${1:-} = extended || ${1:-} = profile-extended ]]; then
     options=()
     if [[ ${TC_TURNOVER:-0} = solo && $profile = 1 && $outputs != 1 ]]; then
         # Trace the first fresh decode after startup. Preserve the full control's input order.
+        if [[ ${SUITE:-dev} = held ]]; then read -ra b <held/agent; fi
         [[ $repeats = 2 && ${#b[@]} -ge $n ]]
         options+=(--prompt-turnover --alternate-prompt-ids "${b[@]:0:n}")
     elif [[ ${SUITE:-dev} = held && ${TC_TURNOVER:-0} = solo ]]; then

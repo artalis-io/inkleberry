@@ -12580,3 +12580,12 @@ Even perfect choices at these prices would miss 65 tok/s by 2.96 s
 over 3,066 template transitions. Target at least 1.44 ms less per
 committed token on the actual schedule. Ordinary 39.05 to 45 tok/s
 requires 3.38 ms less per step on that panel.
+
+### 18 December · fresh ordinary and verification critical paths
+
+[Full six-trace accounting and opportunity budgets](width-critical-path.md).
+All ordinary and 15/16 captures matched the untraced controls for
+both first and second generations. Width choice is frozen. Prioritize
+shared BF16 projections, exact expert products and exposed expert
+uploads, especially on repository code. No kernel optimization is
+claimed from these measurements.

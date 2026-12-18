@@ -4354,3 +4354,9 @@ and 31.30 on code. On code the p99 gap was 88 ms versus 107 ms
 on the returning 15/16 control. Width selection alone could reach
 61.16 tok/s on templates with hindsight at fixed average prices.
 The next targets require reducing ordinary and verification step time.
+
+[Fresh Nsight breakdown by width](small-decode/width-critical-path.md)
+accounts for 511 transitions per warm request. Exposed expert copies
+take 10.83 ms per ordinary token in the repository trace and 3.00 ms
+in the held template trace. BF16 projections alone occupy about 6.3 ms
+in both. No production settings or numerical profiles changed.

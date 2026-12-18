@@ -2290,5 +2290,26 @@ class Campaign(unittest.TestCase):
             self.read(mode="mixed")
 
 
+class WidthTrace(unittest.TestCase):
+    def test_partial_advance_still_charges_full_width(self):
+        from analyze_small_width_trace import classify
+        steps = [(1, 10), (11, 20), (22, 29)]
+        events = [([8, 9, 7], 1), ([5], 2), ([], 1)]
+        self.assertEqual(classify(steps, events, [(23, 28)]),
+                         [(1, 10, '4'), (11, 20, '2'), (22, 29, '1')])
+        for bad in ([], [(1, 3)], [(23, 28), (30, 31)]):
+            with self.assertRaises(ValueError):
+                classify(steps, events, bad)
+        for event in (([5], 3), ([1, 2], 1), ([], 0)):
+            with self.assertRaises(ValueError):
+                classify([(1, 10)], [event], [(2, 9)])
+
+    def test_per_family_exposure_excludes_other_families_and_dma(self):
+        from analyze_small_width_trace import exclusive
+        events = [(0, 7, "expert"), (2, 8, "expert"), (4, 5, "copy"),
+                  (6, 10, "dense"), (10, 11, "attention")]
+        self.assertEqual(exclusive(events), {"expert": 5, "dense": 2, "attention": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
