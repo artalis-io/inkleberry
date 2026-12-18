@@ -122,3 +122,32 @@ midpoint. Speculative p99 decreased and prefill was within 0.1%.
 Retain the opt-in mix for further testing. Neither this rotation
 nor the held run establishes prefill equivalence across lengths.
 The independent 21,800-token prefill record used a different build.
+
+## Interaction with QKV fusion
+
+In dec18FrameBoth/run.sh keep the vector host f36d9c6b61bd fixed.
+Repeat the held rotation changing only CUDA a1a96541e042 to
+[shared QKV](shared-qkv.md) eeaa4f9cbcc7 in the middle process.
+
+| Panel | Mode | Build | Decode tok/s | Warm min–max | Prefill tok/s | p50 / p95 / p99 ms | Upload GiB | J/token |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Both | plain | before | 39.985 | 38.40–42.25 | 1068.2 | 24.20 / 31.80 / 37.42 | 407.63 | 10.091 |
+| Both | plain | live | 40.526 | 38.88–42.56 | 1066.0 | 23.81 / 31.17 / 36.65 | 407.63 | 10.055 |
+| Both | plain | after | 40.172 | 38.52–42.60 | 1072.2 | 24.05 / 31.49 / 36.94 | 407.63 | 10.105 |
+| Both | auto | before | 60.584 | 57.02–64.95 | 1070.9 | 41.38 / 64.67 / 74.09 | 445.44 | 6.931 |
+| Both | auto | live | 60.771 | 57.18–64.98 | 1058.4 | 40.85 / 64.57 / 74.66 | 445.53 | 6.890 |
+| Both | auto | after | 60.372 | 56.70–64.65 | 1058.4 | 41.38 / 64.64 / 74.14 | 445.47 | 6.948 |
+
+Relative to the bracketing midpoint the incremental gains were 1.12%
+ordinary and 0.48% speculative. Ordinary p99 improved but speculative
+p99 increased against both controls. In each mode five of six
+individual rates exceeded both controls. All 42 generation checks
+passed, with no reported swap or warm decode process storage reads.
+Peak observed GPU memory was 92,162 / 92,726 MiB. Both GPUs returned
+to idle at 2 / 26 MiB, metrics active, inference service still inactive.
+
+Keep the vector host with the original CUDA build as the comparison
+profile for now. Fusion remains optional. The interaction test used
+only the template panel and speculative prefill was near the lower
+control. At the combined rates the remaining savings needed to reach
+45 and 65 tok/s are 2.45 and 1.07 ms per useful token respectively.
