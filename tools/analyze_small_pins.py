@@ -69,7 +69,14 @@ def schedule(trace, chosen):
             yield (*divmod(i, 48), *map(len, pair), *masks)
 
 
-def owner_masks(trace, tiers, transitions, budget, prompt_tokens, capacities=(None, None), *, paired=False):
+def second_owner_pins(warmup, budget):
+    """Freeze a GPU 1 set from paired warm-up misses before observing later cohorts."""
+    counts = Counter((layer, e) for layer, _, missing in warmup["gpus"][1]["visits"] for e in missing)
+    return frozenset(select(counts, budget))
+
+
+def owner_masks(trace, tiers, transitions, budget, prompt_tokens, capacities=(None, None), *, paired=False,
+                frozen=None):
     """Stage-local owners. Preserve exact per-device upload order."""
     if len(trace["gpus"]) != 2 or len(tiers) != 2 or len(trace["demand"]) != 48 or transitions <= 0:
         raise ValueError("Invalid stage geometry")
@@ -99,9 +106,18 @@ def owner_masks(trace, tiers, transitions, budget, prompt_tokens, capacities=(No
             raise ValueError("Upload records disagree")
         actual.update(fills)
         ordered.extend(fills)
-    chosen = select(cold, budget)
-    oracle = select(actual, budget)
-    return [(k[0], int(k in chosen) + 2 * (k in oracle)) for k in ordered], chosen, stats
+    if frozen is None:
+        chosen = select(cold, budget)
+        other = select(actual, budget)
+    else:
+        # Only cohort zero can populate the fixed set. Pin pressure is
+        # asymmetric because the second owner also serves all MXFP8 banks.
+        chosen = select({k: n for k, n in cold.items() if k[0] >= 24}, budget)
+        if (not paired or any(not 24 <= l < 48 or not 0 <= e < 384 for l, e in frozen)
+                or sum(resident_bytes(l) for l, _ in frozen) > budget):
+            raise ValueError("Invalid GPU 1 warm-up set")
+        other = frozen
+    return [(k[0], int(k in chosen) + 2 * (k in other)) for k in ordered], chosen, stats
 
 
 def retained_masks(trace, rows, pools, budget):
@@ -156,7 +172,8 @@ def owner_times(lines):
     return durations
 
 
-def owners(directory, budget, export, replay, retain, *, paired=False):
+def owners(directory, budget, export, replay, retain, *, paired=False, second_owner=False):
+    frozen = None
     pools = [OrderedDict(), OrderedDict()]
     panel = json.loads((directory / "protected/pair8192/interleaved.json").read_text())
     if len(panel["runs"]) < 2:
@@ -186,8 +203,10 @@ def owners(directory, budget, export, replay, retain, *, paired=False):
         trace = json.loads((directory / f"routes{i}.json").read_text())
         limits = tuple(panel["cache"][k] << 20 for k in ("expert_vram_mib", "second_vram_mib"))
         prompts = panel["prompts"][width*i:width*(i+1)]
+        if second_owner and i == 0:
+            frozen = second_owner_pins(trace, budget)
         rows, chosen, stats = owner_masks(trace, run["decode_expert_tiers"], transitions, budget,
-                                          sum(map(len, prompts)), limits, paired=paired)
+                                          sum(map(len, prompts)), limits, paired=paired, frozen=frozen)
         if retain:
             rows = retained_masks(trace, rows, pools, budget)
         if export:
@@ -199,6 +218,8 @@ def owners(directory, budget, export, replay, retain, *, paired=False):
         result = dict(run=i, second="lru" if retain else "oracle",
                       new_bytes=sum(resident_bytes(l) for l, _ in chosen - previous),
                       devices=devices, stages=stats)
+        if second_owner:
+            result.update(second="warmup", warmup_bytes=sum(resident_bytes(l) for l, _ in frozen))
         if replay and i:
             if [tuple(map(int, line.split())) for line in (replay / f"{i}.txt").read_text().splitlines()] != rows:
                 raise ValueError("Changed owner schedule")
@@ -246,13 +267,18 @@ if __name__ == "__main__":
     stages.add_argument("--paired-owners", action="store_true", help="Export B=4/8 stage-pair uploads")
     stages.add_argument("--owners", action="store_true", help="Export scalar B=2 stage uploads")
     parser.add_argument("--retain", action="store_true", help="Replace the owner oracle with staged LRU reuse")
+    parser.add_argument("--second-owner", action="store_true",
+                        help="Compare GPU 1 prompt pins against fixed warm-up misses on that GPU")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay", type=Path, help="Directory with exported masks and matching N.out files")
     mode.add_argument("--export", type=Path, help="Existing directory for new link schedules")
     args = parser.parse_args()
     if args.retain and not args.owners:
         parser.error("--retain requires --owners")
-    results = (owners(args.directory, args.pin_mib << 20, args.export, args.replay, args.retain, paired=args.paired_owners)
+    if args.second_owner and not args.paired_owners:
+        parser.error("--second-owner requires --paired-owners")
+    results = (owners(args.directory, args.pin_mib << 20, args.export, args.replay, args.retain,
+                      paired=args.paired_owners, second_owner=args.second_owner)
                if args.owners or args.paired_owners else
                analyze(args.directory, args.pin_mib << 20, export=args.export, replay=args.replay))
     for row in results:

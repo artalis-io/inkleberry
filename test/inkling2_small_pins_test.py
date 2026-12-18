@@ -6,7 +6,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from analyze_small_pins import coverage, owner_masks, owner_times, retained_masks, resident_bytes, select, schedule, summarize
+from analyze_small_pins import (coverage, owner_masks, owner_times, retained_masks, resident_bytes,
+                                second_owner_pins, select, schedule, summarize)
 
 
 class PinCoverage(unittest.TestCase):
@@ -79,6 +80,15 @@ class PinCoverage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Impossible hit"):
             owner_masks(trace, tiers, 1, budget, 2)
 
+    def test_second_owner_warmup_ignores_first_owner_and_counts_only_misses(self):
+        visits = [(24, [0, 0, 1], [0, 1]), (24, [0, 1], [1])]
+        warmup = dict(gpus=[dict(visits=[(0, [0], [0])]*8), dict(visits=visits)])
+        frozen = second_owner_pins(warmup, resident_bytes(24))
+        self.assertEqual(frozen, {(24, 1)})
+        visits.clear()
+        self.assertEqual(frozen, {(24, 1)})
+        self.assertFalse(second_owner_pins(warmup, 0))
+
     def test_shared_misses_charge_one_bank_in_first_pick_order(self):
         demand = [{"0": 9, "1": 7} for _ in range(48)]
         stages, tiers = [], []
@@ -95,6 +105,15 @@ class PinCoverage(unittest.TestCase):
         rows, _, stats = owner_masks(trace, tiers, 2, 0, 2, paired=True)
         self.assertEqual(rows, [(l, 0) for l in range(48) for _ in range(2)])
         self.assertEqual([s["misses"] for s in stats], [48, 48])
+        pins = frozenset({(24, 1)})
+        budget = resident_bytes(24)
+        rows, chosen, _ = owner_masks(trace, tiers, 2, budget, 2, paired=True, frozen=pins)
+        self.assertEqual(chosen, {(24, 0)})
+        self.assertEqual(rows[48:50], [(24, 1), (24, 2)])
+        self.assertTrue(all(mask == 0 for layer, mask in rows if layer != 24))
+        for bad in ({(0, 0)}, {(24, 0), (24, 1)}):
+            with self.assertRaisesRegex(ValueError, "warm-up set"):
+                owner_masks(trace, tiers, 2, budget, 2, paired=True, frozen=bad)
         stages[1]["visits"][0][2].reverse()
         with self.assertRaisesRegex(ValueError, "pair miss order"):
             owner_masks(trace, tiers, 2, 0, 2, paired=True)
