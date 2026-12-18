@@ -2,6 +2,9 @@
 #include "cpu/decoder.h"
 #include <assert.h>
 #include <math.h>
+#if defined(__linux__)
+#include <pthread.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -34,7 +37,8 @@ static ifn_status ifn_test_sparse_projection(const uint8_t *weights, size_t byte
     return IFN_OK;
 }
 
-static void ifn_test_window_fixture(size_t capacity, size_t start, bool small) {
+static void ifn_test_window_fixture(size_t capacity, size_t start, bool small,
+                                    ifn_cpu_bf16_dot_fn dot) {
     enum {
         IFN_TEST_SMALL_WIDTH = IFN_CPU_SMALL_HIDDEN,
         IFN_TEST_SMALL_QUERY = IFN_CPU_SMALL_HEADS * IFN_CPU_HEAD
@@ -64,8 +68,14 @@ static void ifn_test_window_fixture(size_t capacity, size_t start, bool small) {
                            .key_taps = zero,
                            .value_taps = zero};
     static float keys[IFN_CPU_WINDOW * IFN_INKLING_KV], values[IFN_CPU_WINDOW * IFN_INKLING_KV];
-    ifn_cpu_visit_state history = {.keys = keys, .values = values, .capacity = capacity};
-    float input[IFN_TEST_SMALL_WIDTH] = {0}, scores[IFN_CPU_WINDOW], output[IFN_TEST_SMALL_WIDTH];
+    /* Fixture storage is independent of the stack under test. Run serially. */
+    static ifn_cpu_visit_state history;
+    memset(&history, 0, sizeof history);
+    history.keys = keys;
+    history.values = values;
+    history.capacity = capacity;
+    static float input[IFN_TEST_SMALL_WIDTH] = {0}, scores[IFN_CPU_WINDOW],
+                 output[IFN_TEST_SMALL_WIDTH];
     const float *inputs[] = {input, input, input};
     const double amplitude = 1.0 / sqrt(5.0) / sqrt(1.0 / (5.0 * IFN_CPU_HEAD) + 1e-6);
     /* Prime the known cache directly so the production window boundary
@@ -79,8 +89,7 @@ static void ifn_test_window_fixture(size_t capacity, size_t start, bool small) {
         ifn_status status =
             small ? ifn_cpu_small_attention(ifn_test_sparse_projection, &layer, &history, position,
                                             inputs, scores, output)
-                  : ifn_cpu_attention(ifn_cpu_bf16_dot, &layer, &history, position, inputs, scores,
-                                      output);
+                  : ifn_cpu_attention(dot, &layer, &history, position, inputs, scores, output);
         assert(status == IFN_OK);
         size_t first = position < capacity ? 0 : position + 1 - capacity;
         int sum = 0;
@@ -95,11 +104,35 @@ static void ifn_test_window_fixture(size_t capacity, size_t start, bool small) {
     }
 }
 
+static void *ifn_test_mini_stack(void *unused) {
+    (void)unused;
+    ifn_test_window_fixture(3, 0, false, ifn_cpu_bf16_dot);
+    ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, false, ifn_cpu_bf16_dot);
+    if (ifn_cpu_avx2_available()) {
+        const ifn_cpu_profile *profile =
+            ifn_cpu_profile_find(IFN_CPU_AVX2_PROFILE, sizeof IFN_CPU_AVX2_PROFILE - 1);
+        assert(profile);
+        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, false, profile->bf16);
+        puts("Mini AVX2 attention passed");
+    }
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--window-fixture")) {
-        ifn_test_window_fixture(3, 0, false);
-        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, false);
-        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, true);
+#if defined(__linux__)
+        pthread_attr_t attr;
+        pthread_t thread;
+        assert(!pthread_attr_init(&attr));
+        assert(!pthread_attr_setstacksize(&attr, 64 * 1024));
+        assert(!pthread_create(&thread, &attr, ifn_test_mini_stack, NULL));
+        assert(!pthread_attr_destroy(&attr));
+        assert(!pthread_join(thread, NULL));
+        puts("Mini attention passed on a 64 KiB thread stack");
+#else
+        ifn_test_mini_stack(NULL);
+#endif
+        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, true, NULL);
         puts("CPU attention: partial, full and wrapped local windows match the rolling reference");
         return 0;
     }

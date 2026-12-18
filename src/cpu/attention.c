@@ -91,17 +91,17 @@ static ifn_status ifn_cpu_make_kv(ifn_cpu_attention_linear_fn linear, void *ctx,
     return IFN_OK;
 }
 
+/* The wrapper owns exactly its model's scratch, independent of other profiles. */
+#define IFN_CPU_ATTENTION_FLOATS(heads) ((heads) * (2 * IFN_CPU_HEAD + IFN_CPU_REL + 1))
+
 static ifn_status ifn_cpu_attention_geometry(ifn_cpu_attention_linear_fn linear, void *ctx,
                                              const ifn_cpu_layer *layer, ifn_cpu_visit_state *state,
                                              size_t position, const float *const inputs[3],
-                                             float *scores, float *out, size_t hidden,
-                                             size_t heads) {
-    enum { IFN_CPU_MAX_HEADS = IFN_CPU_SMALL_HEADS };
-
+                                             float *scores, float *out, size_t hidden, size_t heads,
+                                             float *scratch) {
     const size_t query_width = heads * IFN_CPU_HEAD, relative_width = heads * IFN_CPU_REL;
-    float query[IFN_CPU_MAX_HEADS * IFN_CPU_HEAD], gate[IFN_CPU_MAX_HEADS * IFN_CPU_HEAD];
-    float relative[IFN_CPU_MAX_HEADS * IFN_CPU_REL], sink[IFN_CPU_MAX_HEADS];
-    float combined[IFN_CPU_MAX_HEADS * IFN_CPU_HEAD];
+    float *query = scratch, *gate = query + query_width;
+    float *relative = gate + query_width, *sink = relative + relative_width;
     ifn_status status = ifn_cpu_make_kv(linear, ctx, layer, state, position, inputs, hidden);
     if (!status)
         status = linear(ctx, layer->q, query_width, inputs[0], hidden, query);
@@ -151,7 +151,8 @@ static ifn_status ifn_cpu_attention_geometry(ifn_cpu_attention_linear_fn linear,
             scores[i] = expf(scores[i] - max);
             total += scores[i];
         }
-        float *result = combined + head * IFN_CPU_HEAD;
+        /* This head's query is dead once all its scores have been computed. */
+        float *result = q;
         memset(result, 0, IFN_CPU_HEAD * sizeof *result);
         for (size_t i = 0; i < count; ++i) {
             size_t slot = (first + i) % state->capacity;
@@ -163,22 +164,23 @@ static ifn_status ifn_cpu_attention_geometry(ifn_cpu_attention_linear_fn linear,
         for (size_t d = 0; d < IFN_CPU_HEAD; ++d)
             result[d] *= ifn_cpu_sigmoid(gate[head * IFN_CPU_HEAD + d]);
     }
-    return linear(ctx, layer->o, hidden, combined, query_width, out);
+    return linear(ctx, layer->o, hidden, query, query_width, out);
 }
 
 ifn_status ifn_cpu_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *layer,
                              ifn_cpu_visit_state *state, size_t position,
                              const float *const inputs[3], float *scores, float *out) {
+    float scratch[IFN_CPU_ATTENTION_FLOATS(IFN_CPU_HEADS)];
     return ifn_cpu_attention_geometry(ifn_cpu_attention_reference_linear, &dot, layer, state,
-                                      position, inputs, scores, out, IFN_CPU_H, IFN_CPU_HEADS);
+                                      position, inputs, scores, out, IFN_CPU_H, IFN_CPU_HEADS,
+                                      scratch);
 }
 
 ifn_status ifn_cpu_small_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_layer *layer,
                                    ifn_cpu_visit_state *state, size_t position,
                                    const float *const inputs[3], float *scores, float *out) {
-    return ifn_cpu_attention_geometry(ifn_cpu_attention_reference_linear, &dot, layer, state,
-                                      position, inputs, scores, out, IFN_CPU_SMALL_HIDDEN,
-                                      IFN_CPU_SMALL_HEADS);
+    return ifn_cpu_small_attention_with_linear(ifn_cpu_attention_reference_linear, &dot, layer,
+                                               state, position, inputs, scores, out);
 }
 
 ifn_status ifn_cpu_small_attention_with_linear(ifn_cpu_attention_linear_fn linear, void *ctx,
@@ -186,6 +188,7 @@ ifn_status ifn_cpu_small_attention_with_linear(ifn_cpu_attention_linear_fn linea
                                                ifn_cpu_visit_state *state, size_t position,
                                                const float *const inputs[3], float *scores,
                                                float *out) {
+    float scratch[IFN_CPU_ATTENTION_FLOATS(IFN_CPU_SMALL_HEADS)];
     return ifn_cpu_attention_geometry(linear, ctx, layer, state, position, inputs, scores, out,
-                                      IFN_CPU_SMALL_HIDDEN, IFN_CPU_SMALL_HEADS);
+                                      IFN_CPU_SMALL_HIDDEN, IFN_CPU_SMALL_HEADS, scratch);
 }

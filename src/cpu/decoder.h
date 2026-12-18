@@ -84,5 +84,6 @@ void ifn_cpu_route_select(float *, size_t, size_t, size_t *);
 ifn_status ifn_cpu_expert_project(ifn_cpu_nvfp4_fn, const ifn_cpu_expert_view *,
                                   const ifn_cpu_expert_view *, size_t, const float *, size_t,
                                   size_t, float *, float *);
-ifn_status ifn_cpu_moe(const ifn_cpu_profile *, const ifn_cpu_layer *, const float *, float *);
+ifn_status ifn_cpu_moe(const ifn_cpu_profile *, const ifn_cpu_layer *, const float *, float *,
+                       float *);
 #endif

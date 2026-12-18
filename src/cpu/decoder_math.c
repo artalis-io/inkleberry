@@ -63,7 +63,7 @@ void ifn_cpu_route_select(float *rank, size_t experts, size_t count, size_t *cho
 }
 
 ifn_status ifn_cpu_moe(const ifn_cpu_profile *profile, const ifn_cpu_layer *layer,
-                       const float *input, float *out) {
+                       const float *input, float *projected, float *out) {
     float rank[IFN_INKLING_EXPERTS], raw[IFN_INKLING_EXPERTS];
     ifn_status status =
         ifn_cpu_linear(profile->bf16, layer->router, IFN_INKLING_EXPERTS, input, IFN_CPU_H, raw);
@@ -84,7 +84,7 @@ ifn_status ifn_cpu_moe(const ifn_cpu_profile *profile, const ifn_cpu_layer *laye
         sum += raw[chosen[slot]];
     float scale = 8.0f / (sum + 1e-20f);
     memset(out, 0, IFN_CPU_H * sizeof *out);
-    float activation[IFN_INKLING_INTERMEDIATE], projected[IFN_CPU_H];
+    float activation[IFN_INKLING_INTERMEDIATE];
     for (size_t slot = 0; slot < 8; ++slot) {
         const size_t expert = chosen[slot];
         status = ifn_cpu_expert_project(profile->nvfp4, &layer->w13, &layer->w2, expert, input,
