@@ -380,7 +380,7 @@ def rewind_boundary(library, gpu, full):
         commit = stage.lib.ifn_small_cuda_sequence_commit
         commit.argtypes = [C.c_void_p, C.c_int, C.c_int]
 
-        def execute(trial):
+        def execute(trial, capacity):
             observed = []
 
             def advance(start, count, reject_from=None):
@@ -395,12 +395,15 @@ def rewind_boundary(library, gpu, full):
                     if reject_from is None or start + i < reject_from:
                         observed.append((result[i][0], post[0]))
 
-            with stage.lane(2049, attention_post=True):
+            with stage.lane(capacity, attention_post=True):
                 pos = 0
-                for end, rejected in ((1025, 1), (2048, 3)):
+                boundaries = [(1025, 1), (2048, 3)]
+                if full and capacity > 2049:
+                    boundaries.append((limit, 3))
+                for end, rejected in boundaries:
                     keep = end - rejected
                     while pos < keep - 1:
-                        count = min(128 if full else 8, keep - 1 - pos)
+                        count = min(tile if full else 8, keep - 1 - pos)
                         advance(pos, count)
                         pos += count
                     stage.check(commit(stage.sequence, pos, pos))
@@ -412,20 +415,40 @@ def rewind_boundary(library, gpu, full):
                         if commit(stage.sequence, end, end) != 1:
                             raise AssertionError("Compact bank allowed a wrapped commit")
                         return
+                    if trial and end + 1 == capacity:
+                        # Both cursors are valid. Only the allocated row bound rejects this tile.
+                        try:
+                            advance(pos, capacity - pos + 1)
+                        except RuntimeError as error:
+                            if not str(error).endswith("error 1"):
+                                raise
+                        else:
+                            raise AssertionError("Write beyond the lane accepted")
                     advance(pos, end - pos if trial else 1, keep)
                     if trial and commit(stage.sequence, end, pos) != 1:
                         raise AssertionError("Reopened committed history")
                     stage.check(commit(stage.sequence, end if trial else keep, keep))
-                    for pos in range(keep, end + 1):
+                    for pos in range(keep, end):
                         advance(pos, 1)
+                    if trial and commit(stage.sequence, end + 1, end + 1) != 1:
+                        raise AssertionError("Committed a row before evaluation")
+                    stage.check(commit(stage.sequence, end, end))
+                    advance(end, 1)
                     pos = end + 1
-                if commit(stage.sequence, pos, pos) != 1:
+                if pos <= limit:
+                    stage.check(commit(stage.sequence, pos, pos))
+                elif commit(stage.sequence, pos, pos) != 1:
                     raise AssertionError("Exceeded verifier limit")
             return observed
 
-        expected = execute(False)
-        if full and (len(set(expected[-4:])) < 2 or execute(True) != expected):
-            raise AssertionError(f"Incorrect rejected suffix replay at layer {layer}")
+        limit = stage.lib.ifn_small_cuda_verify_capacity() if full else 1024
+        if full and limit not in (2048, 32768):
+            raise AssertionError(f"Unqualified verifier capacity {limit}")
+        tile = getattr(stage.lib, "ifn_small_cuda_attention_tile", lambda: 128)()
+        for capacity in sorted({2049, limit + 1} if full else {2049}):
+            expected = execute(False, capacity)
+            if full and (len(set(expected[-4:])) < 2 or execute(True, capacity) != expected):
+                raise AssertionError(f"Incorrect rejected suffix replay at layer {layer}, capacity {capacity}")
     print("Full-history rollback matched" if full else "Compact window rejected overflow")
 
 
