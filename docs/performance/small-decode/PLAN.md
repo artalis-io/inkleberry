@@ -10492,3 +10492,146 @@ or production changes. These are one-process pilots per variant on
 development inputs. Head-only release against C, reverse-order
 repetitions, unseen workloads, and live cancellation and retirement
 are still needed to separate effects and justify promotion.
+
+### Separate score release from second-stage overlap
+
+18 December, core-1. Compare the original early-handoff pipeline
+with the two-admission Turn experiment. In both, the head reads
+scores synchronously into a pair's private buffers. Only the time of
+GPU 0 release changes. Keep the two logit digests and greedy selection
+in the end-to-end timing even when they happen outside the lock.
+
+**Prediction.** On FreeF, stage two was occupied for 65.16 of 65.50
+measured seconds. Holding those intervals fixed, completely removing
+GPU 0 head work could reach at most 31.19 aggregate tok/s. On Turn B
+the GPU 0 owner was occupied for 62.94 of 63.45 seconds. Releasing
+about two seconds of head work could matter there if that interval
+coincided with another ready pair. After D, 12.68 seconds of summed
+head delay occurred while GPU 0 served bodies admitted after the
+head was ready. This is an opportunity to change queue order, not
+an estimate of removable wall time.
+
+**Procedure.** Continue the previous pilot on the same host, both
+approved GPUs, fixed CUDA, uploader and host binaries, unchanged
+inputs and resource guards. Raw dec18Loan{E,F,G,H,I}/run.sh,
+config.sh, session.log, protected/gpu.csv, protected/pair8192/
+interleaved.json and the independent dec17WideOracle/combined.json.
+Use the previously documented extended command, serial checks and
+the isolated admission validator. Each invocation starts a fresh
+process and qualifies one warm-up and two measured bursts. Every
+burst has eight independent histories and 1,016 timed transitions.
+The same prompts recur across processes. These are development
+repetitions with two workload samples per process.
+
+- **E** applies [stage-head-only.patch](stage-head-only.patch) to
+  the archived FreeF driver. SHA-256 prefix 063432f34b7d. Compare C.
+- **F then G** repeat combined D then control C in reverse order.
+- **H** applies [stage-head-priority.patch](stage-head-priority.patch)
+  to D. Prefix cde8b1657385. Give a waiting head the next free GPU 0
+  slot ahead of queued bodies, FIFO within each class. No preemption.
+  A head needs a completed body first, limiting consecutive bypasses
+  to the other three pairs in this fixed cohort. The isolated lock
+  test dec18Loan/priority_test.py checks 50 synthetic schedules with
+  timeout cleanup against the extracted class.
+- **I** returns to the exact D driver. Compare H to F and I.
+
+The supplemental [head timing analyzer](../../../tools/analyze_small_head.py)
+requires already qualified input. Use the same archived validator and
+run the analyzer separately from the Inkleberry root.
+
+```bash
+(
+  cd "$RAW/dec18Loan"
+  export PYTHONPATH=../dec18FreeF/test
+  python3 -B check.py ../dec18FreeF ../dec18Loan{B,C,D,E,F,G,H,I}
+)
+python3 -B tools/analyze_small_head.py \
+  "$RAW"/dec18{FreeF,LoanB,LoanC,LoanD,LoanE,LoanF,LoanG,LoanH,LoanI}/protected/pair8192/interleaved.json
+```
+
+A queue window starts on release of the second stage, before the
+worker calls acquire. It includes thread scheduling. Count one unit
+of waiting time per pair. For the publication window, take the
+union of all intervals between head release and emission. Count
+overlap with GPU 0 ownership once. The ownership clock includes
+CPU work and stalls. These are host observations, not GPU busy time.
+
+| Arm | Stage 2 / head policy | Aggregate decode | Incl. prefill | ITL p50/p95/p99 ms | Head wait p99 ms | Head s | Host overlap s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| FreeF | One / original | 31.03 | 16.12 | 251/318/469 | 60 | 7.20 | <0.01 |
+| B | Turn / original | 32.03 | 16.74 | 242/337/511 | 122 | 7.58 | <0.01 |
+| C | One / original | 31.17 | 16.17 | 251/317/466 | 60 | 7.03 | <0.01 |
+| D | Turn / early | 32.83 | 16.47 | 237/330/471 | 111 | 5.02 | 1.40 |
+| E | One / early | 31.16 | 16.19 | 250/313/496 | 55 | 4.85 | 0.06 |
+| F | Turn / early | 32.71 | 16.45 | 237/328/480 | 114 | 5.24 | 1.58 |
+| G | One / original | 29.90 | 15.80 | 257/357/500 | 71 | 7.06 | <0.01 |
+| H | Turn / early priority | 32.62 | 16.90 | 237/331/478 | 72 | 5.25 | 1.61 |
+| I | Turn / early | 32.61 | 16.51 | 237/328/472 | 117 | 5.25 | 1.58 |
+
+Rates in tok/s, head held and publication overlap in seconds over
+two measured bursts. The ITL distribution includes token one to two.
+Use group.py in dec18Loan to read per-process statistics and tails.py
+to inspect steady gaps separately. For process medians use the
+same driver over FreeF/C/G and D/F/I. C/D and F/G are the adjacent
+opposite-order comparisons. Treat the independent repetitions as
+processes, never as 2,032 independent samples.
+
+**Head release alone.** E saved 2.19 seconds of exclusive head time
+versus C. Only 0.061 seconds of the 2.10 seconds spent publishing
+after readback overlapped another owner. Idle time increased from
+4.38 to 6.65 seconds. The throughput change was −0.04%. Retaining
+the original release point is reasonable in the one-pair schedule.
+
+**Priority.** Waiting for a body admitted after the queue window
+opened accounted for 12.68 and 13.89 summed seconds in D and F.
+H eliminated this component. H still spent 25.69 summed seconds
+behind bodies already running. A faster head reacquisition did not
+produce a commensurate improvement in token spacing. Excluding the
+first gap, p99 wait to start the next body went from 92 ms in F to
+121 ms in H. P99 ITL moved from 368 to 375 ms. The high output rate
+including prefill in H coincided with 2,227 tok/s prefill versus
+2,101 for F. No prefill code changed. Reject this extra queue.
+
+**Control variation.** Keep G in the sample. Its first measured burst
+took 38.074 s versus 35.707 s for C. The same groups visited each
+stage in the same order. GPU 0 expert bytes were identical, GPU 1
+changed by under 0.01%. For transitions 49–80 of 127, total body
+ownership grew by 1.575 s on GPU 0 and 1.803 s on GPU 1. These times
+overlap. There was no corresponding increase in head service in that
+interval. Across the process, GPU samples above 80,000 MiB averaged
+2,242 / 2,239 MHz versus 2,241 / 2,238 for C. Involuntary context
+switches rose from 15,591 to 20,874. These observations locate a
+slow interval on both devices without establishing its cause.
+See dec18Loan/{delays,therm}.py. No samples dropped.
+
+**Result.** Median process decode rose from 31.025 (29.899–31.169)
+to 32.706 (32.615–32.827) aggregate tok/s, a 5.42% increase. C→D
+gained 5.32% and G→F gained 9.39%. The latter comparison includes
+G's slower interval. Every combined process beat the best control on
+both workload samples. This is a repeatable effect on these prompts,
+with only three processes per configuration and no holdout claim.
+Equivalent average per active lane went from 3.88 to 4.09 tok/s.
+Output including prefill rose from 16.12 to 16.47 tok/s. Board
+energy fell from 10.80 to 10.48 J/transition. Median process mean
+TTFT went from 30.44 to 30.88 seconds. Traffic remained close to
+1,256 MiB/transition. Median process ITL p50/p95/p99 went from
+251.3/318.2/468.6 to 237.0/327.7/471.7 ms. P95 rose 2.98% at
+the median and 4.09% on C→D. H and the I return control differed
+by under 0.001 tok/s despite a 45 ms difference in p99 head wait.
+
+**Decision.** Preserve Turn with early release as an experimental
+candidate. Do not promote it on this sample. Its p95 result is on
+the regression boundary, and some benefit comes from overlapping
+qualification work that serving may omit. Recheck on different
+workloads before changing scheduling. The steady traffic at this
+rate is about 40 GiB/s. At the same byte count 120 tok/s would
+require about 147 GiB/s, exceeding even the measured 107.1 GiB/s
+concurrent pinned transfer rate before allowing for compute.
+
+E–I matched independent token sequences, prompt and decode logit
+digests and prompt pick counts on all 120 generations. Maximum
+measured progress lead was one token. No process storage reads in
+the measured bursts or observed swaps. Sampled GPU peaks across
+these five runs were 90,702 / 93,424 MiB. Both cards returned idle
+after each session, metrics active, inference inactive. No live
+cancellation, admission churn or production service changes.

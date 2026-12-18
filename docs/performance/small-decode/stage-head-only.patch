@@ -1,0 +1,41 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -2186,4 +2186,8 @@
+                                finals, scores, *extra):
+                     raise loader.error or other_loader.error or RuntimeError("Small decode pair failed")
++                # Every pair owns its host scores. The native call including
++                # the synchronous head readback has returned.
++                if hasattr(loader, "release_scores"):
++                    loader.release_scores()
+                 if inspect:
+                     inspect(scores[0])
+@@ -2742,4 +2746,8 @@
+                                     release()
+                                     enter(0)
++                            def release_scores():
++                                assert held == 0 and loader.copies == 2
++                                release()
++                            loader.release_scores = release_scores
+                             loader.owner_switch = switch
+                             try:
+@@ -2754,6 +2762,5 @@
+                                     tokens.append(left)
+                                     partner['tokens'].append(right)
+-                                    assert held == 0
+-                                    release()
++                                    assert held is None
+                                     emitted = time.monotonic()-start
+                                     record["emissions"].append(emitted)
+@@ -2761,5 +2768,5 @@
+                             finally:
+                                 release()
+-                                del loader.owner_switch
++                                del loader.owner_switch, loader.release_scores
+                         with ThreadPoolExecutor(width) as pool:
+                             futures = [pool.submit(work,i) for i in range(len(paired_calls))]
+@@ -2827,4 +2834,5 @@
+             runs[-1]["handoff_complete"] = crossings
+             runs[-1]["release_policy"] = "early"
++            runs[-1]["head_release"] = "native-return"
+             runs[-1]["stage_admission"] = "fifo"
+             runs[-1]["stage_spans"] = [[[g, begin - start, stop - start] for g, begin, stop in lane] for lane in spans]

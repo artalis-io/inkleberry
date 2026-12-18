@@ -1,0 +1,50 @@
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -2695,15 +2695,19 @@
+                                 self.capacity = 1
+                                 self.waiters = deque()
+-                            def acquire(self, timeout):
++                                self.heads = deque()
++                            def acquire(self, timeout, *, head=False):
+                                 ticket = object()
+                                 with self.ready:
+-                                    self.waiters.append(ticket)
++                                    # Return already computed scores before starting
++                                    # another body. FIFO within each class.
++                                    queue = self.heads if head else self.waiters
++                                    queue.append(ticket)
+                                     try:
+-                                        if not self.ready.wait_for(lambda: self.held < self.capacity and self.waiters[0] is ticket, timeout):
++                                        if not self.ready.wait_for(lambda: self.held < self.capacity and (self.heads or self.waiters)[0] is ticket, timeout):
+                                             return False
+                                         self.held += 1
+                                         return True
+                                     finally:
+-                                        self.waiters.remove(ticket)
++                                        queue.remove(ticket)
+                                         if self.held < self.capacity:
+                                             self.ready.notify_all()
+@@ -2734,8 +2738,8 @@
+                                     locks[held].release()
+                                     held = None
+-                            def enter(g):
++                            def enter(g, *, head=False):
+                                 nonlocal held, entered
+                                 assert held is None
+-                                if not locks[g].acquire(timeout=15):
++                                if not locks[g].acquire(timeout=15, head=head):
+                                     raise RuntimeError("Stage timeout")
+                                 held = g
+@@ -2792,5 +2796,5 @@
+                                     drop()
+                                     release()
+-                                    enter(0)
++                                    enter(0, head=True)
+                             def release_scores():
+                                 assert held == 0 and not has_compute and loader.copies == 2
+@@ -2888,4 +2892,5 @@
+             runs[-1]["stage_admission"] = "two-turn"
+             runs[-1]["head_release"] = "native-return"
++            runs[-1]["head_priority"] = "queued-first"
+             runs[-1]["stage_grants"] = grants
+             runs[-1]["stage_handoffs"] = [compute.loans, compute.handoffs]

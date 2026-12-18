@@ -1,5 +1,16 @@
 # Small concurrency decision
 
+## Two pairs on the second stage · 18 December
+
+[Overlapping the next pair with expert uploads and releasing GPU 0 after score readback](small-decode/PLAN.md#separate-score-release-from-second-stage-overlap)
+raised median aggregate decode for eight requests from **31.03 to
+32.71 tok/s** across three processes per configuration. Including
+prefill the gain was 2.1%. Median spacing improved by 14 ms, while
+p95 increased from 318 to 328 ms. Releasing GPU 0 alone made
+little difference. Giving completed bodies priority at the head
+did not improve throughput. Keep both changes experimental pending
+holdouts and a check without diagnostic hashing.
+
 ## Four independent pairs · 18 December
 
 [Releasing the first GPU after the completed handoff](small-decode/PLAN.md#release-gpu-0-after-both-handoff-copies)
