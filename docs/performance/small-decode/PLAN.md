@@ -9989,3 +9989,297 @@ rounded MiB per transition in the five arms were 1,047.43 / 934.98 /
 1,255.51 / 1,295.93 at eight. The shorter 32,768 interval alone
 explains much of the apparent shared-queue gain. It regressed one
 of six four-lane cohorts. Leave the actual policy unchanged.
+
+### Can another group compute during the exposed uploads?
+
+**18 December, core-1.** Repeat the two [destination-overlap
+reductions](#how-much-quartet-dma-overlaps-computation-on-its-destination)
+using tools/analyze_small_pair_idle.py. Raw dec18Other/run.sh,
+report.py and measured.txt. Use current tools and test modules
+together. Initial attempts with an incomplete copy and older helper
+modules failed at import. Both complete reductions reproduced every
+earlier field and reconciled exposed nanoseconds to the independent
+union calculation.
+
+Both captures used two independent groups. On each GPU split
+kernel-free expert DMA at the other group's prerequisite boundaries.
+Give GPU 1 credit starting at the end of the last GPU 0 expert call
+until the first GPU 1 call. On GPU 0 count potential head work from
+the last GPU 1 expert return through pair-step exit. Credit a new
+body from step exit until the next GPU 0 expert call, including an
+optimistic first admission. Ignore residual work, lock acquisition,
+handoff cost and the time actually required to execute the head.
+This screens eligibility on the recorded timeline. It does not
+simulate moving work or creating additional groups.
+
+| Requests / GPU | Exposed ms/token | Next body eligible | Head eligible | Neither |
+|---|---:|---:|---:|---:|
+| 4 / 0 | 11.429 | 0.149 | 0.973 | 90.18% |
+| 4 / 1 | 13.806 | 1.567 | 0 | 88.65% |
+| 8 / 0 | 15.004 | 0.155 | 0.670 | 94.50% |
+| 8 / 1 | 18.659 | 2.080 | 0 | 88.85% |
+
+**Uninstrumented cross-check.** Use queued_work in the same tool on
+the warm runs of dec18RollingA (pairs), dec18QuadTrial (quartets)
+and dec18LocalBefore/After (four pairs). Raw dec18Other/queued.py
+and queued.txt. These are service intervals, not DMA times. Count
+time another group could request the same stage, from emission or
+decode start until the first stage acquisition, from handoff completion
+until the second acquisition and from second release until head
+acquisition. Prioritize a waiting body over a waiting head and count
+simultaneous waiters once. Exclude GPU 0 holding its lock after the
+copy completes and exclude head service from body time.
+
+| Lanes × groups | GPU 0 body eligible | GPU 0 head only | GPU 1 body eligible |
+|---|---:|---:|---:|
+| 2 × 2 | 1.04% | 7.86% | 11.85% |
+| 4 × 2 | 0.83% | 5.82% | 10.93% |
+| 2 × 4 first | 66.46% | 33.54% | 14.57% |
+| 2 × 4 return | 66.61% | 33.39% | 14.65% |
+
+Two groups offer little same-device work to hide DMA. Four pairs
+often have ready work on GPU 0 but leave GPU 1 waiting on the
+forward path. In the first four-pair run GPU 0 retained its lock for
+9.46 s after completing handoff copies across 70.84 s of decode.
+Test releasing it immediately to let another pair advance.
+
+### Release GPU 0 after both handoff copies
+
+**18 December, 05:30–05:54 CET, core-1.** At B=8, four independent
+pairs can queue work for GPU 1. In the baseline GPU 0 retains the
+forward lock until GPU 1 accepts the pair. Instead release it after
+the second synchronous copy returns. The pair owns its two destination
+frames in its private four-frame scratch. All copies using the common
+handoff buffer still occur under the GPU 0 lock. The D2H copy in
+ifn_small_cuda_handoff_copy completes before crossing returns, and
+GPU 1's FIFO lock still guards the second half of the forward pass.
+Keep the head reacquisition and all numerical operations unchanged.
+
+**Reproduction.** Raw dec18Free{A,B,C,D,E,F}/run.sh, config.sh,
+verify.sh, protected/pair8192/interleaved.json and GPU telemetry.
+Use the archived dec17WideMean driver 8c16e96760b1 and the same
+dec18JointWide/native.so and dec17RowLive/layerhost.so as the
+four-pair controls. Apply [early-pairs.patch](early-pairs.patch) to
+B/D/F only (driver 82fba4a2d3f2). Use the existing guarded extended
+campaign in a fresh sibling per arm. No prefix reuse or draft work.
+Raw aggregation in dec18Other/measured-free.txt:
+
+```sh
+cd "$RAW/dec18Other"
+PYTHONPATH=test:tools python3 -B trials.py Free{A,B,C,D,E,F}
+```
+
+Per process discard one eight-request warmup and time the same two
+fresh bursts of eight with 8,192 inputs and 128 outputs per lane.
+Pool 2,032 transitions for decode and count all 2,048 outputs for
+end-to-end rates. A/B/C and D/E/F reverse the order. Repetitions
+share prompt content. Each row represents a separate process.
+
+| Arm | Release | Decode tok/s | Output tok/s incl. prefill | Prefill tok/s | ITL p50/p95/p99 ms | MiB/transition | Board J/transition |
+|---|---|---:|---:|---:|---:|---:|---:|
+| A | Coupled | 28.682 | 15.495 | 2,138 | 236/459/569 | 1,255.55 | 11.00 |
+| B | Early | 30.940 | 15.960 | 2,093 | 252/319/469 | 1,255.61 | 10.79 |
+| C | Coupled | 28.797 | 15.499 | 2,129 | 234/457/563 | 1,255.48 | 11.25 |
+| D | Early | 31.115 | 16.153 | 2,132 | 251/317/484 | 1,255.51 | 10.79 |
+| E | Coupled | 28.672 | 15.477 | 2,133 | 235/461/573 | 1,255.58 | 11.26 |
+| F | Early | 31.025 | 16.123 | 2,130 | 251/318/469 | 1,255.53 | 10.80 |
+
+**Mechanism.** Across both warm bursts, retained GPU 0 time dropped
+from 9.29–9.51 s to 0.0008 s. GPU 1 had another pair past the
+handoff during 99.02–99.21% of its body service versus 14.34–14.63%.
+GPU 0 body eligibility while another body ran fell from 66.61–66.62%
+to 3.29–3.84%. The bottleneck moves to the second stage. The median
+of process decode rates rose 8.2%, output including prefill 4.1%.
+Median process p95 fell from 459 to 318 ms and p99 from 569 to
+469 ms. Median token spacing rose from 235 to 251 ms. This schedule
+improves the slow gaps at a cost to typical spacing.
+
+All 144 generations matched independent predictions, both logit
+digests and prompt picks. All measured bursts kept maximum progress
+skew to one token. No warm process storage reads or boundary swaps.
+Peak GPU 0/1 sampled usage reached 90,876/93,424 MiB on both
+configurations. Both GPUs returned idle, metrics active, inference
+remained inactive. Local regression and audit checks passed.
+
+**Decision.** Keep as an isolated B=8 candidate. No kernel, Mini,
+service or default changes. Results apply to two development bursts,
+with no cancellation, uneven completion or endurance evidence. Test
+whether a second pair can advance independent GPU 1 work during
+refill before changing the ownership protocol. At unchanged second
+stage service, F already delivers 31.025 of 2,032 / 65.16 = 31.19
+aggregate tok/s. Another lock-only improvement has little headroom.
+
+### How much independent compute can cover the second stage's uploads?
+
+**18 December, 05:55 CET.** Profile the early release schedule with
+four pairs on core-1. Raw dec18FreeNs/run.sh uses the dec18FreeF
+driver byte for byte, selecting transitions for profile-extended
+as in the quartet capture. Reconcile all 24 generations with isolated
+tokens, prefill and decode logit digests and routing counts. Both
+GPUs returned idle, metrics active and inference inactive.
+
+```sh
+cd "$RAW/dec18FreeStudy"
+bash run.sh FourNs:RollingA QuadTrace:QuadTrial FreeNs:FreeF
+python3 -B budget.py FourNs QuadTrace FreeNs
+PYTHONPATH=test:tools python3 -B ceiling.py
+```
+
+Raw FreeNs.json, budget.txt, ceiling.txt. Capture only the first
+warm burst, 1,016 transitions. Trace cost was substantial at
+71.345 s versus 35.785–35.933 s without tracing. GPU 1 expert
+uploads were 812.26 versus 811.86–811.91 MiB/transition. Use
+captured durations to describe the timeline, never subtract them
+from uninstrumented latencies.
+
+**Trace validation.** The initial gap checker rejected a DMA that
+started 56 ns before a callback. Inspect the 90 KiB handoff copies
+with entries.py and cross.py. Five crossed callback entries on GPU 1
+by 56–1,675 ns. In the four-pair early-release analysis only,
+intersect such copies with callback time when a different known
+worker submitted them. Keep rejecting crossing kernels, expert
+uploads, unknown workers and crossing exits. The final reduction
+matched the diagnostic reduction byte for byte. Previous two-group
+results also reproduced, excluding the new kernel breakdown.
+
+**Overlap screen.** Count time with expert uploads and no local
+kernel. Credit eligible intervals for other groups once even with
+multiple waiters. Body work takes precedence over head work. On GPU
+1, sum the device kernel union inside the expert callbacks, before
+the first callback of each 24-layer dispatch and between consecutive
+callbacks within that dispatch. The first interval generously includes
+any preceding tail work. These are execution categories, not
+independent critical-path savings.
+
+| Per committed token | Four pairs, GPU 0 | Four pairs, GPU 1 |
+|---|---:|---:|
+| Exposed expert DMA ms | 15.651 | 19.564 |
+| Other body potentially eligible ms | 0.388 | 19.395 |
+| Other head only ms | 3.110 | 0 |
+| Neither ms | 12.153 | 0.169 |
+
+GPU 1 executed 0.114 ms of first-layer kernels, 3.316 ms between
+callbacks and 3.942 ms inside callbacks per token. Moving just the
+next pair's first layer could cover at most 0.58% of exposed DMA
+at fixed durations. Even moving all non-expert kernel work under
+copies gives at most 17.53% on this timeline. It would require
+crossing several expert dependencies, not just admitting a second
+pair. The 99% eligibility observation measures availability of a
+waiting pair, not the amount of ready arithmetic.
+
+**Independent uninstrumented limit.** Sum exclusive GPU 0 first
+stage through copy completion plus head service. Divide by committed
+tokens across the two warm bursts. Hold that service fixed and
+remove *all* GPU 1 work and queueing. This gives an optimistic
+ceiling for changing only the second stage.
+
+| Early process | Actual tok/s | GPU 0 ms/token | GPU 1 ms/token | GPU 0 ceiling tok/s |
+|---|---:|---:|---:|---:|
+| B | 30.940 | 30.067 | 32.155 | 33.259 |
+| D | 31.115 | 30.037 | 31.974 | 33.293 |
+| F | 31.025 | 30.176 | 32.065 | 33.139 |
+
+**Decision for review.** Defer a second GPU 1 executor. Its best
+possible gain at fixed GPU 0 service is under 7.6%. The current
+device work object owns the pending route, row count, slot states,
+resident prefix/suffix, work buffers and stream. Releasing its lock
+during a refill would allow the next pair to overwrite live state.
+
+A larger experiment would separate per-pair continuation state from
+the per-device cache owner on **both** cards. Keep an exclusive
+owner for allocation and eviction. Retain the active slot set until
+the corresponding stream event completes. Allow a second pair to
+advance through attention and routing while the first waits for DMA,
+then resume the first with the original weighted reduction order.
+Cap at two in-flight groups per device. Charge private scratch against
+the existing payload budget and measure any extra reloads. Before
+changing ownership require a schedule replay including both device
+dependencies, bounded queues and the head, then independent checks
+of completion, cancellation, delayed uploads and slot reuse. This
+would be a new execution protocol and needs review before adoption.
+
+### Two bounded continuations per device · schedule replay for review
+
+**18 December, core-1. CPU replay only.** Raw dec18FreeStudy
+final.jsonl, fair.py, fair.txt, prices.jsonl. Use the first warm
+burst, the only one with a matching Nsight capture. Eight requests,
+four fixed pairs, 127 decode transitions per lane. The three
+unprofiled processes B/D/F repeat the same eight prompts. Their
+28.27–28.39 tok/s are for this burst alone. The 31.03 tok/s result
+above includes a second, faster burst.
+
+```bash
+d="$RAW/dec18FreeStudy"
+trace="$RAW/dec18FreeNs/protected/pair8192.sqlite"
+arms=("$RAW"/dec18Free{B,D,F}/protected/pair8192/interleaved.json)
+python3 -B tools/replay_small_overlap.py "$trace" "${arms[@]}" > "$d/recheck.jsonl"
+python3 -B tools/replay_small_overlap.py "$trace" "${arms[@]}" \
+    --routes "$RAW/dec17WideMeanTrace" > "$d/reprice.jsonl"
+```
+
+Check exclusive ownership, pair-step order and matching prompt arrays,
+token IDs, logit digests and picks. Reconcile transfer sizes and
+volumes per card. Take layer durations and kernel-free DMA fractions
+from Nsight, normalized separately to each unprofiled pair's measured
+stage duration. Center exposed DMA within each layer. Charge measured
+head service on GPU 0 and keep measured setup and teardown. Each pair
+must finish GPU 0, GPU 1 and the head before its next token. A device
+has one compute owner, a serialized copy queue and one or two live
+slots. A queued upload retains its slot. Resume the oldest eligible
+continuation first. No additional cross-device overlap assumed
+beyond independent resources and measured handoff service.
+
+**Calibration.** At one slot each, elapsed time matched all three
+measurements within 0.051%. This tests reconstruction of dependencies
+given service times. It does not independently validate the two-slot
+assumptions. Actual p99 from token two onward was 403–420 ms versus
+409 ms median simulated. Simulated quantiles below also exclude the
+first gap and use all four pairs once per emission.
+
+| GPU 0 / GPU 1 slots | Switch µs | Added exposed copy cost | Median aggregate tok/s | p99 ms | Maximum lead |
+|---|---:|---:|---:|---:|---:|
+| 1 / 1 | 0 | 0 | 28.37 | 409 | 1 |
+| 2 / 1 | 0 | 0 | 28.35 | 396 | 1 |
+| 1 / 2 | 0 | 0 | 30.14 | 391 | 1 |
+| 2 / 2 unrestricted | 0 | 0 | 41.63 | 243 | 5 |
+| 2 / 2 fair | 0 | 0 | 41.23 | 243 | 1 |
+| 2 / 2 fair | 50 | 0 | 40.68 | 248 | 1 |
+| 2 / 2 fair | 50 | 10% | 38.62 | 262 | 1 |
+| 2 / 2 fair | 50 | 25% | 35.77 | 287 | 1 |
+| 2 / 2 fair | 50 | 50% | 31.34 | 337 | 1 |
+
+A fair head waits outside the live slots until all active groups
+have emitted the previous token. This prevents a blocked head from
+taking the last slot needed by the slowest group. Switching cost is
+charged when changing groups with a live continuation. Both costs
+are hypothetical. At 50 µs with no extra transfer cost, halving or
+multiplying the exposed fraction by 1.5 (capped by each layer's
+duration) changed the estimate to 35.45 or 33.94 tok/s. At the higher
+fraction and 25% extra copy cost, 27.69 tok/s loses to the control.
+The unprofiled split between compute and copy is the key uncertainty.
+
+**Cache pressure.** Reuse the coupled dec17WideMeanTrace route
+capture after matching inputs, generated tokens and logits. The first
+check rejected its coupled tag. Require coupled for routes and early
+release for the actual timing controls. Require the exact sequence of
+visits in the one-slot replay. For two slots reorder by simulated
+dispatch at 50 µs with fairness enabled. Protect all picks of a
+suspended group until it resumes. Subtract hypothetical private
+scratch from the recorded final payload per GPU. These prices do not
+feed back into the fixed trace's miss positions or service times.
+
+| Extra MiB per device | Local control MiB/token | Two slots GPU 0 | Two slots GPU 1 |
+|---|---:|---:|---:|
+| 0 | 1,431.03 | 616.71–616.98 | 812.06–812.45 |
+| 256 | 1,440.31 | 621.45–621.52 | 816.82–817.68 |
+| 1,024 | 1,468.14 | 634.30–634.52 | 831.72–831.94 |
+
+**Review decision.** A bounded two-device prototype merits testing.
+No measured two-slot throughput yet. Preserve private pair histories,
+separate per-continuation scratch and slot reservations, one FIFO
+copy queue per GPU and the existing single-owner fallback. Reject
+unrestricted head admission. First measure a two-slot native replay
+with real transfers and frozen routes under the current VRAM guards.
+Check delayed and failed copies, cancellation while suspended and
+retirement before slot reuse. Require real unprofiled end-to-end
+comparisons before accepting any new execution ownership model.

@@ -1,5 +1,39 @@
 # Small concurrency decision
 
+## Four independent pairs · 18 December
+
+[Releasing the first GPU after the completed handoff](small-decode/PLAN.md#release-gpu-0-after-both-handoff-copies)
+raised median aggregate decode from 28.68 to **31.03 tok/s** across
+three processes per configuration. Median token spacing increased
+from 235 to 251 ms while p99 improved from 569 to 469 ms. All 144
+generations matched independent reference outputs. No measured lane
+led by more than one token. These are fixed-length experiments with
+eight requests and no changes to serving.
+
+## Offline scheduling · 18 December
+
+[One wide prefill followed by two decode waves](small-decode/PLAN.md#can-similar-prompts-and-a-score-reset-improve-offline-waves)
+reached **35.27 aggregate decode tok/s** on two bursts of eight requests.
+Matching similar prompts and resetting popularity between waves reduced
+expert uploads by 12.8% versus FIFO waves. Including prefill, throughput
+rose from 16.80–16.88 to 17.62 output tok/s. Half the requests waited
+about 15 seconds on average between tokens one and two. The pooled
+257 ms p99 hides this delay. Keep fair streaming dispatch unchanged.
+
+## Eight-request checkpoint results · 18 December
+
+[The four-row expert trial](small-decode/PLAN.md#four-row-experts-in-an-eight-request-pipeline)
+ran two groups of four independent requests across two RTX PRO 6000
+GPUs. Aggregate committed decode reached 29.52–29.53 tok/s, versus
+28.69–28.83 with four pairs. P95 improved from 456–458 to 328 ms
+while the median rose from 235 to 265 ms. The same schedule using
+two pair projections reached 29.12 tok/s and 332 ms p95. The timing
+tradeoff comes mostly from scheduling. The experimental driver
+keeps separate histories, exact serial logits by digest and fixed
+cohorts. No default serving change.
+
+## Earlier scalar overlap panel
+
 See the [independent request panel](inkling2-small-competitive-assessment.md#real-independent-requests).
 One layer partition per device can advance different histories at the
 same time. That is genuine concurrency. It does not combine requests
