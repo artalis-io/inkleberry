@@ -56,7 +56,15 @@ template<class T> static T *ifn_buffer(size_t count, bool input=false) {
     return ptr;
 }
 
+template<class T> static void ifn_dump(const T *ptr, size_t count) {
+    std::vector<T> host(count);
+    IFN_TRY(cudaMemcpy(host.data(), ptr, count*sizeof(T), cudaMemcpyDeviceToHost));
+    IFN_TRY(std::fwrite(host.data(), sizeof(T), count, stdout) != count);
+}
+
 int main(int argc, char **argv) {
+    const bool capture = argc > 4 && !std::strcmp(argv[argc-1], "--capture");
+    if (capture) --argc;
     const bool accumulate = argc > 4 && !std::strcmp(argv[argc-1], "--accumulate");
     if (accumulate) --argc;
     if (argc != 4 && argc != 5) return 2;
@@ -70,8 +78,15 @@ int main(int argc, char **argv) {
     if (n < 1 || n > 4096 || (k != 4608 && k != 2304)) return 2;
     const int parts = std::atoi(argv[3]);
     if (parts < 1 || parts > 4) return 2;
+    if (capture && (accumulate || parts != 4 || n % 32)) return 2;
     // Separate scale matrices must start at complete 128-row tile boundaries.
     if (accumulate && (parts != 4 || n % 128)) return 2;
+    if (capture) {
+        cudaDeviceProp device{};
+        IFN_TRY(cudaGetDeviceProperties(&device, 0));
+        IFN_TRY(device.major != 12 || device.minor != 0 ||
+                !std::strstr(device.name, "RTX PRO 6000 Blackwell Max-Q"));
+    }
     const int padded = (parts*n+15)/16*16, weights = ifn_width*k;
     auto *w = ifn_buffer<uint8_t>(weights/2, true);
     auto *s = ifn_buffer<uint8_t>(weights/16, true);
@@ -109,10 +124,26 @@ int main(int argc, char **argv) {
         }
         IFN_TRY(cudaGetLastError());
     };
+    // Expose full scale tiles and individual GEMMs before the in-place sum.
+    if (capture) {
+        IFN_TRY(plan != (n <= 128 ? 128 : 1024));
+        IFN_TRY(n <= 128 ? !native.matches(k == ifn_width ? 15 : 16, 37) : !native.matches(24, 36));
+        ifn_retile<<<weights/4096,256>>>(s, ws, k);
+        ifn_pack<<<(n*k/16+255)/256,256>>>(x, q, xs, k, n*k/16, parts);
+        IFN_TRY(cudaGetLastError());
+        IFN_TRY(!native.run(handle, padded, w, q, y, nullptr));
+        ifn_dump(q, padded*k/2);
+        ifn_dump(xs, padded*k/16);
+        ifn_dump(ws, weights/16);
+        ifn_dump(y, padded*ifn_width);
+        ifn_merge_parts<<<n*ifn_width/256,256>>>(y, n*ifn_width, parts);
+        IFN_TRY(cudaGetLastError());
+        ifn_dump(y, n*ifn_width);
+    }
     cudaEvent_t start, stop;
     IFN_TRY(cudaEventCreate(&start));
     IFN_TRY(cudaEventCreate(&stop));
-    for (int arm=0; arm<(accumulate ? 5 : 4); ++arm) {
+    for (int arm=0; !capture && arm<(accumulate ? 5 : 4); ++arm) {
         run(arm);
         std::vector<float> out(n*ifn_width);
         IFN_TRY(cudaMemcpy(out.data(), y, out.size()*sizeof(float), cudaMemcpyDeviceToHost));
