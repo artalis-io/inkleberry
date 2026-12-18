@@ -11134,3 +11134,35 @@ dec18ShortSan ran the two-row operator benchmark with compute-sanitizer
 --tool memcheck and --tool initcheck, filtering the combined grid by
 --kernel-name kns=ifn_small_pipeline_values. Both reported zero errors.
 Full end-to-end CUDA sanitizer coverage remains outstanding.
+
+#### Two temporal queries per GQA key tile
+
+dec18ShortScores/{candidate,values}.sh adds IFN_SMALL_SUFFIX_SCORES
+to the combined-grid study. Each KV tile serves the six heads in its
+group for two adjacent positions. Limit each output row separately
+at both ends, especially when the second local window advances.
+Preserve the scalar dot-product order. No new scratch. Target binary
+42f0a8238d0d85fa77ae656299efda4dbf371db3b50420d7b120c414c9ce6d5f.
+
+dec18ShortScoresRun passed the operator and seven generation checks
+against the same reference. Weighted attention estimate at 21,800
+fell from 7.97 to 7.00 ms. Fresh decode measured 39.26 tok/s over
+3,066 useful transitions, request min / median / max 37.66 / 38.91 /
+42.17. Mean check 46.56 ms. Step p50 / p95 / p99 41.38 / 56.25 /
+65.13 ms. Fresh prefill 2,081 tok/s, 455.6 GiB expert uploads,
+zero process storage read bytes in fresh decode, peak sampled
+93,354 / 94,880 MiB. The observed 0.23 tok/s increment over
+dec18ShortZRun needs repeated measurements. Keep it experimental.
+The repository comparison above used the combined grid without
+this final score change.
+
+dec18ShortRawCheck and dec18ShortSingleRun compared scores before
+softmax, including poisoned unused slots, and final attention bytes
+at all 28 cases for temporal and scalar queries respectively. Use
+dec18ShortRaw/candidate.sh and dec18ShortSingle/single.sh. The first
+raw wrapper counted a guard banner on stdout as a result. Redirecting
+the banner to stderr gave exactly 28 rows. Filtered memcheck and
+initcheck on the temporal fixture (kns=ifn_small_decode_scores)
+reported zero errors. Both GPUs returned idle at 2 and 26 MiB.
+Metrics remained active and the previously inactive inference service
+stayed inactive.

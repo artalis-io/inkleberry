@@ -6,6 +6,7 @@
 #endif
 #include "inkling2_small_cuda_attention.cu"
 #include "inkling2_small_attention_fixture.cuh"
+#include <algorithm>
 
 int main() {
 #ifdef IFN_SMALL_ATTENTION_TILE
@@ -126,22 +127,23 @@ int main() {
             for (int i = 0; i < count * width; ++i)
                 if (!std::isfinite(expected[i]))
                     return 1;
-#if defined(IFN_SMALL_DECODE_GQA) && defined(IFN_SMALL_BENCH_SINGLE_QUERY)
+#if defined(IFN_SMALL_DECODE_GQA) && (defined(IFN_SMALL_BENCH_SINGLE_QUERY) || \
+    (defined(IFN_SMALL_BENCH_TEMPORAL) && defined(IFN_SMALL_SUFFIX_SCORES)))
             // Compare before softmax can mask a score error. Poison the
             // unused suffix of each head to catch tail writes as well.
-            const int first = global || end <= ifn_small_window ? 0 : end - ifn_small_window;
+            const int first = global ? 0 : std::max(0, pos + 1 - ifn_small_window);
             const int tiles = (end - first + 31) / 32;
-            const size_t elements = size_t(ifn_small_heads) * capacity;
+            const size_t elements = size_t(count) * ifn_small_heads * capacity;
             std::vector<float> control(elements), grouped(elements);
             const size_t score_bytes = elements * sizeof(float);
             ifn_check(cudaMemset(scores, 0xff, score_bytes));
             ifn_small_score_tile<<<dim3(tiles, ifn_small_heads), 128>>>(
-                query, relative, keys, bias, capacity, pos, 1, global, scores);
+                query, relative, keys, bias, capacity, pos, count, global, scores);
             ifn_check(cudaGetLastError());
             ifn_check(cudaMemcpy(control.data(), scores, score_bytes, cudaMemcpyDeviceToHost));
             ifn_check(cudaMemset(scores, 0xff, score_bytes));
-            ifn_small_decode_scores<<<dim3(tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv>>>(
-                query, relative, keys, bias, capacity, pos, first, scores);
+            ifn_small_decode_scores<count == 2><<<dim3(tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv>>>(
+                query, relative, keys, bias, capacity, pos, first, scores, global);
             ifn_check(cudaGetLastError());
             ifn_check(cudaMemcpy(grouped.data(), scores, score_bytes, cudaMemcpyDeviceToHost));
             if (std::memcmp(control.data(), grouped.data(), score_bytes)) {

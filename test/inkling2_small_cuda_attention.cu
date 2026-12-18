@@ -363,12 +363,13 @@ __global__ void ifn_small_clip_queries(float *q, float *rel, const __nv_bfloat16
 constexpr int ifn_small_queries_per_kv = ifn_small_heads / ifn_small_kv_heads;
 static_assert(ifn_small_queries_per_kv * ifn_small_kv_heads == ifn_small_heads);
 
+template<bool Temporal = false>
 __global__ void ifn_small_decode_scores(const float *query, const float *relative, const float *keys,
                                         const __nv_bfloat16 *bias, int capacity, int position,
-                                        int first, float *scores) {
+                                        int first, float *scores, bool dynamic = true) {
     __shared__ float tile[32][ifn_small_head + 1];
     const int base = first + blockIdx.x * 32;
-    const int count = min(32, position + 1 - base);
+    const int count = min(32, position + 1 + int(Temporal) - base);
     const int kv = blockIdx.y;
     for (int i = threadIdx.x; i < count * ifn_small_head; i += blockDim.x) {
         const int row = i / ifn_small_head, channel = i % ifn_small_head;
@@ -378,9 +379,19 @@ __global__ void ifn_small_decode_scores(const float *query, const float *relativ
     const int lane = threadIdx.x % 32;
     if (lane < count) {
         const int head = kv * ifn_small_queries_per_kv + threadIdx.x / 32;
-        scores[size_t(head) * capacity + (base + lane - first)] =
-            ifn_small_attention_score(query + head * ifn_small_head, relative + head * ifn_small_rel,
-                                      tile[lane], bias, position - base - lane);
+        // The second temporal query shares this KV tile. Its local
+        // window may start one key later and always ends one key later.
+#pragma unroll
+        for (int r = 0; r <= int(Temporal); ++r) {
+            const int begin = r && !dynamic ? max(0, position + 2 - ifn_small_window) : first;
+            const int key = base + lane;
+            const int index = r * ifn_small_heads + head;
+            if (key >= begin && key <= position + r)
+                scores[size_t(index) * capacity + (key - begin)] =
+                    ifn_small_attention_score(query + index * ifn_small_head,
+                                              relative + index * ifn_small_rel, tile[lane], bias,
+                                              position + r - key);
+        }
     }
 }
 #endif
@@ -775,7 +786,15 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
         if (count == 1) {
             ifn_small_decode_scores<<<dim3(key_tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv,
                                       0, stream>>>(query, relative, keys, bias, capacity, position, first, scores);
-        } else
+        }
+#ifdef IFN_SMALL_SUFFIX_SCORES
+        else if (count == 2) {
+            ifn_small_decode_scores<true><<<dim3(key_tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv,
+                                            0, stream>>>(query, relative, keys, bias, capacity, position,
+                                                         first, scores, dynamic);
+        }
+#endif
+        else
 #endif
         {
             const dim3 tiles(key_tiles, ifn_small_heads, (count + 15) / 16);
