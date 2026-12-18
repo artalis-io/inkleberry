@@ -1,14 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 """Generate the private core-1 depth-scoring experiment from the pinned test driver."""
 from hashlib import sha256
+import argparse
+from pathlib import Path
 import sys
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--quad-host", choices=("control", "mix"),
+                    help="Reproduce the core-1 AVX-512 four-row host or its channel-vectorized trial")
+args = parser.parse_args()
 source = sys.stdin.buffer.read()
+quad = "262a382f90d213e34719df4d4e9cb6cf779a3fd8042f9e8aff5f4741d596181d"
+if args.quad_host and sha256(source).hexdigest() != quad:
+    sys.exit("Expected the pinned four-row Small text driver")
 if sha256(source).hexdigest() not in {
+    quad,
     "32b70b01728d8a13d2dedd332f899eb058ee1f8b61cef68ccd3fd46f7eac441c",
     "c59a5a0463e83d5eca63bd6ad7b5753fd5c3a45889b68d4dbc1407092f78166d",
 }:
-    sys.exit("Expected the pinned c346388 or frame-gain Small text driver")
+    sys.exit("Expected a pinned Small text driver")
 s = source.decode()
 i = s.index('    return ifn_cpu_depth_normalized(query')
 j = s.index('\n}',i)
@@ -49,4 +59,15 @@ s = s[:i] + '''#ifdef IFN_SMALL_ROW_DOTS
 #else
 ''' + s[i:j] + '''
 #endif''' + s[j:]
+if args.quad_host:
+    start = s.index('#ifdef IFN_SMALL_FRAME_GAIN')
+    end = s.index('static ifn_status ifn_small_depth(', start)
+    s = s[:start] + '#include "inkling2_small_frame_gain.h"\n' + s[end:]
+    if args.quad_host == "mix":
+        start = s.index('    memset(out,0,sizeof live);')
+        end = s.index('    return IFN_OK;', start)
+        s = s[:start] + '    ifn_small_frame_mix(out, rows, scores, total, count);\n' + s[end:]
+        helper = Path(__file__).with_name("frame-mix.h").read_text()
+        start = s.index('static ifn_status ifn_small_depth(')
+        s = s[:start] + helper[helper.index('__attribute__'):] + '\n\n' + s[start:]
 sys.stdout.buffer.write(s.encode())
