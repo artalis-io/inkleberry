@@ -18,6 +18,32 @@ int32_t ifn_small_suffix_next(const int32_t *ids, size_t count) {
     return -1;
 }
 
+/* Only draft when all longest matches in the committed window agree.
+ * A longer match supersedes any conflict at a shorter length. */
+int32_t ifn_small_suffix_consensus(const int32_t *ids, size_t count) {
+    enum { window = 8192, maximum = 16 };
+    if (!ids || count < 3)
+        return -1;
+    const size_t first = count > window ? count - window : 0;
+    size_t best = 1;
+    int32_t guess = -1;
+    for (size_t next = first + 2; next < count; ++next) {
+        if (ids[next - 1] != ids[count - 1] || ids[next - 2] != ids[count - 2])
+            continue;
+        size_t length = 2;
+        while (length < maximum && length < next - first &&
+               ids[next - length - 1] == ids[count - length - 1])
+            ++length;
+        if (length > best) {
+            best = length;
+            guess = ids[next];
+        } else if (length == best && ids[next] != guess) {
+            guess = -1;
+        }
+    }
+    return guess;
+}
+
 #ifdef IFN_SMALL_SUFFIX_REPLAY
 #include <inttypes.h>
 #include <stdio.h>

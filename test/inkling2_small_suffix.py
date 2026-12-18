@@ -6,11 +6,14 @@ from inkling2_small_ranges import stage
 
 
 class SuffixTarget:
-    def __init__(self, path, host, devices, prompt, outputs, *, adaptive=False):
+    def __init__(self, path, host, devices, prompt, outputs, *, adaptive=False, consensus=False):
         if (len(prompt) + outputs > 32768 or host.ifn_small_text_verify_capacity() != 32768
                 or any(d.lib.ifn_small_cuda_verify_capacity() != 32768 for d in devices)):
             raise ValueError("Rebuild host and both targets with IFN_SMALL_LOOKUP_TARGET")
-        self.propose = C.CDLL(path).ifn_small_suffix_next
+        if consensus and adaptive:
+            raise ValueError("Select one suffix policy")
+        lib = C.CDLL(path)
+        self.propose = lib.ifn_small_suffix_consensus if consensus else lib.ifn_small_suffix_next
         self.propose.argtypes = [C.POINTER(C.c_int32), C.c_size_t]
         self.propose.restype = C.c_int32
         self.history = (C.c_int32 * (len(prompt) + outputs))(*prompt)

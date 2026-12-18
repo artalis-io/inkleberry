@@ -40,6 +40,32 @@ def predictions(prompt, tokens, length, window):
         yield index.predict()
 
 
+def consensus_predictions(prompt, tokens):
+    """Independent forward index of committed continuations by two-token key."""
+    history = []
+    followers = {}
+
+    def push(token):
+        if len(history) >= 2:
+            followers.setdefault(tuple(history[-2:]), []).append(len(history))
+        history.append(token)
+
+    for token in prompt[-8192:]:
+        push(token)
+    for token in tokens[:-1]:
+        push(token)
+        offsets = followers.get(tuple(history[-2:]), ())
+        first = max(0, len(history) - 8192)
+        for size in range(16, 1, -1):
+            suffix = history[-size:]
+            choices = {history[i] for i in offsets if i >= first + size and history[i-size:i] == suffix}
+            if choices:
+                yield next(iter(choices)) if len(choices) == 1 else None
+                break
+        else:
+            yield None
+
+
 def matches(prompt, tokens, length, window):
     guesses = predictions(prompt, tokens, length, window)
     for guess, following in zip(guesses, tokens[1:], strict=True):

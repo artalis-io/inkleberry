@@ -6,12 +6,12 @@ import math
 from pathlib import Path
 import statistics
 
-from analyze_small_suffix import PIN, predictions
+from analyze_small_suffix import PIN, consensus_predictions, predictions
 from benchmark_small_campaign import solo_rotation, turnover_identity
 
 
-def verify_events(prompt, tokens, events, times, *, adaptive=False):
-    guesses = list(predictions(prompt, tokens, 4, 8192))
+def verify_events(prompt, tokens, events, times, *, adaptive=False, consensus=False):
+    guesses = list(consensus_predictions(prompt, tokens) if consensus else predictions(prompt, tokens, 4, 8192))
     observed = []
     pos = 0
     for (guess, advance), seconds in zip(events, times, strict=True):
@@ -76,7 +76,8 @@ def compare(reference, candidate):
     base, trial = [json.loads(p.read_text()) for p in (reference, candidate)]
     turnover_identity(trial)
     policy = trial.pop("continuation")
-    if (base.pop("continuation") != "scalar-stripe-v1" or policy not in ("suffix4-stripe-v1", "suffix4-14of16-v1")
+    if (base.pop("continuation") != "scalar-stripe-v1" or policy not in (
+            "suffix4-stripe-v1", "suffix4-14of16-v1", "suffix2-16-consensus-v1")
             or any(base[k] != PIN[k] for k in ("checkpoint", "revision", "sha256"))):
         raise ValueError("Expected pinned scalar and suffix reports")
     controls, runs = base.pop("runs"), trial.pop("runs")
@@ -91,7 +92,8 @@ def compare(reference, candidate):
         tokens = y["tokens"]
         if len(tokens) != base["generate"]:
             raise ValueError("Short generation")
-        verify_events(prompt, tokens, events, times, adaptive=policy == "suffix4-14of16-v1")
+        verify_events(prompt, tokens, events, times, adaptive=policy == "suffix4-14of16-v1",
+                      consensus=policy == "suffix2-16-consensus-v1")
         checks = [t for (g, _), t in zip(events, times) if g >= 0]
         rows.append(dict(transitions=len(tokens)-1, checks=len(checks),
                          accepted=len(tokens)-1-len(events), pair_s=sum(checks),

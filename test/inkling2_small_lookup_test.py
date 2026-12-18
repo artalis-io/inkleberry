@@ -44,6 +44,15 @@ class ShortSuffix(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_events([0]*5, [0]*19, [[-1, 1]]*18, [.05]*18, adaptive=True)
 
+    def test_consensus_events_require_unambiguous_history(self):
+        prompt = [1, 2, 0, 1]
+        tokens = [2, 0, 7]
+        verify_events(prompt, tokens, [[0, 2]], [.04], consensus=True)
+        with self.assertRaises(ValueError):
+            verify_events(prompt, tokens, [[0, 2]], [.04])
+        with self.assertRaises(ValueError):
+            verify_events([1, 2, 0, 1, 2, 3, 1], tokens, [[0, 2]], [.04], consensus=True)
+
     def test_reject_incorrect_event_accounting(self):
         prompt = [1, 2, 3, 4, 0, 1, 2, 3]
         tokens = [4, 0, 7, 8]

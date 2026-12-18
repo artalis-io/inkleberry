@@ -18,12 +18,17 @@ experiments. They cannot establish a batch scaling curve.
 | [Scalar, short rotation](small-decode/PLAN.md#18-december--two-position-dispatch-at-the-local-window) | 1 | 2,050 / 128 | 35.49 | 40 |
 | [Four-ID suffix lookup, window dispatch](small-decode/PLAN.md#18-december--two-position-dispatch-at-the-local-window) | 1 | 2,050 / 128 | 42.02 | 50 |
 | [Four-ID suffix lookup](small-decode/PLAN.md#18-december--parallel-query-clipping-for-temporal-checks) | 1 | 21,800 / 512 | 43.29 | 50 |
+| [Consensus suffix lookup, long](small-decode/PLAN.md#18-december--only-draft-an-unambiguous-continuation) | 1 | 21,800 / 512 | 45.23 | 50 |
+| [Consensus suffix lookup, repository](small-decode/PLAN.md#18-december--only-draft-an-unambiguous-continuation) | 1 | 8,192 / 512 | 31.23 | 50 |
 | [Overlapped stages](small-decode/PLAN.md#longer-output-check) | 2 | 8,192 / 512 | 34.55 | 65 |
 | [Two pairs, unpinned controls](small-decode/PLAN.md#should-the-heavier-owner-get-the-entire-pin-allowance) | 4 | 8,192 / 128 | 35.85–36.32 | 90 |
 | [Four pairs, second-stage overlap](small-decode/PLAN.md#separate-score-release-from-second-stage-overlap) | 8 | 8,192 / 128 | 32.71 median | 120 |
 
 Suffix lookup checks two consecutive positions of **one** request.
-It benefits from repeated text. The other multi-row entries advance
+It benefits from repeated text. Consensus selects earlier continuations
+only when all longest matches in the window agree. Its higher aggregate
+rate comes with longer p99 emission gaps on the long rotation. These
+are qualification options. The other multi-row entries advance
 separate histories. Eight active requests reached a median gap of
 237 ms between tokens in the second-stage overlap experiment. The
 [offline two-wave schedule](inkling2-small-batching.md#offline-scheduling--18-december)

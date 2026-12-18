@@ -11880,3 +11880,134 @@ to 229.12 / 226.06 GiB across GPUs 0 / 1. No fresh decode process
 storage reads or recorded swaps. Peak samples 93,356 / 94,880 MiB.
 Both boards returned to 2 / 26 MiB at handoff. Metrics active,
 inference inactive.
+
+### 18 December · only draft an unambiguous continuation
+
+**Hypothesis.** The previous four-ID policy always used the newest
+matching context. The [aligned suffix trace](../inkling2-small-profiling.md#two-position-lookup-verification--18-december-2026)
+found substantial extra transfers on rejection. Prefer a longer
+match when present, allow shorter matches to improve coverage and
+abstain when equally long matches disagree. Keep the two-position
+verifier, exact acceptance rule, rollback and scalar fallback.
+
+**Selection replay.** For every anchor, search the last 8,192
+committed IDs for earlier instances of the current suffix. Count
+matches up to 16 IDs, starting at two. Use only the longest matches,
+including overlapping occurrences whose continuation has already
+been committed. Return no proposal if their next IDs differ. No
+draft input comes from future output or from the previous request.
+The verifier still reserves the last single transition for scalar
+decode. Proposals depend only on this history. Disable adaptive
+gating when testing this policy.
+
+The following counts are offline predictions from
+dec18VerifyHeadLong/search.py and search.log on six warm inputs
+per family. Each cell gives hits / rejects / uncovered transitions.
+A hit consumes two transitions, a rejection one and a fallback one.
+One fewer rejection can therefore also change future opportunities.
+
+| Input / output | Newest four | Longest 2–16, newest tie | Longest 2–16, unanimous tie |
+|---|---|---|---|
+| Long 21,800 / 512 | 1,116 / 97 / 737 | 1,300 / 155 / 311 | 1,288 / 73 / 417 |
+| Repository 8,192 / 512 | 659 / 229 / 1,519 | 907 / 535 / 717 | 813 / 254 / 1,186 |
+| Short 2,050 / 128 | 268 / 20 / 206 | 312 / 33 / 105 | 312 / 2 / 136 |
+
+At 41.14 ms per check and 11.50 s for the 417 uncovered scalar
+positions, the long replay suggests 45.4 tok/s. The 50 tok/s
+goal requires checks under 36.61 ms at that fallback cost.
+Costs can change with the selected positions and residency.
+On repository code the acceptance fraction changes little and
+absolute rejections rise. Measure each separately.
+
+**Reproduction.** Start from 5e3e5c9 with the consensus patch.
+Compile test/inkling2_small_suffix.c in dec18Consensus with
+cc -std=c11 -O3 -Wall -Wextra -Werror -fPIC -shared -o suffix.so
+(SHA-256 prefix a14783654d3f). check.sh selects the new native
+function in the replay entry point and uses ASan and UBSan.
+An independent Python forward index searches suffix lengths in
+descending order. All 8,043 predictions agreed, including warm-ups
+and positions inside accepted pairs across the three panels.
+The unit fixtures also check conflicting ties, zero as a valid
+token, longer matches after conflicts, window expiry, rejection
+and recovery. The policy label is suffix2-16-consensus-v1.
+
+In dec18ConsensusLong and dec18ConsensusCode use run.sh with
+the guarded window recipe, CUDA 4f88e19d7d8e, host 6c8862fed7a6
+and the full head on GPU 0. The long driver copy still contained
+the inactive experimental split binding. SPLIT_HEAD=0 throughout
+and the CUDA build predates that scratch change. The repository
+driver uses the checked-in full-head path. Run separate processes
+for before, live and after with fresh OUT each time. Use 0 / 1 / 0
+for INKLEBERRY_SMALL_SUFFIX_CONSENSUS with adaptive gating off,
+and the same suffix.so for all arms.
+
+```bash
+export TC_OUTPUTS=512 TC_TURNOVER=solo REPEAT=7 SPLIT_HEAD=0
+export INKLEBERRY_SMALL_SUFFIX_TARGET=$PWD/../dec18Consensus/suffix.so
+export INKLEBERRY_SMALL_SUFFIX_ADAPTIVE=0
+export SUITE=dev LENGTH=21800
+family=long
+# Repository rotation uses SUITE=corpus LENGTH=8192 and family=code
+bash tools/benchmark_small_campaign.sh extended
+PYTHONPATH=test:tools python3 -B tools/compare_small_suffix.py \
+  "../dec18GainSolo/$family/dots/long$LENGTH/generation.json" \
+  "$OUT/long$LENGTH/suffix.json"
+```
+
+**Long results.** One process per arm, C startup excluded. Pool
+3,066 committed transitions after first predictions on six fresh
+requests. Gap statistics count publication intervals. TTFT and
+completion are mean native request times.
+
+| Long | Decode tok/s | Request min / median / max | Mean check / fallback ms | Gap p50 / p95 / p99 ms | Mean TTFT / complete s | W | J/token |
+|---|---:|---|---|---|---|---:|---:|
+| Four | 43.438 | 42.095 / 42.849 / 46.921 | 41.139 / 28.062 | 36.31 / 50.53 / 58.32 | 10.393 / 22.156 | 401 | 9.231 |
+| Consensus | 45.234 | 43.026 / 45.060 / 48.115 | 41.353 / 27.575 | 37.87 / 52.31 / 60.19 | 10.436 / 21.732 | 403 | 8.902 |
+| Four return | 43.283 | 42.010 / 42.664 / 46.677 | 41.245 / 28.229 | 36.45 / 50.85 / 58.60 | 10.435 / 22.241 | 400 | 9.240 |
+
+Consensus delivered 4.32% more committed tokens/s than the control
+mean and beat both controls on six of six inputs. It issued 148 more
+checks and 320 fewer scalar calls. Check duration rose slightly.
+Warm decode shrank from 70.71 to 67.78 s. At proposal-aligned
+positions, hits saved 18.82 s versus the archived scalar and
+rejections cost 1.34 s. Even choosing the cheaper measured path
+at each existing check boundary in hindsight gives 46.18 tok/s
+at fixed costs. Reaching 50 here requires faster execution or
+different proposal boundaries.
+
+The speedup came with a 1.73 ms increase in p99 publication gap.
+Expert traffic rose from 455.67 to 458.02 GiB. Prefill in table
+order was 2,098 / 2,089 / 2,089 tok/s. Cold decode was 40.81 /
+41.91 / 40.78. Peak samples 93,352 / 94,880 MiB. No recorded
+swap or warm decode process storage reads. All 21 generations
+matched scalar outputs, prompt picks and both logit digests.
+The offline hit and rollback counts matched actual events.
+
+**Repository results.** Same timing and ownership. Independent
+processes with 8,192 input tokens and 512 outputs on each request.
+
+| Repository | Decode tok/s | Request min / median / max | Mean check / fallback ms | Gap p50 / p95 / p99 ms | Mean TTFT / complete s | W | J/token |
+|---|---:|---|---|---|---|---:|---:|
+| Four | 30.315 | 28.272 / 29.685 / 34.100 | 54.680 / 34.617 | 38.11 / 69.87 / 90.71 | 8.970 / 25.826 | 340 | 11.206 |
+| Consensus | 31.234 | 27.881 / 31.415 / 34.616 | 54.313 / 33.903 | 41.33 / 70.29 / 92.98 | 8.967 / 25.327 | 343 | 10.982 |
+| Four return | 30.438 | 28.302 / 29.872 / 34.033 | 54.481 / 34.463 | 38.11 / 69.19 / 89.81 | 8.988 / 25.776 | 345 | 11.339 |
+
+The pooled gain was 2.82%. Five of six requests beat both controls.
+The first documentation input fell from 28.27–28.30 to 27.88 tok/s.
+Consensus hit 813 times in 1,067 checks. Accepted checks saved
+12.47 s relative to aligned scalar positions, rejected ones cost
+5.21 s. Even selecting measured scalar intervals in hindsight at
+the same boundaries gives only 32.96 tok/s. Warm decode moved
+1,480.39 GiB against 1,480.78 and 1,480.80 GiB in controls.
+Prefill was 913 / 914 / 911 tok/s. Cold decode was 34.05 / 33.91 /
+34.11 tok/s. All 21 generations matched the scalar controls and
+proposal replay. Peak sampled GPU MiB 92,162 / 92,726, no measured
+swap or warm decode process storage reads. Both GPUs idle at
+2 / 26 MiB afterwards, metrics active and inference inactive.
+
+**Retain as an opt-in Small qualification policy.** Keep the
+original fixed proposer and scalar controls. Both panels showed
+higher throughput and higher p99 gaps. Improvement depends on
+prompt repetition, and these development panels informed the
+choice of policy. The 50 tok/s objective remains open. Address
+the cost per useful position before further policy tuning.

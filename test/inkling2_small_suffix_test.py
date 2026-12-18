@@ -1,12 +1,16 @@
 """Small suffix verification. Check publication and rollback at the target boundary."""
 from pathlib import Path
+import random
+import sys
 import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from inkling2_small_suffix import SuffixTarget
+from analyze_small_suffix import consensus_predictions
 
 
 @unittest.skipUnless(shutil.which("cc"), "C compiler required")
@@ -34,6 +38,39 @@ class Target(unittest.TestCase):
 
         return self.target.advance(anchor, remaining, eos, lambda token, predict: 7,
                                    evaluate, lambda *args: self.commits.append(args))
+
+    def test_consensus_proposals(self):
+        def guess(ids):
+            t = SuffixTarget(self.lib, self.host, [self.device]*2, ids, 4, consensus=True)
+            return t.propose(t.history, len(ids))
+
+        self.assertEqual(guess([1, 2]), -1)
+        self.assertEqual(guess([0, 0, 0]), 0)
+        self.assertEqual(guess([1, 2, 0, 1, 2, 3, 1, 2]), -1)
+        self.assertEqual(guess([1, 2, 0, 1, 2, 3, 7, 1, 2, 9, 7, 1, 2]), 9)
+        self.assertEqual(guess([1, 2, 0] + [4]*8187 + [1, 2]), 0)
+        self.assertEqual(guess([1, 2, 0] + [4]*8188 + [1, 2]), -1)
+        self.assertEqual(guess([7] + [4]*16 + [8] + [4]*16 + [9, 7] + [4]*16), -1)
+        with self.assertRaisesRegex(ValueError, "one suffix"):
+            SuffixTarget(self.lib, self.host, [self.device]*2, [], 4, consensus=True, adaptive=True)
+
+    def test_consensus_against_forward_index(self):
+        rng = random.Random(20261218)
+        for alphabet in (2, 8, 1024):
+            prompt = [rng.randrange(alphabet) for _ in range(8170)]
+            tokens = [rng.randrange(alphabet) for _ in range(65)]
+            target = SuffixTarget(self.lib, self.host, [self.device]*2, prompt, len(tokens), consensus=True)
+            for i, value in enumerate(consensus_predictions(prompt, tokens)):
+                pos = len(prompt) + i
+                target.history[pos] = tokens[i]
+                self.assertEqual(target.propose(target.history, pos + 1), -1 if value is None else value)
+
+    def test_consensus_reject_and_recover(self):
+        self.target = SuffixTarget(self.lib, self.host, [self.device]*2, [1, 2, 0, 1], 4, consensus=True)
+        self.assertEqual(self.advance(2, 3, [5, 6]), [5])
+        self.assertEqual(self.advance(5, 2, None), [7])
+        self.assertEqual(self.target.events, [[0, 1], [-1, 1]])
+        self.assertEqual(self.commits, [(6, 5, 1), (6, 6, 0)])
 
     def test_match_and_next_anchor(self):
         self.assertEqual(self.advance(4, 7, [0, 6]), [0, 6])
