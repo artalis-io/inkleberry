@@ -11251,3 +11251,41 @@ Both GPUs returned idle, metrics active, inference still inactive.
 No service changes. Keep this policy in qualification only. Future
 work should target per-step costs on both scalar and speculative
 paths, particularly the cost of serving missing experts.
+
+### 18 December · can transient fills protect recurrent experts?
+
+**Reject for solo decode.** On each GPU, remember the most recent
+low-score fill of each bank size. Prefer it for eviction on the next
+matching miss unless held by the current route. A hit removes that
+preference. Keep normal frequency credit across eviction and use the
+same initial bytes, score aging and fallback victim search as the
+control. Cutoffs apply to scores before the fill earns credit.
+
+Replay the six measured requests after warm-up per family, 511
+transitions each. Commands from the campaign's dec18Transient
+directory with the checkout's test and tools directories available.
+
+```sh
+for path in ../dec17FormatCapture{Code,Long}/capture/long*/continuation-[1-6].json
+do
+    PYTHONPATH=test:tools python3 -B tools/replay_small_transient.py "$path"
+done
+```
+
+| Cutoff | Code 8192 MiB/transition | Long 21800 MiB/transition |
+|---|---:|---:|
+| Control | 507.630 | 178.289 |
+| 0 | 507.747 | 178.211 |
+| 4 | 512.342 | 178.613 |
+| 8 | 536.663 | 180.934 |
+| 16 | 583.854 | 189.078 |
+| 31 | 635.821 | 198.449 |
+
+Raw JSONL in dec18Transient/data. Each control matches the earlier
+dec17History/data current arm to 0.001 MiB/transition. At cutoff 4
+all six coding requests regressed by 1.64–10.53 MiB/transition.
+Unconditional reuse reduced unmatched allocations from 2,622 to
+2,153 on code while increasing traffic 25.3%. These are modeled
+whole-bank transfers with no payload growth. This CPU replay makes
+no inference about live throughput or tail latency. No GPU or
+service changes.
