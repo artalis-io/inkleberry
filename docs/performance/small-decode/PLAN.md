@@ -12666,3 +12666,11 @@ No GPU latency, allocation or energy claims.
 
 [Host submission gaps](width-critical-path.md#where-do-both-gpus-wait-for-the-next-submission)
 point instead to the frame calculations shared across widths.
+
+### 18 December · vectorize independent depth-mixture channels
+
+[Frame preparation and repository crossover](frame-mix.md). The
+private AVX-512 host reduced median CPU frame preparation by 0.689 ms.
+Using the unmodified CUDA control, 24/24 warm requests improved against
+both bracketing controls across ordinary and speculative decode. Keep
+the candidate separate from Mini, the portable host and QKV fusion.

@@ -13,6 +13,10 @@ experiments. They cannot establish a batch scaling curve.
 
 | Execution | Independent histories | Inputs / outputs per request | Decode tok/s, aggregate | Initial goal |
 |---|---:|---|---:|---:|
+| [Vector mixture, ordinary templates](small-decode/frame-mix.md) | 1 | 8,192 / 512 | 40.25 | 40 |
+| [Vector mixture, automatic templates](small-decode/frame-mix.md) | 1 | 8,192 / 512 | 60.75 | 50 |
+| [Vector mixture, ordinary repository](small-decode/frame-mix.md#repository-workloads) | 1 | 8,192 / 512 | 29.54 | 40 |
+| [Vector mixture, automatic repository](small-decode/frame-mix.md#repository-workloads) | 1 | 8,192 / 512 | 32.40 | 50 |
 | [Scalar, repository](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 8,192 / 512 | 29.05 | 40 |
 | [Scalar, long prompts](small-decode/PLAN.md#18-december--scalar-frame-preparation-crossover) | 1 | 21,800 / 512 | 35.96 | 40 |
 | [Scalar, short rotation](small-decode/PLAN.md#18-december--two-position-dispatch-at-the-local-window) | 1 | 2,050 / 128 | 35.49 | 40 |

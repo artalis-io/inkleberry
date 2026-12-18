@@ -97,3 +97,28 @@ prompt and final logit digests, tensor-core pick counts and applicable
 draft decisions. No reported swap or warm decode process storage reads.
 Peak observed GPU occupancy in memory was 92,156 / 92,724 MiB. Samples
 can miss peaks. This is one controlled rotation, without a service soak.
+
+## Repository workloads
+
+Repeat the same procedure with SUITE=corpus in dec18FrameCode.
+The warm inputs rotate through repository excerpts. All 42 generations
+matched the corresponding control tokens, both logit digests, tensor-core
+pick counts and applicable verifier decisions. No reported swap or
+warm decode process storage reads. Sampled peaks 92,162 / 92,726 MiB.
+
+| Panel | Mode | Build | Decode tok/s | Warm min–max | Prefill tok/s | p50 / p95 / p99 ms | Upload GiB | J/token |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Code | plain | before | 29.004 | 27.54–31.59 | 912.7 | 32.35 / 51.34 / 63.61 | 1364.74 | 11.873 |
+| Code | plain | live | 29.537 | 27.93–32.36 | 909.2 | 31.71 / 50.69 / 64.59 | 1364.74 | 11.819 |
+| Code | plain | after | 28.936 | 27.43–31.69 | 915.0 | 32.40 / 51.24 / 65.00 | 1364.74 | 11.955 |
+| Code | auto | before | 31.912 | 28.39–35.84 | 911.3 | 40.81 / 75.74 / 107.75 | 1508.16 | 10.858 |
+| Code | auto | live | 32.401 | 28.84–36.39 | 911.9 | 39.94 / 75.91 / 106.83 | 1508.20 | 10.759 |
+| Code | auto | after | 31.933 | 28.43–35.89 | 911.5 | 40.64 / 76.42 / 108.41 | 1508.15 | 10.841 |
+
+All six scalar and six speculative requests beat their respective
+controls. Relative gains were 1.96% and 1.50%. The scalar p99 sits
+between the controls and scalar prefill fell 0.51% relative to the
+midpoint. Speculative p99 decreased and prefill was within 0.1%.
+Retain the opt-in mix for further testing. Neither this rotation
+nor the held run establishes prefill equivalence across lengths.
+The independent 21,800-token prefill record used a different build.
