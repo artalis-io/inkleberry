@@ -12069,3 +12069,57 @@ storage reads. Both GPUs returned to idle at 2 / 26 MiB, metrics
 active and inference inactive. One rotation per panel establishes
 a development result. The remaining gap to 50 tok/s on long inputs
 requires checks around 36.57 ms at the observed fallback cost.
+
+### 18 December · staging worker placement and owner placement
+
+**Hypothesis.** Two simultaneous staged uploads may compete in the
+same L3 domains. Replay the original 511-step [scalar copy
+schedule](#how-much-does-pinned-backing-recover-at-fixed-misses)
+with different placements, leaving the number of threads, slots,
+expert order and transfer sizes fixed. core-1 exposes eight shared
+L3 groups of eight physical cores each. CPU 0–7 share the first
+group, 8–15 the next, through 56–63. No SMT siblings used here.
+
+At 9e40356, dec18Layout/run.sh builds scratch variants of
+test/inkling2_small_link_replay.c with GCC -O3, CUDA 13.5 and
+the original decode stage. Keep the fixture's byte readbacks.
+Time only staged mode, twice. Run each executable under taskset
+-c 16,17 with stdin from dec17LinkReplay/{Code,Long}.txt. Use
+tools/analyze_small_link.py summarize with two rounds and one
+mode (layout.py). PYTHONPATH=tools python3 -B report.py checks
+9,492 code and 3,478 long visits per round. Each value below is
+the average of two summed active-owner spans divided by 511.
+These timings exclude model execution.
+
+| Worker CPUs for GPU 0 / GPU 1 | Code ms | Long ms |
+|---|---:|---:|
+| 4,12,28,36,44,52,60 / 5,13,29,37,45,53,61 | 11.046 | 3.203 |
+| 4,5,12,13,28,29,30 / 36,37,44,45,52,53,60 | 11.560 | 3.551 |
+| 4,5,12,13,28,29,36 / 2,3,10,11,26,27,37 | 11.700 | 3.345 |
+| 4,5,12,13,28,29,36 / 37,44,45,52,53,60,61 | 11.150 | 3.269 |
+| First placement again | 10.573 | 3.191 |
+
+**Keep the spread workers.** The balanced four-group variant
+improved simultaneous bandwidth on long input (58.65–59.89 GiB/s)
+but lost on one-card transfers (44.28–44.89 GiB/s versus
+45.88–46.42). No alternative reduced overall time on either trace.
+
+**Control the submitting threads too.** dec18LayoutOwners/run.sh
+reuses spread (SHA-256 prefix 94bf08f821be). Change only taskset
+between 6,7 and 16,17 in ABBA order. The former shares an L3
+domain with workers 4,5. The latter uses the domain reserved for
+inference owners (16–23). Four measurements per mask.
+
+| Schedule | Owner mask | ms/step range | Simultaneous GiB/s range |
+|---|---|---:|---:|
+| Code | 6,7 | 11.388–11.736 | 45.82–47.35 |
+| Code | 16,17 | 10.809–10.908 | 53.56–54.16 |
+| Long | 6,7 | 3.320–3.400 | 46.98–48.33 |
+| Long | 16,17 | 3.303–3.370 | 52.31–54.35 |
+
+Use 16,17 for future transfer replays approximating this driver.
+The earlier 46 GiB/s figure understates simultaneous service with
+separate owner placement. Changing the mask also changes physical
+cores, so the test cannot isolate L3 effects. The inference runs
+already separate the domains. No inference speedup claimed. Both
+sessions returned to 2 / 26 MiB idle, metrics active, inference off.
