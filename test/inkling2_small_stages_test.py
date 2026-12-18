@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from small_cohort_order import partners, partition, qualified_panel, quartet_costs, quartet_schedule, rotation, screen
+from replay_small_footprint import credits
 from replay_small_repeat import BLOCK, RepeatFrequency, ReuseRank, train
 from replay_small_stages import (RollingFrequency, account, analyze, dispatch_order, grouped_demand, handoff,
                                  pooled_demand, popularity, recut, replay, resident_bytes, rotation_demand, temporal_demand)
@@ -193,6 +194,19 @@ class Stages(unittest.TestCase):
                      visits=[(0, [0, 0], [])]*4 + [(0, [2], []), (0, [1], [])])
         self.assertEqual(popularity(stage, {}, mode="total"), 2*self.size)
         self.assertEqual(popularity(stage, {}, mode="remaining"), self.size)
+
+    def test_decode_footprint_counts_workspaces_per_owner_and_histories_per_lane(self):
+        four = credits(4, 8320)
+        eight = credits(8, 8320)
+        # Exact prompt_work sizeof minus fixed storage and the 16-row tail.
+        self.assertEqual(four["expert"], 1641463824 - (16*2304*4 + 16 + 4608*4608*2) - 16*195172)
+        self.assertEqual(eight["expert"], four["expert"])
+        self.assertEqual(eight["shared"] - eight["expert"], 3 * (four["shared"] - four["expert"]))
+        self.assertEqual(four["ring"] - four["shared"], 960 << 20)
+        self.assertEqual(eight["ring"] - eight["shared"], 1920 << 20)
+        for bad in ((2, 8320), (8, 8192)):
+            with self.assertRaises(ValueError):
+                credits(*bad)
 
     def test_duplicate_pick_consumes_window_without_second_credit(self):
         q = RepeatFrequency(match_slots=True)

@@ -10694,3 +10694,82 @@ before computation or staging. Getting under that link budget at
 120 requires another 33.5% reduction on GPU 1. Do not integrate
 this table into the driver. This replay measures neither throughput
 nor tail latency. It changes no device allocation or inference code.
+
+### How much PCIe traffic can phase-specific memory reuse remove?
+
+18 December, core-1, 349e9c2 plus the accompanying footprint tool.
+Use dec18Footprint under the campaign root. Compile-only checks against
+the actual dec17LocalQual4/native.sh profile verified the table sizes.
+The first probe used -arch=sm_120a and ptxas rejected a generated
+sm_120 target for the FP4 instruction. Both probes then passed with
+the recorded explicit gencode. To reproduce in dec17LocalQual4, use
+the first line of native.sh through --fmad=false, followed by
+`-gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc -c`
+and each of the two dec18Footprint wrapper translation units. Each
+includes its corresponding original .cu file and checks these sizes
+with static_assert. No inference run or production changes.
+
+- **Expert**. One ifn_small_prompt_work per owner occupies 1,641,463,824
+  bytes including 1,152 MiB for ordered output. Hypothetically resize
+  8,192 rows to 16 between prompt and decode. Keep the matrix, activation
+  and invalid flag. The current structure has fixed offsets. Reclaiming
+  this space requires a different allocation layout and a verified
+  completion barrier. Shrinking a live object in place would be unsafe.
+- **Shared**. Also keep two full sets of temporary buffers per GPU.
+  Each set contains 252.65625 MiB attention scratch at 8,320 positions,
+  a 54 MiB projection staging matrix and 6 MiB of direct BF16 operands.
+  This assumes no additional simultaneous users. Count no cuBLAS savings.
+- **Ring**. Also grant an ideal switch from the existing compact 2,560
+  local rows to a 1,024-row FP32 ring after prefill for 20 layers.
+  Four full layers, convolution histories and all positions remain.
+  Charge no rearrangement, rollback storage or barriers. This requires
+  a different local addressing and rollback design.
+
+From the checkout run the following for the same two traces as the
+reuse study. Freeze the same per-owner learned ranking on run zero.
+Grant cumulative credits only to the observed end payload, clipped at
+the configured 74/80 GiB limits. All credits fit. This sensitivity
+assumes unchanged allocator overhead and preserves the 8 GiB reserve.
+Both controls reproduced the previous study's per-run bytes and fresh
+slot counts exactly on both devices.
+
+```sh
+export PYTHONPATH=test:tools
+for d in dec17BoundTrace dec17WideMeanTrace; do
+  nice -n 10 python3 -B tools/replay_small_footprint.py "$RAW/$d" > "$d.jsonl"
+done
+```
+
+All traffic in MiB per committed transition, summed over both cards
+except the GPU 1 column. Divide totals by 3,048 or 2,032 as before.
+
+| Lanes | Cumulative change | Extra MiB/card | Driver | Learned | Learned GPU 1 | GPU 1 GiB/s at target |
+|---|---|---:|---:|---:|---:|---:|
+| 4 | Control | 0 | 922.46 | 876.37 | 506.98 | 44.56 |
+| 4 | Expert | 1,521.80 | 880.21 | 840.94 | 488.13 | 42.90 |
+| 4 | Shared | 2,147.12 | 863.97 | 827.21 | 480.87 | 42.26 |
+| 4 | Ring | 3,107.12 | 839.13 | 806.15 | 470.13 | 41.32 |
+| 8 | Control | 0 | 1,255.50 | 1,199.95 | 688.26 | 80.66 |
+| 8 | Expert | 1,521.80 | 1,205.92 | 1,155.86 | 664.21 | 77.84 |
+| 8 | Shared | 3,397.74 | 1,148.18 | 1,102.67 | 634.78 | 74.39 |
+| 8 | Ring | 5,317.74 | 1,090.99 | 1,054.22 | 608.01 | 71.25 |
+
+**Re-entry sensitivity.** Immutable banks need no writeback. To undo
+the extra capacity, discard at most the credit plus one 31.32421875
+MiB bank per GPU when evicting whole banks until the old limit fits.
+Charging one replacement upload for each discarded byte adds at most
+6.11 / 8.58 / 12.36 MiB per B=4 transition or 3.06 / 6.75 / 10.53
+at B=8 for the three arms. This is a one-reload scenario. Later
+replacement cascades, prefill placement, allocation latency and the
+effect on subsequent prompts remain unmeasured.
+
+**Decision.** Reclaiming expert workspace alone cuts modeled driver
+traffic 4.6% at B=4 and 3.9% at B=8. Even the combined learned ring
+case at B=8 would require 71.25 GiB/s on GPU 1 at 120 transitions/s.
+Both measured cohorts separately exceed the 457.39 MiB GPU 1 budget
+at 53.6 GiB/s (681 and 535 MiB). Do not change KV addressing or
+introduce cross-lane scratch ownership for this result. The driver
+and learned controls indicate B=4 could fit the direct-pinned link
+budget on average, with little room on heavier cohorts. Investigate
+how much of that bandwidth is accessible under bounded pinning and
+concurrent compute. These are traffic estimates only.
