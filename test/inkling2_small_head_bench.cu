@@ -13,39 +13,39 @@
 constexpr int rows = ifn_cuda::IFN_CUDA_VOCAB_UNPADDED;
 constexpr int width = 4608;
 constexpr size_t stride = width * sizeof(__nv_bfloat16);
-#define CHECK(call) do { cudaError_t err = (call); if (err != cudaSuccess) { \
+#define IFN_CUDA_CHECK(call) do { cudaError_t err = (call); if (err != cudaSuccess) { \
     fprintf(stderr, "%s: %s\n", #call, cudaGetErrorString(err)); exit(1); } } while (0)
 
-struct Part {
+struct ifn_head_part {
     int gpu, start, count;
     __nv_bfloat16 *w = nullptr;
     float *x = nullptr, *y = nullptr;
     cudaStream_t stream = nullptr;
     void init(const unsigned char *p) {
-        CHECK(cudaSetDevice(gpu));
-        CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-        CHECK(cudaMalloc(&w, stride * count));
-        CHECK(cudaMalloc(&x, width * sizeof(float)));
-        CHECK(cudaMalloc(&y, count * sizeof(float)));
-        CHECK(cudaMemcpy(w, p + stride * start, stride * count, cudaMemcpyHostToDevice));
+        IFN_CUDA_CHECK(cudaSetDevice(gpu));
+        IFN_CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        IFN_CUDA_CHECK(cudaMalloc(&w, stride * count));
+        IFN_CUDA_CHECK(cudaMalloc(&x, width * sizeof(float)));
+        IFN_CUDA_CHECK(cudaMalloc(&y, count * sizeof(float)));
+        IFN_CUDA_CHECK(cudaMemcpy(w, p + stride * start, stride * count, cudaMemcpyHostToDevice));
     }
     void submit(const float *input) {
-        CHECK(cudaSetDevice(gpu));
-        CHECK(cudaMemcpyAsync(x, input, width * sizeof(float), cudaMemcpyHostToDevice, stream));
+        IFN_CUDA_CHECK(cudaSetDevice(gpu));
+        IFN_CUDA_CHECK(cudaMemcpyAsync(x, input, width * sizeof(float), cudaMemcpyHostToDevice, stream));
         ifn_cuda::ifn_cuda_launch_bf16_linear(w, x, y, 1, count, width, stream);
-        CHECK(cudaGetLastError());
+        IFN_CUDA_CHECK(cudaGetLastError());
     }
     void read(float *output) {
-        CHECK(cudaSetDevice(gpu));
-        CHECK(cudaMemcpyAsync(output + start, y, count * sizeof(float), cudaMemcpyDeviceToHost, stream));
-        CHECK(cudaStreamSynchronize(stream));
+        IFN_CUDA_CHECK(cudaSetDevice(gpu));
+        IFN_CUDA_CHECK(cudaMemcpyAsync(output + start, y, count * sizeof(float), cudaMemcpyDeviceToHost, stream));
+        IFN_CUDA_CHECK(cudaStreamSynchronize(stream));
     }
     void close() {
-        CHECK(cudaSetDevice(gpu));
-        CHECK(cudaStreamDestroy(stream));
-        CHECK(cudaFree(w));
-        CHECK(cudaFree(x));
-        CHECK(cudaFree(y));
+        IFN_CUDA_CHECK(cudaSetDevice(gpu));
+        IFN_CUDA_CHECK(cudaStreamDestroy(stream));
+        IFN_CUDA_CHECK(cudaFree(w));
+        IFN_CUDA_CHECK(cudaFree(x));
+        IFN_CUDA_CHECK(cudaFree(y));
     }
 };
 
@@ -55,7 +55,7 @@ int main() {
         return 2;
     constexpr int split = 100032;
     static_assert(split < rows && split % 4 == 0);
-    Part full{0, 0, rows}, a{0, 0, split}, b{1, split, rows - split};
+    ifn_head_part full{0, 0, rows}, a{0, 0, split}, b{1, split, rows - split};
     for (auto part : {&full, &a, &b})
         part->init(weights.data());
     std::mt19937 rng(31);

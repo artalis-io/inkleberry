@@ -203,8 +203,9 @@ ifn_small_text_create_post(size_t capacity, const char *profile_name, size_t cut
 
 #ifdef IFN_SMALL_FRAME_GAIN
 #include "inkling2_small_frame_gain.h"
+#define IFN_SMALL_NORMALIZE ifn_small_frame_gain
 #else
-#define ifn_small_frame_gain ifn_cpu_rmsnorm
+#define IFN_SMALL_NORMALIZE ifn_cpu_rmsnorm
 #endif
 
 static ifn_status ifn_small_depth(const uint8_t *query, const float *const *states, size_t count,
@@ -214,7 +215,7 @@ static ifn_status ifn_small_depth(const uint8_t *query, const float *const *stat
     const float *rows[IFN_SMALL_BLOCKS + 1];
     if (!count || count > IFN_SMALL_BLOCKS + 1)
         return IFN_INVALID_ARGUMENT;
-    ifn_status status = ifn_small_frame_gain(states[count - 1], NULL, IFN_SMALL_WIDTH, live);
+    ifn_status status = IFN_SMALL_NORMALIZE(states[count - 1], NULL, IFN_SMALL_WIDTH, live);
     if (status)
         return status;
     for (size_t i = 0; i + 1 < count; ++i)
@@ -240,7 +241,7 @@ static ifn_status ifn_small_attention_inputs(const uint8_t *const *w, size_t ind
         else
             memcpy(input, frame->hidden, sizeof frame->hidden);
         if (!status)
-            status = ifn_small_frame_gain(input, w[15 + i], IFN_SMALL_WIDTH, input);
+            status = IFN_SMALL_NORMALIZE(input, w[15 + i], IFN_SMALL_WIDTH, input);
         if (status)
             return status;
     }
@@ -252,7 +253,7 @@ static ifn_status ifn_small_mlp_input(const uint8_t *const *w, size_t index,
                                       ifn_small_frame *frame, float *residual, float *mlp) {
     const size_t blocks = index / IFN_SMALL_BLOCK + 1;
     if (index % IFN_SMALL_BLOCK == 0) {
-        ifn_status status = ifn_small_frame_gain(frame->hidden, NULL, IFN_SMALL_WIDTH,
+        ifn_status status = IFN_SMALL_NORMALIZE(frame->hidden, NULL, IFN_SMALL_WIDTH,
                                            frame->normalized_blocks[blocks - 1]);
         if (status)
             return status;
@@ -265,7 +266,7 @@ static ifn_status ifn_small_mlp_input(const uint8_t *const *w, size_t index,
         depth[i] = frame->normalized_blocks[i];
     depth[blocks] = residual;
     ifn_status status = ifn_small_depth(w[19], depth, blocks + 1, mlp);
-    return status ? status : ifn_small_frame_gain(mlp, w[20], IFN_SMALL_WIDTH, mlp);
+    return status ? status : IFN_SMALL_NORMALIZE(mlp, w[20], IFN_SMALL_WIDTH, mlp);
 }
 
 static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_history *history,

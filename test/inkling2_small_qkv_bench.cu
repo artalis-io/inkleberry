@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <vector>
 
-#define CHECK(expr) do { cudaError_t status = (expr); if (status != cudaSuccess) { \
+#define IFN_CUDA_CHECK(expr) do { cudaError_t status = (expr); if (status != cudaSuccess) { \
     std::fprintf(stderr, "%s: %s\n", #expr, cudaGetErrorString(status)); return 1; } } while (0)
 
 namespace {
@@ -39,33 +39,33 @@ int ifn_small_measure(const __nv_bfloat16 *weights, const float *input, float *o
     std::vector<unsigned> a(rows*B), b(rows*B);
     for (int bank = 0; bank < banks; ++bank) {
         issue(false, bank);
-        CHECK(cudaMemcpy(a.data(),out,a.size()*4,cudaMemcpyDeviceToHost));
-        CHECK(cudaMemset(out,0xff,a.size()*4));
+        IFN_CUDA_CHECK(cudaMemcpy(a.data(),out,a.size()*4,cudaMemcpyDeviceToHost));
+        IFN_CUDA_CHECK(cudaMemset(out,0xff,a.size()*4));
         issue(true, bank);
-        CHECK(cudaMemcpy(b.data(),out,b.size()*4,cudaMemcpyDeviceToHost));
+        IFN_CUDA_CHECK(cudaMemcpy(b.data(),out,b.size()*4,cudaMemcpyDeviceToHost));
         if (a != b) return 1;
     }
     std::printf("exact,%d,%d\n", B, banks);
     if (check_only) return 0;
     cudaEvent_t start, end;
-    CHECK(cudaEventCreate(&start));
-    CHECK(cudaEventCreate(&end));
+    IFN_CUDA_CHECK(cudaEventCreate(&start));
+    IFN_CUDA_CHECK(cudaEventCreate(&end));
     for (int sample = -4; sample < 20; ++sample) {
         for (int j = 0; j < 2; ++j) {
             const int fused = (sample+j+4)%2;
-            CHECK(cudaEventRecord(start));
+            IFN_CUDA_CHECK(cudaEventRecord(start));
             for (int step = 0; step < 64; ++step)
                 issue(fused, step % banks);
-            CHECK(cudaEventRecord(end));
-            CHECK(cudaEventSynchronize(end));
+            IFN_CUDA_CHECK(cudaEventRecord(end));
+            IFN_CUDA_CHECK(cudaEventSynchronize(end));
             float ms = 0;
-            CHECK(cudaEventElapsedTime(&ms,start,end));
+            IFN_CUDA_CHECK(cudaEventElapsedTime(&ms,start,end));
             if (sample >= 0)
                 std::printf("%d,%d,%d,%.5f\n", B, sample, fused, ms*1000/64);
         }
     }
-    CHECK(cudaEventDestroy(start));
-    CHECK(cudaEventDestroy(end));
+    IFN_CUDA_CHECK(cudaEventDestroy(start));
+    IFN_CUDA_CHECK(cudaEventDestroy(end));
     return 0;
 }
 } // namespace
@@ -73,17 +73,17 @@ int ifn_small_measure(const __nv_bfloat16 *weights, const float *input, float *o
 int main(int argc, char **) {
     __nv_bfloat16 *weights;
     float *input, *out;
-    CHECK(cudaMalloc(&weights,banks*elements*2));
-    CHECK(cudaMalloc(&input,4*cols*4));
-    CHECK(cudaMalloc(&out,4*rows*4));
+    IFN_CUDA_CHECK(cudaMalloc(&weights,banks*elements*2));
+    IFN_CUDA_CHECK(cudaMalloc(&input,4*cols*4));
+    IFN_CUDA_CHECK(cudaMalloc(&out,4*rows*4));
     ifn_small_fill<<<banks*elements/256,256>>>(weights,input);
-    CHECK(cudaGetLastError());
+    IFN_CUDA_CHECK(cudaGetLastError());
     const bool check = argc > 1;
     const int failed = ifn_small_measure<1>(weights,input,out,check) ||
                        ifn_small_measure<2>(weights,input,out,check) ||
                        ifn_small_measure<4>(weights,input,out,check);
-    CHECK(cudaFree(weights));
-    CHECK(cudaFree(input));
-    CHECK(cudaFree(out));
+    IFN_CUDA_CHECK(cudaFree(weights));
+    IFN_CUDA_CHECK(cudaFree(input));
+    IFN_CUDA_CHECK(cudaFree(out));
     return failed;
 }
