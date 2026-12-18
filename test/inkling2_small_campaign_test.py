@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_link import summarize as summarize_links
 from analyze_small_gate import gate_schedule
-from analyze_small_submit import decode_boundaries, decode_events, decode_gaps, refill_start, refill_suffix, submission_gaps
+from analyze_small_submit import decode_boundaries, decode_events, decode_gaps, owner_calls, refill_start, refill_suffix, submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
 from analyze_small_campaign import stripe_link_bounds, expert_layouts, resident_balance, stripe_cost_ranges, warm_step_tail, resident_graph_shapes, stripe_start_skew, callback_gaps, check_continuation_panel, resident_stripe_phases, stripe_post_windows, pair_attention_windows, pair_projection_timing, checked_stage_events, expert_events, refill_bounds, scalar_post_spans, scalar_stripe_handoff, scalar_dense_traffic, scalar_split_timing, scalar_refills, continuation, joint_continuation, split_delay, stage_continuation, pair_refill_timing, direction, expert_overlap, expert_uploads, idle_attribution, stage_activity, stage_transfers, utilization, striped_handoff, striped_summary
 
@@ -86,6 +86,15 @@ class Continuation(unittest.TestCase):
         for bad in (rows[:-1], rows + rows, [rows[1]] + rows[1:], rows[::-1]):
             with self.assertRaises(ValueError):
                 list(summarize_links(visits, labels, iter(bad)))
+
+        split = [r.replace("128 40 1 0 ", "128 40 1 1 ").replace("129 1 1 1 ", "129 1 2 2 ") for r in rows]
+        halves = list(summarize_links(visits, labels, iter(split), halves=True))
+        self.assertEqual(halves[0]["rest"], 6e-6)
+        self.assertEqual(halves[0]["dual"], result[0]["dual"])
+        self.assertAlmostEqual(halves[0]["single"], result[0]["single"] * 5 / 6)
+        for data, flag in ((rows, True), (split, False)):
+            with self.assertRaises(ValueError):
+                list(summarize_links(visits, labels, iter(data), halves=flag))
 
     def test_stripe_service(self):
         posts = [(i, i + 19) for i in range(0, 960, 20)]
@@ -758,6 +767,31 @@ class Occupancy(unittest.TestCase):
         for bad in [[], [(3, 5, 4, 5)], [(3, 5, 2, 1)], [(1, 15, 0, 2)]]:
             with self.assertRaises(ValueError):
                 decode_gaps((0, 14), [], bad)
+
+    def test_unissued_owner_overlap(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE NVTX_EVENTS(text,globalTid);
+                CREATE TABLE CUPTI_ACTIVITY_KIND_RUNTIME(globalTid,start,end,nameId);
+                CREATE TABLE StringIds(id,value);
+                INSERT INTO NVTX_EVENTS VALUES('ifn_scalar_step',7),('ifn_scalar_step',7);
+                INSERT INTO StringIds VALUES(1,'cudaStreamSynchronize_v3020'),
+                    (2,'cudaMalloc_v3020'),(3,'cudaEventRecord_v3020');
+                INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME VALUES
+                    (7,1,4,1),(7,3,7,2),(7,6,9,3),(8,0,14,1);
+            """)
+            # Device activity begins at 11, but its API entered at 8.
+            # The worker on thread 8 contributes no owner time.
+            calls = owner_calls(db, (0, 14))
+            rows = decode_gaps((0, 14), [(0, 14, "step")], [(11, 12, 8, 10)], calls)
+            self.assertEqual(rows["step"], dict(idle_ns=13, unissued_ns=10, in_api_ns=2,
+                             returned_ns=1, sync_ns=3, memory_ns=3, other_api_ns=1,
+                             outside_owner_api_ns=3))
+            db.execute("INSERT INTO NVTX_EVENTS VALUES('ifn_scalar_step',8)")
+            with self.assertRaises(ValueError):
+                owner_calls(db, (0, 14))
+        with self.assertRaises(ValueError):
+            decode_gaps((0, 3), [], [(1, 2, 0, 1)], [(1, 4, "cudaMalloc")])
 
     def test_decode_correlation_per_process_and_staged_peer_copy(self):
         with closing(sqlite3.connect(":memory:")) as db:

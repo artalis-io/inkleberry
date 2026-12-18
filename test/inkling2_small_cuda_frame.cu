@@ -73,6 +73,9 @@ __global__ void ifn_frame_scores(const float *state, const float *scales, const 
     scores[(blockIdx.z * gridDim.y + depth) * rows + r] = sum * (1.f / sqrtf(float(ifn_width)));
 }
 
+#if defined(IFN_SMALL_VECTOR_FRAME) && !defined(IFN_SMALL_SHORT_FRAME)
+#error "Vector frame reads require the short-frame implementation"
+#endif
 #ifdef IFN_SMALL_SHORT_FRAME
 constexpr int ifn_short_rows = 128;
 
@@ -81,7 +84,11 @@ constexpr int ifn_short_rows = 128;
 template<bool score>
 __global__ void ifn_frame_short(const float *state, const float *scales, const float *query,
                                 float *output, int rows, int archived) {
+#ifdef IFN_SMALL_VECTOR_FRAME
+    __shared__ __align__(16) float products[ifn_width];
+#else
     __shared__ float products[ifn_width];
+#endif
     const int row = blockIdx.x, depth = blockIdx.y;
     const auto *x = state + depth * ifn_width * rows + row;
     const float scale = score && depth >= archived ? scales[(depth - archived) * rows + row] : 1.f;
@@ -93,9 +100,25 @@ __global__ void ifn_frame_short(const float *state, const float *scales, const f
     if (threadIdx.x != 0)
         return;
     float sum = 0.f;
+#ifdef IFN_SMALL_VECTOR_FRAME
+    // Fetch four shared products together. Keep each FP32 add in channel order.
+    static_assert(ifn_width % 4 == 0);
+#pragma unroll 128
+    for (int d = 0; d < ifn_width; d += 4) {
+        float4 v;
+        asm volatile("ld.shared.v4.f32 {%0, %1, %2, %3}, [%4];" :
+                     "=f"(v.x), "=f"(v.y), "=f"(v.z), "=f"(v.w) :
+                     "r"(unsigned(__cvta_generic_to_shared(products + d))) : "memory");
+        sum += v.x;
+        sum += v.y;
+        sum += v.z;
+        sum += v.w;
+    }
+#else
 #pragma unroll 32
     for (int d = 0; d < ifn_width; ++d)
         sum += products[d];
+#endif
     output[(blockIdx.z * gridDim.y + depth) * rows + row] =
         score ? sum * (1.f / sqrtf(float(ifn_width))) : 1.f / sqrtf(sum / float(ifn_width) + 1e-6f);
 }

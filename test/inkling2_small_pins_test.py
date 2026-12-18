@@ -79,6 +79,26 @@ class PinCoverage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Impossible hit"):
             owner_masks(trace, tiers, 1, budget, 2)
 
+    def test_shared_misses_charge_one_bank_in_first_pick_order(self):
+        demand = [{"0": 9, "1": 7} for _ in range(48)]
+        stages, tiers = [], []
+        for g in range(2):
+            layers = range(24*g, 24*g+24)
+            start = [(l, e) for l in layers for e in range(2, 10)]
+            visits = [(l, list(range(8)) + list(reversed(range(8))), [0, 1]) for l in layers]
+            payload = sum(resident_bytes(l) for l, _ in start)
+            stages.append(dict(start=start, visits=visits, payload=payload, final=payload))
+            size = 2 * sum(resident_bytes(l) for l in layers)
+            tiers.append(dict(gpu=g, misses=48, hits=336, expert_upload_bytes=size,
+                              staged_upload_bytes=size, mxfp8_upload_bytes=16*resident_bytes(40)*g))
+        trace = dict(demand=demand, gpus=stages)
+        rows, _, stats = owner_masks(trace, tiers, 2, 0, 2, paired=True)
+        self.assertEqual(rows, [(l, 0) for l in range(48) for _ in range(2)])
+        self.assertEqual([s["misses"] for s in stats], [48, 48])
+        stages[1]["visits"][0][2].reverse()
+        with self.assertRaisesRegex(ValueError, "pair miss order"):
+            owner_masks(trace, tiers, 2, 0, 2, paired=True)
+
     def test_exact_budget(self):
         scores = {(0, 0): 3, (0, 2): 5, (40, 0): 4, (47, 1): 7}
         options = [subset for i in range(5) for subset in combinations(scores, i)]

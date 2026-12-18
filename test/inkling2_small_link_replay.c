@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Isolated Linux dual-GPU replay. Feed one line per nonempty layer:
 // step layer gpu0_misses gpu1_misses [gpu0_pin_mask gpu1_pin_mask].
+// --halves sends half of each missed bank to each device. Output counts are half banks.
 // --mixed compares staging with selected pinned banks. No provisioning in timers.
 // --continuous NV0 NV1 MX1 removes layer barriers for the measured format mix.
 // --write-through NV0 NV1 MX1 compares ring uploads to retained misses.
@@ -23,7 +24,7 @@ typedef struct {
     unsigned char *source, *pinned;
     void *target[8];
     size_t cursor;
-    int device, mixed, retain;
+    int device, mixed, retain, halves;
     unsigned nv, mx;
 } ifn_link;
 
@@ -58,6 +59,9 @@ static void ifn_transfer(ifn_link *link, unsigned layer, int slot, int mode, int
     size_t n = 4608 * 2304;
     size_t banks[2][4] = {{n, n / 8, n / 2, n / 16}, {2 * n, n / 16, n, n / 32}};
     size_t *sizes = banks[layer >= 40];
+    if (link->halves)
+        for (int i = 0; i < 4; ++i)
+            sizes[i] /= 2;
     size_t total = sizes[0] + sizes[1] + sizes[2] + sizes[3];
     ifn_require(total <= IFN_MAX_BANK);
     if (link->cursor + total > IFN_POOL)
@@ -196,6 +200,10 @@ static void *ifn_run(void *arg) {
             }
             for (unsigned i = 0; i < ifn_count; ++i) {
                 ifn_visit v = ifn_visits[i];
+                if (link->halves) {
+                    unsigned halves = v.count[0] + v.count[1];
+                    v.count[0] = v.count[1] = halves;
+                }
                 pthread_barrier_wait(&ifn_gate);
                 unsigned long long start = ifn_time();
                 for (unsigned j = 0; j < v.count[d]; ++j) {
@@ -242,6 +250,7 @@ static void ifn_schedule(int mixed) {
 }
 
 int main(int argc, char **argv) {
+    int halves = argc == 2 && !strcmp(argv[1], "--halves");
     int mixed = argc == 2 && !strcmp(argv[1], "--mixed");
     int retain = argc == 5 && !strcmp(argv[1], "--write-through");
     int continuous = retain || (argc == 5 && !strcmp(argv[1], "--continuous"));
@@ -250,7 +259,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--retained"))
         owners = retain = 1;
 #endif
-    ifn_require(argc == 1 || mixed || continuous || owners);
+    ifn_require(argc == 1 || halves || mixed || continuous || owners);
     ifn_link links[2] = {{0}};
     if (owners) {
         unsigned layer, mask;
@@ -285,6 +294,7 @@ int main(int argc, char **argv) {
     ifn_require(!pthread_barrier_init(&ifn_gate, NULL, 2));
     for (int d = 0; d < 2; ++d) {
         links[d].device = d;
+        links[d].halves = halves;
         links[d].mixed = mixed;
         links[d].retain = retain;
         ifn_require(!ifn_stage_open(&links[d].stage, cpus[d]));

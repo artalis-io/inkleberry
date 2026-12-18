@@ -12,7 +12,50 @@ from replay_small_continuation import replay
 from replay_small_stages import replay as frequency
 
 
-def attribute(trace, run, previous_tail=(0, 0)):
+def route_variants(routes, paired):
+    """Keep actual target routes. The optional final local row has no route record."""
+    useful, gated, real = [], [], []
+    for i, block in enumerate(paired):
+        layers = routes[i*48:(i+1)*48]
+        if len(layers) != 48 or any(l != j or len(ids) != 16 for j, (l, ids, *_) in enumerate(layers)):
+            raise ValueError("Invalid temporal layers")
+        rows = 1 + block["accepted"]
+        for row in range(rows):
+            useful.append([ids[8*row:8*row+8] for _, ids, *_ in layers])
+        for _, ids, *_ in layers:
+            real.append(ids)
+            gated.append(ids[:8*rows])
+    yield "actual", real
+    yield "gated", gated
+    for depth in (1, 2, 4):
+        packed = []
+        for offset in range(0, len(useful), depth):
+            for picks in zip(*useful[offset:offset+depth], strict=True):
+                packed.append([e for row in picks for e in row])
+        yield f"depth{depth}", packed
+
+
+def packing_cost(trace, paired, capacities, *, packing):
+    """Replay useful rows at identical residency, including perfect-draft sensitivities."""
+    result = {}
+    for name, rows in route_variants(trace["routes"], paired):
+        operands = sum(len(set(ids))*resident_bytes(i % 48) for i, ids in enumerate(rows))
+        uploads = []
+        for gpu, capacity in enumerate(capacities):
+            demand = {(l, int(e)): n for l, row in enumerate(trace["demand"])
+                      for e, n in row.items() if int(e) % 2 == gpu}
+            seeds = {k: 4 * min(7, isqrt(n) // 4) for k, n in demand.items()}
+            visits = [(i % 48, [e for e in ids if e % 2 == gpu], None) for i, ids in enumerate(rows)]
+            start = sorted(map(tuple, trace["initial"][gpu]), key=lambda k: demand.get(k, 0))
+            stage = dict(start=start, visits=visits, payload=capacity, final=capacity)
+            uploads.append(frequency(stage, seeds)["upload"])
+        result[name] = dict(uploads=uploads, operands=operands, passes=len(rows)//48)
+        if not packing:
+            break
+    return result
+
+
+def attribute(trace, run, previous_tail=(0, 0), *, packing=False):
     # A previous local tail can leave extra copies on the layer owner.
     # No stripe hit can use these. Exclude both keys and occupancy from
     # the fixed-capacity comparison, and bound them by observed tail bytes.
@@ -89,18 +132,14 @@ def attribute(trace, run, previous_tail=(0, 0)):
     # Compare like capacities. The real allocator can grow after prompt teardown.
     model = replay(trace, len(paired), totals)
     result["lru"] = sum(model["uploads"])
-    for gpu, capacity in enumerate(model["initial_bytes"]):
-        demand = {(l, int(e)): n for l, row in enumerate(trace["demand"])
-                  for e, n in row.items() if int(e) % 2 == gpu}
-        seeds = {k: 4 * min(7, isqrt(n) // 4) for k, n in demand.items()}
-        visits = [(l, [e for e in ids if e % 2 == gpu], None) for l, ids, *_ in trace["routes"]]
-        start = sorted(map(tuple, trace["initial"][gpu]), key=lambda k: demand.get(k, 0))
-        stage = dict(start=start, visits=visits, payload=capacity, final=capacity)
-        result["frequency"] += frequency(stage, seeds)["upload"]
+    costs = packing_cost(trace, paired, model["initial_bytes"], packing=packing)
+    result["frequency"] = sum(costs["actual"]["uploads"])
+    if packing:
+        result["packing"] = costs
     return dict(result)
 
 
-def analyze(control, capture):
+def analyze(control, capture, *, packing=False):
     source = json.loads((control / "verification.json").read_text())
     trial = json.loads((capture / "verification-trace.json").read_text())
     baseline, runs = source.pop("runs"), trial.pop("runs")
@@ -119,7 +158,7 @@ def analyze(control, capture):
         trace = json.loads((capture / f"routes-{i}.json").read_text())
         if any(sum(row.values()) != 8*len(run["prompt"]) for row in trace["demand"]):
             raise ValueError("Incomplete prompt counts")
-        yield dict(run=i, **attribute(trace, run, previous_tail))
+        yield dict(run=i, **attribute(trace, run, previous_tail, packing=packing))
         last = run["blocks"][-1]
         previous_tail = last["upload_bytes"] if last["rows"] == 1 else (0, 0)
 
@@ -128,6 +167,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("control", type=Path)
     parser.add_argument("capture", type=Path)
+    parser.add_argument("--packing", action="store_true", help="Compare actual and perfect temporal packing")
     args = parser.parse_args()
-    for row in analyze(args.control, args.capture):
+    for row in analyze(args.control, args.capture, packing=args.packing):
         print(json.dumps(row))

@@ -10,6 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import summarize
 from analyze_small_union import timings
+from analyze_small_forecast import deadlines, measure
 from analyze_small_mtp_uploads import attribute
 from analyze_small_pair_uploads import compare, fill_causes, route_lookback, solo_causes
 from replay_small_decode import HEADER, VECTOR, RECORD, LAYERS, STEPS, PROVENANCE, record, traffic, verify
@@ -20,6 +21,59 @@ from inkling2_small_energy import board_delta, meter
 
 
 class Decode(unittest.TestCase):
+    def test_forecast_filters_residents_and_preserves_device_bytes(self):
+        actual = list(range(8))
+        predicted = [3, 10, 0, 1, 2, 4, 5, 6]
+        rows = [[layer, 128, "0xf7", actual, actual[::-1], predicted, predicted, predicted]
+                for layer in range(48)]
+        size = 40 * resident_bytes(0) + 8 * resident_bytes(40)
+        r = measure(rows, 128, 1, [0, size])
+        self.assertEqual(r["missing"], size)
+        self.assertEqual(r["set_changes"], 0)
+        self.assertEqual(r["zero_1_useful"], size)
+        self.assertEqual(r["prior_8_useful"], size - resident_bytes(0))
+        self.assertEqual(r["last_4_extra"], size)
+        self.assertEqual(r["agree_8_extra"], size)
+        self.assertEqual(r["zero_overlap"], 7 * 48)
+        for index, value in [(0, 1), (1, 129), (2, hex(1 << 384)), (3, actual[::-1]),
+                             (4, [1] * 8), (5, [384] + predicted[1:]), (6, actual)]:
+            bad = deepcopy(rows)
+            bad[0][index] = value
+            with self.assertRaises(ValueError):
+                measure(bad, 128, 1, [0, size])
+        with self.assertRaises(ValueError):
+            measure(rows, 128, 1, [size, 0])
+        with self.assertRaises(ValueError):
+            measure(rows[:-1], 128, 1, [0, size])
+
+    def test_forecast_whole_bank_deadline(self):
+        actual = list(range(8))
+        predicted = [8, 1, 0, 3, 2, 5, 6, 7]
+        rows = [[layer, 128, "0xfc", actual, actual, predicted, predicted, predicted]
+                for layer in range(2)]
+        size = resident_bytes(0)
+        visits = {(0, 0): (1, 1), (0, 1): (1, 1)}
+        # One NVFP4 bank per card fits in 0.4 ms, none in 0.1 ms.
+        r = deadlines(rows, [0, 700000], [400000, 800000], visits)
+        self.assertEqual(r["matched_bytes"], 4 * size)
+        self.assertEqual(r["zero_useful"], size)
+        self.assertEqual(r["zero_extra"], size)
+        self.assertEqual(r["oracle_useful"], 2 * size)
+        short = int(0.0001 * 53.55 * 2**30)
+        self.assertEqual(r["oracle_partial_useful"], 2 * short)
+        self.assertEqual(r["zero_partial_extra"], short)
+        self.assertEqual(r["zero_partial_useful"], int(0.0004 * 53.55 * 2**30) - size + short)
+        self.assertEqual(r["early_oracle_useful"], 2 * size)
+        self.assertEqual(r["prior_useful"], size)
+        visits[0, 1] = (2, 0)
+        r = deadlines(rows, [0, 700000], [400000, 800000], visits)
+        self.assertEqual(r["excluded"], 1)
+        self.assertEqual(r["excluded_bytes"], 2 * size)
+        self.assertEqual(r["prior_useful"], 0)
+        for starts in ([0], [0, 400000], [0, 900000]):
+            with self.assertRaises(ValueError):
+                deadlines(rows, starts, [400000, 800000], visits)
+
     def test_energy_requires_two_distinct_boards_and_advancing_counters(self):
         self.assertEqual(board_delta([2**40, 100], [2**40+123, 350]), [123, 250])
         for a, b in (([42], [50]), ([3, 5], [8, 4]), ([3, 5], [3, 6])):
@@ -209,6 +263,15 @@ class Decode(unittest.TestCase):
                   dict(rows=2, proposals=[2], accepted=1, discarded=0, upload_bytes=[0, size]),
                   dict(rows=1, proposals=[], accepted=0, discarded=0, upload_bytes=[0, size])]
         run = dict(blocks=blocks, decode_upload_bytes=[2*size, 3*size], tokens=list(range(5)))
+        packed = attribute(trace, run, packing=True)
+        costs = packed.pop("packing")
+        self.assertEqual(packed, attribute(trace, run))
+        self.assertEqual([costs[k]["passes"] for k in ("actual", "gated", "depth1", "depth2", "depth4")],
+                         [2, 2, 3, 2, 1])
+        self.assertEqual(costs["actual"]["operands"] - costs["gated"]["operands"], size)
+        bank = sum(resident_bytes(l) for l in range(48))
+        self.assertEqual(costs["depth1"]["operands"], 24*bank)
+        self.assertEqual(costs["depth4"]["operands"], 8*bank + 2*size)
         result = attribute(trace, run)
         for k in ("shared", "anchor_only", "rejected_only", "rejected_reused", "accepted_only",
                   "rejected_critical", "tail"):

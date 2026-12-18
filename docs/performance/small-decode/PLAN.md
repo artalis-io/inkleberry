@@ -8254,3 +8254,742 @@ transfer comparisons. The spread controls imply about 57.3 GiB/s
 for this continuous mix, or 652 MiB/transition at 90 tok/s before
 compute. This still falls well short of delivering 923 MiB in that
 budget. Both cards returned idle and metrics remained active.
+
+### Can pinned sources sustain the wider cohorts?
+
+Replay the actual warm decode miss sequences from dec17BoundTrace
+(B=4) and dec17WideMeanTrace (B=8). Each stage owns 24 layers and
+processes two rows together. Count a shared missing expert once,
+in first-pick order. These traces lack the separate scalar upload
+log. Validate the reconstructed schedule against recorded miss IDs,
+cache accounting and staged byte totals on each card. Keep the
+original independent histories and upload volume fixed.
+
+Use core-1 dec18PinWide, base 6c9981e, CUDA 13.5, unchanged link
+harness (source SHA-256 prefix 8e57c6da3846, binary bab58d75168f).
+The export tool was 3fb213671f4d. dec18PinCheck verified identical
+replay JSON with d13b2181860c and identical B=2 retention schedules
+including warm-up. Run under the campaign reservation with guard
+and GPU UUIDs loaded. Use empty output directories.
+
+```sh
+C=/usr/local/cuda-13.5
+gcc -O3 -std=c11 -pthread -Wall -Wextra -Werror -I$C/include \
+  test/inkling2_small_link_replay.c -L$C/lib64 -Wl,-rpath,$C/lib64 -lcudart -o replay
+for tag in Bound WideMean; do
+  mkdir "$tag"
+  python3 -B tools/analyze_small_pins.py --paired-owners --export "$tag" \
+    "$RAW/dec17${tag}Trace" >"$tag/input.jsonl"
+done
+for i in Bound/1 WideMean/1 Bound/2 Bound/3 WideMean/2 Bound/4 Bound/5 Bound/6; do
+  for d in "$GPU0" "$GPU1"; do INKLEBERRY_TEST_GPU_UUID=$d guard /bin/true; done
+  timeout 470 taskset -c 16,17 ./replay --owners <"$i.txt" >"$i.out"
+done
+for tag in Bound WideMean; do
+  python3 -B tools/analyze_small_pins.py --paired-owners --replay "$tag" \
+    "$RAW/dec17${tag}Trace" >"$tag/output.jsonl"
+done
+```
+
+As in the B=2 replay, allow independent owners to run continuously
+without layer barriers or inference. Cycle synthetic 512 MiB pinned
+and 512 MiB pageable sources per GPU. Each cold start of the replay
+process represents one warm inference cohort. Exclude cohort zero
+from timing but carry its selected set into refresh accounting.
+Use 127 decode transitions per lane. Sum matching rounds across
+cohorts before taking the median and range of four alternating
+rounds. Time from first owner start to last finish.
+
+| Width | Cohorts | H2D GiB | Source | Direct bytes % | Median s (range) | GiB/s | Transitions/s |
+|---|---:|---:|---|---:|---|---:|---:|
+| 4 | 6 | 2,745.96 | Staged | 0 | 47.566 (47.510–47.637) | 57.73 | 64.08 |
+| 4 | 6 | 2,745.96 | Prompt | 22.59 | 42.635 (42.611–42.653) | 64.41 | 71.49 |
+| 4 | 6 | 2,745.96 | Future | 50.29 | 37.614 (37.561–37.660) | 73.00 | 81.03 |
+| 8 | 2 | 2,491.53 | Staged | 0 | 42.801 (42.758–42.885) | 58.21 | 47.48 |
+| 8 | 2 | 2,491.53 | Prompt | 15.22 | 39.774 (39.761–39.805) | 62.64 | 51.09 |
+| 8 | 2 | 2,491.53 | Future | 43.96 | 34.768 (34.709–34.822) | 71.66 | 58.45 |
+
+Direct reads bypass CPU staging. All bytes still cross PCIe. Select
+up to 61,420 MiB using prompt counts for absent experts or perfect
+future upload counts, weighting by exact bank size. Future maximizes
+coverage, which need not minimize time. No pin provisioning is timed.
+At the prior 46.01 GiB/s host copy rate, synchronous prompt refresh
+would add 5.597 s for 257.52 GiB at B=4 and 1.328 s for 61.10 GiB
+at B=8. That would lose 0.666 s at B=4 and save 1.699 s at B=8.
+The latter covers just two cohorts.
+
+#### Sensitivity to unlimited pinned coverage
+
+dec18PinIdeal used the same binary and CPUs on the largest upload
+cohort at each width. For Bound/2 and WideMean/1 replace each input
+mask with `awk '{print $1,2+($1>=24)}'`, repeat the guarded command
+above and read the three arms with owner_times. This makes source
+buffers direct on neither card, GPU 1 only, then both. GPU 1 carries
+more bytes on both schedules. Verified each modified row against
+its source and all 24 timestamps per cohort (start/end pairs).
+
+| Cohort | GiB | Staged s | Direct GPU 1 s | Direct both s | Both GiB/s | Both transitions/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Bound/2 | 576.77 | 9.728 | 6.700 | 6.019 | 95.82 | 84.40 |
+| WideMean/1 | 1,420.02 | 23.942 | 16.925 | 15.297 | 92.83 | 66.42 |
+
+At fixed traffic, 90 and 120 transitions/s require 102.18 and
+167.72 GiB/s respectively on those cohorts. Even granting the earlier
+107.1 GiB/s sustained aggregate copy rate, the heavy B=8 cohort
+needs 36.1% fewer bytes to fit that time budget, before allowing
+for imperfect overlap. These are transfer-only sensitivities. The
+GPU 1 arm assumes unrestricted coverage on that card. It cannot
+establish a gain from allocating the limited pin budget to GPU 1.
+
+**Decision.** Keep the staging implementation unchanged. Prioritize
+reducing the expert bytes per useful transition and check the volume
+by owner before testing any new placement. Neither replay qualifies
+an inference speedup. Both GPUs returned idle with metrics active.
+
+### Can predicting popularity or upcoming picks prevent enough reloads?
+
+**18 December, core-1.** Replay dec17BoundTrace and dec17WideMeanTrace
+as above. Use the actual starting contents, give each GPU its entire
+final payload from the start, charge whole banks, and hold the union
+of both rows through each visit. All results are modeled expert MiB
+per aggregate transition except the observed device counters. Exclude
+cohort zero. Sum both owners over 3,048 transitions at B=4 and 2,032
+at B=8. Keep the 24/24 split and visit order. No GPU work or timing.
+
+Raw dec18Popularity (initial counts), dec18NextDispatch (451a58cc82e1)
+and dec18ForecastCheck (d2b5885825c3). Reproduce from a checkout:
+
+```sh
+for tag in Bound WideMean; do
+  d="$RAW/dec17${tag}Trace"
+  python3 -B tools/replay_small_stages.py --counts --capacity \
+    "$d/protected/pair8192/interleaved.json" "$d" > "$tag.jsonl"
+done
+```
+
+**Popularity.** The causal estimates start with 32 times the prompt
+selection fraction per expert (count divided by total prompt tokens).
+Add one per distinct bank per visit. Decay with a half-life of 32 or
+128 aggregate transitions. The two offline comparisons instead rank
+by exact total visits or visits remaining after each use. Evict the
+lowest score with oldest touch breaking ties. Unlike Rolling 128 this
+experiment has no score saturation or matching-slot preference.
+Differences include the replacement rule. Neither oracle optimizes
+next-use distance. The fractional floor has perfect next-use knowledge
+and permits partial eviction.
+
+| Width | Observed | Rolling 128 | Decay 32 | Decay 128 | Total oracle | Remaining oracle | Fractional floor |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 922.53 | 875.67 | 1,075.60 | 927.86 | 733.40 | 644.78 | 523.63 |
+| 8 | 1,255.57 | 1,248.11 | 1,427.65 | 1,248.68 | 1,077.51 | 981.35 | 669.88 |
+
+**Next dispatches.** Separately retain Rolling 128 and its slot search.
+At the start of each 24-layer stage pass, protect the union of picks
+in the following N passes on this owner. Never fetch early. If the
+protected union plus current picks could cover all slots, protect only
+the current picks. A pass advances two independent lanes. The following
+pass can belong to another pair. This assumes knowledge of actual future
+routes and dispatch order, beyond what a single draft token supplies.
+
+| Width | Owner | Rolling 128 | N=1 | N=2 | N=4 | N=8 |
+|---|---|---:|---:|---:|---:|---:|
+| 4 | 0 | 369.12 | 367.50 | 361.16 | 354.31 | 344.76 |
+| 4 | 1 | 506.55 | 504.86 | 499.02 | 492.84 | 481.42 |
+| 4 | Both | 875.67 | 872.36 | 860.18 | 847.15 | 826.18 |
+| 8 | 0 | 534.44 | 531.18 | 525.33 | 511.50 | 495.40 |
+| 8 | 1 | 713.67 | 710.94 | 707.72 | 693.09 | 675.54 |
+| 8 | Both | 1,248.11 | 1,242.12 | 1,233.05 | 1,204.59 | 1,170.94 |
+
+**Decision.** Reject both causal replacements. Neither beats rolling
+on either panel. Even with eight future dispatches, at 90 and 120
+transitions/s the corresponding aggregate uploads require 72.61 and
+137.22 GiB/s. At B=8 even the remaining-count oracle needs 115.00
+GiB/s, above the measured 107.1 GiB/s concurrent pinned copy rate.
+These comparisons test retention only. Speculative verification could
+also amortize execution or change the visit order. The results do
+not estimate that effect or rule out other eviction strategies.
+
+Verification compared parsed JSON for all seven Bound and three
+WideMean cohorts, including warm-ups. The initial byte comparison
+stopped on a changed field order after moving ahead next to rolling.
+Running the second panel separately and comparing all fields by key
+gave exact equality across both replay versions.
+
+### Does verifying more tokens amortize the expert uploads?
+
+**18 December, core-1 CPU replay.** Distinguish two byte counts.
+Operands count each distinct selected expert bank once per layer
+per target pass. They estimate the weights a perfectly sharing
+kernel could consume, without measuring DRAM transactions. Uploads
+count the misses under the same frequency policy and initial contents.
+A repeated selection that already hits VRAM can reduce operands while
+saving zero PCIe traffic. All numbers below are MiB per useful target
+transition. No prediction of elapsed time, acceptance or draft cost.
+
+#### Independent cohorts with hypothetical perfect drafts
+
+Raw dec18PerfectPairs, replay_small_stages.py 2a7bb7f076ed. Repeat
+the capacity study on both archives with these arguments:
+
+```sh
+for tag in Bound WideMean; do
+  d="$RAW/dec17${tag}Trace"
+  python3 -B tools/replay_small_stages.py --capacity --temporal 1 2 4 8 16 -- \
+    "$d/protected/pair8192/interleaved.json" "$d" > "$tag.jsonl"
+done
+```
+
+Recover both device halves by pair and ordinal. In round-robin order,
+advance each independent pair by D consecutive positions per lane,
+including the current position. Keep the 127-position final tail.
+Compare separate passes in this same order against a single pass per
+turn with all 2D rows together, protecting the full layer union. Keep
+original score seeds, slot search and final payload limits. Give the
+grouped arm free correct proposals and unchanged routes. Count the
+same 3,048 and 2,032 warm transitions as the preceding study.
+Depth one agreed exactly between arms on every cohort.
+
+| Width | D | Separate uploads | Grouped uploads | GPU 0 | GPU 1 | Grouped operands |
+|---|---:|---:|---:|---:|---:|---:|
+| 4 | 1 | 922.46 | 922.46 | 388.02 | 534.45 | 7,258.32 |
+| 4 | 2 | 922.26 | 910.95 | 382.34 | 528.60 | 6,236.24 |
+| 4 | 4 | 922.47 | 899.71 | 375.97 | 523.74 | 5,238.24 |
+| 4 | 8 | 921.75 | 886.02 | 368.63 | 517.39 | 4,212.59 |
+| 4 | 16 | 914.63 | 855.04 | 350.90 | 504.14 | 3,219.13 |
+| 8 | 1 | 1,255.50 | 1,255.50 | 530.92 | 724.59 | 7,272.03 |
+| 8 | 2 | 1,256.14 | 1,226.29 | 516.76 | 709.54 | 6,253.67 |
+| 8 | 4 | 1,256.60 | 1,195.81 | 502.16 | 693.65 | 5,258.57 |
+| 8 | 8 | 1,254.91 | 1,153.56 | 481.73 | 671.83 | 4,234.95 |
+| 8 | 16 | 1,260.15 | 1,107.98 | 459.28 | 648.70 | 3,239.67 |
+
+Even at D=16 the heavier GPU would need 76.0 GiB/s at the B=8
+target of 120 transitions/s. These group widths are offline route
+experiments. They grant no extra capacity for drafts, KV or rollback.
+
+#### Replace only the rows of the recorded MTP1 trace
+
+Raw dec18RealPacking, analyze_small_mtp_uploads.py 5083210f9f91.
+All previously recorded attribution fields matched each of the 14
+requests in dec17MtpAttribution2. Preserve the striped replay's
+initial usable byte capacity and frequency seeds. Exclude one warm-up
+per input. The documentation tail lacks a route capture, so exclude
+that final local transition from every arm and denominator. Sum 762
+C transitions and 756 documentation transitions over six runs each.
+Earlier attribution divided paired bytes by all 127 transitions.
+
+```sh
+python3 -B tools/analyze_small_mtp_uploads.py --packing \
+  "$RAW/dec17MatchedResume/verify/mtp_striped" \
+  "$RAW/dec17MtpRoutes2/verify/mtp_striped" > costs.jsonl
+```
+
+Recorded keeps both rows including rejections. Gated removes just
+the discarded rows in hindsight and preserves block boundaries.
+Repack the retained rows in order at depths 1, 2 and 4 to test
+ideal sharing. The table gives modeled frequency-policy traffic
+on the recorded routes. The original captured runtime used LRU.
+
+| Target rows | C passes/request | C operands | C uploads | Docs passes/request | Docs operands | Docs uploads |
+|---|---:|---:|---:|---:|---:|---:|
+| Recorded | 82 | 8,498.48 | 869.97 | 105 | 10,434.81 | 839.72 |
+| Gated | 82 | 6,806.84 | 774.76 | 105 | 7,059.32 | 666.49 |
+| Depth 1 | 127 | 7,472.25 | 774.81 | 126 | 7,472.25 | 666.24 |
+| Depth 2 | 64 | 6,444.96 | 773.71 | 63 | 6,152.56 | 665.81 |
+| Depth 4 | 32 | 5,380.90 | 773.04 | 32 | 5,004.69 | 664.97 |
+
+**Decision.** Keep scalar decode. Perfect two-position grouping saved
+0.14% and 0.06% of modeled uploads. Real proposals increased them
+12.3% and 26.0%. The same ideal grouping saved about 14% in operands
+on both wider panels, yet only 1.2% and 2.4% of uploads versus the
+corresponding separate turns. Do not pursue a deeper draft to address
+PCIe traffic. Revisit speculation for shared dense computation and
+launch amortization once the scalar execution cost is lower.
+
+### Can the final attention convolution publish directly to the host?
+
+**18 December, core-1, 6c9981e.** Test the last copy on the scalar
+attention path. Allocate a private 18 KiB mapped host row lazily per
+stage sequence. Let the existing post-convolution kernel store its
+4,608 FP32 outputs there. Keep its stream drain, copy the result into
+the caller's buffer only on success, and free the mapped row during
+sequence teardown. Keep the existing device destination for prompt,
+multi-row and device callers. This removes one copy call per layer.
+The convolution still writes the same number of output bytes over PCIe.
+
+**Operator check.** Under the raw campaign root reproduce from
+dec18MapConv/run.sh and patch.py in a fresh sibling with HEAD sources
+at the revision above. instrument.patch SHA-256 prefix 7800dbcd021b.
+Use dec17GateShiftFinal/key.sh for both libraries with only
+-DIFN_SMALL_MAP_CONV added in map.sh. CUDA 13.5, sm_120a, contraction
+off. Control bd7b224905dc8c55, candidate 5271d204c1255dbf.
+After reserving and guarding both cards run:
+
+```sh
+taskset -c 16 python3 -B test/inkling2_small_gate_compare.py "$MODEL" "$PWD/nv.so" "$PWD/map.so"
+for tool in memcheck initcheck; do
+  /usr/local/cuda-13.5/bin/compute-sanitizer --tool "$tool" --error-exitcode 55 \
+    python3 -B test/inkling2_small_gate_compare.py "$MODEL" "$PWD/nv.so" "$PWD/map.so" --short
+done
+taskset -c 16 python3 -B test/inkling2_small_gate_compare.py "$MODEL" "$PWD/map.so" "$PWD/nv.so"
+```
+
+All compared output bytes matched. Both short checks reported zero
+errors. Across both orders each pass timed 2,400 calls per device
+after warm-up. Per-device medians were 142.32–144.28 µs for the
+control and 139.06–141.72 µs for direct output. Even 3 µs saved
+on every layer would only recover 0.144 ms per transition.
+
+**Inference.** dec18MapLong/run.sh derives measure.sh from
+dec17GateShiftLong. Its Python driver is 180fe39b150e, named host
+893193a77653. The exact CUDA sources are in dec18MapConv.
+Use the same guarded extended recipe, scan recycling, prompt profile,
+staging and seven 21,800-token inputs. Compare generation.json in
+{before,lanes,after}/long21800 using compare-solo-crossover --matched.
+Exclude the first generation, pool six fresh requests with 511
+transitions each. ITL uses nearest rank in ms. Energy sums both board
+counters during decode. Low-priority compilation of the query split
+overlapped part of the first control on separate CPUs.
+
+| Arm | Decode tok/s | Prefill tok/s | ITL p50/p95/p99 | Upload MiB/step | GPU J/step | Six requests s |
+|---|---:|---:|---|---:|---:|---:|
+| Original | 33.138 | 2,096.81 | 29.02/38.01/46.22 | 147.16 | 11.239 | 154.904 |
+| Mapped | 33.414 | 2,095.51 | 28.79/37.84/46.08 | 147.14 | 11.603 | 154.177 |
+| Return | 33.046 | 2,097.38 | 29.09/38.16/46.04 | 147.16 | 11.676 | 155.143 |
+
+All 21 generations matched the archived token IDs, both full logit
+hashes, prompt picks and remote counts. No observed swaps or fresh
+storage bytes. All arms peaked at 93,358/94,880 MiB sampled. Peak
+process RSS was 380,782,216 KiB. Both cards returned idle.
+
+**Decision.** Leave this as a scratch experiment. Decode gained
+0.97% over the control midpoint with per-request wins on 4/6 and
+6/6. P99 and energy remained inside the control range. One candidate
+process and a larger observed gain than suggested by the isolated
+screen leave substantial uncertainty. At 33.414 tok/s another
+4.93 ms per transition is required to reach 40.
+
+### Can the peer compute a suffix of the query projection?
+
+**18 December, core-1.** The packed gate and Q use the same normalized
+input. Extend the existing peer BF16 projection with complete output
+rows from the end of Q. Place them first, ahead of the gate, relative
+and sink rows in the packed return. Compute only the leading rows on
+the layer owner. Move the query scratch directly before the gate so
+the existing copy fills the suffix without a new launch or fence.
+No KV moves. Keep full Q available locally for prompts and fallback.
+
+**Estimate.** dec18QueryModel/run.sh rechecks all 24,528 calls and
+reproduces dec17GateShiftTrace/packed.json before estimating savings.
+Scale the Q and peer durations by their respective new row counts.
+Compare the later of Q completion and peer download completion before
+and after. Hold other gaps constant. At unchanged copy costs the
+1,024 and 1,536 splits predict 0.293 and 0.362 ms saved per transition.
+Scaling both copy leg durations by the new payload gives 0.284 and
+0.341 ms. This assumes projection time varies linearly with rows.
+
+**Measurement.** Raw dec18QueryTail/run.sh and patch.py. Base 6c9981e,
+instrument.patch 88539d8dd172. Apply to a clean scratch tree and use
+the same operator commands as dec18MapConv. Replace map.so with
+q1024.so or q1536.so and compile each from that experiment's control
+build.sh with -DIFN_SMALL_QUERY_TAIL=1024 or 1536. Control bd7b224905dc,
+variants 0f54a3037b99 and 2d2dece84ef8. All byte checks passed,
+including prompt-to-decode handoff. Short memcheck and initcheck
+reported zero errors on both. No mapped convolution in this screen.
+
+| Extra rows | Control p50 µs | Split p50 µs | Control p95 µs | Split p95 µs |
+|---|---:|---:|---:|---:|
+| 1,024 | 143.05 | 144.24 | 173.48 | 162.87 |
+| 1,536 | 142.48 | 144.40 | 167.79 | 154.79 |
+
+Median of ten device/pass statistics per arm, 2,400 timed calls each.
+Both process orders included. These statistics mix local and global
+layers and cannot predict request tail latency. The extra peer weights
+cost 216 and 324 MiB per card plus scratch. Each transfer leg grows
+by 4 or 6 KiB per layer.
+
+**Decision.** Reject uniform query splitting before full generation.
+The median regressed despite modeled slack. The faster p95 warrants
+separating dynamic layers from ordinary layers before attributing
+any gain. Keep the existing query owner. Metrics remained active,
+inference remained inactive and both cards returned to idle.
+
+**Layer check.** dec18QueryLayers/run.sh repeats both orders and
+libraries, changing only timing buckets in inkling2_small_gate_compare.py.
+Bucket by device and layer index modulo six equal to five. All output
+comparisons passed. Median of ten per-device pass medians, µs:
+
+| Rows | Sliding control | Sliding split | Global control | Global split |
+|---|---:|---:|---:|---:|
+| 1,024 | 142.28 | 143.86 | 166.62 | 162.10 |
+| 1,536 | 142.26 | 144.08 | 166.45 | 152.25 |
+
+For 1,536 rows all global split medians (151.94–152.33) beat all
+controls (163.74–167.50), while every sliding median regressed.
+Weighting just the global difference by eight layers gives 0.114 ms
+per transition at the short positions in this test. Replicating only
+the four peer matrices per device would cost 54 MiB each. This narrow
+opportunity cannot explain the remaining multi-millisecond gap. Defer
+the layer-specific branch. Both cards returned idle.
+
+### Can device-resident frame computation remove scalar host boundaries?
+
+**18 December, core-1.** Measure the cost before moving ownership.
+dec18FrameGaps/measure.py replays the key-first English trace
+dec17GateShiftTrace/trial/long21800.sqlite. Within each NVTX attention
+and post range, place the first kernel start and the last kernel end
+across both GPUs. Check that the corresponding 18 KiB download starts
+after the last kernel and finishes inside the range. All 49,056
+downloads reconciled over 511 transitions.
+
+| Kernel boundary | Count | Median µs | Total ms/transition |
+|---|---:|---:|---:|
+| Attention to post | 24,528 | 47.31 | 2.313 |
+| Post to attention, same owner | 23,506 | 50.80 | 2.647 |
+| Post to attention, change owner | 511 | 92.49 | 0.093 |
+
+These gaps include copies, CPU arithmetic, scheduling and profiler
+overhead. They exclude embedding and head boundaries. The same-owner
+4.96 ms is a generous budget for replacement, since some transfers
+and submission work would remain.
+
+**Isolate the arithmetic.** The new test/inkling2_small_frame_cost.cu
+uses the actual short-frame kernels on deterministic packed state for
+each attention and post projection. Retain the three serial FP32
+reductions in channel order. Each GPU handles its ordinary 24 layers,
+including one- and three-branch queries and block boundaries. Preload
+all inputs. No residual updates, archive maintenance, owner handoff,
+attention, MoE or transfer of the resulting rows inside this timer.
+
+The first arm copies the scores out, evaluates host softmax and copies
+the probabilities back. The two diagnostic arms retain the computation
+of scores but feed the recorded probabilities directly into the mixture.
+One submits individual kernels and one captures them on the per-thread
+stream. Check graph sizes of 237 and 240 kernels respectively for GPUs
+0 and 1. Restore clean scratch before each sweep and compare the entire
+allocation bytewise with the live-softmax arm after timing. Frozen
+probabilities are valid only on that fixture. They cannot serve requests.
+
+**Implementation.** IFN_SMALL_VECTOR_FRAME in the Small qualification
+source aligns the short reduction buffer to 16 bytes, loads four adjacent
+products per shared-memory instruction and adds them in the original
+scalar order. No reassociation or new storage. The existing path remains
+the default. dec18FrameGraph first measured the unmodified kernels.
+dec18FrameVector stopped before CUDA execution on an unexpanded pragma.
+dec18FrameVector2 and dec18FrameMore used a constant to sweep unrolling.
+At 8/16/32/64/96/128 vector loads per unrolled group, median graph times
+were 3.772/3.454/3.294/3.245/3.209/3.192 ms. The raw live output
+hash matched a7bab6790f75 across variants. Keep 128 for the experiment.
+
+**Reproduction.** Raw dec18FrameFinal/run.sh, base 6c9981e, Small CUDA
+frame source ca502afbcd41, cost fixture 529ae0d08504. Use the existing
+dual UUID reservation, both idle guards and CUDA 13.5 environment.
+From the checkout:
+
+```bash
+for i in 0 1; do
+  flags=()
+  if [[ "$i" = 1 ]]; then flags=(-DIFN_SMALL_VECTOR_FRAME); fi
+  nvcc --default-stream per-thread -std=c++20 -O3 --Werror all-warnings \
+    --fmad=false -arch=sm_120a -Itest "${flags[@]}" \
+    test/inkling2_small_frame_cost.cu -o "cost$i"
+done
+taskset -c 16 ./cost0 >regular0.log
+taskset -c 16 ./cost1 >regular1.log
+taskset -c 16 ./cost0 >regularreturn.log
+for tool in memcheck initcheck; do
+  compute-sanitizer --tool "$tool" --error-exitcode 55 ./cost1 quick
+done
+```
+
+Sum the two sequential GPU durations by arm and round. Rotate arm order
+after one excluded warm-up. Median of 24 sums in ms, range in parentheses.
+
+| Build | Live softmax | Frozen | Frozen graph |
+|---|---:|---:|---:|
+| Control | 4.929 (4.917–5.024) | 3.856 (3.848–3.865) | 3.785 (3.775–3.791) |
+| Vector | 3.972 (3.950–4.009) | 3.264 (3.259–3.285) | 3.193 (3.189–3.202) |
+| Return | 4.929 (4.916–4.993) | 3.849 (3.845–3.867) | 3.776 (3.773–3.788) |
+
+Both sanitizer runs had zero errors. Independently build the shortcheck2
+frame shadow recipe with -DIFN_SMALL_VECTOR_FRAME added to frame.sh.
+dec18FrameFinal checked both projections against the CPU on all layers
+at 1, 2, 7, 32 and 128 rows, including rejection and recovery for malformed
+gain. The 129 versus 127+2 resident split matched. The earlier vector
+prototype also reduced median synchronous resident frame time by 3.0–7.6%
+at 2/4/8/16/32/64/128 rows in dec18FrameResident, six samples per arm.
+Both GPUs returned idle with metrics active.
+
+**Decision.** Retain the opt-in frame experiment. Live frame time fell
+19.4% but still exceeds the earlier 2.858 ms named CPU preparation.
+With frozen probabilities and graph replay, the measured difference
+from the same-owner gap is only about 1.77 ms before omitted work.
+These are different fixtures, not a projected inference speedup. Defer
+the scalar ownership change. No inference path or numerical profile changes.
+
+### Can delayed expert pinning restore prefill with ordered value lookahead?
+
+On 18 December replay dec17BlendLong/before with its archived inputs,
+driver 2147202c7d68, CUDA 7c04a97bbc6b, host 893193a77653 and stage
+f8145faad052. Change only the backing policy in the middle process.
+Use dec18LatePins/run.sh and config.sh under the campaign root.
+From that configuration run the following in a fresh subshell per arm,
+setting OUT to a separate directory and keeping SCAN_FORMAT_BANDS=0.
+
+```sh
+# Before and after
+unset PROMPT_PIN_AFTER_MIB
+EXPERT_PINNED_MIB=0 bash tools/benchmark_small_campaign.sh extended
+# Delayed
+EXPERT_PINNED_MIB=61420 PROMPT_PIN_AFTER_MIB=157696 \
+  bash tools/benchmark_small_campaign.sh extended
+```
+
+B=1, seven 21,800-input dev prompts with 512 outputs per arm. Exclude
+the first request from pooled results. Each remaining prompt contributes
+511 decode intervals. Use summarize --solo-turnover and sum each
+phase's expert tier counters. Divide pinned payload by total uploads.
+The historical 2,344 tok/s rotation used one output and different
+retention settings. This test measures prefill alongside real decode.
+
+| Metric | Before | Delayed | After |
+|---|---:|---:|---:|
+| Initial TTFT s | 22.23 | 32.81 | 22.31 |
+| Fresh median TTFT s | 10.31 | 10.62 | 10.33 |
+| Prefill tok/s | 2,097 | 1,999 | 2,093 |
+| Decode tok/s | 34.949 | 34.138 | 34.859 |
+| ITL p50/p95/p99 ms | 27.53/36.57/44.40 | 27.98/37.72/47.48 | 27.58/36.27/43.78 |
+| Prompt upload GiB/request | 172.04 | 173.23 | 172.15 |
+| Decode upload MiB/transition | 147.14 | 171.14 | 147.16 |
+| Direct pinned share, prompt/decode | 0/0% | 20.77/40.21% | 0/0% |
+| Board J/transition | 10.72 | 11.26 | 11.19 |
+| Six requests s | 150.12 | 155.23 | 150.46 |
+
+All 21 matched archived predictions, prefill and decode logit digests,
+prompt picks and remote counts. No observed swap or fresh process
+storage reads. Sampled peaks 93,358/94,880 MiB on the GPUs in each
+arm. Peak RSS 380,933,528 KiB. Both devices returned idle and the
+service state stayed unchanged.
+
+Reject this combination. The policy makes pinned sources eligible for
+earlier device eviction. Decode payload rose 16.3% and the candidate
+lost to both controls on five of six prompts. Against their midpoint
+decode fell 2.2% and prefill fell 4.5%. The first two fresh requests
+account for about 3 s of extra prefill time. Two later prompts beat
+both controls. This one crossover cannot isolate the effect of pinning
+at fixed residency. Retain the bounded staging teams.
+
+### What is the scalar owner doing while no GPU work is pending?
+
+On 18 December replay both checked dec17BlendTrace captures with the
+lookahead, key-first and format-band settings above. Raw dec18Owner
+contains run.sh and the two JSON reports. One 511-transition dev
+continuation per family. Include gaps between steps.
+
+```sh
+for t in Long/long21800 Code/long8192; do
+  python3 -B tools/analyze_small_submit.py --decode --owner "$RAW/dec17BlendTrace/$t.sqlite"
+done
+```
+
+Of both-device idle time, split only intervals where no matching API
+has begun for a pending kernel or copy. Intersect with runtime calls
+on the thread issuing ifn_scalar_step, giving synchronization calls
+precedence over memory management, then other APIs. Exclude worker
+thread calls from this subdivision. Each idle union matches the
+archived activity_s.neither to the nanosecond. Units are ms/step.
+
+| Interval | Long | Code |
+|---|---:|---:|
+| Traced wall | 30.849 | 39.686 |
+| Both idle | 9.933 | 12.890 |
+| Pending after API return | 2.341 | 2.676 |
+| Pending inside API | 1.263 | 1.647 |
+| Unissued total | 6.329 | 8.566 |
+| ↳ Stream, event or device synchronize | 0.175 | 0.252 |
+| ↳ Memory query, allocation or free | 0.387 | 0.807 |
+| ↳ Other owner CUDA calls | 0.358 | 0.363 |
+| ↳ Outside owner CUDA calls | 5.409 | 7.144 |
+
+The two host preparation spans account for 2.911 / 3.014 ms outside
+owner calls. Lead, refill and drain contribute 0.822 / 2.374 ms
+outside those calls. These intervals include host computation, waits
+and profiler overhead. A synchronization dependency can delay future
+work even when the API call overlaps earlier GPU work.
+
+Subtracting every unissued interval leaves 24.520 / 31.120 ms.
+Removing every idle interval leaves 20.916 / 26.796 ms at fixed
+device activity. Even the latter exceeds the 25 ms target on code.
+These are sensitivities within traced timelines. They motivate
+measuring dual-link service at fixed misses before restructuring the
+owner. Use unprofiled runs to judge candidate throughput.
+
+### Would splitting each missed expert evenly across the GPUs help?
+
+**18 December, core-1.** Measure the transfer part of an alternative
+to expert ID parity before changing the layout. Feed the two
+dec17LinkReplay visit lists to the same guarded link replay as above.
+Use whole / --halves / whole, separate processes. Raw dec18Half/run.sh
+and results.sh, source based on 6c9981e. Both traces re-exported
+exactly from dec17BlendTrace. Keep the two 512 MiB rotating synthetic
+sources per device (one pageable and one pinned), worker placements,
+1 MiB tile size, two three-slot staging teams, eight destination slots
+per device and per-expert drains. Before timing, verify copies back
+byte for byte for both formats on both cards in all three modes.
+
+In --halves, each owner sends half of all four extents for every
+miss. Both owners handle the original sum of misses at that visit.
+The analyzer checks both half counts against the original visit,
+includes both timelines even for a formerly single-link upload and
+charges the original number of whole bytes. No change to miss order
+across layers or total payload. Prepacked halves only. No reshaping,
+peer exchange, arithmetic, competing compute or changed cache misses
+in these times. This experiment measures transfer feasibility only.
+
+```sh
+# After the existing UUID guards and strict link replay build.
+timeout 360 taskset -c 6,7 ./replay --halves <visits >times
+python3 -B tools/analyze_small_link.py "$trace" "$report" --replay times --halves
+```
+
+Per process take the median of four alternating rounds. Each round
+sums the first active owner start to last active owner finish per
+visit over 511 transitions including zero-miss steps. Late slowest
+uses the original 20 slowest steps after step 128. All cells in ms
+per transition. Code has 9,492 visits and Long has 3,478.
+
+| Source | Whole | Halves (range) | Whole return | Late slowest whole / halves / return |
+|---|---:|---:|---:|---:|
+| Code staged | 11.392 | 11.628 (11.586–11.659) | 11.090 | 38.55 / 38.52 / 37.40 |
+| Code pinned chunks | 8.916 | 6.412 (6.126–7.310) | 8.909 | 26.76 / 19.50 / 26.80 |
+| Code pinned banks | 8.428 | 6.013 (5.699–6.560) | 8.430 | 25.30 / 19.54 / 25.30 |
+| Long staged | 3.271 | 3.526 (3.449–3.537) | 3.279 | 8.42 / 9.04 / 8.45 |
+| Long pinned chunks | 2.835 | 2.131 (1.926–2.384) | 2.831 | 7.03 / 5.47 / 7.03 |
+| Long pinned banks | 2.679 | 1.862 (1.604–2.034) | 2.680 | 6.66 / 4.93 / 6.65 |
+
+On formerly single-link visits, pinned-bank throughput rose from
+52.47 to 84.96 GiB/s on code and 52.49 to 82.31 on Long. Staged
+throughput on the same visits reached only 44.15 and 43.10 GiB/s
+with halves. Relative to the midpoint, overall staged intervals grew
+3.4% and 7.7%. Even the all-pinned bank comparison recovered only
+2.42 and 0.82 ms before paying for any cross-device exchange.
+The synthetic source fits into locked memory, unlike the full host
+tier. Keep whole-expert ownership. Both GPUs returned idle with
+metrics active and the inference service still inactive.
+
+### Can the target router identify a cold expert one layer early?
+
+**18 December, core-1, diagnostic only.** During each scalar transition
+make three private copies of the input frame, reuse ifn_small_mlp_input
+with the target layer's original normalization and depth weights, then
+score each with the resident BF16 router and ifn_small_probe_rank.
+The production computation reads none of the estimates. Also score the
+actual normalized input to check selected set membership. Dispatch sorts
+by ID for reduction. Comparing that ordering with descending score order
+would count spurious differences.
+
+- Zero uses current hidden state with the attention contribution set to zero.
+- Last substitutes the same layer's previous token attention contribution
+  after convolution. Clear it between requests. The first step uses zero.
+- Prior substitutes the preceding layer's pre-expert residual for the
+  current hidden state and zero for current attention. This can start at
+  the preceding post callback. Skip layer zero.
+- Agree keeps the intersection of Zero and Last in Zero rank order.
+
+Run the estimates at the real post callback for observation, without
+issuing speculative transfers. Record both directory masks before
+refill. Filter out predictions already present on their parity owner.
+This grants even Prior the directory at target lookup. Count every
+incorrect nonresident prediction as extra bytes. Give no reuse credit
+for a possible later hit. Use each layer's actual bank size. Reconcile
+missing bytes against both device counters on every request.
+
+**Reproduction.** Raw dec18ForecastRoute/run.sh and stats.sh. In a
+disposable checkout of 6c9981e, generate the row-dots host variant and
+apply the capture patch before compiling. Only the diagnostic host and
+Python driver change from dec17BlendLong/format and dec17BlendCode/format.
+CUDA 7c04a97bbc6b, stage f8145faad052. Diagnostic host dae7f49c7325,
+C source bd125a2a57f8 and Python source 76999d4301c7. The driver
+writes IDs and residency masks under the raw output directory.
+Keep the diagnostic out of timed runs.
+
+```sh
+python3 -B docs/performance/small-decode/row-dots.py <test/inkling2_small_text.c >row.c
+mv row.c test/inkling2_small_text.c
+git apply docs/performance/small-decode/forecast.patch
+# Use dec17RowNamed/candidate.sh with its existing frame and decoder inputs.
+# Under the original guarded rotation environment, once per family
+SCAN_FORMAT_BANDS=1 bash tools/benchmark_small_campaign.sh extended
+# Replay against the earlier Nsight capture of the first fresh prompt
+for arm in Long Code; do
+  n=21800
+  if [ "$arm" = Code ]; then n=8192; fi
+  python3 -B tools/analyze_small_forecast.py "$RAW/dec18ForecastRoute/$arm/long$n" "$n" \
+    --timing "$RAW/dec17BlendTrace/$arm/long$n.sqlite" "$RAW/dec17LinkReplay/$arm.txt"
+done
+```
+
+**Correctness.** All 14 generations matched the archived prompt picks,
+remote counts, output IDs and both logit digests. No sampled process
+swap. The shadow router on the actual input matched all 343,392
+eight-expert sets. First-step Last matched Zero on every layer. For
+each family exclude the startup request and pool six fresh prompts
+with 511 transitions each. Long transferred 143.26 MiB per transition,
+Code 455.79. Count full predicted top eights, omitting residents.
+Overlap is the average number of correct selections including hits,
+per eligible layer. Precision is useful divided by predicted bytes.
+Coverage is useful divided by actual missing bytes.
+
+| Workload and estimate | Overlap | Useful MiB | Extra MiB | Precision | Coverage |
+|---|---:|---:|---:|---:|---:|
+| Long Zero | 4.82 | 72.66 | 820.06 | 8.1% | 50.7% |
+| Long Last | 4.92 | 47.58 | 191.44 | 19.9% | 33.2% |
+| Long Prior | 4.39 | 46.72 | 755.96 | 5.8% | 32.6% |
+| Long Agree | 3.77 | 37.75 | 67.41 | 35.9% | 26.4% |
+| Code Zero | 5.47 | 267.67 | 689.25 | 28.0% | 58.7% |
+| Code Last | 5.36 | 204.95 | 206.62 | 49.8% | 45.0% |
+| Code Prior | 5.07 | 211.67 | 687.50 | 23.5% | 46.4% |
+| Code Agree | 4.46 | 171.40 | 66.97 | 71.9% | 37.6% |
+
+**Filtering.** In raw rank3.py first count each nonresident Prior
+prediction by layer and predicted rank on fresh prompts 1–3. Keep
+buckets with at least 16 observations and at least two thirds correct.
+Apply only those buckets to prompts 4–6. On Long, 16 buckets gave
+52.7% precision and 1.45% coverage. On Code, 99 gave 73.8% and 10.8%.
+Also conditioning on 0, 1 or 2+ earlier misses in layers L−5 through
+L−2 in the same step reduced coverage to 1.15% and 8.99%. This split
+uses development data. It grants unlimited time to complete guesses.
+
+**Lead time.** Use the earlier, unmodified Nsight timeline of the
+first fresh request. Skip visits where miss counts differ on either
+GPU between captures. Long excludes 9 of 24,528 visits and retains
+155.57 MiB/transition. Code excludes 3 and retains 530.97. Simulate
+each link at 53.55 GiB/s, half the measured concurrent pinned rate.
+Grant free prediction, free staging and exclusive bandwidth until the
+target post callback starts. Ignore contention with current expert
+transfers, compute, allocation and eviction. Issue in predicted order
+per device. Count whole experts available by then and, separately,
+credit any useful partial next transfer. Partial credit assumes bytes
+can be retained until demand. The oracle knows all true misses at
+release. Prior and its oracle start at the previous post entry and
+exclude layer zero. Other estimates start at target attention entry.
+Percentages use all matched missing bytes including layer zero.
+
+| Release and estimate | Long complete | Long incl. partial | Code complete | Code incl. partial |
+|---|---:|---:|---:|---:|
+| Previous post, oracle | 83.72% | 94.41% | 86.59% | 92.91% |
+| Previous post, Prior | 27.68% | 30.90% | 46.86% | 50.24% |
+| Attention, oracle | 15.29% | 60.74% | 9.53% | 51.91% |
+| Attention, Zero | 6.79% | 30.97% | 6.15% | 33.83% |
+| Attention, Last | 4.57% | 19.42% | 4.83% | 27.80% |
+| Attention, Agree | 3.57% | 16.11% | 4.25% | 24.66% |
+
+**Decision.** Reject unconditional cross-layer uploads. Prior would
+send an extra 618.62 / 530.74 MiB per transition with partial credit.
+Agree during attention is more selective on Code (130.94 useful and
+32.90 extra MiB), yet Long still wastes 46.71 to cover 25.07 MiB.
+Even at the ideal per-link rate a serial 130.94 MiB costs 2.39 ms.
+These modeled bytes are not a measured wall-time improvement. A
+credible trial needs bounded partial buffers, useful prefix retention
+and demand priority, with an explicit charge for the two extra router
+passes. Neither activation estimates nor their schedules are enabled.
+Both devices returned idle and the service state stayed unchanged.

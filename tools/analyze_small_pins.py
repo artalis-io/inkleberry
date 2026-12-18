@@ -69,14 +69,14 @@ def schedule(trace, chosen):
             yield (*divmod(i, 48), *map(len, pair), *masks)
 
 
-def owner_masks(trace, tiers, transitions, budget, prompt_tokens, capacities=(None, None)):
-    """Two stage-local scalar owners. Preserve exact per-device upload order."""
+def owner_masks(trace, tiers, transitions, budget, prompt_tokens, capacities=(None, None), *, paired=False):
+    """Stage-local owners. Preserve exact per-device upload order."""
     if len(trace["gpus"]) != 2 or len(tiers) != 2 or len(trace["demand"]) != 48 or transitions <= 0:
         raise ValueError("Invalid stage geometry")
     cold, actual, ordered, stats = {}, Counter(), [], []
     for gpu, (stage, tier) in enumerate(zip(trace["gpus"], tiers)):
         start = set(map(tuple, stage["start"]))
-        stats.append(account(stage, gpu, tier, transitions, rows=1, capacity=capacities[gpu]))
+        stats.append(account(stage, gpu, tier, transitions, rows=2 if paired else 1, capacity=capacities[gpu]))
         for l in range(24 * gpu, 24 * (gpu + 1)):
             row = trace["demand"][l]
             if (not row or sum(row.values()) != prompt_tokens * 8 or
@@ -84,8 +84,18 @@ def owner_masks(trace, tiers, transitions, budget, prompt_tokens, capacities=(No
                         for e, n in row.items())):
                 raise ValueError("Invalid prompt demand")
             cold.update({(l, int(e)): n for e, n in row.items() if (l, int(e)) not in start})
-        fills = [(l, e) for l, picks, missing in stage["visits"] for e in picks if e in missing]
-        if (fills != list(map(tuple, stage["uploads"])) or tier["staged_upload_bytes"] != stats[-1]["uploaded"]):
+        # Paired traces record unique absent IDs in first-pick order
+        # before the owner sweeps both rows. A shared miss loads once.
+        fills = []
+        for l, picks, missing in stage["visits"]:
+            ordered_ids = [e for e in dict.fromkeys(picks) if e in missing]
+            if paired and ordered_ids != missing:
+                raise ValueError("Unexpected pair miss order")
+            fills.extend((l, e) for e in ordered_ids)
+        if not paired or "uploads" in stage:
+            if "uploads" not in stage or fills != list(map(tuple, stage["uploads"])):
+                raise ValueError("Upload records disagree")
+        if tier["staged_upload_bytes"] != stats[-1]["uploaded"]:
             raise ValueError("Upload records disagree")
         actual.update(fills)
         ordered.extend(fills)
@@ -146,23 +156,38 @@ def owner_times(lines):
     return durations
 
 
-def owners(directory, budget, export, replay, retain):
+def owners(directory, budget, export, replay, retain, *, paired=False):
     pools = [OrderedDict(), OrderedDict()]
     panel = json.loads((directory / "protected/pair8192/interleaved.json").read_text())
-    if (panel["tc_interleave"] != "scalar" or len(panel["prompts"]) != 2 * len(panel["runs"])
-            or panel["layer_cut"] != 24 or len(panel["runs"]) < 2 or not panel["decode_stage"]
+    if len(panel["runs"]) < 2:
+        raise ValueError("Expected warm-up and timed runs")
+    width = len(panel["runs"][0]["lanes"])
+    if (panel["tc_interleave"] != ("stage-pairs" if paired else "scalar")
+            or width not in ((4, 8) if paired else (2,)) or (paired and retain)
+            or len(panel["prompts"]) != width * len(panel["runs"])
+            or panel["layer_cut"] != 24 or not panel["decode_stage"]
             or panel["expert_pinned_mib"] or not 2 <= panel["generate"] <= 513):
-        raise ValueError("Expected unpinned B=2")
+        raise ValueError("Expected unpinned stage owners")
+    transitions = width * (panel["generate"] - 1)
     previous = set()
     for i, run in enumerate(panel["runs"]):
-        if (run["stage_trial"] != "two-stage-handoff-v1" or run["paired_steps"] or len(run["lanes"]) != 2
-                or run["cache_trial"] != "stage-local-sqrt7-match32" or run["swap_bytes"] != [0, 0, 0]
+        if (len(run["lanes"]) != width or run["swap_bytes"] != [0, 0, 0]
                 or any(len(l["tokens"]) != panel["generate"] for l in run["lanes"])):
             raise ValueError("Invalid stage pair")
+        if paired:
+            from inkling2_small_tc_pair import stage_ownership
+            stage_ownership(run, width, paired=True)
+            if (run["paired_steps"] != transitions // 2 or run["cache_trial"] not in
+                    ("stage-local-sqrt7-match32", "stage-local-sqrt7-match32-mean")):
+                raise ValueError("Invalid paired ownership")
+        elif (run["stage_trial"] != "two-stage-handoff-v1" or run["paired_steps"]
+              or run["cache_trial"] != "stage-local-sqrt7-match32"):
+            raise ValueError("Invalid scalar ownership")
         trace = json.loads((directory / f"routes{i}.json").read_text())
         limits = tuple(panel["cache"][k] << 20 for k in ("expert_vram_mib", "second_vram_mib"))
-        rows, chosen, stats = owner_masks(trace, run["decode_expert_tiers"], 2 * (panel["generate"] - 1),
-                                          budget, sum(map(len, panel["prompts"][2*i:2*i+2])), limits)
+        prompts = panel["prompts"][width*i:width*(i+1)]
+        rows, chosen, stats = owner_masks(trace, run["decode_expert_tiers"], transitions, budget,
+                                          sum(map(len, prompts)), limits, paired=paired)
         if retain:
             rows = retained_masks(trace, rows, pools, budget)
         if export:
@@ -217,7 +242,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--pin-mib", type=int, default=61420)
-    parser.add_argument("--owners", action="store_true", help="Export scalar B=2 stage uploads")
+    stages = parser.add_mutually_exclusive_group()
+    stages.add_argument("--paired-owners", action="store_true", help="Export B=4/8 stage-pair uploads")
+    stages.add_argument("--owners", action="store_true", help="Export scalar B=2 stage uploads")
     parser.add_argument("--retain", action="store_true", help="Replace the owner oracle with staged LRU reuse")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay", type=Path, help="Directory with exported masks and matching N.out files")
@@ -225,7 +252,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.retain and not args.owners:
         parser.error("--retain requires --owners")
-    results = (owners(args.directory, args.pin_mib << 20, args.export, args.replay, args.retain) if args.owners else
+    results = (owners(args.directory, args.pin_mib << 20, args.export, args.replay, args.retain, paired=args.paired_owners)
+               if args.owners or args.paired_owners else
                analyze(args.directory, args.pin_mib << 20, export=args.export, replay=args.replay))
     for row in results:
         print(json.dumps(row))

@@ -39,7 +39,18 @@ def submission_gaps(span, copies, kernels):
                 returned_s=actual - pending)
 
 
-def decode_gaps(interval, phases, events):
+def owner_calls(db, interval):
+    """Use only the scalar owner. Other threads may execute concurrently."""
+    owners = list(db.execute("SELECT DISTINCT globalTid FROM NVTX_EVENTS WHERE text='ifn_scalar_step'"))
+    if len(owners) != 1 or owners[0][0] is None:
+        raise ValueError("Expected one scalar owner")
+    return db.execute("""
+        SELECT r.start,r.end,s.value FROM CUPTI_ACTIVITY_KIND_RUNTIME r
+        JOIN StringIds s ON s.id=r.nameId
+        WHERE r.globalTid=? AND r.end>? AND r.start<?""", (*owners[0], *interval))
+
+
+def decode_gaps(interval, phases, events, owner=None):
     """Classify both-device idle by the furthest outstanding CUDA submission.
 
     Extend each activity back to API exit, then entry. A queued copy or
@@ -69,6 +80,30 @@ def decode_gaps(interval, phases, events):
         if ns:
             result[key] = dict(idle_ns=ns, unissued_ns=entering[key],
                                in_api_ns=queued[key] - entering[key], returned_ns=ns - queued[key])
+    if owner is not None:
+        # Partition only unissued time. Give synchronization priority over
+        # memory management and other runtime calls in case of nested APIs.
+        groups = dict(sync_ns=[], memory_ns=[], other_api_ns=[])
+        for a, b, name in owner:
+            if not interval[0] <= a <= b <= interval[1]:
+                raise ValueError("Invalid owner call")
+            if name.startswith(("cudaStreamSynchronize", "cudaEventSynchronize", "cudaDeviceSynchronize")):
+                groups["sync_ns"].append((a, b))
+            elif name.startswith(("cudaMemGetInfo", "cudaMalloc", "cudaFree")):
+                groups["memory_ns"].append((a, b))
+            else:
+                groups["other_api_ns"].append((a, b))
+        previous = entering
+        for label, rows in groups.items():
+            invoked.extend(rows)
+            remaining = idle(invoked)
+            for key, row in result.items():
+                if not 0 <= remaining[key] <= previous[key]:
+                    raise ValueError("Unreconciled owner contribution")
+                row[label] = previous[key] - remaining[key]
+            previous = remaining
+        for key, row in result.items():
+            row["outside_owner_api_ns"] = previous[key]
     return result
 
 
@@ -192,7 +227,7 @@ def refill_suffix(posts, events, products):
     return dict(refills=visits, dual=dual, early=early, gap_ns=gap, tail_ns=tail, overlap_ns=overlap)
 
 
-def decode(path, *, first_upload=False, suffix=False):
+def decode(path, *, first_upload=False, suffix=False, owner=False):
     """Use a validated warm striped scalar trace with 1 MiB staging chunks."""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         def ranges(name):
@@ -217,7 +252,8 @@ def decode(path, *, first_upload=False, suffix=False):
         for name in ("head", "handoff"):
             phases.extend((a, b, name) for a, b in ranges("ifn_stage_" + name))
         phases.extend((a, b, "between_steps") for (_, a), (b, _) in zip(steps, steps[1:]) if b > a)
-        result = decode_gaps(interval, sorted(phases), decode_events(db, interval))
+        result = decode_gaps(interval, sorted(phases), decode_events(db, interval),
+                             owner_calls(db, interval) if owner else None)
         report = dict(steps=len(steps), phases=result)
         if suffix:
             rows = db.execute("""
@@ -278,9 +314,13 @@ if __name__ == "__main__":
     parser.add_argument("--decode", action="store_true", help="Classify idle in staged striped scalar decode")
     parser.add_argument("--first-upload", action="store_true", help="Split striped decode lead at memory query")
     parser.add_argument("--suffix", action="store_true", help="Measure cold scalar projections during peer uploads")
+    parser.add_argument("--owner", action="store_true", help="Split unissued time by scalar owner CUDA calls")
     args = parser.parse_args()
+    if args.owner and not args.decode:
+        parser.error("--owner requires --decode")
     if args.suffix and not args.decode:
         parser.error("--suffix requires --decode")
     if args.first_upload and not args.decode:
         parser.error("--first-upload requires --decode")
-    print(json.dumps(decode(args.sqlite, first_upload=args.first_upload, suffix=args.suffix) if args.decode else list(analyze(args.sqlite)), indent=2))
+    print(json.dumps(decode(args.sqlite, first_upload=args.first_upload, suffix=args.suffix, owner=args.owner)
+                     if args.decode else list(analyze(args.sqlite)), indent=2))

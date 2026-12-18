@@ -1,0 +1,97 @@
+diff --git a/test/inkling2_small_text.c b/test/inkling2_small_text.c
+index 49e40c9..f8292d8 100644
+--- a/test/inkling2_small_text.c
++++ b/test/inkling2_small_text.c
+@@ -387,4 +387,17 @@ static ifn_status ifn_small_mlp_input(const uint8_t *const *w, size_t index,
+ }
+
++
++static _Thread_local float ifn_guess[3][IFN_SMALL_WIDTH];
++static _Thread_local float ifn_last_attn[IFN_SMALL_LAYERS][IFN_SMALL_WIDTH];
++__attribute__((visibility("default"))) void ifn_clear_predictions(void) { memset(ifn_last_attn, 0, sizeof ifn_last_attn); }
++static _Thread_local float ifn_prior_post[IFN_SMALL_WIDTH];
++__attribute__((visibility("default"))) float *ifn_probe_source(unsigned which) {
++    return which < 3 ? ifn_guess[which] : NULL;
++}
++__attribute__((visibility("default"))) int ifn_probe_ids(const uint8_t *bias, const float *logits,
++                                                           size_t *ids) {
++    float weights[IFN_SMALL_TOP];
++    return ifn_small_probe_rank(bias, logits, ids, weights);
++}
+ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_history *history,
+                                           size_t index, size_t position,
+@@ -457,4 +470,19 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
+         return status;
+     float *mlp = attention;
++
++    if (lane->decode_post) {
++        for (int j = 0; j < 3; j++) {
++            ifn_small_frame copy = *frame;
++            float guess[IFN_SMALL_WIDTH] = {0};
++            if (j == 1)
++                memcpy(guess, ifn_last_attn[index], sizeof guess);
++            if (j == 2 && index)
++                memcpy(copy.hidden, ifn_prior_post, sizeof guess);
++            status = ifn_small_mlp_input(w, index, &copy, guess, ifn_guess[j]);
++            if (status)
++                return status;
++        }
++        memcpy(ifn_last_attn[index], residual, sizeof residual);
++    }
+     status = ifn_small_mlp_input(w, index, frame, residual, mlp);
+     if (status)
+@@ -473,4 +501,5 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
+     int grouped = 0;
+     if (lane->decode_post) {
++        memcpy(ifn_prior_post, residual, sizeof residual);
+         status = lane->decode_post(ctx, index, layer.router, w[23], mlp, expert_ids,
+                                    route_weights, hidden, &grouped, layer.mlp_taps, position);
+diff --git a/test/inkling2_small_text.py b/test/inkling2_small_text.py
+index 0b49cd3..d8c9045 100644
+--- a/test/inkling2_small_text.py
++++ b/test/inkling2_small_text.py
+@@ -2451,4 +2451,7 @@ def generate(args, library, loader, profile, caches, refill=None):
+         eos = [eos]
+     for run in range(args.repeat):
++        library.ifn_clear_predictions.restype = None
++        library.ifn_clear_predictions()
++        loader.forecast_log = []
+         prompt = args.prompts[run % len(args.prompts)]
+         if args.tc_rank_prompt:
+@@ -2599,4 +2602,6 @@ def generate(args, library, loader, profile, caches, refill=None):
+                 results[-1]["peer_cumulative"] = [[c.peer_groups, c.peer_rows] for c in caches]
+             if solo_stripe:
++                with (args.output / f"forecast-{run}.json").open("x") as f:
++                    json.dump(loader.forecast_log, f)
+                 results[-1]["solo_remote"] = loader.remote_picks
+                 results[-1]["solo_parallel"] = loader.parallel_refills
+@@ -2974,4 +2979,8 @@ def run(args):
+         shards = Shards(args.model)
+     library = C.CDLL(str(args.library.resolve()))
++    library.ifn_probe_source.restype = C.c_void_p
++    library.ifn_probe_source.argtypes = [C.c_uint]
++    library.ifn_probe_ids.argtypes = [C.c_void_p] * 3
++    args.diagnostic = library
+     args.frame_mode = (library.ifn_small_text_frame_mode()
+                        if hasattr(library, "ifn_small_text_frame_mode") else 0)
+@@ -3193,6 +3202,20 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
+         stage = owner(layer)
+         if caches[stage].live is not None:
++            def forecast(row):
++                logits = (C.c_float * EXPERTS)()
++                sel = (C.c_size_t * TOP_K)()
++                cuda[stage].resident_router(layer, weights, EXPERTS, row, HIDDEN, logits)
++                if args.diagnostic.ifn_probe_ids(bias, logits, sel):
++                    raise RuntimeError("Bad route")
++                return list(sel)
++            predictions = [forecast(args.diagnostic.ifn_probe_source(j)) for j in range(3)]
++            control = forecast(source)
++            if layer == 0 and not hasattr(loader, "forecast_log"):
++                loader.forecast_log = []
++            flags = [int(bool(caches[e & 1].live[layer][e])) for e in range(EXPERTS)]
++            live = sum(f << e for e,f in enumerate(flags))
+             route = caches[stage].decode_rows(loader, layer, weights, bias, source, 1, output,
+                                               True, True, (attention[stage], taps, position))[0]
++            loader.forecast_log.append([layer, position, hex(live), list(route.ids), control, *predictions])
+             for i in range(TOP_K):
+                 ids[i], coefficients[i] = route.ids[i], route.coefficients[i]

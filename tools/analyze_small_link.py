@@ -23,7 +23,9 @@ def workload(db, uploads):
     return schedule, [label for _, _, label in tail_labels(steps[:128]) + tail_labels(steps[128:])]
 
 
-def summarize(schedule, labels, lines, *, mixed=False):
+def summarize(schedule, labels, lines, *, mixed=False, halves=False):
+    if mixed and halves:
+        raise ValueError("Mixed pin masks describe whole experts")
     sizes = list(map(sum, expert_layouts()))
     for rep in range(4):
         modes = range(2 if mixed else 3)
@@ -33,17 +35,20 @@ def summarize(schedule, labels, lines, *, mixed=False):
             last = 0
             for visit in schedule:
                 step, layer, n0, n1 = visit
+                # Preserve the original single/dual visit buckets and byte
+                # totals, even when both links now serve every miss.
+                counts = (n0 + n1,) * 2 if halves else (n0, n1)
                 active = []
                 seen = set()
                 for _ in range(2):
                     row = tuple(map(int, next(lines, "").split()))
-                    if len(row) != 9 or row[:6] != (rep, mode, *visit):
+                    if len(row) != 9 or row[:6] != (rep, mode, step, layer, *counts):
                         raise ValueError("Replay does not match trace")
                     d, a, b = row[6:]
                     if d not in (0, 1) or d in seen or not last <= a <= b:
                         raise ValueError("Bad replay interval")
                     seen.add(d)
-                    if (n0, n1)[d]:
+                    if counts[d]:
                         active.append((a, b))
                 last = max(b for a, b in active)
                 ns = last - min(a for a, b in active)
@@ -68,12 +73,15 @@ if __name__ == "__main__":
     parser.add_argument("trace", type=Path)
     parser.add_argument("report", type=Path, help="Checked --warm-continuation JSON")
     parser.add_argument("--replay", type=Path)
+    parser.add_argument("--halves", action="store_true", help="Validate half-bank replay against whole-expert trace")
     args = parser.parse_args()
+    if args.halves and not args.replay:
+        parser.error("--halves requires --replay")
     with closing(sqlite3.connect(args.trace.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         visits, labels = workload(db, json.loads(args.report.read_text())["uploads"])
     if args.replay:
         with args.replay.open() as f:
-            print(json.dumps(list(summarize(visits, labels, f))))
+            print(json.dumps(list(summarize(visits, labels, f, halves=args.halves))))
     else:
         for visit in visits:
             print(*visit)
