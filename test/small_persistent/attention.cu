@@ -43,3 +43,19 @@ ifn_small_sequence_abort(ifn_small_cuda_sequence *s, int start, int count, int s
         s->next_attention[i] = s->next_conv[i][0] = s->next_conv[i][1] = 0;
     return cudaSuccess;
 }
+
+// Two independent cursors use the same packed, resident gate projection
+// as two verifier rows. The last flag requests peer gate execution only.
+// The explicit peer selects separate KV, convolution state and positions.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_attention_pair_resident(ifn_small_cuda_sequence *first,
+                                        ifn_small_cuda_sequence *second,
+                                        const uint8_t *const *weights,
+                                        const float *const *inputs, int layer,
+                                        int position, int other, float *output) {
+    static_assert(ifn_small_gate_batch >= 2 && ifn_small_pack_gate);
+    if (!second)
+        return cudaErrorInvalidValue;
+    return ifn_small_attention_run(first, weights, inputs, layer, position, output, 2,
+                                   second, other, false, true);
+}

@@ -10,6 +10,7 @@ fi
 (cd "$out" && sha256sum -c SHA256SUMS)
 flags=(LONG_PROMPT EXTENDED_PROMPT RESIDENT_FRAMES MACRO_PROMPT PASS_22016 VERIFY_ROWS LOOKUP_TARGET GREEDY_LANES PARALLEL_SOFTCAP DEVICE_ROWS ATTENTION_TILE=512 WIDE_DENSE ROW_DOTS PARALLEL_ROWS ROW_LIMIT=8)
 case ${2:-run} in
+    pair) target=pair; flags+=(PAIR_ROWS) ;;
     run|boundaries|faults) target=${2:-run} ;;
     *) exit 2 ;;
 esac

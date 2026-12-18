@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Experimental P4, one reserved pair. Never control services from this test.
+set -euo pipefail
+: "${GPU0:?}" "${GPU1:?}" "${GPU_LOCK:?}" "${MODEL:?}" "${HELD:?}" "${CODE:?}"
+[[ "$GPU0" != "$GPU1" && "$GPU0" == GPU-* && "$GPU1" == GPU-* ]]
+bin=$(realpath "$1")
+mkdir "$2"
+out=$(realpath "$2")
+python3 -B test/small_persistent/fixtures.py --pair "$HELD" "$CODE" >"$out/requests"
+(cd "$bin" && sha256sum -c SHA256SUMS)
+sha256sum "$bin/pair" "$out/requests" >"$out/inputs.sha256"
+exec 9>>"$GPU_LOCK"
+flock -n 9
+export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$GPU0,$GPU1" OMP_NUM_THREADS=6
+trap 'nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv' EXIT
+for gpu in "$GPU0" "$GPU1"; do
+    INKLEBERRY_TEST_GPU_UUID=$gpu python3 -B tools/run_cuda_smoke.py "${CUDA_ROOT:-/usr/local/cuda-13.5}/lib64" /bin/true
+done
+ulimit -c 0
+timeout 15m "$bin/pair" "$MODEL" "$out/requests" 2>&1 | tee "$out/results"
+python3 -B test/small_persistent/pair_report.py "$out/results" | tee "$out/summary"

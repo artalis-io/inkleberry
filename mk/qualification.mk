@@ -1033,7 +1033,10 @@ $(BUILD_DIR)/small-preflight: test/small_preflight.c src/model/small/small_check
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_SMALL_OMP) -I$(BUILD_DIR) test/small_preflight.c src/model/small/small_checkpoint.c $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
 
 .PHONY: small-admission-check
-small-admission-check: $(BUILD_DIR)/small-admission
+small-admission-check: $(BUILD_DIR)/small-admission $(BUILD_DIR)/small-cohort
 	$<
+	$(BUILD_DIR)/small-cohort
+$(BUILD_DIR)/small-cohort: test/small_cohort.c src/engine/small/cohort.h include/ifn_core.h $(BUILD_DIR)/config
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
 $(BUILD_DIR)/small-admission: test/small_admission.c test/filesystem.h src/model/small/mapped.c src/model/small/mapped.h src/engine/small/greedy.c src/engine/small/greedy.h src/engine/small/plan.c src/engine/small/plan.h src/model/small/small_checkpoint.c src/model/small/small_checkpoint.h $(BUILD_DIR)/small_checkpoint_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR) test/small_admission.c src/model/small/mapped.c src/engine/small/greedy.c src/engine/small/plan.c src/model/small/small_checkpoint.c $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@

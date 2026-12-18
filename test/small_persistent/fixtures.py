@@ -7,6 +7,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument("held", type=Path)
 parser.add_argument("code", type=Path)
+parser.add_argument("--pair", action="store_true")
 args = parser.parse_args()
 held, code = [json.loads(p.read_bytes()) for p in (args.held, args.code)]
 for x in (held, code):
@@ -27,6 +28,14 @@ def row(panel, i, length=8192, out=512):
           run["logits_sha256"] if full else "-", *prompt[:length],
           *(run["tokens"] if full else [-1] * out))
 
+
+if args.pair:
+    for panel, i in [(held, 0), (code, 1)]:
+        prompt, outputs = panel["prompts"][i], panel["runs"][i]["tokens"]
+        if len(prompt) != 8192 or len(outputs) != 512:
+            raise ValueError("Unexpected pair oracle dimensions")
+        print(*prompt, *outputs[:4])
+    raise SystemExit(0)
 
 # Inject failures, then compare clean and shared worker outputs.
 print(-1, -2, -3, 0)
