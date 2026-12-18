@@ -7,7 +7,9 @@ import json
 from pathlib import Path
 import sqlite3
 
-from analyze_small_campaign import checked_stage_events, device_intervals, expert_events, stage_activity
+from analyze_small_campaign import (checked_stage_events, device_intervals, expert_events,
+                                    expert_layouts, expert_uploads, stage_activity)
+from inkling2_small_reference import LAYERS, TOP_K
 from analyze_small_submit import decode_events, decode_gaps, owner_calls
 from analyze_small_suffix_trace import partition, split_steps
 from compare_small_quad import validate
@@ -34,7 +36,7 @@ def classify(steps, events, scalar):
 def kernel_group(name):
     if 'exact_expert_linear' in name:
         return 'expert'
-    if 'linear_bf16' in name:
+    if 'linear_bf16' in name or name == 'ifn_small_qkv_rows':
         return 'dense'
     if any(k in name for k in ('attention_state', 'pipeline_values', 'decode_scores', 'clip_one')):
         return 'attention'
@@ -116,6 +118,58 @@ def detail(db, spans, bounds, experts, rows):
             raise ValueError("Unreconciled overlap")
 
 
+def stripe_exposure(phases, events, rows):
+    """Classify kernel-free transfer intervals by whole-expert imbalance."""
+    posts = [(a, b, label.removesuffix('_experts')) for a, b, label in phases
+             if label.endswith('_experts')]
+    bounds = [(a, b) for a, b, _ in posts]
+    if len(posts) != LAYERS * sum(row['calls'] for row in rows.values()):
+        raise ValueError('Missing expert callbacks')
+    # Subtract each one-device union from the two-device union to obtain
+    # time exclusive to the opposite device. Keep kernels from BOTH.
+    def measure(device):
+        return expert_uploads(bounds, ((a, b, src, n) for a, b, gpu, src, n in events
+                                       if src is None or device is None or device == gpu))
+
+    amounts = defaultdict(Counter)
+    layouts = [sum(banks) for banks in expert_layouts()]
+    visits = zip(posts, measure(None), measure(0), measure(1), strict=True)
+    for index, ((_, _, label), all_dma, first, second) in enumerate(visits):
+        stats = amounts[label]
+        x, y = first['pinned_bytes'], second['pinned_bytes']
+        if x + y != all_dma['pinned_bytes'] or all_dma['pageable_bytes']:
+            raise ValueError('Invalid stripe upload')
+        if not x + y:
+            continue
+        n = layouts[int(index % LAYERS >= 40)]
+        if x % n or y % n:
+            raise ValueError('Partial or wrong-format expert upload')
+        if (x + y) // n > int(label) * TOP_K:
+            raise ValueError('Too many expert uploads')
+        t = all_dma['exposed_s']
+        both = first['exposed_s'] + second['exposed_s'] - t
+        if not -1e-10 <= both <= t + 1e-10:
+            raise ValueError('Inconsistent DMA overlap')
+        stats['layers_with_dma'] += 1
+        stats['bytes'] += x + y
+        stats['experts'] += (x + y) // n
+        stats['ideal_whole_saved_bytes'] += abs(x - y) // (2 * n) * n
+        stats['exposed_s'] += t
+        stats['simultaneous_s'] += max(both, 0)
+        stats['isolated_s' if x + y == n else 'balanced_s' if x == y else 'unequal_s'] += t
+        if not x or not y:
+            stats['one_destination_s'] += t
+        if x != y:
+            stats['heavier_only_s'] += t - (second if x > y else first)['exposed_s']
+        stats['gpu0_only_s'] += t - second['exposed_s']
+        stats['gpu1_only_s'] += t - first['exposed_s']
+    for label, row in rows.items():
+        stats = amounts[label]
+        if stats['bytes'] != row['expert_bytes'] or abs(stats['exposed_s'] - row['exposed_s']) > 1e-8:
+            raise ValueError('Expert DMA outside callbacks')
+        row['stripes'] = dict(stats)
+
+
 def analyze(path, reference):
     root = path.with_suffix('')
     auto = (root / 'suffix.json').exists()
@@ -151,6 +205,7 @@ def analyze(path, reference):
             raise ValueError("Missing expert uploads")
         detail(db, spans, bounds, experts, rows)
         phases = split_steps(spans, sorted(ranges('ifn_stage_experts') + ranges('ifn_stage_decode_post')))
+        stripe_exposure(phases, experts, rows)
         activity = stage_activity(phases, ((a,b) for a,b,_ in device_intervals(db,bounds)), *bounds)
         for label, row in rows.items():
             row['useful'] = sum(n for ids,n in events if str(len(ids)+1) == label)

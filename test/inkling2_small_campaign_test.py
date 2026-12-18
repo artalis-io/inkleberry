@@ -2291,6 +2291,32 @@ class Campaign(unittest.TestCase):
 
 
 class WidthTrace(unittest.TestCase):
+    def test_fused_and_separate_projections_share_one_cost_category(self):
+        from analyze_small_width_trace import kernel_group
+        for name in ('ifn_small_qkv_rows', 'ifn_cuda_linear_bf16_nosmem_t_kernel'):
+            self.assertEqual(kernel_group(name), 'dense')
+
+
+    def test_staged_exposure_preserves_kernel_overlap_and_whole_misses(self):
+        from analyze_small_width_trace import stripe_exposure
+        phases = [(20*i, 20*i+18, "1_experts") for i in range(48)]
+        n = sum(expert_layouts()[0])
+        events = [(1, 11, 0, 1, n), (2, 6, 1, None, 0),
+                  (21, 31, 0, 1, n), (26, 36, 1, 1, n),
+                  (41, 51, 1, 1, 2*n)]
+        rows = {"1": dict(calls=1, expert_bytes=5*n, exposed_s=31e-9)}
+        stripe_exposure(phases, events, rows)
+        result = rows["1"]["stripes"]
+        self.assertAlmostEqual(result["simultaneous_s"]*1e9, 5)
+        self.assertAlmostEqual(result["isolated_s"]*1e9, 6)
+        self.assertAlmostEqual(result["balanced_s"]*1e9, 15)
+        self.assertAlmostEqual(result["unequal_s"]*1e9, 10)
+        self.assertEqual(result["ideal_whole_saved_bytes"], n)
+        with self.assertRaisesRegex(ValueError, "wrong-format"):
+            stripe_exposure(phases, [(801, 811, 0, 1, n)], rows)
+        with self.assertRaisesRegex(ValueError, "outside callbacks"):
+            stripe_exposure(phases, events[1:], rows)
+
     def test_partial_advance_still_charges_full_width(self):
         from analyze_small_width_trace import classify
         steps = [(1, 10), (11, 20), (22, 29)]

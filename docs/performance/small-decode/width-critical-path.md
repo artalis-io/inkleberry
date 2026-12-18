@@ -177,3 +177,48 @@ individual kernel columns. No forecast here constitutes a measured gain.
    peer-copy time on Holdout-auto would buy only 0.23 ms per useful
    token. Reducing the dependency chain may still help if measured
    separately. Do not credit host sync elapsed time a second time.
+
+## How much can reassignment of whole experts recover?
+
+Reprocess the same six captures with the width analyzer. Raw output
+is in dec18BalanceFinal. Each `stripes` record covers one verification
+width. Count H2D uploads inside each synchronous expert callback,
+including scale tails. Check each GPU's byte count against the layer
+format, the number of picks and the independently checked step totals.
+For each destination compute its DMA union excluding kernels on
+**either** device. Inclusion-exclusion against the joint union gives
+simultaneous DMA time. The table divides sums by **511 committed
+transitions** throughout, including the cost of rejected proposals.
+
+One, Equal and Unequal partition the exposed time by which experts
+were missing in a layer. One means exactly one missing expert. Equal
+means equal positive counts on both GPUs. Unequal covers the remaining
+layers with uploads, including multiple misses on just one device.
+Both is the intersecting part of the same exposed time. Times are ms.
+
+| Panel | Exposed | One | Equal | Unequal | Both | Upload MiB | Movable MiB | Ideal saving ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Code-auto | 11.700 | 3.930 | 1.885 | 5.885 | 2.633 | 589.64 | 66.69 | 1.416 |
+| Code-plain | 10.832 | 5.002 | 1.734 | 4.096 | 1.612 | 531.07 | 55.19 | 1.172 |
+| Holdout-auto | 2.964 | 1.327 | 0.462 | 1.175 | 0.463 | 154.25 | 16.20 | 0.344 |
+| Holdout-plain | 2.995 | 2.121 | 0.317 | 0.558 | 0.122 | 140.98 | 9.15 | 0.194 |
+| Long-auto | 3.721 | 1.370 | 0.642 | 1.709 | 0.643 | 197.04 | 23.82 | 0.506 |
+| Long-plain | 3.329 | 2.359 | 0.380 | 0.589 | 0.141 | 155.97 | 10.11 | 0.215 |
+
+Movable is the reduction in bytes on the busier link under perfect
+whole-expert balance at fixed misses. For counts x and y, move
+floor(abs(x − y) / 2) complete experts. Total bytes stay unchanged.
+Ideal saving prices that reduction at 46 GiB/s per link from the
+[staged replay](PLAN.md#18-december--staging-worker-placement-and-owner-placement),
+assuming simultaneous starts, no contention or exchange cost, equal
+link rates and no change in routing or future cache state. Actual
+staging contends for host bandwidth. This is a fixed-rate model,
+not an observed latency reduction.
+
+Whole-expert placement alone cannot close either holdout gap under
+these assumptions. The scalar case has just 0.19 ms of modeled relief
+against a 3.38 ms target. The much larger repository-code exposure
+justifies reducing misses or avoiding serial transfer waits. The
+[half-expert replay](PLAN.md#would-splitting-each-missed-expert-evenly-across-the-gpus-help)
+already measured slower staged transfers with split payloads.
+Keep parity placement for this control.
