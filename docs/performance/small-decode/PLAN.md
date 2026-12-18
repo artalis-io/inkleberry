@@ -10283,3 +10283,98 @@ with real transfers and frozen routes under the current VRAM guards.
 Check delayed and failed copies, cancellation while suspended and
 retirement before slot reuse. Require real unprofiled end-to-end
 comparisons before accepting any new execution ownership model.
+
+### Two private staging slots on real hardware
+
+**18 December, core-1.** Test whether the previous scheduling model
+can hide work using the existing uploader. Freeze the first burst of
+dec17WideMeanTrace/routes1.json after reconciling stage order,
+misses and byte counts with the eight-request run. Sample transitions
+0–3, 62–65 and 123–126. Alternate four independent pairs within
+each layer, 1,152 visits per GPU per round. Each GPU runs its 24
+layers independently. This removes cross-stage dependencies.
+
+Use real checkpoint expert banks from layers 0, 24 and 40, reusing
+the corresponding population by device and format. Keep all 384
+experts per population resident as controls. On every recorded miss
+transfer the complete expert again from the mapped host bank into
+private device scratch. Every duplicate pick uses its first pointer.
+Use deterministic synthetic input rows and coefficients. Project all
+16 picks together with the existing selected kernels and combine in
+rank order. This fixture measures the effect of queue depth alone.
+It omits attention, sampling, cache eviction and waiting for upstream
+layers. The smaller host working set and grouping of all picks into
+one projection wave also differ from live decode.
+
+Allocate two 512 MiB scratch ranges per device in both arms plus two
+private prompt workspaces and descriptor packets. Use one compute
+stream per device. The owner still drains each expert upload before
+its projection. At depth two the next visit's uploads can overlap the
+previous projection. There are never two concurrent upload owners on
+one GPU. Keep seven CPU helpers per device, 12 MiB total pinned
+uploader rings, and the same CPU sets. Depth one waits for the
+previous projection before staging the next visit.
+
+**Reproduction.** Raw dec18Slots{Smoke,Full,Mem,Repeat} under the
+campaign root. Use the original test tree and the unsplit projection
+source. Build in an isolated Linux scratch copy alongside the captured
+routes, with CUDA 13.5. Run under the campaign reservation with
+MODEL, VERIFIED and both approved device UUIDs from native07/env.sh.
+
+```bash
+set -euo pipefail
+c=/usr/local/cuda-13.5
+export LD_LIBRARY_PATH="$PWD:$c/lib64"
+"$c/bin/nvcc" -std=c++20 -O3 --Werror all-warnings --fmad=false \
+  -gencode arch=compute_120a,code=sm_120a -Itest -Icuda -Isrc \
+  -DIFN_SMALL_EXPERT_CHANNELS -Xcompiler=-fPIC -shared \
+  test/inkling2_small_slots.cu cuda/kernels_gemv.cu -o slot.so
+gcc -std=c11 -O3 -Wall -Wextra -Werror -fPIC -shared -pthread \
+  -I"$c/include" test/inkling2_small_slots.c -L. -l:slot.so -L"$c/lib64" \
+  -Wl,-rpath,"$c/lib64:$PWD" -lcudart -Wl,--no-undefined -o trial.so
+for d in "$GPU0" "$GPU1"; do
+  INKLEBERRY_TEST_GPU_UUID=$d python3 -B tools/run_cuda_smoke.py "$c/lib64" /bin/true
+done
+timeout 500 taskset -c 6,7 python3 -B test/inkling2_small_slots.py \
+  "$MODEL" "$VERIFIED" ./trial.so ../dec17WideMeanTrace >result.txt
+python3 -B tools/analyze_small_slots.py result.txt
+```
+
+Exclude a fully resident reference and one warm staging pass.
+Measure depth 1/2/2/1 three times. Take the earliest device start
+through the latest finish including final retirement. Exclude result
+readback and compare every FP32 output bit with the resident control
+after each round. Report minimum/median/maximum wall seconds.
+Effective GiB/s divides 160.214 GiB of expert uploads by elapsed
+time including projections, excluding descriptor traffic.
+
+| Process | Depth one | Depth two | Reduction | Effective GiB/s |
+|---|---|---|---:|---:|
+| Full | 3.42479/3.42994/3.43603 | 3.20439/3.20721/3.21574 | 6.49% | 46.71 → 49.95 |
+| Repeat | 3.43392/3.43446/3.43594 | 3.20705/3.21697/3.22502 | 6.33% | 46.65 → 49.80 |
+
+**Checks.** The warm pass discards the first projection, rejects
+resubmission and close while pending, drains the event, then replaces
+the result. This simulates a discarded output, without exercising
+request cancellation in a live scheduler. Build the C side with
+`-DIFN_SLOT_FAULT -Wl,--wrap=cudaMemcpyAsync` for Mem. Run the same
+driver with `--smoke` (transition zero, both depths) under
+`compute-sanitizer --tool memcheck --error-exitcode 19`. Reject
+submission of the second chunk after submitting one real copy,
+require a drained upload stream and unpublished new allocation, then
+retry into separate scratch and check every output. Both cards
+passed, zero memcheck errors. Actual CUDA device faults remain fatal
+to this fixture. The fresh Repeat process includes the final
+two-device trace guard, C formatting and disabled fault injector.
+No inference configuration or service changes.
+
+**Decision.** Overlap hides part of the transfer and projection time.
+The replay keeps both cards fed and the next route ready, and fixes
+the misses despite changed execution order. It cannot establish
+the previous estimate of 41.23 aggregate tok/s. Before changing
+execution ownership, compare an isolated two-slot implementation
+against early release with live cache capacity, real dependency
+waits, independent histories and exact output checks. Include
+cancellation at the scheduler boundary, resource retirement,
+delay to first token and per-request tail latency. Keep the existing
+single-owner path.
