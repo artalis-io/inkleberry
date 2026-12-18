@@ -44,3 +44,7 @@ leak-*
 
 # Optional isolated coding-client dependencies
 /tools/pi/node_modules/
+
+# Root library outputs made by the Linux shared-library target.
+/libinkleberry.so.1
+/libinkleberry.so.0.5.0
