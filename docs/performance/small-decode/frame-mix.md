@@ -95,7 +95,7 @@ The full panel still needs 1.08 ms less per committed token to reach
 All 42 generations matched the respective pinned rotation for token IDs,
 prompt and final logit digests, tensor-core pick counts and applicable
 draft decisions. No reported swap or warm decode process storage reads.
-Peak observed GPU occupancy in memory was 92,156 / 92,724 MiB. Samples
+Peak observed GPU memory use was 92,156 / 92,724 MiB. Samples
 can miss peaks. This is one controlled rotation, without a service soak.
 
 ## Repository workloads
@@ -140,8 +140,8 @@ Repeat the held rotation changing only CUDA a1a96541e042 to
 
 Relative to the bracketing midpoint the incremental gains were 1.12%
 ordinary and 0.48% speculative. Ordinary p99 improved but speculative
-p99 increased against both controls. In each mode five of six
-individual rates exceeded both controls. All 42 generation checks
+p99 increased against both controls. Five of six ordinary and all six
+speculative rates exceeded both controls. All 42 generation checks
 passed, with no reported swap or warm decode process storage reads.
 Peak observed GPU memory was 92,162 / 92,726 MiB. Both GPUs returned
 to idle at 2 / 26 MiB, metrics active, inference service still inactive.
