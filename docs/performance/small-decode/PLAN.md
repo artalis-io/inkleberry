@@ -11624,3 +11624,94 @@ swap. Maximum sampled MiB per GPU 93,354 / 94,880. One crossover
 does not establish an energy or tail-latency win. The 50 tok/s
 goal requires a further 3.71 ms per committed token on this panel.
 Both devices returned idle, metrics active, inference inactive.
+
+### 18 December · parallel query clipping for temporal checks
+
+**Selection.** The [suffix traces](../inkling2-small-profiling.md#two-position-lookup-verification--18-december-2026)
+showed 1.27 ms per long check in a two-block query clip. The BF16
+projection kernels already use B=2. Check for an exposed peer gate
+before attempting to combine its three matrix slices. In
+dec18SuffixTrace/gateReturn.py group the two B=2 1,536-block BF16
+projections and one 55,680-byte gate D2H per layer in launch order
+on the device timeline. Identify the owner by the GPU opposite the
+copy. The peer copy finished before the owner's query projection in
+10,223/10,224 long and 3,408/3,408 repository layers. Median lead
+7.75 and 8.07 microseconds respectively. This leaves the subsequent
+owner H2D and event handling in place. Skip a gate rewrite.
+
+**Hypothesis.** Reuse the scalar head-parallel clipping kernel for
+two adjacent positions, preserving the serial FP32 sum inside each
+head. Give each position its own z plane, absolute position, query
+and relative vector. Both use the same clipping coefficients.
+No new allocations. The existing dispatch selects the same tiling
+and score path as before. Only the private Small test build enables
+IFN_SMALL_SUFFIX_CLIP alongside IFN_SMALL_DECODE_CLIP.
+
+**Reproduction.** In dec18ClipBuild, add -DIFN_SMALL_SUFFIX_CLIP to
+the dec18ShortScores/{candidate,values}.sh commands, using the
+updated test/inkling2_small_cuda_attention.cu. Build and verify with
+the same CUDA 13.5 toolchain, sm_120a, --fmad=false. SHA-256 prefixes
+9855065db9f5 (operator) and f59351629f34 (shared object).
+dec18ClipQA/run.sh uses the guarded dec18MaskLong live recipe in
+all arms, changing only CUDA from 42f0a8238d0d to f59351629f34
+and back. Compare each arm with dec18GainSolo/long/dots/long21800
+using compare_small_suffix.py. report.sh reads the three reports.
+The earlier dec18ClipLong harness truncated a Python summary loop
+before generation. No rates from that attempt.
+
+Both operators matched the scalar attention oracle byte for byte
+over 14 endpoints × local and full attention, three warm-ups and
+12 measured iterations. Weight the median event times by 40 local
+and eight global layers for one pair. This excludes projections,
+expert traffic and the vocabulary head.
+
+| End | Control ms | Candidate ms |
+|---:|---:|---:|
+| 8,192 | 11.321 | 11.321 |
+| 8,193 | 4.235 | 3.163 |
+| 21,800 | 7.070 | 5.947 |
+| 32,768 | 14.114 | 13.013 |
+
+**Long rotation.** Seven fresh 21,800-token inputs per arm, 512
+outputs each. Exclude the process startup request and count 3,066
+committed transitions. Intervals end at publication, which can
+release two tokens at once. Power is combined board energy during
+decode divided by the summed decode intervals.
+
+| Arm | Decode tok/s | Request min / median / max | Prefill tok/s | Check ms | Emission p50 / p95 / p99 ms | W | J/token |
+|---|---:|---|---:|---:|---|---:|---:|
+| Before | 42.513 | 41.288 / 41.817 / 46.160 | 2,090 | 42.384 | 37.46 / 52.10 / 59.94 | 392 | 9.226 |
+| Two planes | 43.292 | 41.885 / 42.795 / 46.488 | 2,085 | 41.260 | 36.33 / 51.17 / 58.80 | 401 | 9.260 |
+| Return | 42.542 | 41.284 / 41.900 / 45.889 | 2,085 | 42.347 | 37.45 / 51.88 / 60.08 | 397 | 9.326 |
+
+**Retain for qualification.** The candidate led both controls on
+all six prompts. Throughput rose 1.80% over the control mean.
+Checks saved 1.105 ms on average, close to the estimated 1.122.
+Scalar fallbacks cost an extra 0.092 ms. The combined saving was
+0.415 ms per transition. At 43.29 tok/s another 3.10 ms per token
+is needed for 50. The 1,116 accepted of 1,213 attempts represent one
+prompt mix. Do not extrapolate to repository code or independent
+requests. This crossover cannot establish sustained energy or
+tail-latency gains.
+
+All 21 generations matched scalar IDs, prefill and continuation
+logit hashes and prompt picks. The three arms also matched every
+proposal and commit (extra.py). Cold decode was 40.09 / 40.97 /
+39.90 tok/s. Warm uploads 455.62–455.70 GiB, zero warm process
+storage read bytes and no recorded swap. Peak sampled GPU MiB
+93,354 / 94,880 throughout. dec18ClipCheck ran compute-sanitizer
+memcheck and initcheck filtered to ifn_small_clip_one on the
+operator binary. Both reported zero errors. The earlier helper in
+dec18ClipSan lacked its shell guard and never launched sanitizer.
+Both devices returned idle at 2 / 26 MiB, metrics active and
+inference inactive.
+
+**Follow-up screen only.** dec18ClipShort enabled two-row tiling
+from the 1,024-key window, adding a 1,023 endpoint to the operator
+fixture. The before / short / after operator logs in dec18ClipSan
+passed byte comparison. At endpoints 1,024, 4,096 and 8,192 the
+layer-weighted estimates in ms were 5.603 / 1.916 / 5.603,
+8.045 / 2.380 / 8.061 and 11.305 / 3.146 / 11.306. At 8,193
+both paths already tile. This scratch change needs short-prompt
+generation and prefill-tail controls. It is absent from the table's
+CUDA binaries and the checked-in dispatch.

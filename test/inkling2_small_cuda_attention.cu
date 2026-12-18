@@ -317,6 +317,7 @@ __global__ void ifn_small_attention_state(float *query, float *relative, const f
 #ifdef IFN_SMALL_DECODE_CLIP
 // A single row leaves the prompt grid with only one block. Give each
 // head and relative vector a block, retaining the serial FP32 sum.
+template<bool Temporal = false>
 __global__ void ifn_small_clip_one(float *q, float *rel, const __nv_bfloat16 *clip,
                                    int position, bool dynamic) {
     __shared__ float squares[ifn_small_head];
@@ -324,6 +325,13 @@ __global__ void ifn_small_clip_one(float *q, float *rel, const __nv_bfloat16 *cl
     const bool relative = blockIdx.y != 0;
     const int width = relative ? ifn_small_rel : ifn_small_head;
     const int offset = blockIdx.x * width;
+    // A temporal pair has distinct query rows and absolute positions.
+    // The clipping coefficients are shared across positions.
+    if constexpr (Temporal) {
+        q += blockIdx.z * ifn_small_q;
+        rel += blockIdx.z * ifn_small_heads * ifn_small_rel;
+        position += blockIdx.z;
+    }
     float *x = (relative ? rel : q) + offset;
     const int i = threadIdx.x;
     float v = 0.0f;
@@ -771,6 +779,11 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
         if (count == 1)
             ifn_small_clip_one<<<dim3(ifn_small_heads, 2), ifn_small_head, 0, stream>>>(
                 query, relative, clip, position, dynamic);
+#ifdef IFN_SMALL_SUFFIX_CLIP
+        else if (count == 2)
+            ifn_small_clip_one<true><<<dim3(ifn_small_heads, 2, 2), ifn_small_head, 0, stream>>>(
+                query, relative, clip, position, dynamic);
+#endif
         else
 #endif
             ifn_small_clip_queries<<<count, ifn_small_heads, 0, stream>>>(query, relative, clip, position, dynamic);
