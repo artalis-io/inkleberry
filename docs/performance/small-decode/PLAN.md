@@ -10378,3 +10378,117 @@ waits, independent histories and exact output checks. Include
 cancellation at the scheduler boundary, resource retirement,
 delay to first token and per-request tail latency. Keep the existing
 single-owner path.
+
+### Lending GPU 1 compute during real eight-request refills
+
+**18 December · core-1 · feasibility only.** The isolated two-slot
+replay kept two independent projections ready. Live decode must
+first discover the second route. Test how far we can get with two
+pair histories admitted on the second stage while retaining the
+existing single routing workspace, cache owner, pinned uploader
+and compute stream. Do not duplicate the large prefill workspace.
+GPU 0, the head, and the 24/24 split stay unchanged.
+
+- **Loan A.** During the first staged upload of a layer, release
+  compute so another pair can execute its prefix through attention.
+  Never let it route or mutate the cache until the current pair has
+  projected or drained its abort. Separate FIFO locks control MoE and
+  compute. A pair may wait behind the previous owner's next prefix.
+- **Turn B.** Give an already waiting router priority at projection
+  completion. The previous pair can run its post and next prefix
+  during the next owner's first transfer. Condition waits enforce
+  ownership. An all-hit layer or aborted projection also returns
+  control. All later refills of that layer remain synchronous.
+- **Return C.** Repeat the dec18FreeF early-release driver with
+  one pair per stage. The common GPU 0 handoff buffer remains
+  protected through both synchronous copies in every arm.
+
+**Reproduction.** Use raw dec18Loan{A,B,C,D}/run.sh, config.sh,
+protected/pair8192/interleaved.json and protected/gpu.csv.
+Start with the exact archived dec18FreeF tree (Python driver
+82fba4a2d3f2), CUDA 2734604ae4bf, host 00ea580dc5fa, staged
+uploader f8145faad052. Apply either [stage-loan.patch](stage-loan.patch)
+or [stage-turn.patch](stage-turn.patch) with `patch -p1` for A
+or B respectively. Final drivers 63c19f23ac9d and d1b76c2457dc.
+Run `bash tools/benchmark_small_campaign.sh extended` in the same
+guarded reservation as FreeF. Every process runs three bursts of
+eight independent histories with 8,192 inputs and 128 outputs each.
+Exclude the first burst. Count 2,032 decode transitions, including
+the delays from the first to second token for the ITL distribution.
+Use the same 2,048 outputs for the rate including prefill.
+
+**Validation.** In an isolated copy of the archived validator apply
+[stage-loan-validation.patch](stage-loan-validation.patch) only for
+these trials. The second stage intervals bound admission and can
+overlap. Check a maximum depth of two, mutually exclusive upload
+windows through reacquisition, handoff counts, and the original
+GPU 0 exclusivity. Union the second stage for overlap metrics.
+These intervals cannot prove GPU activity during a transfer.
+Keep the original single-owner test unchanged.
+
+```bash
+cd "$RAW/dec18Loan"
+PYTHONPATH=../dec18FreeF/test python3 -B check.py ../dec18FreeF ../dec18Loan{A,B,C,D}
+PYTHONPATH=../dec18FreeF/test python3 -B report.py ../dec18FreeF ../dec18Loan{A,B,C,D}
+PYTHONPATH=../dec18FreeF/test python3 -B negative.py
+```
+
+Six malformed timing or protocol controls rejected. Run
+`python3 -B test/inkling2_small_turn_test.py` in the B tree
+for the two CPU scheduling tests. They exercise mixed hits,
+a failed upload, cancellation before routing, and subsequent
+resource release. Live generation uses complete requests throughout.
+
+| Arm | Decode tok/s | Output incl. prefill | Prefill tok/s | ITL p50/p95/p99 ms | MiB/transition | Board J/transition |
+|---|---:|---:|---:|---:|---:|---:|
+| Earlier FreeF | 31.025 | 16.123 | 2,130 | 251/318/469 | 1,255.53 | 10.80 |
+| Loan A | 29.948 | 15.882 | 2,146 | 261/331/505 | 1,256.05 | 10.86 |
+| Turn B | 32.025 | 16.739 | 2,226 | 242/337/511 | 1,256.05 | 10.58 |
+| Return C | 31.169 | 16.172 | 2,134 | 251/317/466 | 1,255.52 | 10.74 |
+| Head D | 32.827 | 16.469 | 2,099 | 237/330/471 | 1,256.10 | 10.47 |
+
+**Mechanism.** A allowed another prefix during 22,067 first-refill
+calls across both measured bursts. Waiting to reclaim compute after
+those calls cost 0.107 s total. The small wait is consistent with the next pair
+already waiting to route. We did not instrument every lock hold.
+B made 14,644 explicit transfers of control in 22,067 windows.
+Reclamation took 1.820 s, but the second stage's admitted union
+fell to 34.523 / 27.953 s versus C's 35.521 / 29.334 s.
+Neither number measures GPU compute utilization.
+
+GPU 0 held its exclusive body and head for 34.784 / 28.153 s
+of B's 35.070 / 28.380 s decode. Holding those intervals fixed,
+eliminating all remaining GPU 0 idle time caps the combined rate
+at 32.29 tok/s. Another body had inputs ready for 23.67 s during
+GPU 0 body execution, versus only 1.94 s for FreeF. Use the
+summed waits for diagnosing queueing only. They overlap across pairs.
+
+| Arm | Mean TTFT burst 1/2 s | Head wait summed s | Head held s | ITL p99 excluding first gap ms | Head wait p99 excluding first gap ms |
+|---|---:|---:|---:|---:|---:|
+| Loan A | 29.00/31.46 | 10.90 | 7.58 | 362 | 53 |
+| Turn B | 29.09/29.16 | 48.31 | 7.58 | 426 | 122 |
+| Return C | 29.03/31.76 | 12.26 | 7.03 | 358 | 56 |
+| Head D | 29.08/32.72 | 39.76 | 5.02 | 368 | 111 |
+
+Use dec18Loan/{ceiling,queue,headstats,tails}.py on the same
+directories to reproduce the interval analysis. D moved 2.19 s
+of aggregate time between head release and emission outside the
+lock. The two measured bursts reached 29.93 and 36.34 aggregate
+decode tok/s versus C's 28.45 and 34.46. Against C, D improved
+pooled decode by 5.32% and output including prefill by 1.84%.
+Median spacing improved, p95 and p99 rose by 13 and 4 ms
+respectively. The first run of each process is excluded from all
+rates. No prompt algorithm changed. Prefill variation affects the
+end-to-end ordering, so avoid ranking these arms by prefill.
+
+**Checks and decision.** A–D matched independent token sequences,
+prompt and decode logit digests and prompt pick counts for all 96
+generations. The measured bursts kept maximum progress skew to one
+token. No measured process storage reads or boundary swaps. Sampled
+GPU memory peaked at 90,702 / 93,424 MiB across A–D. Both GPUs
+returned idle after each run, metrics active, inference inactive.
+Reject A. Keep D as a candidate for repeat tests, with no scheduler
+or production changes. These are one-process pilots per variant on
+development inputs. Head-only release against C, reverse-order
+repetitions, unseen workloads, and live cancellation and retirement
+are still needed to separate effects and justify promotion.
