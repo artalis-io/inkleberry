@@ -2,6 +2,8 @@
 from collections import deque
 import ctypes as C
 
+from inkling2_small_ranges import stage
+
 
 class SuffixTarget:
     def __init__(self, path, host, devices, prompt, outputs, *, adaptive=False):
@@ -16,6 +18,7 @@ class SuffixTarget:
         self.events = []
         self.recent = deque(maxlen=16) if adaptive else None
 
+    @stage(b"ifn_suffix_step")
     def advance(self, anchor, remaining, eos, scalar, evaluate, commit):
         pos = self.position
         self.history[pos] = anchor

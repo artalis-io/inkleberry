@@ -3073,3 +3073,87 @@ change, although the increase occurred almost entirely in the first
 all that time can be saved by pinning. In particular the
 [earlier MX-only experiment](inkling2-small-results.md#retest-mx-only-pinning-after-asynchronous-staging)
 lost useful pinned hits. Keep the memory caps and placement unchanged.
+
+## Two-position lookup verification · 18 December 2026
+
+On core-1 at b265565, capture the second request of each fixed
+suffix rotation. Mark the entire advance, from lookup through commit,
+with `ifn_suffix_step`. The scratch build imported the same stage
+decorator in the class body. The checked-in marker imports it at
+module scope. No GPU or host binary change. One trace per family,
+512 generated IDs including the first prediction from prefill. Both
+requests in both processes matched the scalar controls on tokens,
+prefill and final logit hashes and prompt picks. Use the untraced
+[results](inkling2-small-results.md) for rates.
+
+Time in ms per call. Hits commit two tokens. Other rows commit one.
+Sum kernel union, exposed expert H2D, remaining copy time and idle
+to obtain wall time. The unissued column is a subset of idle with no
+recorded kernel or copy invocation pending on either board. It
+includes necessary host work and instrumentation.
+
+| Prompt | Step | Calls | Wall | Kernels | Exposed H2D | Other copy | Idle | Unissued | Expert MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Long 21,800 | Scalar | 101 | 31.32 | 16.94 | 4.05 | 0.60 | 9.73 | 6.04 | 188.93 |
+| Long | Hit | 197 | 45.55 | 23.85 | 6.42 | 0.96 | 14.32 | 9.95 | 306.46 |
+| Long | Reject | 16 | 49.29 | 24.01 | 9.13 | 0.94 | 15.22 | 10.66 | 435.51 |
+| Repository 8,192 | Scalar | 385 | 36.36 | 15.19 | 9.03 | 0.62 | 11.52 | 7.37 | 432.89 |
+| Repository | Hit | 55 | 78.69 | 22.06 | 33.42 | 1.02 | 22.20 | 15.76 | 1,692.03 |
+| Repository | Reject | 16 | 67.54 | 21.83 | 25.21 | 1.00 | 19.51 | 13.63 | 1,260.27 |
+
+These groups sample different parts of the output. Align the archived
+dec17BlendTrace scalar steps by **committed token index** before
+comparing traffic. For each proposal sum the corresponding one or
+two scalar uploads. Both prompts, predictions, digests and prompt
+picks matched. The earlier build and different cache histories limit
+this comparison to a traffic diagnostic.
+
+| Aligned events | Long scalar / lookup MiB | Repository scalar / lookup MiB |
+|---|---:|---:|
+| Fallback | 19,381 / 19,082 | 167,656 / 166,662 |
+| Accepted | 58,838 / 60,373 | 94,770 / 93,061 |
+| Rejected | 1,481 / 6,968 | 8,950 / 20,164 |
+
+The repository hits were costly even on the scalar path. The
+16 rejections explain more than the entire net increase in uploaded
+bytes on that request. Rollback restores the history but cannot
+undo PCIe traffic. For long hits the 9.95 ms unissued includes
+4.72 ms across the 48 intervals before expert callbacks, 3.20 ms
+inside them and 2.03 ms after the final callback. The corresponding
+repository figures are 5.31, 8.37 and 2.08 ms. These are host range
+boundaries. GPU work can spill across them.
+
+One avoidable difference lies in attention. Long verification ran
+10,224 launches of ifn_small_clip_queries totaling 270 ms, about
+1.27 ms per two-position check. Scalar fallback ran 4,848 launches
+of ifn_small_clip_one totaling 8 ms. Test sharing the scalar
+parallel decomposition across the two positions before changing
+any arithmetic. Kernel time alone gives an upper bound on savings.
+
+### Reproduce the suffix trace
+
+Under the [raw root](inkling2-small-results.md#reproduction),
+dec18SuffixTrace/run.sh records the guarded environment and commands.
+Use the b265565 CUDA build 42f0a8238d0d and decoder host 6c8862fed7a6
+from the [live mask rotation](small-decode/PLAN.md#18-december--reuse-peer-residency-for-two-position-verification).
+With the committed marker skip the scratch decorator insertion.
+In each fresh output directory use PROFILE_WARM=1 REPEAT=7
+TC_OUTPUTS=512 with the fixed suffix target, SUITE=dev LENGTH=21800
+or SUITE=corpus LENGTH=8192. The profiler stops after the second
+generation. Run from dec18SuffixTrace with the updated tools.
+
+```bash
+export PYTHONPATH=test:tools
+python3 -B tools/analyze_small_suffix_trace.py Long/long21800.sqlite \
+  ../dec18GainSolo/long/dots/long21800/generation.json
+python3 -B tools/analyze_small_suffix_trace.py Code/long8192.sqlite \
+  ../dec18GainSolo/code/dots/long8192/generation.json
+```
+
+The SQLite SHA-256 prefixes are b6f020b0b2af and c825cfbe26a1.
+Raw Long.full.json, Code.full.json and aligned.py with aligned.log
+remain alongside the captures. The analyzer recomputes proposals,
+checks every scalar marker and 48 expert callbacks per step, reconciles
+the staged copy histograms against device counters and correlates
+CUDA submissions with device activity. Both boards returned idle at
+2 / 26 MiB. Metrics remained active and inference inactive.

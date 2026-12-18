@@ -11,6 +11,7 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from benchmark_small_campaign import solo_phase, completion_curve, stable_lead, compare_solo_crossover, compare_solo_window, compare_solo_stripe, compare_decode_stage, compare_prefetch_turnover, prompt_slots, prompt_uploads, corpus_inputs, compare_decode_clip, compare_mixed, compare_peer, compare_mtp, compare_prefill, compare_schedule, compare_turnover, summarize
 from analyze_small_link import summarize as summarize_links
+from analyze_small_suffix_trace import classify, partition, split_steps
 from analyze_small_gate import gate_schedule
 from analyze_small_submit import decode_boundaries, decode_events, decode_gaps, owner_calls, refill_start, refill_suffix, submission_gaps
 from analyze_small_long import attention, check_stripe_legs, kernel_partition, label_uploads, logical_traffic, native_projection, projections, tc_projections
@@ -109,6 +110,36 @@ class Continuation(unittest.TestCase):
                          both_busy_ns=0, busy_ns=2, start_delay_ns=0, gaps_ns=0, envelope_ns=2))
         with self.assertRaisesRegex(ValueError, "Overlapping"):
             stripe_link_bounds([(0, 960)], posts, [(1, 8, 0, nv), (7, 9, 0, nv)], 2 * nv)
+
+    def test_suffix_step_partition(self):
+        steps = [(0, 100), (110, 150), (155, 180)]
+        events = [(5, 65, 0, 1, 80), (15, 55, 1, None, 0), (111, 121, 1, 1, 16)]
+        activity = [(a, b) for a, b, *_ in events] + [(160, 170)]
+        decisions = [(0, 2), (6, 1), (-1, 1)]
+        spans = classify(steps, [(156, 175)], decisions)
+        result = partition(spans, activity, events)
+        self.assertAlmostEqual(result["hit"]["kernel_s"] * 1e9, 40)
+        self.assertAlmostEqual(result["hit"]["exposed_s"] * 1e9, 20)
+        self.assertEqual(result["reject"]["expert_bytes"], 16)
+        self.assertAlmostEqual(result["scalar"]["other_copy_s"] * 1e9, 10)
+        self.assertAlmostEqual(result["scalar"]["idle_s"] * 1e9, 15)
+        with self.assertRaisesRegex(ValueError, "between"):
+            partition(spans, sorted(activity + [(101, 105)]), events)
+        for fallback in ([], [(1, 9)], [(156, 170), (171, 175)]):
+            with self.assertRaisesRegex(ValueError, "fallback"):
+                classify(steps, fallback, decisions)
+        with self.assertRaises(ValueError):
+            classify(steps[:-1], [], decisions)
+
+    def test_suffix_phases(self):
+        step = [(0, 100, "hit")]
+        posts = [(2*i+1, 2*i+2) for i in range(48)]
+        phases = split_steps(step, posts)
+        self.assertEqual(len(phases), 97)
+        self.assertEqual(phases[-2:], [(95, 96, "hit_experts"), (96, 100, "hit_end")])
+        for bad in (posts[1:], posts + [(97, 98)], posts[:-1] + [(99, 101)]):
+            with self.assertRaisesRegex(ValueError, "callback"):
+                split_steps(step, bad)
 
     def test_warm_step_tail(self):
         steps = [(0, 100), (110, 150)]
