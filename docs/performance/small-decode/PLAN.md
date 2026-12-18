@@ -12635,3 +12635,34 @@ Reject. Even extrapolating the best isolated 1.52% saving to all
 both GPUs. No extra storage. No model latency or tail claim. Both
 GPUs returned to 0% utilization and 2 / 26 MiB occupied. Metrics
 remained active, the inference service remained inactive.
+
+### 18 December · test the value of previously observed expert counts
+
+Offline only, dec18Priors/{probe.py,data,rank.py,rankdata} on core-1.
+Use PYTHONPATH=test:tools and the same fixed-payload scalar captures as
+the transient slot experiment. Reproduce with probe.py PANEL INDEX for
+Code and Long, indices 1–6. Compare the recorded prompt prior to the
+preceding generation's expert counts, capped at seven, or a half blend
+rounded ties-to-even in those seven units. Multiply by four to seed the
+unchanged per-device frequency queues. Cross uses the other workload's
+preceding generation. Oracle uses the current generation's full future
+selection counts as a diagnostic only. No cross-request state in the
+engine. All numbers are simulated MiB per transition.
+
+| Panel | Current | Blend | Previous | Cross blend | Cross | Oracle blend | Oracle |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Code | 507.63 | 558.88 | 659.69 | 553.93 | 642.78 | 442.25 | 422.94 |
+| Long | 178.29 | 195.61 | 230.81 | 206.44 | 261.01 | 163.32 | 157.29 |
+
+For rank.py train on index 0 of each family first, then score 1–6.
+Use the local replay_small_repeat.py with ID parity over 48 layers and
+eight-transition blocks. Freeze aggregate next-block reuse frequencies
+by prompt bucket, log count and optional log age. With age, training
+on Code produced 509.15 / 197.63 on Code / Long. Training on Long
+gave 539.73 / 209.45. Without age these pairs were 531.28 / 193.25
+and 533.66 / 196.89. All lost to the current rule. Reject both
+experiments before changing the runtime or its isolation boundary.
+No GPU latency, allocation or energy claims.
+
+[Host submission gaps](width-critical-path.md#where-do-both-gpus-wait-for-the-next-submission)
+point instead to the frame calculations shared across widths.

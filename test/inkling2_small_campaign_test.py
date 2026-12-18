@@ -2332,6 +2332,25 @@ class WidthTrace(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             gate_times(records[:-1], True)
 
+    def test_submission_phases_partition_fallback_and_temporal_steps(self):
+        from analyze_small_width_trace import submission_phases
+        spans = [(0, 481, "1"), (485, 966, "4")]
+        starts = [s+10*i for s, _, _ in spans for i in range(48)]
+        layers = [(s, s+1) for s in starts]
+        posts = [(s+5, s+10) for s in starts]
+        kernels = [(s+2, s+4) for s in starts]
+        parts = submission_phases(spans, layers, posts, kernels, [(491, 493)])
+        self.assertEqual(sum(b-a for a, b, _ in parts), 962)
+        self.assertEqual(parts[:4], [(0, 2, "1_before"), (2, 4, "1_attention"),
+                                     (4, 5, "1_after"), (5, 10, "1_no_upload")])
+        self.assertEqual(parts[192], (480, 481, "1_finish"))
+        self.assertEqual(parts[196:199], [(490, 491, "4_lead"), (491, 493, "4_refill"),
+                                          (493, 495, "4_drain")])
+        with self.assertRaisesRegex(ValueError, "attention"):
+            submission_phases(spans, layers, posts, kernels[1:], [])
+        with self.assertRaisesRegex(ValueError, "outside"):
+            submission_phases(spans, layers, posts, kernels, [(489, 493)])
+
     def test_partial_advance_still_charges_full_width(self):
         from analyze_small_width_trace import classify
         steps = [(1, 10), (11, 20), (22, 29)]

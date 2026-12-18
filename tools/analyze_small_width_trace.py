@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 
 from analyze_small_campaign import (checked_stage_events, device_intervals, expert_events,
-                                    expert_layouts, expert_uploads, stage_activity)
+                                    expert_layouts, expert_uploads, stage_activity, stripe_post_windows)
 from inkling2_small_reference import LAYERS, TOP_K
 from analyze_small_submit import decode_events, decode_gaps, owner_calls
 from analyze_small_suffix_trace import partition, split_steps
@@ -61,7 +61,41 @@ def exclusive(intervals):
     return result
 
 
-def detail(db, spans, bounds, experts, rows):
+def submission_phases(spans, layers, posts, kernels, uploads):
+    """Split each decode step at owner kernel and expert upload boundaries."""
+    visits = iter(zip(layers, posts, strict=True))
+    work = iter(kernels)
+    current = next(work, None)
+    starts = [a for a, _, _ in spans]
+    parts = []
+    for start, end, width in spans:
+        left = start
+        for _ in range(LAYERS):
+            (a, b), (c, d) = next(visits, ((-1, -1), (-1, -1)))
+            if not left <= a <= b <= c < d <= end:
+                raise ValueError("Invalid layer or expert marker")
+            while current and current[0] < a:
+                current = next(work, None)
+            first, last = c, a
+            while current and current[0] < c:
+                first = min(first, current[0])
+                last = max(last, current[1])
+                current = next(work, None)
+            if not a <= first < last <= c:
+                raise ValueError("Missing or incomplete attention kernels")
+            parts.extend(((left, first, width + '_before'), (first, last, width + '_attention'),
+                          (last, c, width + '_after')))
+            left = d
+        parts.append((left, end, width + '_finish'))
+    if next(visits, None) is not None:
+        raise ValueError("Extra layer marker")
+    for a, b, label in stripe_post_windows(posts, uploads):
+        width = spans[bisect_right(starts, a)-1][2]
+        parts.append((a, b, width + '_' + label))
+    return sorted((a, b, label) for a, b, label in parts if a < b)
+
+
+def detail(db, spans, bounds, experts, rows, layers, posts):
     starts = [a for a, _, _ in spans]
 
     def index(a, b):
@@ -101,8 +135,17 @@ def detail(db, spans, bounds, experts, rows):
             sync.append((a, b))
             totals[spans[index(a, b)][2]]['sync_calls'] += 1
     synchronized = stage_activity(spans, sorted(sync), *bounds)
-    gaps = decode_gaps(bounds, spans, decode_events(db, bounds), owner)
+    parts = submission_phases(spans, layers, posts,
+                              ((a, b) for a, b, _, src, _ in experts if src is None),
+                              ((a, b) for a, b, _, src, _ in experts if src is not None))
+    gaps = decode_gaps(bounds, parts, decode_events(db, bounds), owner)
     for label, row in rows.items():
+        phases = {k.removeprefix(label + '_'): v for k, v in gaps.items() if k.startswith(label + '_')}
+        idle = Counter()
+        for v in phases.values():
+            idle.update(v)
+        if idle['idle_ns'] != round(row['idle_s'] * 1e9):
+            raise ValueError("Unreconciled idle intervals")
         t = totals[label]
         if t['peer_leg_1'] != t['peer_leg_2']:
             raise ValueError("Unmatched peer legs")
@@ -110,7 +153,7 @@ def detail(db, spans, bounds, experts, rows):
                    sync_s=row['wall_s'] - synchronized[label]['idle_s'],
                    exclusive_s={k: t[k]/1e9 for k in ('expert', 'dense', 'attention', 'other')},
                    both_busy_s=row['wall_s'] + row['idle_s'] - sum(g[label]['idle_s'] for g in per_gpu),
-                   idle_detail_ns=gaps[label])
+                   idle_detail_ns=dict(idle), idle_phases_ns=phases)
         peer_s = row['wall_s'] - with_peer[label]['idle_s'] - row['kernel_s'] - row['exposed_s']
         row['peer_exposed_s'] = peer_s
         row['other_copy_s'] -= peer_s
@@ -203,8 +246,9 @@ def analyze(path, reference):
         rows = partition(spans, ((a,b) for a,b,_ in device_intervals(db, bounds)), experts)
         if sum(r['expert_bytes'] for r in rows.values()) != sum(t['expert_upload_bytes'] for t in tiers):
             raise ValueError("Missing expert uploads")
-        detail(db, spans, bounds, experts, rows)
-        phases = split_steps(spans, sorted(ranges('ifn_stage_experts') + ranges('ifn_stage_decode_post')))
+        posts = sorted(ranges('ifn_stage_experts') + ranges('ifn_stage_decode_post'))
+        detail(db, spans, bounds, experts, rows, ranges('ifn_stage_layer'), posts)
+        phases = split_steps(spans, posts)
         stripe_exposure(phases, experts, rows)
         activity = stage_activity(phases, ((a,b) for a,b,_ in device_intervals(db,bounds)), *bounds)
         for label, row in rows.items():

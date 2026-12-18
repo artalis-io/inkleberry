@@ -222,3 +222,38 @@ justifies reducing misses or avoiding serial transfer waits. The
 [half-expert replay](PLAN.md#would-splitting-each-missed-expert-evenly-across-the-gpus-help)
 already measured slower staged transfers with split payloads.
 Keep parity placement for this control.
+
+## Where do both GPUs wait for the next submission?
+
+Run the same six width commands. The `idle_phases_ns` field uses the
+first and last kernel in each layer before the expert callback. Before
+starts at the previous callback's end or the step start. After ends
+at expert callback entry. Inside each expert callback, Hit means no
+upload. Lead, Copy and Drain split callbacks with transfers around the
+first upload start and last upload end across both devices. Finish runs
+from the last callback exit to step end, including output processing,
+hashes and any final cache teardown within the step.
+
+These are ms per useful transition when both devices were idle,
+nothing was submitted or being submitted, and the step owner was
+outside CUDA API calls. Copy therefore measures gaps **between**
+uploads. Kernel and copy execution are excluded throughout. The
+interval between first and last attention kernels rounded to 0.000
+ms on every panel and is omitted. Do not equate any column with time
+recoverable by removing a particular operation.
+
+| Panel | Before | After | Hit | Lead | Copy | Drain | Finish | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Code-auto | 1.451 | 0.940 | 0.206 | 0.955 | 0.832 | 0.661 | 1.195 | 6.239 |
+| Code-plain | 1.551 | 1.028 | 0.247 | 1.201 | 0.561 | 0.668 | 1.120 | 6.376 |
+| Holdout-auto | 0.831 | 0.536 | 0.131 | 0.264 | 0.216 | 0.250 | 0.989 | 3.217 |
+| Holdout-plain | 1.405 | 0.972 | 0.317 | 0.442 | 0.123 | 0.202 | 1.048 | 4.508 |
+| Long-auto | 0.828 | 0.521 | 0.110 | 0.289 | 0.281 | 0.320 | 1.009 | 3.358 |
+| Long-plain | 1.436 | 0.989 | 0.312 | 0.491 | 0.128 | 0.237 | 1.036 | 4.628 |
+
+Raw dec18Phase/summary.py verifies equality of every existing JSON
+field against dec18BalanceFinal after removing the new phase detail.
+Before plus After cover 2.377 ms on ordinary held templates and
+1.367 ms on their speculative counterpart. Even eliminating the entire
+resident callback's unissued host portion would save only 0.317 and
+0.131 ms respectively. Prioritize frame preparation across both paths.
