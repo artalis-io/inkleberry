@@ -1962,6 +1962,16 @@ class Loader:
 
     @contextmanager
     def lane(self, library, capacity, profile, cut):
+        self.require_healthy()
+        try:
+            with self._lane(library, capacity, profile, cut) as lane:
+                yield lane
+        except BaseException as error:
+            self.error = error
+            raise
+
+    @contextmanager
+    def _lane(self, library, capacity, profile, cut):
         with ExitStack() as cleanup:
             for attention in self.cuda_attention:
                 cleanup.enter_context(attention.lane(capacity, self.attention_post))
@@ -1977,13 +1987,38 @@ class Loader:
             cleanup.callback(library.ifn_small_text_destroy, lane)
             yield lane
 
+    def require_healthy(self):
+        if self.error is not None:
+            raise RuntimeError("Small driver failed; discard the worker") from self.error
+
     def step(self, execute, *args):
-        if self.expert_ram is None:
-            return execute(*args)
-        started = time.monotonic_ns()
-        status = execute(*args)
-        self.expert_ram.step_seconds.append((time.monotonic_ns() - started) / 1e9)
-        return status
+        self.require_healthy()
+        try:
+            if self.expert_ram is not None:
+                started = time.monotonic_ns()
+            status = execute(*args)
+            if self.expert_ram is not None:
+                self.expert_ram.step_seconds.append((time.monotonic_ns() - started) / 1e9)
+            if status and self.error is None:
+                self.error = RuntimeError(f"Native Small execution failed: {status}")
+            return status
+        except BaseException as error:
+            self.error = error
+            raise
+
+    def commit_target(self, seal, lane, end, keep):
+        # Device cursors advance independently. A later failure is irreversible.
+        self.require_healthy()
+        try:
+            for stage in self.cuda_attention:
+                commit = stage.lib.ifn_small_cuda_sequence_commit
+                commit.argtypes = [C.c_void_p, C.c_int, C.c_int]
+                stage.check(commit(stage.sequence, end, keep))
+            if seal(lane, end, keep):
+                raise RuntimeError("Target commit failed")
+        except BaseException as error:
+            self.error = error
+            raise
 
     def checked(self, function):
         def invoke(_ctx, *args):
@@ -2318,13 +2353,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             return winners(len(inputs))
 
         def commit(end, keep, retained):
-            # A failed commit aborts this lane on every stage. Never resume a partial commit.
-            for stage in loader.cuda_attention:
-                commit_device = stage.lib.ifn_small_cuda_sequence_commit
-                commit_device.argtypes = [C.c_void_p, C.c_int, C.c_int]
-                stage.check(commit_device(stage.sequence, end, keep))
-            if seal(lane, end, keep):
-                raise RuntimeError("Target commit failed")
+            loader.commit_target(seal, lane, end, keep)
             for i in range(retained):
                 inspect(scores[i])
 

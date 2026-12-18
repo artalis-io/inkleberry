@@ -6911,3 +6911,22 @@ dual-MMA control with identical per-generation logit hashes. The budget
 change between experiments is substantial. Head placement alone
 accounts for the within-table difference only. A different prompt can
 exceed both budgets. See the [prefill audit](inkling2-small-prefill.md).
+
+## GPU failure and retirement contract
+
+The experimental driver owns a single process lifetime. Each device commits
+its history before the host seals the target and publishes accepted scores.
+An error after any device advances can leave different committed positions.
+Ordinary draft rejection is recoverable through the checked rewind operation.
+A failed rewind, native execution error, device loss, partial commit or failed
+teardown is terminal for this worker. Propagate the error, stop admission
+and publication, unwind owned resources and exit the process. Never retry
+on its lanes, cache, pinned buffers or streams. A caller must reject an
+incomplete run even if an earlier step produced valid output.
+
+Before persistent serving, require per-request terminal errors, isolation of
+unaffected workers, retirement after proven completion, and process replacement
+when completion cannot be proved. Inject device loss during copies, failures
+of each stage and host commit, synchronization and cleanup failures under load.
+Verify that no stale result can publish and no slot can be reused after failure.
+The standalone Python failure tests cover the driver boundary only.
