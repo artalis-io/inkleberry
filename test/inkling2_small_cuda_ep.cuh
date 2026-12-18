@@ -37,7 +37,7 @@ __global__ void ifn_small_ep_move(float *packed, float *slots, const int *order,
     const int row = ifn_small_pick_row();
     const int col = ifn_small_pick_column() * blockDim.x + threadIdx.x;
     const int src = row * ifn_small_width + col;
-    // A decode stripe returns at most sixteen rows. Put their original
+    // A decode stripe returns one row per remote pick. Put original
     // slot IDs after the payload to avoid a second staged peer transfer.
     int slot;
     if constexpr (trailer) {
@@ -207,6 +207,22 @@ ifn_small_cuda_pair_stripe(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer
     owner->independent_pair = peer->independent_pair = true;
     return ifn_small_cuda_ep_begin(owner, peer, resident);
 }
+
+#ifdef IFN_SMALL_SUFFIX_QUAD
+// One history. Keep exact decode projections and return all picks to
+// their original slots before the four-position convolution commits.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_quad_stripe(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer, int layer,
+                            const uint8_t *matrix, const float *bias, const float *input,
+                            ifn_small_route *routes, const uint8_t *resident) {
+    if (!peer || peer == owner || peer->pending_rows || !resident)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_prompt_select(owner, layer, matrix, bias, input, routes, 4,
+                                              cudaMemcpyHostToDevice, true));
+    owner->independent_pair = peer->independent_pair = true;
+    return ifn_small_cuda_ep_begin(owner, peer, resident);
+}
+#endif
 #endif
 
 static int ifn_small_join_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_work *peer,
@@ -243,9 +259,10 @@ static int ifn_small_join_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_wor
 #endif
         } else {
             if constexpr (ifn_small_trailer) {
+                constexpr int slots = (ifn_small_stripe_width(4) ? 4 : 2) * ifn_small_router_top;
                 static_assert(!ifn_small_trailer ||
-                              sizeof(p->up) >= 2 * ifn_small_router_top * (ifn_small_width + 1) * sizeof(float));
-                if (picks > 2 * ifn_small_router_top)
+                              sizeof(p->up) >= slots * (ifn_small_width + 1) * sizeof(float));
+                if (picks > slots)
                     return cudaErrorInvalidValue;
             }
             ifn_small_ep_move<true, ifn_small_trailer><<<grid, 256, 0, peer->stream>>>(

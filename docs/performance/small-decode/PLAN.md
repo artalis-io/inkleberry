@@ -12186,3 +12186,166 @@ and longer emission gaps. This analysis holds remaining times fixed
 and makes no assumptions about routes after an incorrect guess.
 Keep the measured two-row path until a wider verifier demonstrates
 causal convolution, KV and rollback equivalence and a live win.
+
+### 18 December · native four-position suffix verification
+
+**Hypothesis.** Under the [consensus replay](#18-december--how-much-time-can-wider-consensus-checks-replace)
+the long panel allows 68.98 ms per four-row check for 50 tok/s,
+including rejected drafts. Test this on one real history, with 48
+layers of joint attention, four-way routing and a single output head
+call. Keep scalar and pair fallback. No model or public API change.
+
+**Implementation.** Starting at 431adf6, enable
+INKLEBERRY_SMALL_SUFFIX_QUAD=1 with the consensus policy. Extend
+the tentative prefix only while the longest matches agree. Score
+four consecutive inputs together when three proposals are available
+and at least four transitions remain. Fall back to the original pair
+on an incomplete draft, scalar on no proposal or the last transition.
+Restore both stages and host cursor to the verified prefix. Publish
+only retained logits. Count all evaluated inputs at the stage boundary,
+including discarded rows. This uses the existing six convolution
+slots (three retained lags plus at most three rejected positions)
+and distinct KV slots through 32,768 positions.
+
+An initial attempt to apply two expert callbacks after four attention
+rows failed the convolution cursor check at dec18QuadLong. Keep the
+check. Submit all 32 picks to the existing striped expert waves.
+Protect the union of selected slots and scatter original positions
+before the owner's ordered reduction and one four-row convolution.
+The compact build needs 16 additional activation rows of 2,304
+floats per GPU (144 KiB). The first completed generation in
+dec18QuadJoint then failed the old two-row handoff accounting.
+Neither attempt contributes timings.
+
+**Reproduction.** Use the [parallel preparation](#18-december--parallel-preparation-for-consecutive-verification-rows)
+build plus the four-row grouped entry in test/inkling2_small_text.c.
+dec18QuadHost/host.sh builds layerhost.so (8f1d2281cc34 prefix). Use
+dec18WindowBuild/values.sh with -DIFN_SMALL_SUFFIX_QUAD in every
+new CUDA build. Keep FP32 history, original weights, NVFP4x4 prompt
+and exact decode arithmetic. dev with LENGTH=21800, REPEAT=7,
+TC_OUTPUTS=512 and TC_TURNOVER=solo. Under the campaign root
+use each arm's run.sh in isolation, then from its working directory:
+
+```bash
+PYTHONPATH=test:tools python3 -B tools/compare_small_quad.py \
+  ../dec18GainSolo/long/dots/long21800/generation.json \
+  ../dec18TemporalLong/live/long21800/suffix.json live/long21800/suffix.json
+```
+
+Compare every token, prefill and generated-logit SHA-256, prompt pick
+counts, checkpoint and input identity. Replay every draft independently
+and check advancement including corrections. Count 3,066 committed
+transitions across six warm inputs, excluding the first token of each.
+Emission gaps measure whole bursts. Do not divide a four-token gap
+by four to represent interactive latency.
+
+**One rotation per arm on two RTX PRO 6000 Blackwell cards.**
+All 21 full generations passed exact scalar comparisons and event
+replay. Warm counts in every arm matched the prediction of 653
+four-row calls (580 full accepts, 73 first-token corrections),
+128 two-row accepts and 417 scalar steps. Zero warm process storage
+reads or reported swap. Each arm ran with the existing GPU and host
+memory guards. Other CPU work appeared during the last two arms.
+These observations cannot establish a controlled speedup.
+
+| Raw arm | CUDA SHA prefix | Mean four-row ms | Cold decode | Pooled warm tok/s | Request min / median / max | Prefill tok/s | Gap p50 / p95 / p99 ms | GPU J/token | Expert GiB |
+|---|---|---:|---:|---:|---|---:|---|---:|---:|
+| dec18QuadFirst | e647ae139658 | 219.97 | 18.65 | 19.16 | 18.04 / 19.16 / 20.33 | 2,087 | 206 / 236 / 252 | 13.63 | 501.84 |
+| dec18QuadGateLong | fc485f60e667 | 113.84 | 36.45 | 33.26 | 28.68 / 33.58 / 37.39 | 1,757 | 90 / 145 / 172 | 9.71 | 501.68 |
+| dec18QuadBothLong | a1a96541e042 | 93.03 | 41.96 | 38.78 | 33.48 / 39.37 / 42.38 | 1,544 | 67 / 124 / 150 | 8.68 | 501.66 |
+
+The first build selects the staged prompt gate path for four rows.
+One full traversal needs 48 × 6,960 × 4,608 × 2 bytes (2.87 GiB)
+of gate, relative and sink weights if reloaded. Expert counters
+exclude these dense transfers. IFN_SMALL_SUFFIX_QUAD_GATE allows
+all four rows to use the resident peer bank, adding 55,680 pinned
+bytes and 92,544 device bytes per bank versus two positions.
+IFN_SMALL_SUFFIX_QUAD_TILE additionally uses the parallel clipping,
+shared key tiles with four independent causal bounds, and pipelined
+value products. Device builds are under dec18QuadDevice,
+dec18QuadGate and dec18QuadBoth respectively. Peak sampled GPU
+MiB over the three panels was 93,358 / 94,876.
+
+dec18QuadGateLong compared the gate build to dec18ShortTarget/local.so
+with test/inkling2_small_gate_compare.py --short --quad across all 48
+layers, following scalar calls and fresh lane reuse. memcheck and
+initcheck passed. dec18QuadChecks used dec18QuadTile/candidate.sh
+with IFN_SMALL_BENCH_TEMPORAL and IFN_SMALL_SUFFIX_QUAD_TILE.
+All 30 local and global cases through 32,768 positions matched the
+original score tiles including poisoned tails and the scalar output
+bytes. memcheck and initcheck passed for decode scores, clipping
+and pipelined values. These are operator checks, not sanitizer
+coverage of the full checkpoint run.
+
+**Contended run.** From the campaign root
+run python3 -B dec18QuadFirst/price.py to align each measured interval
+to the earlier two-row arm by committed position. Fully accepted
+checks averaged 91.93 ms versus 81.46 for both earlier pairs.
+First-token corrections averaged 101.78 versus 44.99 ms. Even
+the unchanged scalar and pair intervals took 31.04 and 42.00 ms
+versus 27.72 and 36.89 ms earlier. Verify under quiet matched
+conditions before attributing these differences to execution width.
+The four-row arm uploaded 43.57 GiB more expert data than pairs.
+
+**Striped return safety.** dec18QuadTrailerQA/trailer.sh replaces
+the projections translation unit with test/inkling2_small_quad_return.cu
+in the combined build and removes shared-library flags. With the
+full 32-slot permutation, exercise every remote count 1–32 using
+an exactly sized packet. Compare every original slot and require
+untouched slots to stay zero. dec18QuadTrailerChecks passed on
+both devices individually and under memcheck and initcheck on GPU 0.
+The fixture tests the gather and scatter kernels. The real two-GPU
+runs above exercised peer transfers.
+
+### 18 December · four positions against repeated pair controls
+
+Use the same binaries for pair, four-position and return pair processes.
+The only policy change is INKLEBERRY_SMALL_SUFFIX_QUAD=0, 1, 0 with
+consensus enabled. See dec18QuadABA/run.sh
+under the campaign root. Host 8f1d2281cc34 and CUDA a1a96541e042
+include the resident peer gate and tiled temporal attention. Each
+process starts empty, emits 512 tokens on each of seven inputs, and
+reuses expert residency without prefix reuse. Cold decode follows
+the first prefill. Pool the following six requests by elapsed time,
+excluding the first token of each (3,066 useful transitions). Gaps
+are wall intervals between bursts, including rejected work.
+
+| Prompt | Width | Cold tok/s | Warm tok/s | Warm min / median / max | Prefill tok/s | p50 / p95 / p99 gap ms | Decode GPU J/token | Expert uploads GiB |
+|---|---|---:|---:|---|---:|---|---:|---:|
+| Long 21,800 | 2 | 43.09 | 45.80 | 43.83 / 45.67 / 48.64 | 2,091 | 37 / 51 / 59 | 8.51 | 458.02 |
+| Long 21,800 | up to 4 | 51.21 | 51.90 | 49.23 / 51.90 / 54.99 | 2,087 | 55 / 78 / 91 | 7.86 | 501.82 |
+| Long 21,800 | 2 return | 43.28 | 45.98 | 43.87 / 45.94 / 48.83 | 2,085 | 37 / 51 / 59 | 8.83 | 458.13 |
+
+**Long prompts.** Four positions won on all six warm prompts against
+both controls, up 13.1% over their mean. Mean prefill plus decode
+fell from 21.59 to 20.29 seconds (return 21.57). Four-position checks
+took 65.38 ms on average, inside the 68.98 ms budget. The 580 checks
+that advanced four positions each took 64.68 ms versus 81.57 for two
+pairs at the same positions, saving 9.80 seconds. The 73 first-token
+corrections cost back 1.88 seconds (70.95 versus 45.19 ms). The
+128 pairs and 417 scalar steps together changed by only 42 ms.
+No Java processes appeared in the three-second samples. Peak sampled
+VRAM was 93,358 / 94,876 MiB in the trial, within 6 MiB of the first
+control on each GPU. No process storage reads during warm decode.
+
+The extra staging (43.8 GiB) and longer gaps between bursts matter
+for interactive users. These generations have substantial repetition.
+One rotation between controls establishes a workload-specific win.
+It does not establish a general advantage for unseen prompts or
+neural drafting. Leave the feature opt-in.
+
+**Reproduction.** Run each saved run.sh in a new sibling under the
+campaign root after acquiring the same reservation. For offline
+checks from the root, run the following with the checkout in REPO.
+Repeat with after in place of before. dec18QuadAlignment holds both
+reports. Pair and trial must match the pinned scalar tokens, logit
+hashes, prompt and selection counts. Reconstruct every draft from
+the causal prefix before matching the time spent reaching each
+committed position. The long rotation passed on all 21 generations.
+
+```sh
+d=dec18QuadABA
+python3 -B "$REPO/tools/compare_small_quad.py" \
+  dec18GainSolo/long/dots/long21800/generation.json \
+  "$d/before/long21800/suffix.json" "$d/live/long21800/suffix.json"
+```

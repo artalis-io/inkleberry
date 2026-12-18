@@ -12,8 +12,10 @@ import time
 from inkling2_small_text import CudaAttention, HIDDEN, LAYERS, Loader, Shards
 
 
-def compare(model, control, candidate, short, temporal=False):
-    warm, steps = (3, 2) if short else (16, 100)
+def compare(model, control, candidate, short, temporal=False, quad=False):
+    temporal = temporal or quad
+    width = 4 if quad else 2
+    warm, steps = (width + 1, 2) if short else (16, 100)
     rng = random.Random(23)
     vector = C.c_float * HIDDEN
     inputs = []
@@ -22,8 +24,8 @@ def compare(model, control, candidate, short, temporal=False):
         pointers = [C.addressof(row) for row in rows]
         inputs.append((rows, (C.c_void_p * 3)(*pointers), (C.c_void_p * 3)(*[pointers[0]] * 3)))
     output = vector()
-    pair_output = (vector * 2)()
-    pair_inputs = [type(pair_output)(inputs[0][0][i], inputs[1][0][i]) for i in range(3)]
+    pair_output = (vector * width)()
+    pair_inputs = [type(pair_output)(*(inputs[j][0][i] for j in range(width))) for i in range(3)]
     pair_ptrs = [C.addressof(data) for data in pair_inputs]
     expected = {}
     loader = Loader(Shards(model), None, expert_ram=object())
@@ -50,7 +52,7 @@ def compare(model, control, candidate, short, temporal=False):
                 order = [(pos, layer) for layer in range(LAYERS) for pos in range(end_prompt)]
                 order.extend((pos, layer) for pos in range(end_prompt, len(inputs)) for layer in range(LAYERS))
                 for pos, layer in order:
-                    if temporal and pos == 1:
+                    if temporal and 0 < pos < width:
                         continue
                     _, dynamic, shared = inputs[pos]
                     view = weights[layer]
@@ -59,7 +61,7 @@ def compare(model, control, candidate, short, temporal=False):
                     start = time.perf_counter_ns()
                     if temporal and pos == 0:
                         ptrs = pair_ptrs if layer % 6 == 5 else [pair_ptrs[0]] * 3
-                        stages[arm][gpu].attention_rows(view, (C.c_void_p * 3)(*ptrs), layer, pos, pair_output, 2)
+                        stages[arm][gpu].attention_rows(view, (C.c_void_p * 3)(*ptrs), layer, pos, pair_output, width)
                     elif first_prompt <= pos < end_prompt:
                         stages[arm][gpu].attention_rows(view, source, layer, pos, output, 1)
                     else:
@@ -88,4 +90,5 @@ if __name__ == "__main__":
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--short", action="store_true")
     parser.add_argument("--temporal", action="store_true")
+    parser.add_argument("--quad", action="store_true")
     compare(**vars(parser.parse_args()))

@@ -74,3 +74,34 @@ class ConsensusWidth(unittest.TestCase):
                         break
                     ids.append(guess)
                 self.assertEqual(list(draft(prompt+[current], 8)), ids[1:])
+
+
+class NativeConsensusChecks(unittest.TestCase):
+    def test_equal_committed_intervals(self):
+        from compare_small_quad import aligned_costs
+        pair = dict(suffix_events=[[7, 2], [7, 1]], step_seconds=[3, 5])
+        trial = dict(suffix_events=[[[7]*3, 3]], step_seconds=[6])
+        self.assertEqual(aligned_costs([pair], [trial]),
+                         {"width4_advance3": dict(calls=1, pair_s=8, trial_s=6)})
+        for n in (1, 2, 4):
+            trial["suffix_events"][0][1] = n
+            with self.assertRaises(ValueError):
+                aligned_costs([pair], [trial])
+
+    def test_compare_every_rejection_depth(self):
+        from compare_small_quad import validate
+        for advance in range(1, 5):
+            tokens = [7]*advance + list(range(10, 15-advance))
+            events = [[[7]*3, advance]] + [[[], 1]]*(4-advance)
+            run = dict(tokens=tokens, suffix_events=events, step_seconds=[1]*len(events))
+            self.assertEqual(validate([7, 7], run)[f"width4_advance{advance}"], 1)
+            events[0][0][-1] = 9
+            with self.assertRaises(ValueError):
+                validate([7, 7], run)
+
+    def test_refuse_truncated_or_nonfinite(self):
+        from compare_small_quad import validate
+        for events, times in (([], []), ([[[], 1]], [float("nan")]), ([[[], 1]], [0]),
+                              ([[[], 1]], []), ([[[], 2]], [1])):
+            with self.assertRaises(ValueError):
+                validate([], dict(tokens=[0, 0], suffix_events=events, step_seconds=times))

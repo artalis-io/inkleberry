@@ -1,4 +1,4 @@
-"""Small qualification only. One causal proposal and a two-position target."""
+"""Small qualification only. Causal proposals with two- or four-position verification."""
 from collections import deque
 import ctypes as C
 
@@ -6,12 +6,15 @@ from inkling2_small_ranges import stage
 
 
 class SuffixTarget:
-    def __init__(self, path, host, devices, prompt, outputs, *, adaptive=False, consensus=False):
+    def __init__(self, path, host, devices, prompt, outputs, *, adaptive=False, consensus=False, quad=False):
         if (len(prompt) + outputs > 32768 or host.ifn_small_text_verify_capacity() != 32768
                 or any(d.lib.ifn_small_cuda_verify_capacity() != 32768 for d in devices)):
             raise ValueError("Rebuild host and both targets with IFN_SMALL_LOOKUP_TARGET")
         if consensus and adaptive:
             raise ValueError("Select one suffix policy")
+        if quad and not consensus:
+            raise ValueError("Four-row lookup requires consensus")
+        self.quad = quad
         lib = C.CDLL(path)
         self.propose = lib.ifn_small_suffix_consensus if consensus else lib.ifn_small_suffix_next
         self.propose.argtypes = [C.POINTER(C.c_int32), C.c_size_t]
@@ -19,6 +22,7 @@ class SuffixTarget:
         self.history = (C.c_int32 * (len(prompt) + outputs))(*prompt)
         self.position = len(prompt)
         self.events = []
+        self.frames = 0
         self.recent = deque(maxlen=16) if adaptive else None
 
     @stage(b"ifn_suffix_step")
@@ -33,11 +37,33 @@ class SuffixTarget:
             produced = [scalar(anchor, True)]
             commit(pos + 1, pos + 1, 0)  # Scalar already recorded the logits.
         else:
-            first, second = evaluate([anchor, guess])
-            produced = [first, second] if first == guess and first not in eos else [first]
-            commit(pos + 2, pos + len(produced), len(produced))
-            if len(produced) == 2:
-                self.history[pos + 1] = first
+            inputs = [anchor, guess]
+            if self.quad and remaining >= 4:
+                # The proposal length is the only visible prefix. Rejected
+                # scratch IDs outside it are overwritten before reuse.
+                for offset in (1, 2):
+                    self.history[pos + offset] = inputs[offset]
+                    token = self.propose(self.history, pos + offset + 1)
+                    if token < 0:
+                        inputs = inputs[:2]
+                        break
+                    inputs.append(token)
+            predictions = evaluate(inputs)
+            if len(predictions) != len(inputs):
+                raise ValueError("Incomplete verification")
+            produced = []
+            for token in predictions:
+                produced.append(token)
+                i = len(produced)
+                if i == len(inputs) or token in eos or token != inputs[i]:
+                    break
+                self.history[pos + i] = token
+            commit(pos + len(inputs), pos + len(produced), len(produced))
+        self.frames += len(inputs) if guess >= 0 else 1
+        if self.quad:
+            self.position += len(produced)
+            self.events.append([inputs[1:] if guess >= 0 else [], len(produced)])
+            return produced
         # Learn from every available prediction, including scalar fallback
         # and the interior position of a committed pair. Never score a rejected row.
         if recent is not None and candidate >= 0:

@@ -937,7 +937,11 @@ ifn_small_text_verify_grouped(ifn_small_text_lane *lane, const ifn_small_text_we
                               const ifn_small_projection_ops *ops, ifn_small_heads_fn heads, size_t count,
                               ifn_small_frame *scratch, size_t bytes, float *final, float *logits,
                               ifn_small_prompt_post_fn post) {
-    if (!lane || !post || !lane->attention_post || !ops || !ops->attention_rows || count != 2 ||
+    bool valid = count == 2;
+#ifdef IFN_SMALL_LOOKUP_TARGET
+    valid = valid || count == 4;
+#endif
+    if (!lane || !post || !lane->attention_post || !ops || !ops->attention_rows || !valid ||
         lane->prompt_moe || lane->prompt_post || lane->decode_post)
         return IFN_INVALID_ARGUMENT;
     lane->prompt_post = post;

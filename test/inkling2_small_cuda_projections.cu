@@ -152,6 +152,8 @@ struct ifn_small_prompt_work {
     // and the subsequent peer sum reuse up on the same stream.
 #ifdef IFN_SMALL_COHORT_EXPERTS
     static constexpr int decode_slots = 8 * ifn_small_router_top;
+#elif defined(IFN_SMALL_SUFFIX_QUAD)
+    static constexpr int decode_slots = 4 * ifn_small_router_top;
 #elif defined(IFN_SMALL_PAIR_EXPERTS)
     static constexpr int decode_slots = 2 * ifn_small_router_top;
 #else
@@ -919,13 +921,21 @@ void ifn_small_prompt_router(const __nv_bfloat16 *matrix, const float *input, fl
 }
 } // namespace
 
+static constexpr bool ifn_small_stripe_width(int count) {
+#ifdef IFN_SMALL_SUFFIX_QUAD
+    if (count == 4)
+        return true;
+#endif
+    return count == 1 || count == 2;
+}
+
 // The host owns the LRU. Return all routes in one transfer, then allow
 // slot updates under the stage lock before reading any weight pointers.
 static int ifn_small_prompt_select(ifn_small_cuda_work *work, int layer, const uint8_t *matrix,
                              const float *bias, const float *input, ifn_small_route *routes,
                              int count, cudaMemcpyKind direction, bool stripe = false) {
     if (!work || !work->expert_table || !matrix || !bias || !input || !routes ||
-        layer < 0 || layer >= ifn_small_router_layers || (stripe ? (count != 1 && count != 2) : count < 2) ||
+        layer < 0 || layer >= ifn_small_router_layers || (stripe ? !ifn_small_stripe_width(count) : count < 2) ||
         count > IFN_SMALL_PROMPT_ROWS || work->pending_rows)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(cudaSetDevice(work->gpu));
@@ -1664,7 +1674,7 @@ ifn_small_cuda_finish_stripes(ifn_small_cuda_work *owner, ifn_small_cuda_work *p
                               int layer, float *output, int count, ifn_small_prompt_post *post,
                               void *sequence, int position, const uint8_t *taps) {
     if (!owner || !peer || !owner->independent_pair || !peer->independent_pair ||
-        count < 1 || count > 2 || owner->pending_rows != count ||
+        !ifn_small_stripe_width(count) || owner->pending_rows != count ||
         owner->pending_layer != layer || !output)
         return cudaErrorInvalidValue;
     IFN_SMALL_CUDA_TRY(ifn_small_join_stripes(owner, peer, true));

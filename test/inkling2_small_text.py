@@ -885,7 +885,8 @@ class DeviceExperts:
         self.decode_rows(loader, layer, weights, bias, rows, count, rows, striped, parallel, temporal)
 
     def decode_rows(self, loader, layer, weights, bias, rows, count, output, striped, parallel, temporal):
-        if count not in ((1, 2) if striped else (2, 4, 8)) or (count > 2 and temporal is not None):
+        quad = striped and count == 4 and temporal is not None
+        if not quad and (count not in ((1, 2) if striped else (2, 4, 8)) or (count > 2 and temporal is not None)):
             raise ValueError("Invalid decode shape")
         gpu = self.projections
         routes = (Route * count)()
@@ -905,8 +906,8 @@ class DeviceExperts:
                     gpu.work, peer.projections.work, layer, router, bias, rows, routes, peer.live[layer]))
             elif striped:
                 flags = peer.pair_residency(layer)
-                gpu.check(gpu.lib.ifn_small_cuda_pair_stripe(
-                    gpu.work, peer.projections.work, layer, router, bias, rows, routes, flags))
+                select = gpu.lib.ifn_small_cuda_quad_stripe if quad else gpu.lib.ifn_small_cuda_pair_stripe
+                gpu.check(select(gpu.work, peer.projections.work, layer, router, bias, rows, routes, flags))
             elif count == 2:
                 gpu.check(gpu.lib.ifn_small_cuda_pair_routes(gpu.work, layer, router, bias, rows, routes))
             else:
@@ -2167,7 +2168,8 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
         query, _ = shards.read(text, "attn_res.output_query", "F32", (HIDDEN,))
         final_norm, _ = shards.read(text, "norm.weight", "BF16", (HIDDEN,))
 
-        capacity = max(args.target_width, args.prefill_width, 2 if peer else 1)
+        quad = getattr(args, "suffix_quad", False)
+        capacity = max(args.target_width, args.prefill_width, 4 if quad else 2 if peer else 1)
         if capacity > 1:
             scratch = (C.c_float * (2 * capacity * 9 * HIDDEN))()
             finals = (C.c_float * (capacity * HIDDEN))()
@@ -2230,7 +2232,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             yield step
             return
 
-        width = 2 if peer or suffix else args.target_width
+        width = 4 if quad else 2 if peer or suffix else args.target_width
         scores = ((C.c_float * VOCAB) * width)()
         device = loader.head_device
         heads = device.lib.ifn_small_cuda_head_rows
@@ -2307,7 +2309,7 @@ def token_step(args, library, loader, lane, *, taps=None, inspect=None, dense_ro
             if not 1 <= len(inputs) <= width:
                 raise ValueError("Invalid target width")
             # A final single bonus row still takes the original path.
-            joint = grouped_run is not None and len(inputs) == 2
+            joint = grouped_run is not None and (len(inputs) == 2 or (quad and len(inputs) == 4))
             extra = (loader.prompt_moe,) if joint else ()
             if loader.step(grouped_run if joint else run, lane, rows(inputs), loader.load_layer, loader.load_expert,
                            target_ops, project, len(inputs), scratch, C.sizeof(scratch),
@@ -2492,7 +2494,7 @@ def generate(args, library, loader, profile, caches, refill=None):
                 if trace_enabled or continuation_trace:
                     raise ValueError("Suffix qualification excludes tracing")
                 target = SuffixTarget(args.suffix_target, library, loader.cuda_attention, prompt, args.generate,
-                                      adaptive=args.suffix_adaptive, consensus=args.suffix_consensus)
+                                      adaptive=args.suffix_adaptive, consensus=args.suffix_consensus, quad=args.suffix_quad)
                 step, evaluate, commit = step
             # Diagnostic only. Trace I/O is inside TTFT, so never use these
             # runs as performance samples.
@@ -2595,7 +2597,7 @@ def generate(args, library, loader, profile, caches, refill=None):
                 if energy:
                     end_mj = read_energy()
             loader.decode_trace = None
-            frames = len(latencies) + (sum(g >= 0 for g, _ in target.events) if target else 0)
+            frames = target.frames if target else len(latencies)
             if args.continue_tc and (loader.handoff.calls - before_calls != frames or
                                      loader.handoff.bytes - before_bytes != frames * 5 * HIDDEN * 4):
                 raise RuntimeError("Unexpected scalar frame handoff count")
@@ -2933,7 +2935,8 @@ def write_generation(args, library, loader, results):
     name = "interleaved.json" if args.tc_interleave else "generation.json"
     if getattr(args, "suffix_target", None):
         name = "suffix.json"
-        numerical["continuation"] = ("suffix2-16-consensus-v1" if args.suffix_consensus else
+        numerical["continuation"] = ("suffix2-16-quad-v1" if args.suffix_quad else
+                                     "suffix2-16-consensus-v1" if args.suffix_consensus else
                                      "suffix4-14of16-v1" if args.suffix_adaptive else "suffix4-stripe-v1")
     if any("oracle_ns" in row for row in results):
         name = "resident-diagnostic.json"
@@ -3260,6 +3263,10 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
             loader.prefetch.join()
         stage = owner(layer)
         if native_group and position and (not suffix or hasattr(loader, "decode_stage")):
+            if count == 4 and args.suffix_quad:
+                caches[stage].decode_rows(loader, layer, weights, bias, rows, count, rows,
+                                          True, True, (attention[stage], taps, position))
+                return
             # One request, two temporal rows. Keep decode expert arithmetic
             # and advance one convolution history in position order.
             caches[stage].pair(loader, layer, weights, bias, rows, count,
@@ -3280,6 +3287,8 @@ def bind(args, shards, ram, cuda, attention, caches, handoff):
             if striped_verify or args.tc_interleave == "stripe":
                 lib.ifn_small_cuda_pair_stripe.argtypes = [C.c_void_p, *lib.ifn_small_cuda_pair_routes.argtypes,
                                                            C.POINTER(C.c_uint8)]
+                if suffix and args.suffix_quad:
+                    lib.ifn_small_cuda_quad_stripe.argtypes = lib.ifn_small_cuda_pair_stripe.argtypes
 
         def pair_moe(layer, weights, bias, rows, count):
             spans = getattr(loader, "resident_spans", None)
@@ -3646,6 +3655,9 @@ if __name__ == "__main__":
     args.suffix_target = os.getenv("INKLEBERRY_SMALL_SUFFIX_TARGET")
     args.suffix_adaptive = os.getenv("INKLEBERRY_SMALL_SUFFIX_ADAPTIVE") == "1"
     args.suffix_consensus = os.getenv("INKLEBERRY_SMALL_SUFFIX_CONSENSUS") == "1"
+    args.suffix_quad = os.getenv("INKLEBERRY_SMALL_SUFFIX_QUAD") == "1"
+    if args.suffix_quad and not args.suffix_consensus:
+        parser.error("Four-row lookup requires consensus")
     if args.suffix_consensus and (not args.suffix_target or args.suffix_adaptive):
         parser.error("Consensus requires the suffix target without adaptive gating")
     if args.suffix_adaptive and not args.suffix_target:

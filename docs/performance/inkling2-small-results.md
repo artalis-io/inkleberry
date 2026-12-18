@@ -22,11 +22,12 @@ experiments. They cannot establish a batch scaling curve.
 | [Consensus suffix lookup, repository](small-decode/PLAN.md#18-december--only-draft-an-unambiguous-continuation) | 1 | 8,192 / 512 | 31.23 | 50 |
 | [Consensus with parallel preparation, long](small-decode/PLAN.md#18-december--parallel-preparation-for-consecutive-verification-rows) | 1 | 21,800 / 512 | 45.89 | 50 |
 | [Consensus with parallel preparation, repository](small-decode/PLAN.md#18-december--parallel-preparation-for-consecutive-verification-rows) | 1 | 8,192 / 512 | 31.68 | 50 |
+| [Four-position consensus, long](small-decode/PLAN.md#18-december--four-positions-against-repeated-pair-controls) | 1 | 21,800 / 512 | 51.90 | 50 |
 | [Overlapped stages](small-decode/PLAN.md#longer-output-check) | 2 | 8,192 / 512 | 34.55 | 65 |
 | [Two pairs, unpinned controls](small-decode/PLAN.md#should-the-heavier-owner-get-the-entire-pin-allowance) | 4 | 8,192 / 128 | 35.85–36.32 | 90 |
 | [Four pairs, second-stage overlap](small-decode/PLAN.md#separate-score-release-from-second-stage-overlap) | 8 | 8,192 / 128 | 32.71 median | 120 |
 
-Suffix lookup checks two consecutive positions of **one** request.
+Suffix lookup checks two or four consecutive positions of **one** request.
 It benefits from repeated text. Consensus selects earlier continuations
 only when all longest matches in the window agree. Its higher aggregate
 rate comes with longer p99 emission gaps on the long rotation. These
@@ -42,6 +43,21 @@ and [per-device bandwidth requirements](small-decode/PLAN.md#how-much-pcie-traff
 explain why more requests can hurt aggregate throughput. The Small
 driver still needs held-out qualification and serving lifecycle tests
 before deployment.
+
+### Does verifying four positions beat two?
+
+[Native four-position experiment](small-decode/PLAN.md#18-december--native-four-position-suffix-verification)
+on 21,800-token inputs. The measured four-row policy replaced
+1,233 pair calls with 653 larger checks. All 21 generations across
+three builds matched the scalar control, including logit hashes.
+The initial runs reached 38.78 tok/s under changing host load.
+[Repeating with identical binaries and a return control](small-decode/PLAN.md#18-december--four-positions-against-repeated-pair-controls)
+gave **45.80 → 51.90 → 45.98 tok/s**. All 21 generations again
+matched. More useful tokens per call improved throughput, though
+p99 time between bursts rose from 59 to 91 ms. This clears 50 tok/s
+for repetitive long outputs with opt-in suffix drafting. Ordinary
+decode and prefill still trail Maya's published figures under
+different conditions.
 
 ### Was Maya's 42 tok/s speculative?
 

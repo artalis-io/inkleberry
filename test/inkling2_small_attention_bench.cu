@@ -100,7 +100,9 @@ int main() {
     ifn_check(cudaEventCreate(&stop));
     for (bool global : {false, true}) {
         for (int end : {32, 129, 1023, 1024, 1039, 4096, 8192, 8193, 16384, 21800, 32768, 33, 1025, 8195, 21801}) {
-#ifdef IFN_SMALL_BENCH_TEMPORAL
+#if defined(IFN_SMALL_BENCH_TEMPORAL) && defined(IFN_SMALL_SUFFIX_QUAD_TILE)
+            constexpr int count = 4;
+#elif defined(IFN_SMALL_BENCH_TEMPORAL)
             constexpr int count = 2;
 #elif defined(IFN_SMALL_BENCH_SINGLE_QUERY)
             // Compare a single query with the original scalar path below,
@@ -142,7 +144,7 @@ int main() {
             ifn_check(cudaGetLastError());
             ifn_check(cudaMemcpy(control.data(), scores, score_bytes, cudaMemcpyDeviceToHost));
             ifn_check(cudaMemset(scores, 0xff, score_bytes));
-            ifn_small_decode_scores<count == 2><<<dim3(tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv>>>(
+            ifn_small_decode_scores<count><<<dim3(tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv>>>(
                 query, relative, keys, bias, capacity, pos, first, scores, global);
             ifn_check(cudaGetLastError());
             ifn_check(cudaMemcpy(grouped.data(), scores, score_bytes, cudaMemcpyDeviceToHost));

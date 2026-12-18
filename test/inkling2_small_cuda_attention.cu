@@ -371,13 +371,13 @@ __global__ void ifn_small_clip_queries(float *q, float *rel, const __nv_bfloat16
 constexpr int ifn_small_queries_per_kv = ifn_small_heads / ifn_small_kv_heads;
 static_assert(ifn_small_queries_per_kv * ifn_small_kv_heads == ifn_small_heads);
 
-template<bool Temporal = false>
+template<int Rows = 1>
 __global__ void ifn_small_decode_scores(const float *query, const float *relative, const float *keys,
                                         const __nv_bfloat16 *bias, int capacity, int position,
                                         int first, float *scores, bool dynamic = true) {
     __shared__ float tile[32][ifn_small_head + 1];
     const int base = first + blockIdx.x * 32;
-    const int count = min(32, position + 1 + int(Temporal) - base);
+    const int count = min(32, position + Rows - base);
     const int kv = blockIdx.y;
     for (int i = threadIdx.x; i < count * ifn_small_head; i += blockDim.x) {
         const int row = i / ifn_small_head, channel = i % ifn_small_head;
@@ -387,11 +387,10 @@ __global__ void ifn_small_decode_scores(const float *query, const float *relativ
     const int lane = threadIdx.x % 32;
     if (lane < count) {
         const int head = kv * ifn_small_queries_per_kv + threadIdx.x / 32;
-        // The second temporal query shares this KV tile. Its local
-        // window may start one key later and always ends one key later.
+        // Each temporal query shares this KV tile, with its own causal bounds.
 #pragma unroll
-        for (int r = 0; r <= int(Temporal); ++r) {
-            const int begin = r && !dynamic ? max(0, position + 2 - ifn_small_window) : first;
+        for (int r = 0; r < Rows; ++r) {
+            const int begin = r && !dynamic ? max(0, position + r + 1 - ifn_small_window) : first;
             const int key = base + lane;
             const int index = r * ifn_small_heads + head;
             if (key >= begin && key <= position + r)
@@ -788,6 +787,11 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
             ifn_small_clip_one<<<dim3(ifn_small_heads, 2), ifn_small_head, 0, stream>>>(
                 query, relative, clip, position, dynamic);
 #ifdef IFN_SMALL_SUFFIX_CLIP
+#ifdef IFN_SMALL_SUFFIX_QUAD_TILE
+        else if (count == 4)
+            ifn_small_clip_one<true><<<dim3(ifn_small_heads, 2, 4), ifn_small_head, 0, stream>>>(
+                query, relative, clip, position, dynamic);
+#endif
         else if (count == 2)
             ifn_small_clip_one<true><<<dim3(ifn_small_heads, 2, 2), ifn_small_head, 0, stream>>>(
                 query, relative, clip, position, dynamic);
@@ -809,8 +813,15 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
                                       0, stream>>>(query, relative, keys, bias, capacity, position, first, scores);
         }
 #ifdef IFN_SMALL_SUFFIX_SCORES
+#ifdef IFN_SMALL_SUFFIX_QUAD_TILE
+        else if (count == 4) {
+            ifn_small_decode_scores<4><<<dim3(key_tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv,
+                                         0, stream>>>(query, relative, keys, bias, capacity, position,
+                                                      first, scores, dynamic);
+        }
+#endif
         else if (count == 2) {
-            ifn_small_decode_scores<true><<<dim3(key_tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv,
+            ifn_small_decode_scores<2><<<dim3(key_tiles, ifn_small_kv_heads), 32 * ifn_small_queries_per_kv,
                                             0, stream>>>(query, relative, keys, bias, capacity, position,
                                                          first, scores, dynamic);
         }
@@ -845,10 +856,14 @@ cudaError_t ifn_small_prompt_attention(float *query, float *relative, const floa
 #if !defined(IFN_SMALL_LOOKUP_TARGET) || !defined(IFN_SMALL_VALUE_LOOKAHEAD)
 #error "Temporal values require the suffix target and pipelined scalar products"
 #endif
-        // Both score rows are normalized. Each temporal query sees a different
+        // All score rows are normalized. Each temporal query sees a different
         // causal prefix of the same KV bank, including at a sliding boundary.
+#ifdef IFN_SMALL_SUFFIX_QUAD_TILE
+        if (count == 2 || count == 4) {
+#else
         if (count == 2) {
-            ifn_small_pipeline_values<true><<<dim3(ifn_small_heads, ifn_small_head / 32, 2), dim3(32, 9), 0, stream>>>(
+#endif
+            ifn_small_pipeline_values<true><<<dim3(ifn_small_heads, ifn_small_head / 32, count), dim3(32, 9), 0, stream>>>(
                 scores, values, gate, out, capacity, position, dynamic);
             return cudaGetLastError();
         }
@@ -1231,7 +1246,11 @@ ifn_small_cuda_attention_post(ifn_small_cuda_sequence *s) {
 #if !defined(IFN_SMALL_LOOKUP_TARGET) || !defined(IFN_SMALL_PACK_GATE)
 #error "Temporal gate requires packed peer weights and the suffix verifier"
 #endif
+#ifdef IFN_SMALL_SUFFIX_QUAD_GATE
+constexpr int ifn_small_gate_batch = 4;
+#else
 constexpr int ifn_small_gate_batch = 2;
+#endif
 #else
 constexpr int ifn_small_gate_batch = 1;
 #endif
@@ -1317,7 +1336,8 @@ static int ifn_small_attention_run(ifn_small_cuda_sequence *s, const uint8_t *co
     auto *constants = s->dense && s->dense->constants ? s->dense : nullptr;
     const bool dynamic = w[12] != nullptr;
 #ifdef IFN_SMALL_PEER_GATE
-    const bool temporal_gate = ifn_small_gate_batch == 2 && count == 2 && !peer && !device_rows;
+    const bool temporal_gate = (count == 2 || count == 4) && count <= ifn_small_gate_batch &&
+                               !peer && !device_rows;
     const bool offload = (scalar || temporal_gate) && constants && constants->retained && s->gpu >= 0 && s->gpu < 2;
     bool pending = false;
     const bool packed = offload && ifn_small_pack_gate;

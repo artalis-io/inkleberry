@@ -129,3 +129,33 @@ class Target(unittest.TestCase):
         short = SimpleNamespace(lib=SimpleNamespace(ifn_small_cuda_verify_capacity=lambda: 2048))
         with self.assertRaises(ValueError):
             SuffixTarget(self.lib, self.host, [self.device, short], self.prompt, 8)
+
+    def test_quad_rewind_and_recovery(self):
+        for advance in range(1, 5):
+            target = SuffixTarget(self.lib, self.host, [self.device]*2, [7, 7], 10, consensus=True, quad=True)
+            commits = []
+            def evaluate(inputs):
+                self.assertEqual(inputs, [7]*4)
+                return [7]*(advance-1) + [9]*(5-advance)
+            output = target.advance(7, 9, [], None, evaluate, lambda *args: commits.append(args))
+            self.assertEqual(output, [7]*(advance-1) + [9])
+            self.assertEqual(commits, [(6, 2+advance, advance)])
+            self.assertEqual(target.advance(9, 9-advance, [], lambda *args: 5, None,
+                                            lambda *args: commits.append(args)), [5])
+            self.assertEqual(target.events, [[[7]*3, advance], [[], 1]])
+
+    def test_quad_tail_and_eos(self):
+        for remaining in (1, 2, 3, 4):
+            target = SuffixTarget(self.lib, self.host, [self.device]*2, [0, 0], 5, consensus=True, quad=True)
+            self.assertEqual(target.advance(0, remaining, [0], lambda *args: 0, lambda ids: ids,
+                                            lambda *args: self.commits.append(args)), [0])
+            self.assertEqual(self.commits[-1], (2 + (2 if remaining == 3 else remaining), 3,
+                                                int(remaining > 1)))
+
+    def test_quad_abstains_on_later_conflict(self):
+        target = SuffixTarget(self.lib, self.host, [self.device]*2, [1, 2, 0, 3, 1, 2, 0, 4, 1], 6,
+                              consensus=True, quad=True)
+        self.assertEqual(target.advance(2, 5, [], None, lambda ids: [0, 8],
+                                        lambda *args: self.commits.append(args)), [0, 8])
+        self.assertEqual(self.commits, [(11, 11, 2)])
+        self.assertEqual(target.events, [[[0], 2]])
