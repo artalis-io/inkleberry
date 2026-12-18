@@ -11032,3 +11032,43 @@ The first check begins at layers 0 and 24, different from the last
 prefill layers 23 and 47. Scalar calls leave the staging slots intact.
 Other CPU workloads ran during this test. Treat the observed time as
 diagnostic and avoid inferring sustainable PCIe bandwidth from it.
+
+#### Retain gate weights for both target rows
+
+The local control removes IFN_SMALL_KEY_FIRST, IFN_SMALL_PACK_GATE
+and IFN_SMALL_PEER_GATE. This keeps immutable gate projections on each
+layer owner for both scalar and two-row calls. The candidate adds
+IFN_SMALL_SUFFIX_GATE to the original packed peer build. It borrows
+the existing peer bank for two consecutive host input rows. Three
+matrix slices write gate, relative and sink blocks in the original
+two-row layout. The scalar case still issues one packed projection.
+The peer adds 27,840 pinned bytes and 46,272 device scratch bytes
+per bank. Model storage is unchanged.
+
+On core-1, run the archived dec18ShortTarget/{host,key,local}.sh
+and dec18ShortPeerBuild/peer.sh builds. After both GPU guards, compare
+the two temporal outputs and three following scalar positions on
+all 48 layers. Repeat the candidate on a fresh lane borrowing the
+same weights. Byte equality, memcheck and initcheck passed in
+dec18ShortPeer using the following operator command with and without
+compute-sanitizer (--tool memcheck or initcheck --error-exitcode 55).
+
+```bash
+python3 -B test/inkling2_small_gate_compare.py "$MODEL" \
+  ../dec18ShortTarget/local.so ../dec18ShortPeerBuild/nv.so --short --temporal
+```
+
+All seven exact comparisons passed on each rotation. One observation
+per setup, same input and policy. Six fresh requests after warm-up.
+
+| Scratch run | Mean check ms | Mean scalar ms | Step p99 ms | Decode tok/s | Prefill tok/s |
+|---|---:|---:|---:|---:|---:|
+| dec18ShortRun | 229.72 | 31.16 | 313.25 | 10.17 | 1,646 |
+| dec18ShortLocal | 68.53 | 31.36 | 88.26 | 28.86 | 2,119 |
+| dec18ShortPeer | 66.25 | 29.22 | 83.53 | 30.09 | 2,083 |
+
+Both resident layouts avoid repeated full gate uploads and move
+455.7 GiB of expert tensors over the six continuations. The large
+difference against staging includes changing host contention. No
+isolated attribution of the entire elapsed difference to H2D.
+Keep the peer layout for the next experiment to match scalar placement.
