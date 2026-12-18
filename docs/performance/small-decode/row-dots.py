@@ -11,10 +11,13 @@ parser.add_argument("--quad-host", choices=("control", "mix"),
 args = parser.parse_args()
 source = sys.stdin.buffer.read()
 quad = "262a382f90d213e34719df4d4e9cb6cf779a3fd8042f9e8aff5f4741d596181d"
-if args.quad_host and sha256(source).hexdigest() != quad:
+# The namespace cleanup changed only the RMSNorm dispatch alias.
+# Both pinned versions must generate the same historical quad binaries.
+namespaced = "6681a8815a0478891e8fd8d473fcce0ce197b0ad8b6a12afacc1a97637c1d650"
+if args.quad_host and sha256(source).hexdigest() not in (quad, namespaced):
     sys.exit("Expected the pinned four-row Small text driver")
 if sha256(source).hexdigest() not in {
-    quad,
+    quad, namespaced,
     "32b70b01728d8a13d2dedd332f899eb058ee1f8b61cef68ccd3fd46f7eac441c",
     "c59a5a0463e83d5eca63bd6ad7b5753fd5c3a45889b68d4dbc1407092f78166d",
 }:
@@ -63,6 +66,7 @@ if args.quad_host:
     start = s.index('#ifdef IFN_SMALL_FRAME_GAIN')
     end = s.index('static ifn_status ifn_small_depth(', start)
     s = s[:start] + '#include "inkling2_small_frame_gain.h"\n' + s[end:]
+    s = s.replace("IFN_SMALL_NORMALIZE(", "ifn_small_frame_gain(")
     if args.quad_host == "mix":
         start = s.index('    memset(out,0,sizeof live);')
         end = s.index('    return IFN_OK;', start)
