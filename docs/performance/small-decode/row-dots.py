@@ -4,8 +4,11 @@ from hashlib import sha256
 import sys
 
 source = sys.stdin.buffer.read()
-if sha256(source).hexdigest() != "32b70b01728d8a13d2dedd332f899eb058ee1f8b61cef68ccd3fd46f7eac441c":
-    sys.exit("Expected the Small text driver from c346388")
+if sha256(source).hexdigest() not in {
+    "32b70b01728d8a13d2dedd332f899eb058ee1f8b61cef68ccd3fd46f7eac441c",
+    "c59a5a0463e83d5eca63bd6ad7b5753fd5c3a45889b68d4dbc1407092f78166d",
+}:
+    sys.exit("Expected the pinned c346388 or frame-gain Small text driver")
 s = source.decode()
 i = s.index('    return ifn_cpu_depth_normalized(query')
 j = s.index('\n}',i)

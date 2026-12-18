@@ -11403,3 +11403,94 @@ by scalar and verified steps. A future four-position test must
 qualify temporal attention, striped expert reduction and three-row
 rollback together. The independent cohort kernel alone cannot
 verify a sequence.
+
+### 18 December · vector gain application in Small frame preparation
+
+**Hypothesis.** Both GPUs wait for host preparation before attention
+and post. The scalar RMS reduction has a strict FP32 dependency.
+The following normalization and optional BF16 gain application are
+independent across channels. On core-1 use unaligned AVX-512F/BW
+loads and integer expansion of 16 BF16 gains at once. Mask malformed
+gains before multiplication. Reject nonfinite sums, gains or products.
+Keep the scalar square sum, divide, square root, product order and
+disabled contraction. No new buffers. This is a compile-time option
+for the x86 Small qualification driver only. The default still calls
+the shared portable implementation. Embedding and final gain stay
+on the original path in both arms.
+
+**CPU screen.** Raw dec18Gain/run.sh reuses dec17DepthSplitPair's
+fixture with splitting disabled, five input patterns, 48 attention
+and 48 MLP calls, an extra infinite gain case and all previous
+negative tests. Control, vector and ASan/UBSan builds produced
+identical output and history bytes (SHA-256 prefix 0f7427f89744).
+Alternate control and candidate on CPU 16 for 12 pairs. Each
+observation takes the median of 32 sweeps after eight warm-ups.
+Median combined time fell from 2.812 to 1.919 ms, saving
+0.893 ms (range 0.731–0.896, 12/12 wins). These binaries both
+included the named depth accumulators. No GPU work in this screen.
+
+**Rebuild.** Raw dec18GainRebuild/run.sh and dots.sh. On core-1
+use the dec18ShortTarget host.sh recipe and its decoder_exp.c,
+small-avx2.o and frame.so. Use the same includes for the native
+test. Run both normally and with -fsanitize=address,undefined
+-fno-sanitize-recover=all -no-pie. The test compares against
+ifn_cpu_rmsnorm on disjoint and in-place rows, including all
+65,536 BF16 gain encodings, square and product overflow and NaN.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off \
+  -ffunction-sections -fdata-sections -Wl,--gc-sections \
+  -Iinclude -Isrc -Isrc/core -Isrc/model -Isrc/cpu \
+  test/inkling2_small_frame_gain.c src/cpu/forward.c src/cpu/weight_decode.c \
+  -lm -o check-gain
+./check-gain
+python3 -B docs/performance/small-decode/row-dots.py \
+  <test/inkling2_small_text.c >test/row-dots.c
+```
+
+All three host builds from the checked-in sources matched the
+dec18GainHost scratch binaries byte for byte. Control 420baac9dd7d,
+add -DIFN_SMALL_FRAME_GAIN for vector 1f7d79e56f6a, additionally use
+test/row-dots.c and -DIFN_SMALL_ROW_DOTS for combined 6c8862fed7a6.
+The combined arm tests an interaction. Compare vector alone with
+the controls to isolate gain application.
+
+**Full generation.** Raw dec18GainLong/run.sh, dec18GainReport/report.sh
+and summary.txt. On core-1 run four consecutive processes under the
+dual UUID guard and shared lock. Keep dec18ShortScores/nv.so
+42f0a8238d0d and the fixed suffix proposer 6e501db81807 unchanged.
+Follow the suffix recipe above with SCAN_FORMAT_BANDS=1 and
+INKLEBERRY_SMALL_SUFFIX_ADAPTIVE=0. Set HOST to the corresponding
+library for each arm. From dec18GainLong repeat this check for each
+of before, vector, dots and after:
+
+```bash
+PYTHONPATH=test:tools python3 -B tools/compare_small_suffix.py \
+  ../dec18ShortAfter/format/long21800/generation.json "$arm/long21800/suffix.json"
+```
+
+All 28 generations matched the scalar control on token IDs, prompt
+picks and both logit digests. Each rotation excludes its first
+request. Six fresh 21,800-token inputs, 512 outputs each. Time
+3,066 committed transitions, 1,116 accepted guesses in 1,213
+two-position checks and 737 scalar transitions. No decode storage
+reads or recorded decode swap. Rates in tok/s, times in ms. Emission
+gaps include two-token bursts.
+
+| Arm | Decode | Request min / median / max | Prefill | Check / scalar | Emission p50 / p95 / p99 | Board J/token |
+|---|---:|---|---:|---|---|---:|
+| Before | 39.402 | 37.951 / 38.819 / 42.734 | 2,092 | 46.344 / 29.306 | 41.30 / 55.97 / 63.43 | 9.237 |
+| Vector | 40.498 | 39.219 / 40.047 / 43.712 | 2,087 | 44.990 / 28.676 | 40.00 / 54.75 / 62.22 | 9.542 |
+| Combined | 41.323 | 40.304 / 40.526 / 44.429 | 2,082 | 44.063 / 28.152 | 39.04 / 53.75 / 62.02 | 9.419 |
+| Return | 39.399 | 37.353 / 39.053 / 42.601 | 2,064 | 46.347 / 29.309 | 40.58 / 57.55 / 66.27 | 9.664 |
+
+**Retain for qualification.** Relative to the mean of the controls
+the vector option improved decode 2.79% and combined improved 4.88%.
+Both beat both controls on all six fresh requests. Expert uploads
+ranged from 455.597 to 455.678 GiB. Maximum sampled board use was
+93,354 / 94,880 MiB. Board energy and prefill were inside the control
+range. No energy claim. This rotation does not requalify the separate
+2,344 tok/s prefill configuration. The 50 tok/s speculative objective
+remains open, as do ordinary scalar and code crossover tests. Both
+GPUs returned idle at 2 / 26 MiB. Metrics remained active and
+inference inactive.
