@@ -8164,3 +8164,93 @@ with score resets leaves 768 / 890 MiB against budgets of 608 / 457
 and sacrifices inter-pair pipeline overlap. Short turns benefit from
 retaining scores across requests. Reject an inference trial of these
 policies. No latency or throughput was measured in this CPU replay.
+
+### Does filling the staging ring ahead of the CUDA owner help?
+
+**18 December, core-1, 6c9981e.** Test the cost of waking and
+joining seven workers per 1 MiB tile. Publish one four-extent job
+per expert. Workers stripe each tile seven ways while the owner
+submits completed tiles. Initially grant three slots. Release each
+subsequent slot only after its previous copy event completes. Wait
+for all worker acknowledgments before returning borrowed addresses,
+including cancellation of pending fills after an error. Reject new
+uploads after a failed stream drain. The control has the same pinned
+budget and uses eight stripes including the owner.
+
+The experimental source is archived outside the maintained driver.
+Apply dec18AheadSource/experiment.patch (SHA-256
+b3a87466db09d74d53f801e843d7a9cfcfc6026f9527d896551873b4234b8598)
+at 6c9981e with git apply in a scratch checkout. Use the same
+guarded shell, two GPU identities and compiler settings as the
+retention replay, replacing -DIFN_LINK_NT -mavx2 with
+-DIFN_STAGE_AHEAD. The --ahead mode uses --owners input and ignores
+the pin choices. Take the first 2,400 uploads per GPU from
+dec18Retain/1.txt. Keep order within each GPU. The two owners
+transfer 90.41 GiB combined, with a stream drain per expert.
+Use analyze_small_pins.owner_times to compute first start through
+last finish. All four rounds run control / ahead / control. Check
+alternating formats by copying the results back before measuring.
+
+**Unprofiled inference.** dec18Ahead{A,B,C}/run.sh use the same
+seven development cohorts and validation as dec18ReserveC. B alone
+rebuilds stage.so with -DIFN_STAGE_AHEAD, source cbca5b3c1e1c,
+binary 6ffd0e9462b1. Control binary f8145faad052. Python driver
+c8da8c2884ac and model math unchanged. Exclude warm-up.
+
+| B=4 metric | Control | Ahead | Return |
+|---|---:|---:|---:|
+| Aggregate decode tok/s | 35.949 | 36.194 | 36.015 |
+| Prefill tok/s | 1,773 | 1,771 | 1,733 |
+| Output/s with prefill | 15.698 | 15.734 | 15.505 |
+| ITL p50/p95/p99/max ms | 107/151/249/702 | 106/152/251/701 | 106/152/259/674 |
+| Upload MiB/transition | 922.64 | 922.61 | 922.58 |
+| Board J/transition | 9.606 | 9.791 | 9.840 |
+| Peak GPU MiB sampled | 90,702/91,270 | 90,870/91,262 | 90,870/91,270 |
+
+All 84 lane runs matched dec17FourExtend on prompt IDs, predictions,
+both logit digests and picks. No swap or fresh timed warm storage
+reads observed. Peak RSS below 370 GiB. Ahead beat both controls
+in four of six cohorts, split one and lost one. Aggregate gain
+0.59% against the midpoint. The p99 falls within control spread.
+
+**Failure checks.** dec18AheadChecks passed both ordinary builds
+before ASan initialization failed. dec18AheadPlacement therefore
+never launched. dec18AheadDiag repeated the failure with diagnostics
+and passed CUDA Compute Sanitizer memcheck with zero errors and leaks.
+The dual-device tests inject record, wait and drain failures and check
+partial creation, retry, cleanup, poison and odd-sized readbacks.
+dec18AheadAsan passed standalone UBSan. Both GCC 13 and Clang 18
+ASan builds failed with CUDA out-of-memory even on cudaGetDeviceCount
+in dec18AheadClang/probe.c before any application allocation. The base
+uploader also failed initialization under ASan. dec18AheadDelayed
+passed both compilers' ASan+UBSan checks using a host stub deferring
+copies to event completion or drain. Real CUDA with ASan remains
+unverified.
+
+**CPU placement reversal.** dec18AheadShort screened the original
+prototype. Repeat with the final replay binary 78bf95e50d16 and
+identical input 4c1f4d0780f3. dec18AheadMasks/run.sh alternates
+taskset masks for the two owners, leaving worker placement unchanged.
+Median wall seconds per arm:
+
+| Owner mask | Control | Ahead | Return |
+|---|---:|---:|---:|
+| 6,7 | 1.681 | 1.548 | 1.679 |
+| 16,17 | 1.583 | 1.612 | 1.571 |
+| 6,7 | 1.678 | 1.537 | 1.676 |
+
+On this host CPUs 6,7 share L3 with workers 4,5. CPUs 16,17 are
+in the one L3 group without workers. The inference command uses
+16–23. The apparent replay win on 6,7 reverses on 16,17. With
+16,17 and just one busy owner (one sentinel upload on the other),
+dec18AheadSingle recorded 0.858 / 0.860 / 0.857 s on GPU 0 and
+1.093 / 1.086 / 1.093 s on GPU 1. Replays use synthetic RAM and
+omit model compute. CPU affinity alone cannot establish the exact
+cause of the end-to-end difference.
+
+**Decision.** Reject the additional worker protocol. Keep the
+original staging path. Use the inference owner's L3 group for future
+transfer comparisons. The spread controls imply about 57.3 GiB/s
+for this continuous mix, or 652 MiB/transition at 90 tok/s before
+compute. This still falls well short of delivering 923 MiB in that
+budget. Both cards returned idle and metrics remained active.
