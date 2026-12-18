@@ -23,3 +23,23 @@ extern "C" __attribute__((visibility("default"))) size_t
 ifn_small_gate_pinned(const ifn_small_dense_bank *bank) {
     return bank && bank->gate_host ? ifn_small_gate_batch * ifn_small_gate_rows * sizeof(float) : 0;
 }
+
+// A cancelled forward stops before layer split. Earlier layers must have
+// completed exactly one more window. Never clear a failed or skewed lane.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_sequence_abort(ifn_small_cuda_sequence *s, int start, int count, int split) {
+    if (!s || s->failed || !s->dense || s->dense->failed || s->committed || start < 0 ||
+        count <= 0 || count > s->capacity - start || split < 0 || split >= 48)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(cudaSetDevice(s->gpu));
+    IFN_SMALL_CUDA_TRY(cudaStreamSynchronize(s->stream));
+    for (int i = s->first; i < s->end; ++i) {
+        const int expected = start + (i < split ? count : 0);
+        if (s->next_attention[i] != expected || s->next_conv[i][0] != expected ||
+            s->next_conv[i][1] != expected)
+            return cudaErrorInvalidValue;
+    }
+    for (int i = s->first; i < s->end; ++i)
+        s->next_attention[i] = s->next_conv[i][0] = s->next_conv[i][1] = 0;
+    return cudaSuccess;
+}

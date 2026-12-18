@@ -217,6 +217,7 @@ ifn_status ifn_infer_defaults(uint32_t kind, void *out, ifn_infer_error_v1 *e) {
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
 
+#ifndef IFN_INFER_COMMON_ONLY
 ifn_status ifn_infer_backend_info(ifn_infer_backend_info_v1 *out, ifn_infer_error_v1 *e) {
     ifn_infer_backend_info_v1 v = {0};
     v.backend_id = ifn_infer_text("artalis.inkleberry");
@@ -280,3 +281,4 @@ ifn_status ifn_infer_get_api(uint32_t major, uint32_t minor, const void **out) {
     *out = &ifn_infer_local_api;
     return IFN_OK;
 }
+#endif

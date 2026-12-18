@@ -32,6 +32,9 @@ typedef struct {
     int inject_layer;
     int injected;
     ifn_small_greedy greedy;
+    bool (*interrupt)(void *, size_t);
+    void *request;
+    int split;
     void *probe;
     void (*observe)(void *, const float *, size_t);
     void (*reset_probe)(void *, bool);
@@ -40,6 +43,10 @@ typedef struct {
 
 static ifn_status ifn_load_layer(void *ctx, size_t l, const uint8_t **out) {
     ifn_executor *w = ctx;
+    if (w->interrupt && w->interrupt(w->request, l)) {
+        w->split = (int)l;
+        return IFN_CANCELLED;
+    }
     memcpy(out, w->model->layer[l], sizeof w->model->layer[l]);
     return IFN_OK;
 }
@@ -173,10 +180,8 @@ static int ifn_worker_close(ifn_executor *w) {
 static ifn_status ifn_evaluate_one(void *, const int *, size_t, int *);
 static ifn_status ifn_reset_one(void *);
 
-static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_options *options,
-                       int fail) {
+static ifn_small_requirements ifn_worker_requirements(void) {
     const size_t mib = 1u << 20;
-    const int cpu[14] = {4, 12, 28, 36, 44, 52, 60, 5, 13, 29, 37, 45, 53, 61};
     /* 8K qualification profile. Charge head and dense banks, prefill
      * scratch and vendor headroom separately. No second host expert copy. */
     ifn_small_requirements req = {IFN_P1_CONTEXT,
@@ -185,6 +190,14 @@ static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_opt
                                   16 * mib,
                                   {{3400, 560, 8192 * mib, 7168 * mib, 1024 * mib},
                                    {3400, 640, 6144 * mib, 7168 * mib, 1024 * mib}}};
+    return req;
+}
+
+static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_options *options,
+                       int fail) {
+    const size_t mib = 1u << 20;
+    const int cpu[14] = {4, 12, 28, 36, 44, 52, 60, 5, 13, 29, 37, 45, 53, 61};
+    ifn_small_requirements req = ifn_worker_requirements();
     ifn_small_limits limits = {10ull << 30, 16 * mib, {0, 0}};
     if (w->ready || w->model)
         return -1;
@@ -285,12 +298,26 @@ static ifn_status ifn_step(ifn_executor *w, const int *tokens, size_t n) {
         lane->prompt_post = ifn_prompt_post;
     } else
         lane->decode_post = ifn_decode_post;
+    w->split = -1;
     ifn_status st = ifn_small_text_forward(lane, w->text, ifn_load_layer, ifn_unused_expert, &ops,
                                            NULL, w, NULL, w->final, w->logits, n, w->scratch,
                                            w->scratch + n, NULL, NULL);
     lane->resident = NULL;
     lane->prompt_post = NULL;
     lane->decode_post = NULL;
+    if (st == IFN_CANCELLED && w->split >= 0) {
+        /* Only the load-layer boundary may interrupt a forward. Both
+         * stripes have joined. Fence the remaining work before invalidating
+         * the validated prefix of advanced layers on both devices. */
+        for (int g = 0; g < 2; ++g)
+            if (cudaSetDevice(g) || cudaDeviceSynchronize() ||
+                ifn_small_sequence_abort(w->sequence.state[g], lane->position, n, w->split))
+                return IFN_GPU_ERROR;
+        lane->position = lane->committed = 0;
+        lane->failed = false;
+        w->poisoned = false;
+        return IFN_CANCELLED;
+    }
     if (!st)
         w->poisoned = false;
     return st;

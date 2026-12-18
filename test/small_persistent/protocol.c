@@ -1,0 +1,187 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* CPU schedules through the real v1 table. Only checkpoint and GPU calls
+ * are doubled. No numerical or physical retirement claim for this test. */
+#include "infer_internal.h"
+#include "small/worker.h"
+#include <stdio.h>
+#include <stdlib.h>
+#define IFN_CHECK(x)                                                                               \
+    do {                                                                                           \
+        if (!(x)) {                                                                                \
+            fprintf(stderr, "%d %s\n", __LINE__, #x);                                              \
+            abort();                                                                               \
+        }                                                                                          \
+    } while (0)
+
+static const ifn_infer_api_v1 *api;
+static ifn_infer_request *current, *old;
+static size_t steps, retired, emissions;
+static bool fail_drain, interrupt, fail_close;
+
+struct ifn_small_worker {
+    int stub;
+};
+
+static ifn_small_worker worker;
+
+ifn_status ifn_small_worker_devices(char names[IFN_SMALL_DEVICE_NAMES]) {
+    strcpy(names, "mock0,mock1");
+    return IFN_OK;
+}
+
+ifn_status ifn_small_worker_plan(ifn_small_plan *p) {
+    memset(p, 0, sizeof *p);
+    p->peak.device[0] = 10;
+    p->peak.device[1] = 12;
+    return IFN_OK;
+}
+
+ifn_status ifn_small_worker_open(ifn_small_worker **p, const ifn_small_mapped *m,
+                                 const ifn_options *a) {
+    (void)m;
+    (void)a;
+    *p = &worker;
+    return IFN_OK;
+}
+
+ifn_status ifn_small_worker_close(ifn_small_worker **p) {
+    IFN_CHECK(*p == &worker);
+    if (fail_close)
+        return IFN_GPU_ERROR;
+    *p = NULL;
+    return IFN_OK;
+}
+
+ifn_status ifn_small_worker_step(ifn_small_worker *w, const int32_t *ids, size_t n, int32_t *out,
+                                 bool (*cancelled)(void *), void *ctx) {
+    IFN_CHECK(w == &worker && n == 1 && ids[0] == 42);
+    steps++;
+    if (interrupt) {
+        uint32_t reply;
+        IFN_CHECK(!api->request_cancel(current, &reply, NULL) && reply == IFN_CANCEL_ACCEPTED);
+        IFN_CHECK(cancelled(ctx));
+        return IFN_CANCELLED;
+    }
+    *out = 200006;
+    return IFN_OK;
+}
+
+ifn_status ifn_small_worker_retire(ifn_small_worker *w) {
+    IFN_CHECK(w == &worker);
+    retired++;
+    return fail_drain ? IFN_GPU_ERROR : IFN_OK;
+}
+
+static uint32_t ifn_emit(void *ctx, const ifn_infer_event_v1 *ev) {
+    (void)ctx;
+    IFN_CHECK(!ev->sequence && ev->token_count == 1 && ev->tokens[0] == 200006);
+    emissions++;
+    uint32_t reply;
+    IFN_CHECK(!api->request_cancel(old, &reply, NULL) && reply == IFN_CANCEL_TOO_LATE);
+    ifn_infer_progress_v1 p;
+    IFN_INFER_INIT(p);
+    IFN_CHECK(!api->request_progress(current, &p, NULL) && p.generated_tokens == 1 &&
+              !p.cancel_requested);
+    return fail_drain ? IFN_CALLBACK_CANCEL : IFN_CALLBACK_CONTINUE;
+}
+
+int main(void) {
+    const void *t = NULL;
+    IFN_CHECK(!ifn_infer_get_api(1, 1, &t));
+    api = t;
+    ifn_infer_backend_info_v1 b;
+    IFN_INFER_INIT(b);
+    IFN_CHECK(!api->backend_info(&b, NULL) && b.max_prepared_sessions == 1 &&
+              b.max_active_runs == 1);
+    IFN_CHECK(!(b.compiled_features & (IFN_INFER_CAP_SPECULATION | IFN_INFER_CAP_PREFIX_CACHE |
+                                       IFN_INFER_CAP_IMAGE_INPUT)));
+    const void *ext = t;
+    IFN_CHECK(api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &ext, NULL) == IFN_UNSUPPORTED &&
+              !ext);
+    ifn_infer_model_config_v1 mc;
+    IFN_INFER_INIT(mc);
+    IFN_CHECK(!api->defaults(IFN_DEFAULT_MODEL, &mc, NULL));
+    ifn_infer_model *m = NULL;
+    mc.required_features = IFN_INFER_CAP_SPECULATION;
+    IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_UNSUPPORTED && !m);
+    mc.required_features = 0;
+    IFN_CHECK(!api->model_create(&mc, &m, NULL));
+    m->state = IFN_HANDLE_READY;
+    ifn_infer_session_config_v1 sc;
+    IFN_INFER_INIT(sc);
+    IFN_CHECK(!api->defaults(IFN_DEFAULT_SESSION, &sc, NULL));
+    ifn_infer_session *s = NULL;
+    sc.max_owned_device_bytes = 21;
+    IFN_CHECK(api->session_create(m, &sc, &s, NULL) == IFN_LIMIT && !s);
+    sc.max_owned_device_bytes = 22;
+    IFN_CHECK(!api->session_create(m, &sc, &s, NULL));
+    IFN_CHECK(!api->session_prepare(s, NULL));
+    ifn_infer_input_v1 in;
+    IFN_INFER_INIT(in);
+    int32_t id = 42;
+    in.kind = IFN_INPUT_TOKENS;
+    in.tokens = &id;
+    in.token_count = 1;
+    ifn_infer_request_config_v1 c;
+    IFN_INFER_INIT(c);
+    IFN_CHECK(!api->defaults(IFN_DEFAULT_REQUEST, &c, NULL));
+    c.output_kind = IFN_OUTPUT_RAW_TOKENS;
+    c.max_output_tokens = 513;
+    IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_INFER_CONTEXT_LIMIT &&
+              !current);
+    c.max_output_tokens = 2;
+    static int32_t long_prompt[8193];
+    in.tokens = long_prompt;
+    in.token_count = 8193;
+    IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_INFER_CONTEXT_LIMIT &&
+              !current && !s->children);
+    in.token_count = 8192;
+    IFN_CHECK(!api->request_create(s, &in, &c, &current, NULL));
+    IFN_CHECK(!api->request_close(&current, NULL) && !s->children);
+    in.tokens = &id;
+    in.token_count = 1;
+    c.cache_scope = ifn_infer_text("other");
+    IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_UNSUPPORTED && !current);
+    c.cache_scope = (ifn_infer_bytes){0};
+    c.temperature = 1;
+    IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_UNSUPPORTED && !current);
+    c.temperature = 0;
+    IFN_CHECK(!api->request_create(s, &in, &c, &old, NULL));
+    uint32_t reply;
+    IFN_CHECK(!api->request_cancel(old, &reply, NULL) && reply == IFN_CANCEL_ACCEPTED);
+    IFN_CHECK(api->request_run(old, ifn_emit, NULL, NULL) == IFN_CANCELLED && !steps && !retired);
+    interrupt = true;
+    IFN_CHECK(!api->request_create(s, &in, &c, &current, NULL));
+    IFN_CHECK(api->request_run(current, ifn_emit, NULL, NULL) == IFN_CANCELLED && steps == 1 &&
+              !retired && !emissions);
+    IFN_CHECK(!api->request_close(&current, NULL));
+    interrupt = false;
+    IFN_CHECK(!api->request_create(s, &in, &c, &current, NULL));
+    id = -1;
+    IFN_CHECK(!api->request_run(current, ifn_emit, NULL, NULL) && emissions == 1 && retired == 1);
+    ifn_infer_result_v1 res;
+    IFN_INFER_INIT(res);
+    IFN_CHECK(!api->request_result(current, &res, NULL) && res.finish_reason == IFN_FINISH_EOS_V1);
+    IFN_CHECK(!api->request_close(&current, NULL));
+    fail_drain = true;
+    id = 42;
+    IFN_CHECK(!api->request_create(s, &in, &c, &current, NULL));
+    ifn_infer_error_v1 error;
+    IFN_INFER_INIT(error);
+    IFN_CHECK(api->request_run(current, ifn_emit, NULL, &error) == IFN_GPU_ERROR);
+    IFN_CHECK((error.flags & IFN_INFER_ERR_SESSION_POISONED) &&
+              (error.flags & IFN_INFER_ERR_OUTPUT_STARTED));
+    IFN_CHECK(!api->request_result(current, &res, NULL) &&
+              res.finish_reason == IFN_FINISH_ERROR_V1 && res.cancel_requested);
+    IFN_CHECK(!api->request_close(&current, NULL));
+    IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_INFER_NOT_READY);
+    IFN_CHECK(!api->request_close(&old, NULL));
+    fail_close = true;
+    IFN_CHECK(api->session_close(&s, &error) == IFN_GPU_ERROR && s &&
+              (error.flags & IFN_INFER_ERR_CLEANUP_PENDING));
+    IFN_CHECK(api->model_close(&m, NULL) == IFN_BUSY);
+    fail_close = false;
+    IFN_CHECK(!api->session_close(&s, NULL));
+    IFN_CHECK(!api->model_close(&m, NULL));
+    puts("P2 host schedules passed");
+}

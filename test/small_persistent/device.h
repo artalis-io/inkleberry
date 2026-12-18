@@ -23,6 +23,7 @@ int ifn_small_cuda_mlp_post(void *, int, int, int, const uint8_t *, int, const f
                             void *);
 int ifn_small_frames_length(struct ifn_small_frames *, int);
 size_t ifn_small_gate_pinned(const void *);
+int ifn_small_sequence_abort(void *, int, int, int);
 int ifn_small_sequence_reset(void *, int);
 int ifn_small_cuda_sequence_create_range(int, int, int, int, int, void **);
 int ifn_small_cuda_sequence_destroy(void *);
