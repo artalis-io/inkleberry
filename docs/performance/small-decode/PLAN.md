@@ -8003,3 +8003,106 @@ Even the entire edge is smaller than the gap to 90 aggregate tok/s.
 Retain eviction fences. A bounded experiment could amortize the memory
 query across equal-size recycled slots while enforcing the reserve
 before every allocation. Measure unprofiled before changing any default.
+
+### Can a pair reuse the memory reading across recycled slots?
+
+**18 December, core-1.** Repeat the dec18RollingA control with
+the seven development cohorts, four independent lanes, 8,192 input
+and 128 output tokens each. Keep the 74/80 GiB expert limits and
+8 GiB reserve. No profiler. dec18Reserve{A,B,C,D,E}/run.sh builds
+and runs each arm from the dec17BoundFour snapshot. Compare paired.json
+and protected/pair8192/interleaved.json. The two instrument.patch
+files capture the exact driver edits. The panel label stays fixed.
+
+A/B/C tested sampling only when resident plus incoming exceeded the
+byte cap. B (2879474ba731) skipped **zero** queries on both cards.
+The reserve can trigger eviction earlier. Discard B as evidence for
+this optimization (36.056 tok/s against 36.064 and 36.153).
+
+D (5a0ff594fe15) uses the existing needs_eviction test on the last
+reading within one exclusive pair callback. Start empty. Only retain
+a sample after equal-size recycling, and only reuse if at least the
+reserve plus 2 MiB remains and eviction is mandatory. Read again after
+each actual free. No new allocation relies on a retained sample. Keep
+the descriptor clear, reader fence, publication and failure cleanup.
+All sample state expires at return. No striped, lookahead or prefill use.
+Including warm-up, RESERVE_COUNTS reported 44,101 / 49,122 skipped
+queries over 171,588 decode misses. Use the C and E controls (c8da8c2884ac)
+around D. Exclude warm-up for 3,048 transitions per column.
+
+| Metric | C | D | E |
+|---|---:|---:|---:|
+| Aggregate decode tok/s | 36.153 | 36.715 | 36.061 |
+| Prefill tok/s | 1,770 | 1,772 | 1,753 |
+| Output/s with prefill | 15.720 | 15.834 | 15.617 |
+| Upload MiB/transition | 922.55 | 922.62 | 922.50 |
+| ITL p50/p95/p99/max ms | 106/151/248/696 | 104/148/248/688 | 106/152/255/697 |
+| Board J/transition | 9.825 | 9.764 | 9.813 |
+| Peak GPU MiB sampled | 90,870/91,270 | 90,698/91,260 | 90,870/91,266 |
+
+All 140 lanes across the five processes matched dec17FourExtend
+on prompt IDs, predictions, both logit digests and pick counts.
+No observed swap or timed warm process storage reads. C/D/E peak
+RSS stayed below 370 GiB. D beat both controls in all six cohorts,
++1.69% versus their midpoint. One candidate process on development
+data supports keeping this experiment for dedicated device owners.
+Leave defaults alone. External allocations can change headroom within
+a callback. No evidence yet for shared-device use or a tail guarantee.
+This saves about 0.46 ms per aggregate transition without reducing
+the 923 MiB traffic demand.
+
+### Can a host expert finish faster than its upload?
+
+**18 December, core-1.** dec18HostRotate/run.sh builds rows.so
+(ddc0f7f7f7f9, GCC 13.3) against b6ba2ac plus the host fixture.
+Use a scratch checkout, the pinned model and verification receipt
+from the results recipe. The two CPU runs were isolated from CUDA
+timings under the same reservation lock.
+
+```sh
+cc -std=c11 -O3 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fopenmp -mavx2 \
+  -fPIC -ffunction-sections -fdata-sections -fvisibility=hidden -shared \
+  -Wl,--gc-sections -Wl,--no-undefined -Iinclude -Isrc -Isrc/core -Isrc/model \
+  test/inkling2_small_host_bench.c test/inkling2_small_moe.c src/cpu/decoder_math.c \
+  src/cpu/weights.c src/cpu/weight_decode.c src/cpu/avx2.c src/core/foundation.c -lm -o rows.so
+sha256sum rows.so test/inkling2_small_host_bench.*
+export OMP_PLACES=cores OMP_PROC_BIND=spread OMP_DYNAMIC=false
+timeout 90 taskset -c 0-63 python3 -B test/inkling2_small_host_bench.py "$MODEL" "$VERIFIED" rows.so >rows.jsonl
+test "$(wc -l <rows.jsonl)" -eq 14
+timeout 90 taskset -c 0-63 python3 -B test/inkling2_small_host_bench.py --rotate "$MODEL" "$VERIFIED" rows.so >rotate.jsonl
+```
+
+Time one gate/up, activation and down projection at a time, with
+OpenMP row parallelism and the existing CPU decoder. One fixed sine
+input. Validate every output byte against ifn_small_probe_expert.
+The repeated arm uses expert 0, three warm-ups and ten samples per
+team. The rotation pre-reads 32 experts per format for the references,
+then warms up three times and measures one pass over IDs 0–31.
+The mapped checkpoint is warm. No attempt to flush caches. The runs
+differ in team sequence and clock history as well as working set.
+
+| Median ms per expert | NVFP4 layer 0 | MXFP8 layer 40 |
+|---|---:|---:|
+| Repeated, 8 threads first pass | 2.837 | 17.917 |
+| Repeated, 32 threads first pass | 0.724 | 4.529 |
+| Repeated, 64 threads | 0.382 | 2.296 |
+| Rotation, 32 threads first pass | 0.640 | 3.964 |
+| Rotation, 64 threads | 0.366 | 2.112 |
+| GPU 0 staged DMA | 0.458 | — |
+| GPU 1 staged DMA | 0.422 | 0.780 |
+
+dec18HostRows/dma.sh reads dec18FourNs. Check each consecutive
+pinned transfer sequence against the four tiled banks and reconcile
+14,084 GPU 0 and 9,843 + 4,233 GPU 1 misses. Measure first chunk
+start through last chunk end, including gaps. This omits GPU compute
+and initial staging, and includes profiler effects. The CPU test omits
+handoff, merging and contention with the two live staging teams.
+Both CPU runs passed all serial comparisons. CPU sums in logical
+column order differ in structure from CUDA warp reductions.
+
+**Decision.** Reject routing misses generally to this CPU path.
+Only NVFP4 with all 64 physical cores beat a single upload median.
+A useful alternative must overlap a cold expert with other transfers
+without degrading their throughput, and match the GPU math contract
+before integration. No engine changes. Both GPUs returned idle,
+monitoring active and inference inactive.
