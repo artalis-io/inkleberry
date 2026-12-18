@@ -11570,7 +11570,7 @@ First request decode was 31.65 / 32.77 / 31.27 tok/s. Warm uploads
 were 143.23–143.26 MiB/transition, with zero process storage reads
 during decode. Peaks across arms reached 93,358 / 94,880 MiB.
 Both boards returned idle at 2 / 26 MiB, metrics active, inference
-inactive. The scalar candidate needs to save 3.76 ms/transition
+inactive. The scalar candidate needs to save 2.81 ms/transition
 to reach 40 tok/s. On the same prompts the earlier combined suffix
 run delivered 41.323 tok/s, 14.91% above this scalar measurement.
 The two modes ran in separate experiments. No claim that this
