@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from small_cohort_order import partners, partition, qualified_panel, quartet_costs, quartet_schedule, rotation, screen
+from replay_small_repeat import BLOCK, RepeatFrequency, ReuseRank, train
 from replay_small_stages import (RollingFrequency, account, analyze, dispatch_order, grouped_demand, handoff,
                                  pooled_demand, popularity, recut, replay, resident_bytes, rotation_demand, temporal_demand)
 
@@ -192,6 +193,44 @@ class Stages(unittest.TestCase):
                      visits=[(0, [0, 0], [])]*4 + [(0, [2], []), (0, [1], [])])
         self.assertEqual(popularity(stage, {}, mode="total"), 2*self.size)
         self.assertEqual(popularity(stage, {}, mode="remaining"), self.size)
+
+    def test_duplicate_pick_consumes_window_without_second_credit(self):
+        q = RepeatFrequency(match_slots=True)
+        a = (0, 0)
+        stage = dict(start=[a], payload=self.size, final=self.size, visits=[(0, [0, 0], [])])
+        replay(stage, {a: 4}, ranking=q, unique=True)
+        self.assertEqual(list(q.recent), [a, None])
+        self.assertEqual(q.scores[a], 4)
+        q.touch(a, {a: None}, False)
+        self.assertEqual(q.scores[a], 12)
+        for _ in range(128 * 192 - 1):
+            q.advance(None, {a: None})
+        self.assertEqual(q.scores[a], 4)
+        self.assertEqual(q.counts[a], 1)
+        with self.assertRaises(ValueError):
+            replay(stage, {}, unique=True)
+
+    def test_rank_training_uses_distinct_banks_and_complete_blocks(self):
+        visits = [(i % 24, [0, 0], []) for i in range(BLOCK)]
+        table = train(dict(visits=visits + [(0, [1], [])]), {}, 0)
+        self.assertEqual(table[(0, 0, 0)], [24, 24 * 384])
+        frozen = {key: list(v) for key, v in table.items()}
+        q = ReuseRank({}, table)
+        stage = dict(start=[], payload=0, final=24*self.size, visits=visits*2)
+        self.assertEqual(replay(stage, {}, ranking=q)["upload"], 24*self.size)
+        self.assertEqual(q.block, 1)
+        self.assertEqual(q.count[(0, 0)], 16)
+        self.assertEqual(table, frozen)
+
+    def test_rank_recency_ablation_and_fallback(self):
+        q = ReuseRank({}, {(0, 1, None): (8, 32), (0, 1, 1): (32, 32)})
+        key = (0, 2)
+        q.observe(key)
+        q.block = 1
+        self.assertEqual(q.score(key), 19)
+        q.recency = False
+        self.assertEqual(q.score(key), 8)
+        self.assertEqual(q.score((0, 3)), 4)
 
     def test_expiry_keeps_prior_and_never_resurrects_evicted_keys(self):
         q = RollingFrequency(match_slots=True)

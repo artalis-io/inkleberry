@@ -10635,3 +10635,62 @@ the measured bursts or observed swaps. Sampled GPU peaks across
 these five runs were 90,702 / 93,424 MiB. Both cards returned idle
 after each session, metrics active, inference inactive. No live
 cancellation, admission churn or production service changes.
+
+### Can past reuse identify the expert banks worth retaining?
+
+18 December, CPU replay on core-1 from 73b461d with the accompanying
+replay changes. Raw results are under dec18ReuseK. From the project
+root with RAW set to the campaign root, run
+
+```sh
+export PYTHONPATH=test:tools
+for d in dec17BoundTrace dec17WideMeanTrace; do
+  nice -n 10 python3 -B tools/replay_small_repeat.py "$RAW/$d" > "$d-final.jsonl"
+done
+```
+
+Reconcile recorded uploads, misses, MXFP8 bytes, pair order and
+stage ownership before scoring. Each arm starts with the recorded
+prompt keys and receives the recorded final payload limit up front.
+Keep both rows protected and search up to 32 slots for a size match.
+Sum both stages' upload bytes over cohorts 1–6 at B=4 and 1–2 at
+B=8. Divide by 3,048 and 2,032 committed transitions respectively.
+Cohort zero supplies training observations only. Token ID sequences
+are distinct within each panel. These are development traces with
+related workloads, so this does not establish generalization.
+
+The rolling counter credits the last 128 request transitions on top
+of the prompt score. Repeat withholds that credit until the second
+pick. Unique credits a shared bank once per pair visit while still
+expiring history after the same number of picks. Both combines them.
+
+The last two arms learn how often a bank appears in the next four
+pair dispatches given its prompt score and log-binned cumulative
+selection count. Train per GPU and width on complete warm-up blocks.
+Freeze the table, rebuild resident ranks at block boundaries, and keep
+causal counts even across evictions. Rank also conditions on log-binned
+time since last use, with 32 prior observations from the counts bucket.
+Charge all transfers including the partial final block. No lookahead
+into the measured routes. Numbers are MiB per transition.
+
+| Policy | B=4 | B=8 | B=8 GPU 0 | B=8 GPU 1 |
+|---|---:|---:|---:|---:|
+| Fixed-payload driver control | 922.46 | 1,255.50 | 530.92 | 724.59 |
+| Rolling | 875.67 | 1,248.11 | 534.44 | 713.67 |
+| Repeat | 885.61 | 1,278.36 | 552.86 | 725.50 |
+| Unique | 875.58 | 1,248.23 | 534.74 | 713.49 |
+| Both | 885.55 | 1,278.92 | 553.00 | 725.93 |
+| Learned counts | 879.36 | 1,204.74 | 510.13 | 694.61 |
+| Learned rank with recency | 876.37 | 1,199.95 | 511.69 | 688.26 |
+
+Reject delayed credit. It increased traffic over rolling on every
+measured cohort. Recency helped only slightly over learned counts.
+At B=8, rank reduced the two rolling results from 1,402.67 and
+1,093.56 to 1,362.59 and 1,037.31. At B=4 it lost on three of six
+cohorts and slightly increased mean traffic. Even free rank updates
+would require 80.66 GiB/s on GPU 1 alone at 120 transitions/s.
+At 53.6 GiB/s the optimistic copy ceiling is 79.7 transitions/s,
+before computation or staging. Getting under that link budget at
+120 requires another 33.5% reduction on GPU 1. Do not integrate
+this table into the driver. This replay measures neither throughput
+nor tail latency. It changes no device allocation or inference code.

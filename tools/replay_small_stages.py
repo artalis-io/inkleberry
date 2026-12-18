@@ -81,37 +81,51 @@ class RollingFrequency(WindowFrequency):
         self.counts = {}
         self.priors = {}
 
+    def rank(self, key, count):
+        return min(31, self.priors[key] + count * 4)
+
     def touch(self, key, entries, prompt):
         if prompt:
             raise ValueError("Decode only")
-        self.recent.append(key)
         self.queues[self.scores.get(key, 0)].pop(key, None)
-        prior = self.priors.setdefault(key, self.scores.get(key, 0))
+        self.priors.setdefault(key, self.scores.get(key, 0))
         count = self.counts.get(key, 0) + 1
         self.counts[key] = count
-        score = min(31, prior + count * 4)
+        score = self.rank(key, count)
         self.scores[key] = score
         self.queues[score][key] = None
+        self.advance(key, entries)
+
+    def advance(self, key, entries):
+        # A duplicate pick still consumes a position in the fixed request window.
+        self.recent.append(key)
         if len(self.recent) > 128 * 192:
             old = self.recent.popleft()
+            if old is None:
+                return
             if old in entries:
                 self.forget(old)
             self.counts[old] -= 1
-            score = min(31, self.priors[old] + self.counts[old] * 4)
+            score = self.rank(old, self.counts[old])
             self.scores[old] = score
             if old in entries:
                 self.queues[score][old] = None
 
 
-def replay(stage, seeds, *, rolling=False, resets=(), ahead=0, bank_size=resident_bytes, reserved=None):
+def replay(stage, seeds, *, rolling=False, resets=(), ahead=0, bank_size=resident_bytes, reserved=None,
+           unique=False, ranking=None):
     """Use the driver's frequency queues and 32-slot search at a fixed payload."""
     if reserved is not None and (ahead or len(reserved) != len(stage["visits"])):
         raise ValueError("Invalid in-flight reservations")
+    if ranking is not None and (rolling or resets):
+        raise ValueError("Independent ranking has its own update rules")
+    if unique and not (rolling or isinstance(ranking, RollingFrequency)):
+        raise ValueError("Duplicate credit requires rolling scores")
     if rolling and resets:
         raise ValueError("Rolling history cannot use score resets")
     order = OrderedDict((tuple(k), (None, bank_size(k[0]))) for k in stage["start"])
     policy = RollingFrequency if rolling else WindowFrequency
-    scores = policy(match_slots=True)
+    scores = ranking if ranking is not None else policy(match_slots=True)
     scores.scores.update(seeds)
     for k in order:
         scores.queues[seeds.get(k, 0)][k] = None
@@ -125,7 +139,10 @@ def replay(stage, seeds, *, rolling=False, resets=(), ahead=0, bank_size=residen
     moved = fresh = 0
     protected = set()
     visits = stage["visits"]
+    refresh = getattr(scores, "refresh", None)
     for index, (layer, picks, _) in enumerate(visits):
+        if refresh:
+            refresh(index, order)
         if index in resets:
             scores.reset(order)
         size = bank_size(layer)
@@ -138,8 +155,14 @@ def replay(stage, seeds, *, rolling=False, resets=(), ahead=0, bank_size=residen
             if not all(key in order for key in protected):
                 raise ValueError("Missing in-flight bank")
         keep = held | protected if protected else held
+        credited = set() if unique else None
         for e in picks:
             key = layer, e
+            if credited is not None:
+                if e in credited:
+                    scores.advance(None, order)
+                    continue
+                credited.add(e)
             if key in order:
                 order.move_to_end(key)
             else:
