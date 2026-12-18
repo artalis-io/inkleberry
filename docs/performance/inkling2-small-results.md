@@ -4344,3 +4344,13 @@ audit SHA-256 prefixes 2ed714397e47 and 3eecf8e5ec53.
 draft accuracy could make an early switch costly. Qualify against
 unseen continuations with changing acceptance before adopting a
 policy. Keep greedy as the control and MTP explicit.
+
+### Cost-aware suffix verification · 18 December
+
+[Width economics and offline replay](small-decode/PLAN.md#18-december--price-width-by-expected-committed-tokens-per-millisecond).
+Keep 15/16 as the automatic control. The experimental cost policy
+reached 59.43 tok/s on template passages, 51.42 on long prompts
+and 31.30 on code. On code the p99 gap was 88 ms versus 107 ms
+on the returning 15/16 control. Width selection alone could reach
+61.16 tok/s on templates with hindsight at fixed average prices.
+The next targets require reducing ordinary and verification step time.

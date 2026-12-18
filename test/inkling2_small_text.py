@@ -2495,7 +2495,7 @@ def generate(args, library, loader, profile, caches, refill=None):
                     raise ValueError("Suffix qualification excludes tracing")
                 target = SuffixTarget(args.suffix_target, library, loader.cuda_attention, prompt, args.generate,
                                       adaptive=args.suffix_adaptive, consensus=args.suffix_consensus, quad=args.suffix_quad,
-                                      auto_width=args.suffix_auto_width)
+                                      auto_width=args.suffix_auto_width, cost_width=args.suffix_cost_width)
                 step, evaluate, commit = step
             # Diagnostic only. Trace I/O is inside TTFT, so never use these
             # runs as performance samples.
@@ -2585,8 +2585,17 @@ def generate(args, library, loader, profile, caches, refill=None):
                             elif args.tc_prompt_frequency:
                                 scoped.enter_context(cache.local_frequency(loader.prompt_demand, args.layer_cut, stage))
                     if target:
-                        tokens.extend(target.advance(tokens[-1], args.generate - len(tokens), eos,
-                                                     decode_step, evaluate, commit))
+                        if target.cost:
+                            initial_uploads = sum(c.uploaded for c in caches)
+                        emitted = target.advance(tokens[-1], args.generate - len(tokens), eos,
+                                                 decode_step, evaluate, commit)
+                        tokens.extend(emitted)
+                        if target.cost:
+                            uploaded = sum(c.uploaded for c in caches) - initial_uploads
+                            target.uploads.append(uploaded)
+                            target.observed.append(time.monotonic() - start)
+                            target.cost.observe(target.offered, 1 + len(target.events[-1][0]), emitted,
+                                                target.observed[-1], uploaded)
                     else:
                         tokens.append(decode_step(tokens[-1], True))
                     latencies.append(time.monotonic() - start)
@@ -2647,6 +2656,8 @@ def generate(args, library, loader, profile, caches, refill=None):
             if digest:
                 results[-1]["logits_sha256"] = digest.hexdigest()
             if target:
+                if target.cost:
+                    results[-1].update(cost_uploads=target.uploads, cost_seconds=target.observed)
                 results[-1]["suffix_events"] = target.events
                 results[-1]["step_seconds"] = results[-1].pop("decode_seconds")
             if loader.handoff:
@@ -2936,7 +2947,8 @@ def write_generation(args, library, loader, results):
     name = "interleaved.json" if args.tc_interleave else "generation.json"
     if getattr(args, "suffix_target", None):
         name = "suffix.json"
-        numerical["continuation"] = ("suffix2-16-width15of16-v1" if args.suffix_auto_width else
+        numerical["continuation"] = ("suffix2-16-cost-v1" if args.suffix_cost_width else
+                                     "suffix2-16-width15of16-v1" if args.suffix_auto_width else
                                      "suffix2-16-quad-v1" if args.suffix_quad else
                                      "suffix2-16-consensus-v1" if args.suffix_consensus else
                                      "suffix4-14of16-v1" if args.suffix_adaptive else "suffix4-stripe-v1")
@@ -3659,6 +3671,9 @@ if __name__ == "__main__":
     args.suffix_consensus = os.getenv("INKLEBERRY_SMALL_SUFFIX_CONSENSUS") == "1"
     args.suffix_quad = os.getenv("INKLEBERRY_SMALL_SUFFIX_QUAD") == "1"
     args.suffix_auto_width = os.getenv("INKLEBERRY_SMALL_SUFFIX_AUTO_WIDTH") == "1"
+    args.suffix_cost_width = os.getenv("INKLEBERRY_SMALL_SUFFIX_COST_WIDTH") == "1"
+    if args.suffix_cost_width and (not args.suffix_quad or args.suffix_auto_width):
+        parser.error("Cost policy requires four-row lookup without the 15/16 gate")
     if args.suffix_auto_width and not args.suffix_quad:
         parser.error("Automatic width requires four-row lookup")
     if args.suffix_quad and not args.suffix_consensus:

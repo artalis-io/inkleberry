@@ -7,7 +7,7 @@ from inkling2_small_ranges import stage
 
 class SuffixTarget:
     def __init__(self, path, host, devices, prompt, outputs, *, adaptive=False, consensus=False, quad=False,
-                 auto_width=False):
+                 auto_width=False, cost_width=False):
         if (len(prompt) + outputs > 32768 or host.ifn_small_text_verify_capacity() != 32768
                 or any(d.lib.ifn_small_cuda_verify_capacity() != 32768 for d in devices)):
             raise ValueError("Rebuild host and both targets with IFN_SMALL_LOOKUP_TARGET")
@@ -17,6 +17,14 @@ class SuffixTarget:
             raise ValueError("Four-row lookup requires consensus")
         if auto_width and not quad:
             raise ValueError("Automatic width requires four-row lookup")
+        self.cost = None
+        if cost_width:
+            if not quad or auto_width:
+                raise ValueError("Cost policy requires four-row lookup without the 15/16 gate")
+            from inkling2_small_suffix_cost import SuffixCost
+            self.cost = SuffixCost()
+            self.uploads = []
+            self.observed = []
         self.width_history = deque(maxlen=16) if auto_width else None
         self.quad = quad
         lib = C.CDLL(path)
@@ -37,12 +45,10 @@ class SuffixTarget:
         recent = self.recent
         ready = recent is None or (len(recent) == 16 and sum(recent) >= 14)
         guess = candidate if ready else -1
-        if guess < 0:
-            produced = [scalar(anchor, True)]
-            commit(pos + 1, pos + 1, 0)  # Scalar already recorded the logits.
-        else:
-            inputs = [anchor, guess]
-            window = self.width_history
+        inputs = [anchor]
+        window = self.width_history
+        if guess >= 0:
+            inputs.append(guess)
             if self.quad and remaining >= 4 and (window is None or (len(window) == 16 and sum(window) >= 15)):
                 # The proposal length is the only visible prefix. Rejected
                 # scratch IDs outside it are overwritten before reuse.
@@ -53,6 +59,13 @@ class SuffixTarget:
                         inputs = inputs[:2]
                         break
                     inputs.append(token)
+        if self.cost:
+            self.offered = inputs[1:]
+            inputs = inputs[:self.cost.choose(self.offered)]
+        if len(inputs) == 1:
+            produced = [scalar(anchor, True)]
+            commit(pos + 1, pos + 1, 0)  # Scalar already recorded the logits.
+        else:
             predictions = evaluate(inputs)
             if len(predictions) != len(inputs):
                 raise ValueError("Incomplete verification")
@@ -71,10 +84,10 @@ class SuffixTarget:
                     proposal = inputs[i+1] if i+1 < len(inputs) else self.propose(self.history, pos+i+1)
                     if proposal >= 0:
                         window.append(proposal == token)
-        self.frames += len(inputs) if guess >= 0 else 1
+        self.frames += len(inputs)
         if self.quad:
             self.position += len(produced)
-            self.events.append([inputs[1:] if guess >= 0 else [], len(produced)])
+            self.events.append([inputs[1:], len(produced)])
             return produced
         # Learn from every available prediction, including scalar fallback
         # and the interior position of a committed pair. Never score a rejected row.

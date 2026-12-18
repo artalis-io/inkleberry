@@ -105,3 +105,17 @@ class NativeConsensusChecks(unittest.TestCase):
                               ([[[], 1]], []), ([[[], 2]], [1])):
             with self.assertRaises(ValueError):
                 validate([], dict(tokens=[0, 0], suffix_events=events, step_seconds=times))
+
+
+class CostHindsight(unittest.TestCase):
+    def test_prefers_cheap_pairs_or_scalar(self):
+        from analyze_small_cost import hindsight
+        self.assertEqual(hindsight([7]*3, [7]*6, {1: 1, 2: 1.5, 4: 3.5}), {2: 2, 1: 1})
+        self.assertEqual(hindsight([7]*3, [7]*5, {1: 1, 2: 3, 4: 5}), {1: 4})
+
+    def test_corrected_and_partial_end(self):
+        from analyze_small_cost import hindsight
+        prices = {1: 1, 2: 1.8, 4: 2.5}
+        self.assertEqual(hindsight([7]*3, [7, 7, 7, 8, 9], prices), {4: 1, 1: 1})
+        self.assertEqual(hindsight([7]*3, [7, 7, 7, 7], prices), {2: 1, 1: 1})
+        self.assertEqual(hindsight([], [1, 2, 3, 4, 5], prices), {1: 4})

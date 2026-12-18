@@ -191,3 +191,48 @@ class Target(unittest.TestCase):
             self.assertEqual(target.events[-1], [[7]*(width-1), width])
         with self.assertRaises(ValueError):
             SuffixTarget(self.lib, self.host, [self.device]*2, [7, 7], 64, auto_width=True)
+
+    def test_cost_shadow_predictions_and_scalar_recovery(self):
+        from inkling2_small_suffix_cost import SuffixCost
+        cost = SuffixCost()
+        for _ in range(16):
+            cost.observe([7, 7, 7], 1, [9], .028, 0)
+        self.assertEqual(cost.choose([7, 7, 7]), 1)
+        self.assertFalse(cost.attempts[1])
+        for _ in range(40):
+            cost.observe([7, 7, 7], 1, [7], .028, 0)
+        self.assertEqual(cost.choose([7, 7, 7]), 4)
+        cost.observe([7, 7, 7], 4, [7]*4, .110, 0)
+        self.assertEqual(cost.choose([7, 7, 7]), 2)
+        for _ in range(16):
+            cost.observe([7, 7, 7], 2, [7, 7], .041, 0)
+        self.assertEqual(cost.choose([7, 7, 7]), 4)
+        for _ in range(32):
+            cost.observe([7, 7, 7], 1, [7], .049, 2**30)
+        self.assertNotEqual(cost.choose([7, 7, 7]), 4)
+
+    def test_cost_schedule_replay(self):
+        from compare_small_quad import validate
+        target = SuffixTarget(self.lib, self.host, [self.device]*2, [7, 7], 65,
+                              consensus=True, quad=True, cost_width=True)
+        tokens = [7]
+        while len(tokens) < 65:
+            emitted = target.advance(7, 65-len(tokens), [], lambda *args: 7, lambda ids: ids,
+                                     lambda *args: None)
+            width = len(emitted)
+            tokens.extend(emitted)
+            dt = target.cost.base_ms[width]/1000
+            target.cost.observe(target.offered, width, emitted, dt, 0)
+            target.observed.append(dt)
+        steps = len(target.events)
+        run = dict(tokens=tokens, suffix_events=target.events, step_seconds=[.1]*steps,
+                   cost_seconds=target.observed, cost_uploads=[0]*steps,
+                   decode_expert_tiers=[dict(expert_upload_bytes=0)])
+        self.assertGreater(validate([7, 7], run, cost_width=True)["calls4"], 0)
+        run["cost_uploads"][0] = 1
+        with self.assertRaises(ValueError):
+            validate([7, 7], run, cost_width=True)
+        run["cost_uploads"][0] = 0
+        run["cost_seconds"][0] = .2
+        with self.assertRaises(ValueError):
+            validate([7, 7], run, cost_width=True)

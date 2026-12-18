@@ -12489,3 +12489,94 @@ panels. The same seven prompts and outputs passed comparison. Warm
 consistent with 50.21 earlier. No competing Java samples. Keep the
 15/16 gate as an experimental control. Next targets are 45 tok/s
 ordinary and 65 tok/s favorable speculative, scored independently.
+
+### 18 December · price width by expected committed tokens per millisecond
+
+**Question.** Does accounting for expensive verification beat the
+15/16 gate at 18da22a? Keep the checkpoint, 512-output rotations,
+binaries and numerical path unchanged. Add one opt-in policy to
+the Python qualification driver. No provider, Mini or kernel change.
+
+[Request-local cost model](../../../test/inkling2_small_suffix_cost.py).
+Start with 28, 41 and 65 ms per step rounded from the quiet long
+panels. At a prefix with an unambiguous consensus proposal, compare
+scalar and pair. Include four only with three unanimous proposals
+and four remaining positions. Estimate useful tokens as one plus
+the sum of probabilities of accepting each successive draft prefix.
+Each conditional probability uses the last 32 observed attempts at
+its depth with three prior hits and one miss. Score even declined
+proposals as committed tokens become available, discarding the
+remainder on the first mismatch. No rejected scratch IDs or future
+tokens contribute. Suffix consensus is the confidence filter.
+
+Estimate transfer pressure from recent expert uploads per evaluated
+row, with the amount above 0.15 GiB/row priced at an assumed effective
+40 GiB/s. Learn the residual elapsed cost separately by width. Both
+moving averages use gain 1/8. This is a cache pressure proxy and
+calibration assumption. It does not measure isolated bus bandwidth.
+Exclude speculative actions priced above 90 ms and cool down a
+speculative width for 32 subsequent committed tokens after a step
+above 100 ms. This cannot bound actual p99. Always allow scalar.
+Observed step time includes proposal and verification. Reported
+wall time also includes policy updates and final cleanup.
+
+**Evidence.** dec18CostWidth/built records the source hashes.
+dec18CostCode, dec18CostHoldout and dec18CostLong each contain run.sh,
+live.json, after.json, live/longN and after/longN. The earlier automatic
+arm is the preceding panel's live run, separated in time. Rerun 15/16
+immediately after the cost policy on the same host. As before, each arm
+has one first prompt plus six scored prompts. Use the same offline
+comparison with the pair control. Live selects
+INKLEBERRY_SMALL_SUFFIX_COST_WIDTH=1, INKLEBERRY_SMALL_SUFFIX_AUTO_WIDTH=0.
+For each step check the causal draft independently, replay the decision
+using the controller and prior observations, reconcile upload totals
+with both devices and verify the full scalar token and logit identities.
+When scalar declines a proposal it can split an earlier pair, so the
+verifier omits pair-aligned timing for this policy.
+
+| Inputs | Earlier 15/16 | Cost | Return 15/16 | Cost first | Warm min / median / max | Cost p50 / p95 / p99 ms | Return p99 | GPU J/token | Expert GiB |
+|---|---:|---:|---:|---:|---|---|---:|---:|---:|
+| Code | 31.64 | 31.30 | 31.93 | 35.29 | 27.44 / 31.54 / 35.50 | 39 / 68 / 88 | 107 | 10.68 | 1,468.77 |
+| Template passages | 59.22 | 59.43 | 58.25 | 61.48 | 55.84 / 60.10 / 63.07 | 40 / 66 / 82 | 82 | 6.94 | 445.58 |
+| Long | 51.64 | 51.42 | 51.53 | 51.37 | 47.71 / 51.35 / 54.54 | 52 / 77 / 86 | 89 | 7.90 | 501.40 |
+
+All 21 cost-policy and 21 return generations matched, including prompt
+and output logit hashes. No warm decode storage reads or swap. No Java
+processes observed during the three-second sampling. Peak sampled GPU
+usage across arms 93,358 / 94,876 MiB. Code, template and long cost
+runs averaged 334 / 412 / 406 W during decode, with prefill at
+912 / 1,069 / 2,091 tok/s. Mean prefill plus decode was 25.31 / 16.27 /
+20.36 s. No kernel changes. 495 local tests passed. No new sanitizer
+run in this scheduling experiment.
+
+**Decision.** Freeze width tuning. Keep 15/16 as the automatic
+qualification control and the cost model as a latency experiment.
+On code it declined 269 proposals and saved 39.4 GiB versus the
+return control while losing throughput on every scored request.
+The template throughput gain over the earlier control was only
+0.35%. These are single rotations. No default serving change.
+
+**Conditional opportunity.** For example from the raw root run
+
+```sh
+d=dec18CostHoldout
+PYTHONPATH="$REPO/test:$REPO/tools" python3 -B "$REPO/tools/analyze_small_cost.py" \
+  dec18WidthHoldout/scalar/long8192/generation.json \
+  "$d/before/long8192/suffix.json" "$d/live/long8192/suffix.json"
+```
+
+See dec18CostWidth/{Code,Holdout,Long}-{live,after}.json. The offline
+shortest path can see every future outcome but only pick legal proposals.
+It charges each width its measured mean across the six scored requests.
+Real prices change with cache trajectory, so this is a sensitivity test.
+
+| Panel | Scalar / pair / four ms | Best calls 1 / 2 / 4 | Hindsight tok/s |
+|---|---|---|---:|
+| Code | 35.10 / 53.11 / 72.41 | 1,396 / 239 / 309 | 36.47 |
+| Template passages | 25.21 / 36.25 / 56.67 | 504 / 143 / 569 | 61.16 |
+| Long | 27.87 / 40.26 / 64.75 | 490 / 128 / 580 | 54.39 |
+
+Even perfect choices at these prices would miss 65 tok/s by 2.96 s
+over 3,066 template transitions. Target at least 1.44 ms less per
+committed token on the actual schedule. Ordinary 39.05 to 45 tok/s
+requires 3.38 ms less per step on that panel.
