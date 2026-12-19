@@ -159,7 +159,8 @@ int main(int argc, char **argv) {
     const bool flow = argc == 4 && !strcmp(argv[3], "--flow");
     const bool timeline = argc == 4 && !strcmp(argv[3], "--timeline");
     const bool parity = timeline || (argc == 4 && !strcmp(argv[3], "--parity"));
-    const bool generation = argc == 4 && !strcmp(argv[3], "--generation");
+    const bool interference = argc == 4 && !strcmp(argv[3], "--interference");
+    const bool generation = interference || (argc == 4 && !strcmp(argv[3], "--generation"));
 #ifdef IFN_SMALL_WIDE_WORKER
     if ((!parity || timeline) && !generation)
         return 2;
@@ -240,10 +241,20 @@ int main(int argc, char **argv) {
         a->length = b->length = IFN_P1_PROMPT;
         a->count = b->count = 512;
         p->scan = true;
-        bad = ifn_panel(&c, a, NULL) || ifn_panel(&c, b, NULL) || ifn_panel(&c, a, b) ||
-              ifn_panel(&c, b, a) || ifn_refill_trial(&c, a, b);
+        p->study = interference;
+        bad = ifn_panel(&c, a, NULL) || ifn_panel(&c, b, NULL);
+        for (int j = 0; !bad && j < (interference ? 3 : 1); ++j) {
+            p->retain = j == 1;
+            if (interference)
+                puts(p->retain ? "combined" : "control");
+            bad = ifn_panel(&c, a, b) || ifn_panel(&c, b, a);
+        }
         if (!bad)
-            puts("generation passed");
+            bad = ifn_refill_trial(&c, a, b);
+        if (!bad && interference)
+            bad = ifn_mixed(&c, a, b) || ifn_mixed(&c, b, a);
+        if (!bad)
+            puts(interference ? "interference passed" : "generation passed");
     }
     if (parity && !bad)
         bad = ifn_parity(&c, cases, timeline);

@@ -113,8 +113,11 @@ def check_flow(fields, slot, early):
 
 
 def summarize(path, mode="pair"):
-    require(mode in ("pair", "wide", "generation", "mixed", "retention", "serial", "capture", "scan", "restore", "turnover", "flow", "packed"), mode)
-    study = mode in ("serial", "retention", "scan", "restore")
+    interference = mode in ("interference", "wide-interference")
+    require(interference or mode in ("pair", "wide", "generation", "mixed", "retention",
+                                      "serial", "capture", "scan", "restore", "turnover",
+                                      "flow", "packed"), mode)
+    study = interference or mode in ("serial", "retention", "scan", "restore")
     lines = iter(Path(path).read_text().splitlines())
 
     def fields(*keys):
@@ -142,7 +145,7 @@ def summarize(path, mode="pair"):
             print("  restoration seconds/GiB", seconds, restored / 2**30)
         if study:
             uploaded = int(fields("prompt_uploaded")["prompt_uploaded"])
-            if mode in ("scan", "restore"):
+            if interference or mode in ("scan", "restore"):
                 require(uploaded > restored, "missing prompt traffic")
         intervals = []
         counts = [n for _, n in members]
@@ -174,7 +177,7 @@ def summarize(path, mode="pair"):
             gpu = fields("gpu", "used", "budget")
             require(int(gpu["gpu"]) == i and 0 < int(gpu["used"]) <= int(gpu["budget"]), gpu)
 
-        if mode in ("scan", "restore") and groups:
+        if (interference or mode in ("scan", "restore")) and groups:
             # Admission is serial. The incoming request starts at the second
             # prompt, so its early response includes any restoration delay.
             incoming_ms = float(prompt["seconds"]) * 1000
@@ -184,14 +187,44 @@ def summarize(path, mode="pair"):
                         first8_ms=first_eight, p95_ms=tails[1], p99_ms=tails[2], prompt_GiB=uploaded/2**30,
                         decode_GiB=int(result["uploaded"])/2**30)
 
+    def mixed_gaps():
+        for label in ("AB", "BA"):
+            gaps = []
+            for i in range(1, 48):
+                item = fields("yield", "interval_ms")
+                require(int(item["yield"]) == i, item)
+                require(float(item["interval_ms"]) > 0, item)
+                gaps.append(float(item["interval_ms"]))
+            total = float(fields("mixed_prompt_ms")["mixed_prompt_ms"])
+            resume = float(fields("resume_ms")["resume_ms"])
+            require(resume > 0 and sum(gaps) <= total + .025 and total <= sum(gaps) + resume + .025, total)
+            gaps.append(resume)
+            gaps.sort()
+            print(label, "prompt ms", total, "gap ms p50/p95/max", gaps[23], gaps[45], gaps[-1])
+
     require(next(lines) == "prepared", "worker initialization")
-    if mode in ("generation", "wide"):
-        row = (21800 if mode == "wide" else 8192, 512)
-        for label in ("A", "B", "AB", "BA"):
-            panel(label, [row] * len(label))
+    if interference or mode in ("generation", "wide"):
+        row = (21800 if mode.startswith("wide") else 8192, 512)
+        for label in ("A", "B"):
+            panel(label, [row])
+        arms = []
+        for name in (("control", "combined", "control") if interference else ("",)):
+            if interference:
+                require(next(lines) == name, name)
+            arms.append([panel((name + " " + label).strip(), [row, row]) for label in ("AB", "BA")])
+        if interference:
+            for label, (before, trial, after) in zip(("AB", "BA"), zip(*arms)):
+                metrics = ("prompt_GiB", "decode_GiB", "rate", "p99_ms", "total_s")
+                require(all(arm[k] > 0 for arm in (before, trial, after) for k in metrics), label)
+                print(label, "combined vs mean controls %",
+                      {k: round(200*trial[k]/(before[k]+after[k])-100, 2) for k in metrics})
         event = fields("refill", "survivor_pause_ms")
         require(int(event["refill"]) == row[0] and float(event["survivor_pause_ms"]) > 0, event)
-        require(next(lines) == "generation passed" and next(lines, None) is None, "completion")
+        if interference:
+            print("blocking refill ms", event["survivor_pause_ms"])
+            mixed_gaps()
+        end = "interference passed" if interference else "generation passed"
+        require(next(lines) == end and next(lines, None) is None, "completion")
         return
     if mode == "packed":
         lengths = [4096, 4096, 2048, 3584, 3584, 2048]
@@ -259,18 +292,7 @@ def summarize(path, mode="pair"):
                 for label in ("AB", "BA"):
                     panel(name + " " + label, [row, row])
         else:
-            for label in ("AB", "BA"):
-                gaps = []
-                for i in range(1, 48):
-                    item = fields("yield", "interval_ms")
-                    require(int(item["yield"]) == i, item)
-                    gaps.append(float(item["interval_ms"]))
-                total = float(fields("mixed_prompt_ms")["mixed_prompt_ms"])
-                resume = float(fields("resume_ms")["resume_ms"])
-                require(sum(gaps) <= total + .025 and total <= sum(gaps) + resume + .025, total)
-                gaps.append(resume)
-                gaps.sort()
-                print(label, "prompt ms", total, "gap ms p50/p95/max", gaps[23], gaps[45], gaps[-1])
+            mixed_gaps()
         require(next(lines, None) is None, "unexpected trailing data")
         return
     for a, b in [((31, 5), (47, 7)), ((1023, 10), (1025, 8)), ((8192, 129), (8192, 129))]:

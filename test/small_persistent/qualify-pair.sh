@@ -12,13 +12,15 @@ args=()
 case $mode in
     pair) ;;
     wide) program=wide; args+=(--generation); fixture=--wide ;;
+    interference) args+=(--interference); fixture=--generation ;;
+    wide-interference) program=wide; args+=(--interference); fixture=--wide ;;
     generation) args+=(--generation); fixture=--generation ;;
     capture) program=capture ;;
     scan|restore|turnover|flow|packed) args+=("--$mode"); fixture=--scan ;;
     retention|serial|mixed) args+=("--$mode") ;;
     *) exit 2 ;;
 esac
-if [[ $# == 4 && $4 == --pinned && $mode =~ ^(wide|generation|packed|flow)$ ]]; then
+if [[ $# == 4 && $4 == --pinned && $mode =~ ^(wide|generation|interference|wide-interference|packed|flow)$ ]]; then
     args+=(--pinned)
 elif [[ $# -gt 3 ]]; then
     exit 2

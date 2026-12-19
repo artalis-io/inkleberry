@@ -48,13 +48,7 @@ static int ifn_turn_boundary(void *ctx, size_t layer) {
     if (!r->live->oracle)
         return 0;
     ifn_small_cohort *c = r->run.cohort;
-    ifn_pair *p = c->owner;
-    /* Only the suspended prefill should prefer unvisited layers. */
-    for (int g = 0; g < 2; ++g)
-        p->owner.stripe[g].scan_ahead = false;
     int bad = ifn_between_layers(&r->run, layer);
-    for (int g = 0; g < 2; ++g)
-        p->owner.stripe[g].scan_ahead = p->scan;
     return bad || ifn_delivered(c, r->live, true);
 }
 

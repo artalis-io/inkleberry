@@ -30,6 +30,9 @@ static int ifn_between_layers(void *ctx, size_t layer) {
     /* Resident prefill keeps the handoff on device. Its second host frame
      * bank is idle and final normalization has not started yet. */
     ifn_small_frame *frames = w->scratch + IFN_P1_PROMPT;
+    /* The borrowed decode is a full pass, outside the suspended prompt scan. */
+    for (int g = 0; g < 2; ++g)
+        w->stripe[g].scan_ahead = false;
     ifn_swap_history(p);
     ifn_small_text_lane *lane = w->sequence.lane;
     lane->decode_post = ifn_decode_post;
@@ -38,6 +41,8 @@ static int ifn_between_layers(void *ctx, size_t layer) {
                                w->final, p->scores, 1, frames, frames + 1, NULL, NULL);
     lane->decode_post = NULL;
     ifn_swap_history(p);
+    for (int g = 0; g < 2; ++g)
+        w->stripe[g].scan_ahead = p->scan;
     int step = run->offset + (int)layer;
     if (st || step >= run->oracle->count || ifn_compare(run->oracle, step, p->scores, false))
         return 1;
