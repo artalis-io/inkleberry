@@ -1,12 +1,21 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* CPU-only failure schedules through the provider's installed tables. */
 static bool fail_admission;
+static ifn_infer_request *cancel_admission;
 static unsigned attached;
 
 ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned i, const int32_t *ids, size_t n,
-                                  size_t count, int32_t *id, const ifn_small_peer_sink *sink) {
+                                  size_t count, int32_t *id, const ifn_small_peer_sink *sink,
+                                  bool (*cancelled)(void *), void *context) {
     IFN_CHECK(w == &worker && i < 2 && !(attached & (1u << i)) && n == 1 && ids[0] == 42 &&
               count == 2);
+    IFN_CHECK(cancelled && !cancelled(context));
+    if (cancel_admission) {
+        uint32_t reply;
+        IFN_CHECK(!api->request_cancel(cancel_admission, &reply, NULL));
+        IFN_CHECK(reply == IFN_CANCEL_ACCEPTED && cancelled(context));
+        return IFN_CANCELLED;
+    }
     if (sink) {
         IFN_CHECK(sink->ready(sink->context));
         sink->emit(sink->context, 200006);
@@ -66,10 +75,24 @@ static void ifn_check_refill(ifn_infer_session *s, ifn_infer_input_v1 *in,
     IFN_CHECK(!f->retire(b, tickets[1], NULL));
     IFN_CHECK(!api->request_close(&m[1].request, NULL));
     IFN_CHECK(!api->request_create(s, in, &cfg, &m[1].request, NULL));
+    /* Cancellation after admission starts consumes the public generation but
+     * leaves the destination vacant for the next native admission. */
+    cancel_admission = m[1].request;
+    IFN_CHECK(!f->admit(b, 1, m + 1, &fresh, NULL) && fresh.generation == 2 && attached == 1);
+    cancel_admission = NULL;
+    ifn_infer_result_v1 cancelled;
+    IFN_INFER_INIT(cancelled);
+    IFN_CHECK(!api->request_result(m[1].request, &cancelled, NULL) &&
+              cancelled.status == IFN_CANCELLED && !cancelled.generated_tokens);
+    IFN_CHECK(api->request_close(&m[1].request, NULL) == IFN_BUSY);
+    IFN_CHECK(!f->retire(b, fresh, NULL) && attached == 1);
+    tickets[1] = fresh;
+    IFN_CHECK(!api->request_close(&m[1].request, NULL));
+    IFN_CHECK(!api->request_create(s, in, &cfg, &m[1].request, NULL));
     fail_admission = fail;
     IFN_CHECK(f->admit(b, 0, m + 1, &fresh, NULL) == IFN_BUSY && !fresh.generation);
     IFN_CHECK(f->admit(b, 1, m + 1, &fresh, NULL) == (fail ? IFN_GPU_ERROR : IFN_OK));
-    IFN_CHECK(fresh.generation == 2 && fresh.slot == 1);
+    IFN_CHECK(fresh.generation == 3 && fresh.slot == 1);
     IFN_CHECK(f->retire(b, tickets[1], NULL) == IFN_INFER_INVALID_STATE);
     if (fail) {
         fail_close = true;

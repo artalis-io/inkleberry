@@ -24,7 +24,7 @@ typedef struct {
 } ifn_small_peer_sink;
 
 ifn_status ifn_small_worker_admit(ifn_small_worker *, unsigned, const int32_t *, size_t, size_t,
-                                  int32_t *, const ifn_small_peer_sink *);
+                                  int32_t *, const ifn_small_peer_sink *, bool (*)(void *), void *);
 ifn_status ifn_small_worker_tick(ifn_small_worker *, unsigned, int32_t[2]);
 ifn_status ifn_small_worker_drop(ifn_small_worker *, unsigned);
 #endif

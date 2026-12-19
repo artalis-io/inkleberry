@@ -202,13 +202,21 @@ static ifn_status ifn_child_prompt(ifn_infer_batch *b, unsigned i,
         ifn_small_slot *peer = b->slots + (1 - i);
         const ifn_small_peer_sink sink = {peer, ifn_peer_ready, ifn_peer_emit};
         int32_t id;
-        if (ifn_small_worker_admit(((ifn_small_session *)b->session)->worker, i, r->tokens,
+        ifn_status rc =
+            ifn_small_worker_admit(((ifn_small_session *)b->session)->worker, i, r->tokens,
                                    r->token_count, r->config.max_output_tokens, &id,
-                                   replacement && peer->native && !peer->done ? &sink : NULL))
+                                   replacement && peer->native && !peer->done ? &sink : NULL,
+                                   ifn_infer_request_cancelled, r);
+        if (rc == IFN_CANCELLED && ifn_infer_request_cancelled(r)) {
+            /* The public ticket still needs retirement, but no native lane attached. */
+            ifn_seal(slot, rc, false);
+        } else if (rc) {
             return ifn_child_fault(b);
-        slot->native = true;
-        ifn_infer_request_prefilled(r, r->token_count);
-        ifn_deliver(slot, id);
+        } else {
+            slot->native = true;
+            ifn_infer_request_prefilled(r, r->token_count);
+            ifn_deliver(slot, id);
+        }
     }
     ifn_child_state(b);
     return IFN_OK;

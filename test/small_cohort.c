@@ -16,6 +16,8 @@ typedef struct {
 static ifn_status ifn_prompt(void *ctx, unsigned slot, const int *ids, size_t n, int *out) {
     ifn_fake *f = ctx;
     f->prompts++;
+    if (f->fault == 5)
+        return IFN_CANCELLED;
     *out = ids[n - 1] + (int)slot;
     return f->fault == 1 ? IFN_GPU_ERROR : IFN_OK;
 }
@@ -95,10 +97,15 @@ static int ifn_pressure_check(void) {
         ifn_fake f = {0};
         ifn_small_cohort c = {&f,          8,         6,     9,     16,   ifn_prompt,
                               ifn_advance, ifn_reset, {{0}}, false, false};
-        ifn_small_ticket tickets[2];
+        ifn_small_ticket tickets[2] = {0};
         int ids[] = {2, 3};
-        for (unsigned i = 0; i < 2; ++i)
-            IFN_CHECK(!ifn_small_admit(&c, i, ids, 2, 3, tickets + i));
+        IFN_CHECK(!ifn_small_admit(&c, s, ids, 2, 3, tickets + s));
+        f.fault = 5;
+        IFN_CHECK(ifn_small_admit(&c, 1 - s, ids, 2, 3, tickets + 1 - s) == IFN_CANCELLED);
+        IFN_CHECK(ifn_small_current(&c, tickets[s]) && !tickets[1 - s].generation &&
+                  !c.lanes[1 - s].attached && !c.lanes[1 - s].generation);
+        f.fault = 0;
+        IFN_CHECK(!ifn_small_admit(&c, 1 - s, ids, 2, 3, tickets + 1 - s));
         c.draining = true;
         IFN_CHECK(ifn_small_tick_ready(&c, 4) == IFN_INVALID_ARGUMENT);
         IFN_CHECK(ifn_small_tick_ready(&c, 0) == IFN_BUSY && !f.mask);

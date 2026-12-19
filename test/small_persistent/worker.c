@@ -195,7 +195,13 @@ static int ifn_yield_peer(void *ctx, size_t layer) {
     /* Keep both handoffs short. Cancellation is polled even on skipped layers. */
     if (layer != IFN_SMALL_LAYERS - 1 && (layer - 1) % IFN_SMALL_INTERLEAVE)
         return 0;
-    if (ifn_borrow_decode(y->cohort, y->peer))
+    /* The interrupt belongs to the suspended prompt. A borrowed token must
+     * finish on its own history even if the incoming client disconnects. */
+    ifn_pair *pair = y->cohort->owner;
+    pair->owner.interrupt = NULL;
+    int failed = ifn_borrow_decode(y->cohort, y->peer);
+    pair->owner.interrupt = ifn_interrupted;
+    if (failed)
         return 1;
     y->sink->emit(y->sink->context, y->cohort->lanes[y->peer.slot].token);
     return 0;
@@ -203,12 +209,17 @@ static int ifn_yield_peer(void *ctx, size_t layer) {
 #endif
 
 ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned slot, const int32_t *ids, size_t n,
-                                  size_t count, int32_t *id, const ifn_small_peer_sink *sink) {
+                                  size_t count, int32_t *id, const ifn_small_peer_sink *sink,
+                                  bool (*cancelled)(void *), void *context) {
     ifn_small_ticket ticket;
-#ifdef IFN_SMALL_INTERLEAVE
     ifn_executor *owner = &w->pair.owner;
-    if (slot >= 2 || owner->boundary || owner->schedule)
+    if (slot >= 2 || owner->boundary || owner->schedule || owner->interrupt || !cancelled)
         return IFN_GPU_ERROR;
+    w->cancelled = cancelled;
+    w->context = context;
+    owner->interrupt = ifn_interrupted;
+    owner->request = w;
+#ifdef IFN_SMALL_INTERLEAVE
     unsigned peer = 1 - slot;
     ifn_small_yield y = {&w->cohort, {w->cohort.lanes[peer].generation, peer}, sink, 0};
     if (sink && n > 1) {
@@ -219,10 +230,16 @@ ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned slot, const int3
     (void)sink;
 #endif
     ifn_status rc = ifn_small_admit(&w->cohort, slot, ids, n, count, &ticket);
+    owner->interrupt = NULL;
+    owner->request = NULL;
+    w->context = NULL;
+    w->cancelled = NULL;
 #ifdef IFN_SMALL_INTERLEAVE
     owner->boundary = NULL;
     owner->schedule = NULL;
 #endif
+    if (rc == IFN_CANCELLED && (owner->poisoned || owner->split < 0))
+        return IFN_GPU_ERROR;
     if (!rc) {
         w->paired = 0;
         *id = w->cohort.lanes[slot].token;

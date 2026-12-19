@@ -62,7 +62,12 @@ static ifn_status ifn_small_admit(ifn_small_cohort *c, unsigned slot, const int 
         return st;
     ifn_small_member *m = &c->lanes[slot];
     int token = -1;
-    if (c->prompt(c->owner, slot, ids, n, &token) || token < 0 || token >= c->vocabulary) {
+    st = c->prompt(c->owner, slot, ids, n, &token);
+    /* CANCELLED requires a fenced, reset destination. Never publish a native
+     * ticket for it. Any failed reset must be reported as a device error. */
+    if (st == IFN_CANCELLED)
+        return st;
+    if (st || token < 0 || token >= c->vocabulary) {
         c->poisoned = true;
         return IFN_GPU_ERROR;
     }

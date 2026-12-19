@@ -5,6 +5,7 @@
 typedef struct {
     int32_t ids[8192], want[512];
     unsigned seen, cancel_at;
+    ifn_infer_request *incoming;
     double previous, max_gap;
 } ifn_oracle;
 
@@ -16,8 +17,13 @@ static uint32_t ifn_check_id(void *ctx, const ifn_infer_event_v1 *ev) {
     if (o->previous && now - o->previous > o->max_gap)
         o->max_gap = now - o->previous;
     o->previous = now;
-    if (++o->seen == o->cancel_at)
-        return IFN_CALLBACK_CANCEL;
+    if (++o->seen == o->cancel_at) {
+        if (!o->incoming)
+            return IFN_CALLBACK_CANCEL;
+        uint32_t reply;
+        IFN_CHECK(!api->request_cancel(o->incoming, &reply, NULL) && reply == IFN_CANCEL_ACCEPTED);
+        o->incoming = NULL;
+    }
     return IFN_CALLBACK_CONTINUE;
 }
 
@@ -34,6 +40,7 @@ static void ifn_make_member(ifn_infer_batch_member_v1 *m, ifn_oracle *o, unsigne
     cfg.max_output_tokens = count;
     IFN_INFER_INIT(*m);
     o->seen = o->cancel_at = 0;
+    o->incoming = NULL;
     o->previous = o->max_gap = 0;
     m->context = o;
     m->emit = ifn_check_id;
@@ -139,6 +146,48 @@ static void ifn_pair_check(const char *path, unsigned stride) {
     IFN_CHECK(!batch->close(&b, NULL));
     IFN_CHECK(!api->request_close(&m[0].request, NULL) && !api->request_close(&m[1].request, NULL));
     if (stride) {
+        /* Cancel the incoming prompt from a survivor callback after layer
+         * 1 or 25. The next layer must abort before another borrowed step. */
+        for (unsigned slot = 0; slot < 2; ++slot) {
+            unsigned peer = 1 - slot;
+            members.count = 2;
+            ifn_make_member(m + peer, rows, 96);
+            ifn_make_member(m + slot, rows + 1, 1);
+            IFN_CHECK(!batch->create(session, &cfg, members, &b, NULL));
+            IFN_CHECK(!batch->prepare(b, NULL));
+            ifn_infer_batch_ticket_v1 t[2], cancelled, next;
+            IFN_CHECK(!refill->begin(b, t, 2, NULL));
+            ifn_result_check(m + slot, 1, IFN_OK);
+            IFN_CHECK(!refill->retire(b, t[slot], NULL));
+            IFN_CHECK(!api->request_close(&m[slot].request, NULL));
+
+            ifn_make_member(m + slot, rows + 2, 8);
+            rows->incoming = m[slot].request;
+            rows->cancel_at = 2 + slot * (24 / stride);
+            IFN_CHECK(!refill->admit(b, slot, m + slot, &cancelled, NULL));
+            IFN_CHECK(!rows->incoming && rows->seen == rows->cancel_at);
+            ifn_result_check(m + slot, 0, IFN_CANCELLED);
+            ifn_infer_progress_v1 progress;
+            IFN_INFER_INIT(progress);
+            IFN_CHECK(!api->request_progress(m[slot].request, &progress, NULL) &&
+                      progress.cancel_requested && !progress.prompt_tokens_processed);
+            IFN_CHECK(!refill->retire(b, cancelled, NULL));
+            IFN_CHECK(!api->request_close(&m[slot].request, NULL));
+
+            ifn_make_member(m + slot, rows + 2, 8);
+            IFN_CHECK(!refill->admit(b, slot, m + slot, &next, NULL));
+            IFN_CHECK(next.generation > cancelled.generation);
+            IFN_CHECK(refill->retire(b, cancelled, NULL) == IFN_INFER_INVALID_STATE);
+            for (unsigned j = rows->seen; j < 96; ++j)
+                IFN_CHECK(!refill->step(b, NULL));
+            ifn_result_check(m + slot, 8, IFN_OK);
+            ifn_result_check(m + peer, 96, IFN_OK);
+            IFN_CHECK(!refill->retire(b, next, NULL) && !refill->retire(b, t[peer], NULL));
+            IFN_CHECK(!batch->close(&b, NULL));
+            IFN_CHECK(!api->request_close(&m[0].request, NULL) &&
+                      !api->request_close(&m[1].request, NULL));
+        }
+        puts("P4 incoming prefill cancellation and reuse passed");
         /* Seal a cancelled or exhausted peer inside admission. Both retain
          * their tickets until the outer prompt returns. */
         for (unsigned cancel = 0; cancel < 2; ++cancel) {
