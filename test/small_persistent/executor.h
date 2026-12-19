@@ -36,6 +36,7 @@ typedef struct {
     void *request;
     int split;
 #ifdef IFN_SMALL_PAIR_ROWS
+    void (*stage_event)(bool);
     int (*boundary)(void *,size_t);
     void *schedule;
 #endif
@@ -110,7 +111,16 @@ static ifn_status ifn_prompt_apply(ifn_executor *w, size_t l, const uint8_t *bia
         ifn_small_cuda_ep_begin(s->work, peer->work, peer->live[l]))
         return IFN_FORMAT;
     const int *ids = ifn_small_cuda_ep_picks(s->work, l, count);
-    if (ifn_stage_picks(w->stripe, w->model, l, ids, 8 * count, true) ||
+#ifdef IFN_SMALL_PAIR_ROWS
+    if (w->stage_event)
+        w->stage_event(true);
+#endif
+    int failed = ifn_stage_picks(w->stripe, w->model, l, ids, 8 * count, true);
+#ifdef IFN_SMALL_PAIR_ROWS
+    if (w->stage_event)
+        w->stage_event(false);
+#endif
+    if (failed ||
         ifn_small_cuda_ep_join(s->work, peer->work) ||
         ifn_small_cuda_prompt_device_post(s->work, l, NULL, rows, count, post, state,
                                           pos, taps))

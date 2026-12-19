@@ -135,11 +135,14 @@ static int ifn_refill_trial(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
 #include "turnover.h"
 #include "flow.h"
 #include "packed.h"
+#include "parity.h"
 
 int main(int argc, char **argv) {
     const bool flow = argc == 4 && !strcmp(argv[3], "--flow");
+    const bool timeline = argc == 4 && !strcmp(argv[3], "--timeline");
+    const bool parity = timeline || (argc == 4 && !strcmp(argv[3], "--parity"));
     const bool packed = argc == 4 && !strcmp(argv[3], "--packed");
-    const bool turnover = packed || flow || (argc == 4 && !strcmp(argv[3], "--turnover"));
+    const bool turnover = parity || packed || flow || (argc == 4 && !strcmp(argv[3], "--turnover"));
     const bool restore = argc == 4 && !strcmp(argv[3], "--restore");
     const bool scan = restore || (argc == 4 && !strcmp(argv[3], "--scan"));
     const bool mixed = argc == 4 && !strcmp(argv[3], "--mixed");
@@ -158,15 +161,15 @@ int main(int argc, char **argv) {
     const bool capture_only = false;
 #endif
     setbuf(stdout, NULL);
-    ifn_case cases[6] = {0};
+    ifn_case cases[7] = {0};
     FILE *f = fopen(argv[2], "r");
     if (!f)
         return 1;
-    for (int i = 0; i < ((scan || turnover) ? 6 : 2); ++i) {
+    for (int i = 0; i < (parity ? 7 : (scan || turnover) ? 6 : 2); ++i) {
         for (int j = 0; j < 8192; ++j)
             if (fscanf(f, "%d", &cases[i].ids[j]) != 1)
                 return 1;
-        for (int j = 0; j < 4; ++j)
+        for (int j = 0; j < (parity ? 1 : 4); ++j)
             if (fscanf(f, "%d", &cases[i].expected[j]) != 1)
                 return 1;
     }
@@ -191,7 +194,9 @@ int main(int argc, char **argv) {
 #else
     const int panels[][4] = {{31, 47, 5, 7}, {1023, 1025, 10, 8}, {8192, 8192, 129, 129}};
 #endif
-    if (turnover && !bad)
+    if (parity && !bad)
+        bad = ifn_parity(&c, cases, timeline);
+    else if (turnover && !bad)
         bad = packed ? ifn_packed(&c, cases) : flow ? ifn_flow(&c, cases) : ifn_turnover(&c, cases);
     for (int k = 0; scan && !bad && k < 3; ++k) {
         ifn_case *a = cases + 2 * k, *b = a + 1;
