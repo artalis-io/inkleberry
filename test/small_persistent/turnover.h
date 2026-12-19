@@ -85,9 +85,9 @@ static int ifn_insert(ifn_small_cohort *c, ifn_live lanes[2], unsigned slot, int
 }
 
 static int ifn_turn_schedule(ifn_small_cohort *c, ifn_case *cases, unsigned first,
-                             bool dynamic) {
+                             bool dynamic, bool queue) {
     static const int order[] = {0, 1, 2, 3, 4, 5, 0, 1};
-    const int count = dynamic ? 3 : (int)(sizeof order / sizeof *order);
+    const int count = queue ? 6 : dynamic ? 3 : (int)(sizeof order / sizeof *order);
     ifn_live lanes[2] = {0};
     for (unsigned i = 0; i < 2; ++i)
         lanes[i].ticket = (ifn_small_ticket){c->lanes[i].generation, i};
@@ -101,7 +101,19 @@ static int ifn_turn_schedule(ifn_small_cohort *c, ifn_case *cases, unsigned firs
             unsigned slot = lanes[first].oracle ? 1 - first : first;
             int cancel = next == 2 ? 5 : next == 4 ? 11 : 0;
             int index = order[next];
-            if (dynamic) {
+            if (queue) {
+                /* Reuse oracle rows only after their previous ticket retired. */
+                static const int rows[] = {0, 1, 2, 1, 2, 0};
+                static const int budgets[] = {512, 130, 131, 41, 384, 256};
+                index = rows[next];
+                if (first && index)
+                    index = 3 - index;
+                cancel = next == 1 + (int)first ? budgets[next] : 0;
+                if (lanes[1 - slot].oracle == cases + index)
+                    return 1;
+                cases[index].count = cancel ? 512 : budgets[next];
+                paired = 0;
+            } else if (dynamic) {
                 if (first && next)
                     index = 3 - next;
                 cancel = first && next == 1 ? 177 : 0;
@@ -155,7 +167,7 @@ static int ifn_turnover(ifn_small_cohort *c, ifn_case *cases) {
             return 1;
     }
     p->retain = p->scan = true;
-    if (ifn_turn_schedule(c, cases, 0, false) || ifn_turn_schedule(c, cases, 1, false))
+    if (ifn_turn_schedule(c, cases, 0, false, false) || ifn_turn_schedule(c, cases, 1, false, false))
         return 1;
     puts("turnover passed");
     return 0;
@@ -163,7 +175,7 @@ static int ifn_turnover(ifn_small_cohort *c, ifn_case *cases) {
 
 /* Each independent history is checked at full length before shortening
  * the departing peer and its replacement. The survivor always gets 512. */
-static int ifn_dynamic(ifn_small_cohort *c, ifn_case *cases) {
+static int ifn_dynamic(ifn_small_cohort *c, ifn_case *cases, int rotation) {
     ifn_pair *p = c->owner;
     p->scan = true;
     for (int i = 0; i < 3; ++i) {
@@ -173,7 +185,7 @@ static int ifn_dynamic(ifn_small_cohort *c, ifn_case *cases) {
             return 1;
     }
     for (int arm = 0; arm < 3; ++arm) {
-        p->retain = arm == 1;
+        p->retain = arm == (rotation < 0 ? 1 : rotation);
         for (int g = 0; g < 2; ++g)
             p->owner.stripe[g].average = p->retain;
         puts(p->retain ? "aging" : "control");
@@ -181,12 +193,12 @@ static int ifn_dynamic(ifn_small_cohort *c, ifn_case *cases) {
             ifn_stripe *s = p->owner.stripe;
             uint64_t before = s[0].bytes + s[1].bytes;
             double start = ifn_now();
-            if (ifn_turn_schedule(c, cases, first, true))
+            if (ifn_turn_schedule(c, cases, first, true, rotation >= 0))
                 return 1;
             printf("total_seconds=%.6f total_bytes=%llu\n", ifn_now() - start,
                    (unsigned long long)(s[0].bytes + s[1].bytes - before));
         }
     }
-    puts("dynamic passed");
+    puts(rotation >= 0 ? "queue passed" : "dynamic passed");
     return 0;
 }

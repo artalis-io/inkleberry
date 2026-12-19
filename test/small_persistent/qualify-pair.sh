@@ -9,9 +9,11 @@ mode=${3:-pair}
 program=pair
 fixture=--pair
 args=()
+limit=15m
 case $mode in
     pair) ;;
     wide) program=wide; args+=(--generation); fixture=--wide ;;
+    queue-[012]) args+=("--$mode"); fixture="--dynamic=${mode#queue-}"; limit=25m ;;
     dynamic-[012]) args+=(--dynamic); fixture="--dynamic=${mode#dynamic-}" ;;
     aging) args+=(--aging); fixture=--generation ;;
     wide-aging) program=wide; args+=(--aging); fixture=--wide ;;
@@ -25,7 +27,7 @@ case $mode in
     retention|serial|mixed) args+=("--$mode") ;;
     *) exit 2 ;;
 esac
-if [[ $# == 4 && $4 == --pinned && $mode =~ ^(dynamic-[012]|wide|aging|wide-aging|routes|wide-routes|generation|interference|wide-interference|packed|flow)$ ]]; then
+if [[ $# == 4 && $4 == --pinned && $mode =~ ^(queue-[012]|dynamic-[012]|wide|aging|wide-aging|routes|wide-routes|generation|interference|wide-interference|packed|flow)$ ]]; then
     args+=(--pinned)
 elif [[ $# -gt 3 ]]; then
     exit 2
@@ -44,5 +46,5 @@ for gpu in "$GPU0" "$GPU1"; do
 done
 ulimit -c 0
 model=$(realpath "$MODEL")
-(cd "$out" && timeout 15m "$bin/$program" "$model" requests "${args[@]}") 2>&1 | tee "$out/results"
+(cd "$out" && timeout "$limit" "$bin/$program" "$model" requests "${args[@]}") 2>&1 | tee "$out/results"
 python3 -B test/small_persistent/pair_report.py "$out/results" "$mode" | tee "$out/summary"

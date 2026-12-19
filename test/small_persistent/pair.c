@@ -179,7 +179,11 @@ int main(int argc, char **argv) {
     if ((!parity || timeline) && !generation)
         return 2;
 #endif
-    const bool dynamic = argc == 4 && !strcmp(argv[3], "--dynamic");
+    int rotation = -1;
+    if (argc == 4 && !strncmp(argv[3], "--queue-", 8) &&
+        argv[3][8] >= '0' && argv[3][8] <= '2' && !argv[3][9])
+        rotation = argv[3][8] - '0';
+    const bool dynamic = rotation >= 0 || (argc == 4 && !strcmp(argv[3], "--dynamic"));
     const bool packed = argc == 4 && !strcmp(argv[3], "--packed");
     if (pinned && !(parity || generation || dynamic || packed || flow))
         return 2;
@@ -274,7 +278,7 @@ int main(int argc, char **argv) {
             puts(capture_only ? "routes passed" : interference ? "interference passed" : "generation passed");
     }
     if (dynamic && !bad)
-        bad = ifn_dynamic(&c, cases);
+        bad = ifn_dynamic(&c, cases, rotation);
     else if (parity && !bad)
         bad = ifn_parity(&c, cases, timeline);
     else if (turnover && !bad)

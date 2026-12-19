@@ -32,8 +32,19 @@ def mutations(result, mode):
         ("paired_seconds=", "paired_seconds=9"),
         ("paired_bytes=", "paired_bytes=-"),
         ("total_seconds=", "total_seconds=-"),
-        ("dynamic passed", ""),
     ]
+    if mode.startswith("queue-"):
+        changes.extend([
+            ("retired=2 cancelled=1", "retired=2 cancelled=0"),
+            ("retired=2 cancelled=0", "retired=2 cancelled=1"),
+            ("admit=5 slot=0", "admit=5 slot=1"),
+            ("request=5 token=256 ", "request=5 token=255 "),
+            ("aged=3", "aged=2"),
+            ("pair=255 ", "pair=254 "),
+            ("queue passed", ""),
+        ])
+    else:
+        changes.append(("dynamic passed", ""))
     with tempfile.TemporaryDirectory() as work:
         out = Path(work) / "results"
         for before, after in changes:

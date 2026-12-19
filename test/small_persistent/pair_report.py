@@ -31,6 +31,9 @@ def check_turnover(fields, requests, first, *, dynamic=False, aging=False):
     active = {}
     delivered = [0] * len(requests)
     cancels = ({1: 177} if first else {}) if dynamic else {2: 5, 4: 11}
+    queue = dynamic and len(requests) == 6
+    if queue:
+        cancels = {1+first: 130+first}
     advances, survivor = [], []
     paired = ages = 0
 
@@ -88,7 +91,7 @@ def check_turnover(fields, requests, first, *, dynamic=False, aging=False):
             advance()
         for slot in sorted(active):
             emit(slot)
-    refill = arrivals[-1]
+    refill = max(arrivals[2:]) if queue else arrivals[-1]
     print("first slot", first, "delivered", delivered)
     for name, gaps in (("admission", arrivals), ("borrowed", borrowed),
                        ("other", ordinary), ("retirement", resets)):
@@ -100,7 +103,11 @@ def check_turnover(fields, requests, first, *, dynamic=False, aging=False):
         totals = fields("paired_seconds", "paired_bytes")
         wall = fields("total_seconds", "total_bytes")
         seconds = float(totals["paired_seconds"])
-        require(len(advances) == 417 and delivered == [512, 177, 256] and len(borrowed) == 94, delivered)
+        if queue:
+            require(delivered == [512, 130, 131, 41, 384, 256], delivered)
+            require(len(advances) == 578 and len(borrowed) == 235 and ages == 3*aging, ages)
+        else:
+            require(len(advances) == 417 and delivered == [512, 177, 256] and len(borrowed) == 94, delivered)
         require(isclose(sum(advances), seconds*1000, abs_tol=.001), totals)
         require(0 < seconds < float(wall["total_seconds"])
                 and 0 < int(totals["paired_bytes"]) < int(wall["total_bytes"]), wall)
@@ -153,7 +160,8 @@ def check_flow(fields, slot, early):
 def summarize(path, mode="pair"):
     aging = mode in ("aging", "wide-aging")
     interference = aging or mode in ("interference", "wide-interference")
-    dynamic = mode in ("dynamic-0", "dynamic-1", "dynamic-2")
+    queue = mode in ("queue-0", "queue-1", "queue-2")
+    dynamic = queue or mode in ("dynamic-0", "dynamic-1", "dynamic-2")
     require(dynamic or interference or mode in ("pair", "wide", "routes", "wide-routes", "generation", "mixed", "retention",
                                       "serial", "capture", "scan", "restore", "turnover",
                                       "flow", "packed"), mode)
@@ -247,17 +255,25 @@ def summarize(path, mode="pair"):
         for i in range(3):
             panel(f"isolated {i}", [(8192, 512)])
         arms = []
-        for name in ("control", "aging", "control"):
+        candidate = int(mode[-1]) if queue else 1
+        for position in range(3):
+            name = "aging" if position == candidate else "control"
             require(next(lines) == name, name)
             arm = []
             for first in (0, 1):
                 require(next(lines) == f"first={first}", first)
                 rows = [(8192, 512), (8192, 512 if first else 177), (8192, 256)]
+                if queue:
+                    budgets = [512, 130, 131, 41, 384, 256]
+                    budgets[1 + first] = 512
+                    rows = [(8192, n) for n in budgets]
                 result = check_turnover(fields, rows, first, dynamic=True, aging=name == "aging")
                 print(name, first, {k: round(v, 3) for k, v in result.items()})
                 arm.append(result)
             arms.append(arm)
-        require(next(lines) == "dynamic passed" and next(lines, None) is None, "completion")
+        end = "queue passed" if queue else "dynamic passed"
+        require(next(lines) == end and next(lines, None) is None, "completion")
+        arms.insert(1, arms.pop(candidate))
         return arms
     if interference or mode in ("generation", "wide", "routes", "wide-routes"):
         row = (21800 if mode.startswith("wide") else 8192, 512)

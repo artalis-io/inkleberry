@@ -13,7 +13,8 @@ from pair_report import summarize
 from scores import counters
 
 
-def aggregate(binary, paths, wide, dynamic=False):
+def aggregate(binary, paths, wide, dynamic=False, queue=False):
+    dynamic = dynamic or queue
     if len({p.resolve() for p in paths}) != 3:
         raise ValueError("expected three separate trials")
     hashes = set()
@@ -36,7 +37,7 @@ def aggregate(binary, paths, wide, dynamic=False):
             raise ValueError("binary or request digest mismatch")
         mode = "wide-aging" if wide else "aging"
         if dynamic:
-            mode = f"dynamic-{index}"
+            mode = f"queue-{index}" if queue else f"dynamic-{index}"
             rows = (path / "requests").read_text().splitlines()
             if len(rows) != 3 or any(
                 len(row.split()) != 8192 + 512 + 1 for row in rows
@@ -54,7 +55,8 @@ def aggregate(binary, paths, wide, dynamic=False):
     return panels
 
 
-def report(trials):
+def report(trials, queue=False):
+    labels = ("control 1", "aging", "control 2") if queue else ("before", "aging", "after")
     keys = (
         "rate",
         "p95_ms",
@@ -78,7 +80,7 @@ def report(trials):
         )
     for key in keys:
         print(key)
-        for i, label in enumerate(("before", "aging", "after")):
+        for i, label in enumerate(labels):
             values = [order[key] for t in trials for order in t[i]]
             print(
                 label,
@@ -121,5 +123,6 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--wide", action="store_true")
     modes.add_argument("--dynamic", action="store_true")
+    modes.add_argument("--queue", action="store_true")
     args = parser.parse_args()
-    report(aggregate(args.binary, args.directories, args.wide, args.dynamic))
+    report(aggregate(args.binary, args.directories, args.wide, args.dynamic, args.queue), args.queue)
