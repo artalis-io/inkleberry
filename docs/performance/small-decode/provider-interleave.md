@@ -308,3 +308,53 @@ pinned fixture. Core-1 scratch evidence is in
 `http.VT76p3TE/`, `native.sh`, `native.log` and `native.sha256`.
 Provider SHA-256
 `59f36569c7fe6707c03f261684814ef8c836414388cbbb544cbd38fbc4071dd4`.
+
+## Sustained HTTP slot reuse
+
+Driver `5ed9cfaffac65874221a3f808181c381737a0e6e` ran on core-1
+with the same verified host and interval-2 provider as the layer
+cancellation test. No serving or kernel changes. Under the same exclusive
+two-GPU lock, visibility and idle checks, use the following command.
+
+```bash
+timeout 20m python3 -Bu test/small_persistent/http_refill.py \
+    .build/inkleberry-serve s2/lib/libinkleberry-small.so "$MODEL" \
+    .build/small_checkpoint_pins.inc --sustained
+```
+
+One loaded worker ran the mixed test with 32 reuse waves. Each wave
+kept a 256-token stream alive, disconnected a 7,020-token replacement
+during prefill, then submitted six short requests. All 32 surviving
+streams and 192 short replacements matched isolated content and usage.
+All 225 live refills succeeded, including the initial smoke refill.
+The log review matched all 266 admitted IDs to terminal records.
+There were 197 completions, 36 output limits and 33 cancellations
+including the initial streaming disconnect. One unauthorized request
+and four over-limit requests were rejected before admission.
+
+All 32 cancelled prefills produced zero output. Observed client close
+to retirement was 102 ms minimum, 105 ms median, 111 ms nearest-rank
+p95 and 112 ms maximum with 100 ms metrics polling. No observation
+drops or retained jobs remained at drain. Both GPUs returned to their
+initial idle memory levels after clean shutdown.
+
+| Drained worker resource | Range after warm-up |
+|---|---:|
+| Anonymous RSS | 594.74 MiB throughout |
+| Total RSS including mapped pages | 373,132.20 MiB throughout |
+| GPU 0 / GPU 1 process memory | 93,930 / 95,248 MiB throughout |
+| Threads / file descriptors | 29 / 65 throughout |
+
+The first and last idle snapshots were 290.29 seconds apart. The
+driver skips two warm-up waves and compares medians of the first and
+last five remaining snapshots. It flags anonymous RSS growth above
+32 MiB and any median growth in per-GPU memory, threads, descriptors,
+swap or Linux locked and pinned counters. All deltas were zero.
+File-backed pages are recorded separately. Linux reported zero for
+VmPin and VmLck, which cannot establish CUDA host pinning totals.
+These idle snapshots cover repeated identical inputs. They cannot
+establish transient device peaks or multi-hour stability.
+
+Core-1 evidence is under `$ROOT/p4-cancel-1797706823007` in
+`sustained-1797707705566/run.sh` and
+`http.LkocQ2tL/{http.log,http.err,SHA256SUMS}`.
