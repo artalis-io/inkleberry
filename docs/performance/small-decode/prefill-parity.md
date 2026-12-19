@@ -1,6 +1,10 @@
 # Small prefill at matched lengths
 
-**Decision.** The standalone long-prompt rate reproduced within 1% of
+**Update.** [Parallel pinned prefill](#parallel-pinned-prefill-experiment)
+improved fresh 8K throughput by 42.7% and packed throughput by 37.4% in
+the experimental worker. The original measurements below use direct uploads.
+
+**Baseline.** The standalone long-prompt rate reproduced within 1% of
 the original. The persistent worker is within 4.1% of standalone on the
 tested 8K panel. Prioritize expert transfer overlap before widening batches.
 Keep long-prompt qualification open for the persistent worker.
@@ -152,7 +156,7 @@ increase. Some of these intervals can include concurrent non-expert DMA.
 The extra 10.94 GiB of expert uploads alone represents about 405 ms
 at the observed rate. Copy and staging rows overlap and must not be added.
 
-**Next experiment.** Hold route IDs and initial residency fixed. Compare
+**Original hypothesis.** Hold route IDs and initial residency fixed. Compare
 the existing prefill upload path with bounded double-buffered pinned
 staging per GPU. Track host packing time, actual overlap, upload volume,
 pinned footprint, first-token latency and unchanged logits. Reducing
@@ -204,3 +208,154 @@ The historical run is in `mxcountRotation22/wide/long21800/`.
 `p4-parity/rerun.sh` checks archived binary and driver hashes before
 running the seven-request controls in `p4-parity-archive/` and
 `p4-parity-return/`, each under `wide/long21800/`.
+
+## Parallel pinned prefill experiment
+
+The [earlier two-slot trial](../inkling2-small-streaming.md#pageable-backing-and-bounded-double-buffering)
+and subsequent paired research runs exposed a risk. Copying an expert on a
+single CPU thread can be slower than letting CUDA stage the four banks.
+This trial reuses the seven existing decode helpers and the owning host
+thread for each GPU. They pack four banks into a contiguous pinned slot,
+then enqueue one asynchronous transfer per missing expert. While a transfer
+is in flight, the team can fill the other slot. Each GPU owns two 32 MiB
+slots, large enough for both 17,915,904-byte NVFP4 and 32,845,824-byte
+MXFP8 experts. The planner reserves 144 MiB of pinned memory including
+the existing 16 MiB allowance. Allocation is eager and checked. No expert
+pool, eviction policy, activation arithmetic or model precision changes.
+
+### Ordering and rejected experiment
+
+The first implementation put DMA on the decode staging stream and
+drained both stripes before joining the layer. The first repeated 8K
+fixture returned the same greedy ID with a different logit digest. The
+fresh requests also diverged from the reference. Discard these timings.
+The missing dependency was inside the layer. Updating a descriptor can
+immediately launch a wave of 24 ready experts. Its CUDA event waited on
+the scan stream, which had no dependency on the new DMA.
+
+The corrected path uses `ifn_small_scan_begin` and the existing scan
+stream. Two different events protect different resources.
+
+- The uploader records a slot event following each packed transfer.
+  Host writers wait for that event before reusing the pinned memory.
+- `ifn_small_flush_wave` records the existing publication event on the
+  same upload stream and makes compute wait before reading the newly
+  installed experts. Each stripe drains even on refill failure.
+
+The test driver accepts `--pinned` only with parity or timeline mode.
+Default uploads, decode, Mini and the public ABI are unchanged.
+
+### Matched runs
+
+Implementation `c514b15b0851718bb97b6d183666f4dc24f6c4d7` on core-1.
+Each process starts with empty expert pools and identical immutable prompt
+IDs. The first 8K request follows initialization. The next six 8K requests
+have different prompts. The repeated contiguous 8K forwards bracket
+packed 4K pairs as above. Throughput is total input rows divided by
+elapsed prefill time, excluding the first request. The schema checks
+all per-device upload counts in bytes and every first-token ID and
+logit hash against the bracketing runs in the same fixture order.
+
+| Unprofiled sample | Direct | Pinned | Direct return | Pinned repeat | Direct final |
+|---|---:|---:|---:|---:|---:|
+| First 8K request, s | 13.14 | 8.75 | 13.13 | 8.68 | 13.08 |
+| Six fresh 8K, tok/s | 1,101 | 1,566 | 1,101 | 1,577 | 1,101 |
+| Six repeated 8K, tok/s | 1,135 | 1,607 | 1,133 | 1,583 | 1,133 |
+| Three packed pairs, tok/s | 1,028 | 1,420 | 1,030 | 1,408 | 1,029 |
+| Six serial 4K, tok/s | 674 | 995 | 674 | 992 | 674 |
+
+Both pinned runs beat both neighboring controls on every matched fixture.
+The paired reduction in fresh latency relative to the average of each
+neighboring pair was 29.5% and 30.1% at the median. Individual reductions
+ranged from 27.8% to 32.7%. Packed median reductions were 27.1% and 26.5%.
+These repetitions share prompts. They measure repeatability on this panel.
+
+| Pooled workload | Direct median / range, s | Pinned median / range, s | Direct → pinned tok/s | Gain |
+|---|---:|---:|---:|---:|
+| Fresh 8K | 7.495 / 6.906–7.768 | 5.254 / 4.869–5.409 | 1,101 → 1,571 | 42.7% |
+| Repeated 8K | 7.273 / 6.989–7.373 | 5.138 / 4.974–5.276 | 1,134 → 1,595 | 40.7% |
+| Packed 4K + 4K | 8.013 / 7.781–8.083 | 5.761 / 5.683–5.929 | 1,029 → 1,414 | 37.4% |
+| Serial 4K | 6.020 / 5.947–6.342 | 4.121 / 3.979–4.276 | 674 → 993 | 47.4% |
+
+Across five processes, all 110 timed forwards agreed with the corresponding
+control outputs and per-device byte totals. A packed forward checks two
+predictions. Neither method changed the sampled VRAM peaks of 93,940 and
+95,282 MiB. Maximum sampled process RSS including mapped files increased
+from 372,987 to 373,115 MiB. This matches the extra 128 MiB allocation.
+Linux VmPin and VmLck did not account for these driver allocations.
+Unprofiled samples showed no process storage reads, major faults or swap.
+
+**Decision.** Retain as an opt-in Small qualification path. Before enabling
+it for longer generation, test resource admission under host contention,
+prefill-to-decode transitions, cancellation and repeated cache eviction.
+The 8K worker limit, single prediction budget and RAM-backed inputs limit
+what can be inferred for longer contexts, decode, SSD fallback or serving.
+
+### Transfer attribution
+
+One fresh process per trace, with the same warm-up and split fixture.
+Traced results are excluded from throughput. The scan byte counters and
+Nsight agreed on both devices. Direct uploaded four pageable banks per
+expert, staged uploaded one pinned payload. No change in expert volume.
+
+| Quantity | Direct 8K | Pinned 8K | Direct packed | Pinned packed |
+|---|---:|---:|---:|---:|
+| Traced latency, s | 7.337 | 5.288 | 8.172 | 5.886 |
+| Kernel only, s | 1.890 | 1.919 | 2.188 | 2.224 |
+| Copy only, s | 3.971 | 1.839 | 4.468 | 2.155 |
+| Kernel and copy, s | 0.762 | 0.843 | 0.758 | 0.852 |
+| Neither, s | 0.714 | 0.687 | 0.758 | 0.655 |
+| Host staging spans, s | 4.894 | 2.782 | 5.314 | 3.005 |
+| CPU packing by GPU 0 / 1 team, s | — | 2.133 / 2.375 | — | 2.306 / 2.536 |
+| Expert payload, GiB | 124.30 | 124.30 | 135.24 | 135.24 |
+| Expert DMA without a kernel, s | 3.812 | 1.679 | 4.199 | 1.876 |
+| Expert DMA overlapping kernels, s | 0.760 | 0.841 | 0.756 | 0.850 |
+| Aggregate expert GiB/s while transferring | 27.19 | 49.33 | 27.29 | 49.61 |
+
+In the packed trace the union of expert copy intervals shrank by 2.23 s
+and overlap increased by 94 ms. Exposed expert copies fell from 51% to
+32% of wall time. The measured gain primarily came from higher effective
+bandwidth. The individual effects of parallel packing, pinned memory and
+consolidation into one transfer remain unresolved. CPU packing time includes
+helper synchronization and overlaps DMA and peer activity. Only the four
+rows immediately following latency partition the wall clock.
+
+### Reproduction
+
+Use the same reserved devices and validated 8K input as above. Build in
+a **new directory** because the persistent CUDA bridge and staging library
+changed together. Use a new directory for each run. Allow GPU activity to
+settle and check the reservation between calls. The qualification wrapper
+also checks the GPU guards before launching.
+
+```bash
+bash test/small_persistent/build.sh resident pair
+ref=short/long8192/generation.json
+probe=test/small_persistent/qualify-parity.sh
+bash "$probe" resident "$ref" direct parity
+bash "$probe" resident "$ref" staged parity --pinned
+bash "$probe" resident "$ref" return parity
+python3 -B test/small_persistent/parity.py "$ref" --compare direct staged return
+bash "$probe" resident "$ref" pinnedTrace timeline --pinned
+bash "$probe" resident "$ref" directTrace timeline
+python3 -B tools/analyze_small_parity.py pinnedTrace
+python3 -B tools/analyze_small_parity.py directTrace
+bash "$probe" resident "$ref" repeat parity --pinned
+bash "$probe" resident "$ref" final parity
+python3 -B test/small_persistent/parity.py "$ref" --compare return repeat final
+```
+
+The evidence root above contains `p4-pin2/` with the named runs,
+`resident/SHA256SUMS`, `native.csv`, `repeat.csv`, `io.log`,
+`repeat-io.log`, `memcheck2.log` and both SQLite traces. The failed
+ordering experiment is isolated under `p4-pin/`. The tested executable
+has SHA-256 `642c1aa370a0156796960c117fe65ebf4a4b57652ff0059fd62c582399f44a70`.
+
+The focused two-device staging test exercises invalid sizes, repeated slot
+reuse, source replacement, device readback and subsequent decode. CUDA
+13.5 Compute Sanitizer memcheck reported zero errors and zero leaked bytes
+on this test. The system launcher initially failed to locate its injection
+library. The toolkit-local executable worked. See `post/test.sh` for the
+guarded invocation. The full model was not run under memcheck. Nine
+corruptions of the comparison inputs were rejected, including a changed
+binary digest, byte counters, missing completion and altered logits.
