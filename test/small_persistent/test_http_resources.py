@@ -25,6 +25,17 @@ class Resources(unittest.TestCase):
             for _ in range(WAVES)
         ]
 
+    def test_endurance(self):
+        extra = self.rows + self.rows
+        with self.assertRaises(ValueError):
+            growth(extra)
+        with self.assertRaises(ValueError):
+            growth(self.rows[:-1], endurance=True)
+        self.assertEqual(growth(extra, endurance=True)["fds"], 0)
+        extra[40] = {**extra[40], "pid": 43}
+        with self.assertRaises(ValueError):
+            growth(extra, endurance=True)
+
     def test_idle_medians(self):
         self.rows[0]["RssAnon"] = 0
         self.rows[-1]["fds"] += 1

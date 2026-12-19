@@ -49,8 +49,9 @@ def snapshot(pid):
     return {**sample, **devices}
 
 
-def growth(samples):
-    if len(samples) != WAVES or any(
+def growth(samples, *, endurance=False):
+    incomplete = len(samples) < WAVES if endurance else len(samples) != WAVES
+    if incomplete or any(
         set(s) != set(samples[0]) or s["pid"] != samples[0]["pid"] for s in samples
     ):
         raise ValueError("Incomplete run or changed worker/device identity")

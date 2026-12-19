@@ -22,7 +22,16 @@ def check(ok, detail):
         raise RuntimeError(detail)
 
 
-def qualify(port, key, mixed, pid):
+COUNTERS = (
+    "ifn_serving_jobs_admitted_total",
+    "ifn_serving_jobs_retired_total",
+    'ifn_serving_jobs_total{outcome="cancelled"}',
+    'ifn_serving_refill_admissions_total{slot="0"}',
+    'ifn_serving_refill_admissions_total{slot="1"}',
+)
+
+
+def qualify(port, key, mixed, pid, offsets=None, references=None):
     def send(path, data, auth=True):
         client = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         headers = {"Content-Type": "application/json", "Connection": "close"}
@@ -47,7 +56,7 @@ def qualify(port, key, mixed, pid):
 
     def metrics():
         with request("/metrics") as response:
-            return {
+            values = {
                 k: float(v)
                 for k, v in (
                     line.split()
@@ -56,6 +65,12 @@ def qualify(port, key, mixed, pid):
                     and len(line.split()) == 2
                 )
             }
+
+        # Only cycle-local assertions use deltas. Drops stay process-wide.
+        if offsets is not None:
+            for name in COUNTERS:
+                values[name] -= offsets[name]
+        return values
 
     def retired(count):
         deadline = time.monotonic() + 30
@@ -89,6 +104,8 @@ def qualify(port, key, mixed, pid):
             "incomplete cleanup",
         )
 
+        return final
+
     path = "/v1/chat/completions"
 
     def chat(text, limit):
@@ -118,7 +135,14 @@ def qualify(port, key, mixed, pid):
             0 < answer["usage"]["completion_tokens"] <= body["max_tokens"],
             "invalid usage",
         )
-        return msg, answer["usage"], choice["finish_reason"]
+        result = msg, answer["usage"], choice["finish_reason"]
+        if references is not None:
+            check(
+                references.setdefault(json.dumps(body, sort_keys=True), result)
+                == result,
+                "cross-cycle replay mismatch",
+            )
+        return result
 
     def events(response):
         for line in response:
@@ -359,9 +383,9 @@ def qualify(port, key, mixed, pid):
                         stage,
                     )
         check(regular(short) == replay, "post-pressure replay mismatch")
-        drained(count + 1)
+        final = drained(count + 1)
         print(json.dumps({"retired": count + 1, "ready": True, "retained": 0}))
-        return
+        return final
 
     # Compare both content channels and usage under pressure to isolated decode.
     isolated = regular({k: v for k, v in stream.items() if not k.startswith("stream")})
@@ -472,16 +496,58 @@ def qualify(port, key, mixed, pid):
                 )
             )
     check(regular(short) == replay, "post-pressure replay mismatch")
-    drained(count + 1)
+    final = drained(count + 1)
     if samples:
         print(json.dumps({"idle_growth": http_resources.growth(samples)}))
     print(json.dumps({"retired": count + 1, "ready": True, "retained": 0}))
 
+    return final
+
+
+def endurance(port, key, pid):
+    import http_resources
+
+    offsets = dict.fromkeys(COUNTERS, 0)
+    references = {}
+    samples = {"--mixed": [], "--varied": []}
+    start = time.monotonic()
+    for cycle, mode in enumerate(itertools.cycle(samples), 1):
+        final = qualify(port, key, mode, pid, offsets, references)
+        for name in COUNTERS:
+            offsets[name] += int(final[name])
+        idle = http_resources.snapshot(pid)
+        samples[mode].append(idle)
+        elapsed = time.monotonic() - start
+        print(
+            json.dumps(
+                {
+                    "cycle": cycle,
+                    "mode": mode,
+                    "elapsed_s": round(elapsed, 3),
+                    "counters": offsets,
+                    "idle": idle,
+                    "references": len(references),
+                }
+            )
+        )
+        if elapsed >= 8 * 3600:
+            break
+    for mode, series in samples.items():
+        print(
+            json.dumps(
+                {
+                    "mode": mode,
+                    "samples": len(series),
+                    "idle_growth": http_resources.growth(series, endurance=True),
+                }
+            )
+        )
+
 
 def main(server, provider, model, manifest, mode=None):
     check(
-        mode in (None, "--mixed", "--sustained", "--varied"),
-        "expected --mixed, --sustained or --varied",
+        mode in (None, "--mixed", "--sustained", "--varied", "--endurance"),
+        "expected --mixed, --sustained, --varied or --endurance",
     )
     pins = re.findall(r'"([0-9a-f]{64})"', Path(manifest).read_text())
     check(len(pins) == 28, "expected the pinned Small manifest")
@@ -511,7 +577,11 @@ def main(server, provider, model, manifest, mode=None):
         check(select.select([proc.stdout], [], [], 360)[0], "startup deadline")
         line = proc.stdout.readline()
         check(line, "startup failed")
-        qualify(json.loads(line)["port"], key, mode, proc.pid)
+        port = json.loads(line)["port"]
+        if mode == "--endurance":
+            endurance(port, key, proc.pid)
+        else:
+            qualify(port, key, mode, proc.pid)
     finally:
         if proc.poll() is None:
             proc.terminate()
