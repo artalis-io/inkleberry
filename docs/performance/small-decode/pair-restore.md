@@ -131,3 +131,5 @@ python3 -B test/small_persistent/pair_report.py study/results restore
 |---|---|
 | resident/pair | `96e93935204880dc6dec98951a572fd1db338e6121e6f40ba60ab54db38843f5` |
 | study/results | `36e7671bbb5f0ce80c642c5ecb438b2918cc30128a5ef64cffbedbc385727794` |
+
+The [mixed-length turnover study](pair-turnover.md) exercises cancellation and slot reuse with restoration disabled.
