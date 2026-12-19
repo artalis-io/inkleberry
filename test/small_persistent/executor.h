@@ -100,10 +100,9 @@ static ifn_status ifn_head(void *ctx, const uint8_t *weights, size_t rows, const
     return ifn_small_cuda_head(w->stripe[0].work, weights, rows, input, out) ? IFN_FORMAT : IFN_OK;
 }
 
-static ifn_status ifn_prompt_post(void *ctx, size_t l, const uint8_t *weights, const uint8_t *bias,
-                                  float *rows, size_t count, const uint8_t *taps, size_t pos) {
-    (void)weights;
-    ifn_executor *w = ctx;
+static ifn_status ifn_prompt_apply(ifn_executor *w, size_t l, const uint8_t *bias,
+                                   float *rows, size_t count, const uint8_t *taps, size_t pos,
+                                   ifn_small_post *post, void *state) {
     int g = l >= 24;
     ifn_stripe *s = w->stripe + g, *peer = w->stripe + 1 - g;
     if (ifn_small_cuda_prompt_device_routes(s->work, l, w->router[l], bias, rows, w->routes,
@@ -113,10 +112,18 @@ static ifn_status ifn_prompt_post(void *ctx, size_t l, const uint8_t *weights, c
     const int *ids = ifn_small_cuda_ep_picks(s->work, l, count);
     if (ifn_stage_picks(w->stripe, w->model, l, ids, 8 * count, true) ||
         ifn_small_cuda_ep_join(s->work, peer->work) ||
-        ifn_small_cuda_prompt_device_post(s->work, l, NULL, rows, count, ifn_small_cuda_mlp_post,
-                                          w->sequence.state[g], pos, taps))
+        ifn_small_cuda_prompt_device_post(s->work, l, NULL, rows, count, post, state,
+                                          pos, taps))
         return IFN_FORMAT;
     return IFN_OK;
+}
+
+static ifn_status ifn_prompt_post(void *ctx, size_t l, const uint8_t *weights, const uint8_t *bias,
+                                  float *rows, size_t count, const uint8_t *taps, size_t pos) {
+    (void)weights;
+    ifn_executor *w = ctx;
+    return ifn_prompt_apply(w, l, bias, rows, count, taps, pos, ifn_small_cuda_mlp_post,
+                            w->sequence.state[l >= 24]);
 }
 
 static ifn_status ifn_decode_post(void *ctx, size_t l, const uint8_t *weights, const uint8_t *bias,

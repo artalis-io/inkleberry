@@ -113,7 +113,7 @@ def check_flow(fields, slot, early):
 
 
 def summarize(path, mode="pair"):
-    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan", "restore", "turnover", "flow"), mode)
+    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan", "restore", "turnover", "flow", "packed"), mode)
     study = mode in ("serial", "retention", "scan", "restore")
     lines = iter(Path(path).read_text().splitlines())
 
@@ -185,6 +185,26 @@ def summarize(path, mode="pair"):
                         decode_GiB=int(result["uploaded"])/2**30)
 
     require(next(lines) == "prepared", "worker initialization")
+    if mode == "packed":
+        lengths = [4096, 4096, 2048, 3584, 3584, 2048]
+        for i, size in enumerate(lengths):
+            panel(f"isolated {i}", [(size, 17 if i % 2 else 13)])
+        arms = [[], [], []]
+        for i, size in enumerate(lengths):
+            require(int(fields("left")["left"]) == i, "prompt order")
+            for arm in range(3):
+                result = fields("packed", "first_ms", "both_ms", "bytes")
+                is_packed = arm == 1
+                require(int(result["packed"]) == is_packed, result)
+                first, both = (float(result[k]) for k in ("first_ms", "both_ms"))
+                require(0 < first <= both and (is_packed or both > first), result)
+                require(int(result["bytes"]) > 0 and int(fields("checked")["checked"]) == 30, result)
+                arms[arm].append(dict(first_ms=first, both_ms=both, mean_ms=(first+both)/2,
+                                      prefill=(size+lengths[i ^ 1])*1000/both,
+                                      GiB=int(result["bytes"])/2**30))
+        require(next(lines) == "packed passed" and next(lines, None) is None, "completion")
+        scan_summary(arms, mode)
+        return
     if mode == "flow":
         for i, row in enumerate(((47, 12), (8192, 60), (8192, 12))):
             panel(f"isolated {i}", [row])

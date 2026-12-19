@@ -12,7 +12,7 @@ args=()
 case $mode in
     pair) ;;
     capture) program=capture ;;
-    scan|restore|turnover|flow) args+=("--$mode"); fixture=--scan ;;
+    scan|restore|turnover|flow|packed) args+=("--$mode"); fixture=--scan ;;
     retention|serial|mixed) args+=("--$mode") ;;
     *) exit 2 ;;
 esac

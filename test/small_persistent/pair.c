@@ -134,10 +134,12 @@ static int ifn_refill_trial(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
 #include "interleave.h"
 #include "turnover.h"
 #include "flow.h"
+#include "packed.h"
 
 int main(int argc, char **argv) {
     const bool flow = argc == 4 && !strcmp(argv[3], "--flow");
-    const bool turnover = flow || (argc == 4 && !strcmp(argv[3], "--turnover"));
+    const bool packed = argc == 4 && !strcmp(argv[3], "--packed");
+    const bool turnover = packed || flow || (argc == 4 && !strcmp(argv[3], "--turnover"));
     const bool restore = argc == 4 && !strcmp(argv[3], "--restore");
     const bool scan = restore || (argc == 4 && !strcmp(argv[3], "--scan"));
     const bool mixed = argc == 4 && !strcmp(argv[3], "--mixed");
@@ -190,7 +192,7 @@ int main(int argc, char **argv) {
     const int panels[][4] = {{31, 47, 5, 7}, {1023, 1025, 10, 8}, {8192, 8192, 129, 129}};
 #endif
     if (turnover && !bad)
-        bad = flow ? ifn_flow(&c, cases) : ifn_turnover(&c, cases);
+        bad = packed ? ifn_packed(&c, cases) : flow ? ifn_flow(&c, cases) : ifn_turnover(&c, cases);
     for (int k = 0; scan && !bad && k < 3; ++k) {
         ifn_case *a = cases + 2 * k, *b = a + 1;
         a->length = b->length = 8192;
