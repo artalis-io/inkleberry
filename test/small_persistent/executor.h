@@ -331,16 +331,22 @@ static ifn_status ifn_step(ifn_executor *w, const int *tokens, size_t n) {
     return st;
 }
 
+static int ifn_reset_history(ifn_sequence *sequence) {
+    ifn_small_text_lane *lane = sequence->lane;
+    for (int g = 0; g < 2; g++) {
+        if (ifn_small_sequence_reset(sequence->state[g], lane->position))
+            return -1;
+    }
+    lane->position = lane->committed = 0;
+    return 0;
+}
+
 static int ifn_retire(ifn_executor *w) {
     if (!w->ready || w->poisoned)
         return -1;
     w->poisoned = true;
-    ifn_small_text_lane *lane = w->sequence.lane;
-    for (int g = 0; g < 2; g++) {
-        if (ifn_small_sequence_reset(w->sequence.state[g], lane->position))
-            return -1;
-    }
-    lane->position = lane->committed = 0;
+    if (ifn_reset_history(&w->sequence))
+        return -1;
     w->poisoned = false;
     return 0;
 }

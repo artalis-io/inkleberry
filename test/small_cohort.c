@@ -37,7 +37,61 @@ static ifn_status ifn_reset(void *ctx, unsigned slot) {
     return f->fault == 4 ? IFN_GPU_ERROR : IFN_OK;
 }
 
+/* A peer may retire at a completed layer while the incoming ticket is
+ * unpublished. Keep admission serialized across the reset result. */
+typedef struct {
+    ifn_fake fake;
+    ifn_small_cohort *cohort;
+    ifn_small_ticket peer;
+} ifn_turn;
+
+static ifn_status ifn_prefill_turn(void *ctx, unsigned slot, const int *ids, size_t n, int *out) {
+    ifn_turn *turn = ctx;
+    ifn_small_cohort *c = turn->cohort;
+    if (c->lanes[slot].attached || !ifn_small_current(c, turn->peer))
+        return IFN_GPU_ERROR;
+    *out = ids[n - 1];
+    return ifn_small_detach(c, turn->peer, c->lanes[turn->peer.slot].remaining != 0);
+}
+
+static int ifn_turnover_check(void) {
+    int ids[] = {2, 3};
+    for (unsigned slot = 0; slot < 2; ++slot) {
+        for (unsigned trial = 0; trial < 4; ++trial) {
+            ifn_turn turn = {0};
+            ifn_small_cohort c = {&turn,       8,         6,     9,     16,   ifn_prompt,
+                                  ifn_advance, ifn_reset, {{0}}, false, false};
+            turn.cohort = &c;
+            ifn_small_ticket incoming = {0}, replacement = {0};
+            IFN_CHECK(!ifn_small_admit(&c, slot, ids, 2, 2 + (trial & 1), &turn.peer));
+            IFN_CHECK(!ifn_small_tick(&c));
+            c.prompt = ifn_prefill_turn;
+            if (trial >= 2)
+                turn.fake.fault = 4;
+            ifn_status st = ifn_small_admit(&c, 1 - slot, ids, 2, 3, &incoming);
+            IFN_CHECK(turn.fake.resets == (1u << slot));
+            if (trial >= 2) {
+                IFN_CHECK(st == IFN_GPU_ERROR && c.poisoned && !incoming.generation);
+                IFN_CHECK(!c.lanes[1 - slot].attached && !ifn_small_current(&c, turn.peer));
+                IFN_CHECK(ifn_small_tick(&c) == IFN_GPU_ERROR);
+                IFN_CHECK(ifn_small_admit(&c, slot, ids, 2, 2, &replacement) == IFN_GPU_ERROR);
+                continue;
+            }
+            IFN_CHECK(!st && ifn_small_current(&c, incoming) && !c.lanes[slot].attached);
+            c.prompt = ifn_prompt;
+            IFN_CHECK(!ifn_small_admit(&c, slot, ids, 2, 2, &replacement));
+            IFN_CHECK(replacement.generation == turn.peer.generation + 1);
+            IFN_CHECK(ifn_small_detach(&c, turn.peer, true) == IFN_INVALID_ARGUMENT);
+            IFN_CHECK(!ifn_small_tick(&c) && turn.fake.mask == 3);
+            IFN_CHECK(!ifn_small_detach(&c, replacement, false));
+            IFN_CHECK(!ifn_small_tick(&c) && !ifn_small_detach(&c, incoming, false));
+        }
+    }
+    return 0;
+}
+
 int main(void) {
+    IFN_CHECK(!ifn_turnover_check());
     int ids[] = {2, 3, -1};
     for (unsigned fault = 0; fault <= 4; ++fault) {
         ifn_fake f = {0};

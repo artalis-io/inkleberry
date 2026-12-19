@@ -26,8 +26,57 @@ def scan_summary(arms, mode):
               *(round(v, 2) for v in (median(changes), estimates[0], estimates[-1])))
 
 
+def check_turnover(fields, requests, first):
+    # Reconstruct the FIFO independently. A completed ticket never emits again.
+    active = {}
+    delivered = [0] * len(requests)
+    cancels = {2: 5, 4: 11}
+    arrivals, borrowed, resets, ordinary = [], [], [], []
+
+    def emit(slot, layer=0):
+        index = active[slot]
+        if layer:
+            item = fields("yield", "interval_ms")
+            require(int(item["yield"]) == layer, item)
+        item = fields("request", "token", "borrowed", "gap_ms")
+        delivered[index] += 1
+        require(int(item["request"]) == index and int(item["token"]) == delivered[index]
+                and int(item["borrowed"]) == bool(layer), item)
+        gaps = arrivals if delivered[index] == 1 else borrowed if layer else ordinary
+        gaps.append(float(item["gap_ms"]))
+        if delivered[index] == cancels.get(index, requests[index][1]):
+            done = fields("retired", "cancelled", "reset_ms")
+            require(int(done["retired"]) == index and int(done["cancelled"]) == (index in cancels), done)
+            resets.append(float(done["reset_ms"]))
+            del active[slot]
+
+    for index, (length, count) in enumerate(requests):
+        while len(active) == 2:
+            emit(0)
+            emit(1)
+        slot = first if first not in active else 1-first
+        event = fields("admit", "slot", "prompt", "budget")
+        require([int(event[k]) for k in ("admit", "slot", "prompt", "budget")]
+                == [index, slot, length, count], event)
+        for layer in range(1, 48):
+            if not active:
+                break
+            emit(1-slot, layer)
+        active[slot] = index
+        emit(slot)
+    while active:
+        for slot in sorted(active):
+            emit(slot)
+    print("first slot", first, "delivered", delivered)
+    for name, gaps in (("admission", arrivals), ("borrowed", borrowed),
+                       ("other", ordinary), ("retirement", resets)):
+        gaps.sort()
+        print(name, len(gaps), "ms p50/p95/max",
+              *(round(gaps[ceil(len(gaps)*q)-1], 3) for q in (.5, .95, 1)))
+
+
 def summarize(path, mode="pair"):
-    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan", "restore"), mode)
+    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan", "restore", "turnover"), mode)
     study = mode in ("serial", "retention", "scan", "restore")
     lines = iter(Path(path).read_text().splitlines())
 
@@ -99,6 +148,15 @@ def summarize(path, mode="pair"):
                         decode_GiB=int(result["uploaded"])/2**30)
 
     require(next(lines) == "prepared", "worker initialization")
+    if mode == "turnover":
+        fixtures = [(8192, 173), (31, 9), (1023, 97), (1025, 65), (47, 21), (8192, 512)]
+        for i, row in enumerate(fixtures):
+            panel(f"isolated {i}", [row])
+        for first in (0, 1):
+            require(next(lines) == f"first={first}", "slot order")
+            check_turnover(fields, fixtures + fixtures[:2], first)
+        require(next(lines) == "turnover passed" and next(lines, None) is None, "completion")
+        return
     if mode in ("scan", "restore"):
         row = (8192, 129)
         arms = [[], [], []]

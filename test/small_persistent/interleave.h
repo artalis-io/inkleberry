@@ -6,7 +6,7 @@ typedef struct {
     ifn_small_ticket peer;
     ifn_case *oracle;
     double previous;
-    int completed;
+    int completed, offset;
 } ifn_interleave;
 
 static int ifn_between_layers(void *ctx, size_t layer) {
@@ -38,7 +38,8 @@ static int ifn_between_layers(void *ctx, size_t layer) {
                                w->final, p->scores, 1, frames, frames + 1, NULL, NULL);
     lane->decode_post = NULL;
     ifn_swap_history(p);
-    if (st || ifn_compare(run->oracle, (int)layer, p->scores, false))
+    int step = run->offset + (int)layer;
+    if (st || step >= run->oracle->count || ifn_compare(run->oracle, step, p->scores, false))
         return 1;
     m->token = ifn_small_text_greedy(p->scores);
     --m->remaining;

@@ -29,6 +29,7 @@ typedef struct {
     uint64_t groups, distinct;
     ifn_pair_cost cost;
     bool local_gate, retain, study, serial, scan, restore;
+    unsigned retiring_mask;
     double restore_seconds;
     uint64_t restored[2];
 } ifn_pair;
@@ -303,6 +304,14 @@ static ifn_status ifn_pair_advance(void *ctx, unsigned mask, const int *ids, int
 
 static ifn_status ifn_pair_reset(void *ctx, unsigned slot) {
     ifn_pair *p = ctx;
+    /* Inside a resident prompt the peer always occupies other, even
+     * during reverse-slot admission. Never clear the outer failure latch. */
+    if (p->retiring_mask) {
+        if (p->retiring_mask != (1u << slot) || !p->owner.poisoned ||
+            !p->owner.sequence.lane->resident || p->other.lane->resident)
+            return IFN_GPU_ERROR;
+        return ifn_reset_history(&p->other) ? IFN_GPU_ERROR : IFN_OK;
+    }
     if (slot)
         ifn_swap_history(p);
     int bad = ifn_retire(&p->owner);
