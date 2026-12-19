@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Run the experimental Small provider through the real loopback HTTP scheduler."""
 
 import hashlib
 import http.client
+import itertools
 import json
 import os
 import re
@@ -14,6 +14,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Event
 
 
 def check(ok, detail):
@@ -21,8 +22,8 @@ def check(ok, detail):
         raise RuntimeError(detail)
 
 
-def qualify(port, key):
-    def request(path, data=None, auth=True):
+def qualify(port, key, mixed):
+    def send(path, data, auth=True):
         client = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         headers = {"Content-Type": "application/json", "Connection": "close"}
         if auth:
@@ -30,9 +31,13 @@ def qualify(port, key):
         client.request(
             "POST" if data else "GET", path, json.dumps(data) if data else None, headers
         )
+        return client
+
+    def request(path, data=None, auth=True, expected=200):
+        client = send(path, data, auth)
         response = client.getresponse()
-        check(response.status == (200 if auth else 401), (path, response.status))
-        if data and auth:
+        check(response.status == (expected if auth else 401), (path, response.status))
+        if data and auth and expected == 200:
             check(
                 response.getheader("X-Inkleberry-Execution-Profile")
                 == "small-bf16-nvfp4x4-review-v1",
@@ -42,14 +47,15 @@ def qualify(port, key):
 
     def metrics():
         with request("/metrics") as response:
-            return dict(
-                (k, float(v))
+            return {
+                k: float(v)
                 for k, v in (
                     line.split()
                     for line in response.read().decode().splitlines()
-                    if line.startswith("ifn_serving_") and len(line.split()) == 2
+                    if line.startswith(("ifn_serving_", "ifn_http_"))
+                    and len(line.split()) == 2
                 )
-            )
+            }
 
     def retired(count):
         deadline = time.monotonic() + 30
@@ -63,12 +69,12 @@ def qualify(port, key):
     path = "/v1/chat/completions"
 
     def chat(text, limit):
-        return dict(
-            model="inkling-small",
-            messages=[dict(role="user", content=text)],
-            max_tokens=limit,
-            temperature=0,
-        )
+        return {
+            "model": "inkling-small",
+            "messages": [{"role": "user", "content": text}],
+            "max_tokens": limit,
+            "temperature": 0,
+        }
 
     short = chat("Say exactly: Hello from Budapest!", 48)
     long = chat("padding " * 7000 + "Repeat exactly: Vienna", 32)
@@ -148,21 +154,156 @@ def qualify(port, key):
     check(values["ifn_serving_jobs_admitted_total"] == 6, "unexpected admissions")
     print(
         json.dumps(
-            dict(
-                retired=6,
-                refill=1,
-                disconnected=1,
-                stream=usage,
-                replacement=replacement[1],
-                max_text_gap_ms=round(
-                    max(b - a for a, b in zip(times, times[1:])) * 1000, 2
+            {
+                "retired": 6,
+                "refill": 1,
+                "disconnected": 1,
+                "stream": usage,
+                "replacement": replacement[1],
+                "max_text_gap_ms": round(
+                    max(b - a for a, b in itertools.pairwise(times)) * 1000, 2
                 ),
-            )
+            }
         )
     )
 
+    if not mixed:
+        return
 
-def main(server, provider, model, manifest):
+    # Compare both content channels and usage under pressure to isolated decode.
+    isolated = regular({k: v for k, v in stream.items() if not k.startswith("stream")})
+    check(isolated[1]["completion_tokens"] == 256, "stream too short for reuse")
+    retired(7)
+
+    def consume(barrier=None, slow=False, started=None):
+        if barrier:
+            barrier.wait(timeout=10)
+        channels = {"content": "", "reasoning_content": ""}
+        finish = usage = None
+        with request(path, stream) as response:
+            for event in events(response):
+                if event.get("usage"):
+                    usage = event["usage"]
+                if not event["choices"]:
+                    continue
+                choice = event["choices"][0]
+                finish = choice.get("finish_reason") or finish
+                if text(event):
+                    for name in channels:
+                        channels[name] += choice["delta"].get(name, "")
+                    if started:
+                        started.set()
+                    if slow:
+                        time.sleep(0.08)
+        check(finish == "length" and usage == isolated[1], "stream terminal mismatch")
+        check(
+            all(value == isolated[0][name] for name, value in channels.items()),
+            "stream content mismatch",
+        )
+
+    def wait_active():
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            current = metrics()
+            if current["ifn_serving_active_jobs"] == 2:
+                return current
+            time.sleep(0.01)
+        raise RuntimeError("requests did not overlap")
+
+    def refills(values):
+        return sum(
+            values[f'ifn_serving_refill_admissions_total{{slot="{i}"}}']
+            for i in range(2)
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        gate = Barrier(2)
+        slow = pool.submit(consume, gate, True)
+        fast = pool.submit(consume, gate)
+        before = wait_active()
+        for _ in range(4):
+            with request(path, short, expected=429) as response:
+                check(response.getheader("Retry-After") == "1", "missing retry hint")
+                response.read()
+        fast.result()
+        check(not slow.done(), "slow reader did not overlap fast completion")
+        slow.result()
+        after = retired(9)
+        check(
+            refills(after) == refills(before) == refills(values),
+            "simultaneous arrivals did not start as a pair",
+        )
+        print(json.dumps({"simultaneous": 2, "rejected": 4, "slow_reader_ms": 80}))
+
+        # Synchronize with live work instead of guessing when a prompt starts.
+        count = 9
+        for wave in range(3):
+            started = Event()
+            survivor = pool.submit(consume, None, False, started)
+            check(started.wait(15), "survivor did not start")
+            pending = send(path, long)
+            try:
+                wait_active()
+                check(
+                    not select.select([pending.sock], [], [], 0.15)[0],
+                    "replacement already responded",
+                )
+                start = time.monotonic()
+            finally:
+                pending.close()
+            count += 1
+            cancelled = retired(count)
+            drain = time.monotonic() - start
+            check(
+                cancelled['ifn_serving_jobs_total{outcome="cancelled"}'] == wave + 2,
+                "missing replacement cancellation",
+            )
+            for _ in range(6):
+                check(regular(short) == replay, "reused slot replay mismatch")
+                count += 1
+                retired(count)
+            survivor.result()
+            count += 1
+            current = retired(count)
+            check(refills(current) - refills(after) == 7, "lost live admissions")
+            after = current
+            print(
+                json.dumps(
+                    {
+                        "wave": wave,
+                        "retired": count,
+                        "cancellation_s": round(drain, 3),
+                        "refills": refills(current),
+                    }
+                )
+            )
+    check(regular(short) == replay, "post-pressure replay mismatch")
+    deadline = time.monotonic() + 10
+    while True:
+        final = retired(count + 1)
+        if not any(
+            final["ifn_" + name]
+            for name in (
+                "http_retained_responses",
+                "serving_retained_jobs",
+                "serving_active_jobs",
+                "serving_queued_jobs",
+            )
+        ):
+            break
+        check(time.monotonic() < deadline, "retained work after final replay")
+        time.sleep(0.05)
+    check(
+        final["ifn_serving_ready"]
+        and final["ifn_serving_jobs_admitted_total"] == count + 1
+        and not final["ifn_http_observation_dropped_total"],
+        "incomplete cleanup",
+    )
+    print(json.dumps({"retired": count + 1, "ready": True, "retained": 0}))
+
+
+def main(server, provider, model, manifest, mode=None):
+    check(mode in (None, "--mixed"), "expected --mixed")
     pins = re.findall(r'"([0-9a-f]{64})"', Path(manifest).read_text())
     check(len(pins) == 28, "expected the pinned Small manifest")
     key = secrets.token_hex(32)
@@ -175,17 +316,23 @@ def main(server, provider, model, manifest):
         INKLEBERRY_SERVE_REFILL="1",
         INKLEBERRY_SERVE_PREFILL_SLICES="0",
     )
+    if mode:
+        env["INKLEBERRY_SERVE_COHORT_WAIT_MS"] = "100"
     command = [server, model, provider, "0", "small"]
     for name in ("API_KEY", "SERVE_POLICY", "SERVE_REFILL", "SERVE_PREFILL_SLICES"):
         invalid = env.copy()
         del invalid["INKLEBERRY_" + name]
-        check(subprocess.run(command, env=invalid, timeout=10).returncode == 2, name)
+        check(
+            subprocess.run(command, check=False, env=invalid, timeout=10).returncode
+            == 2,
+            name,
+        )
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, env=env, text=True)
     try:
         check(select.select([proc.stdout], [], [], 360)[0], "startup deadline")
         line = proc.stdout.readline()
         check(line, "startup failed")
-        qualify(json.loads(line)["port"], key)
+        qualify(json.loads(line)["port"], key, mode)
     finally:
         if proc.poll() is None:
             proc.terminate()
