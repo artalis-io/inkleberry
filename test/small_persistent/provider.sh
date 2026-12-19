@@ -8,11 +8,15 @@ prefix=$2
 mkdir -p "$prefix/include" "$prefix/lib"
 (cd "$out" && sha256sum -c SHA256SUMS)
 flags=(LONG_PROMPT EXTENDED_PROMPT RESIDENT_FRAMES MACRO_PROMPT PASS_22016 VERIFY_ROWS LOOKUP_TARGET GREEDY_LANES PARALLEL_SOFTCAP DEVICE_ROWS ATTENTION_TILE=512 WIDE_DENSE ROW_DOTS PARALLEL_ROWS ROW_LIMIT=8)
+[[ $# -le 3 || $3 == pair-interleave || $3 == pair-interleave-aging ]] || exit 2
 case ${3:-singleton} in
     singleton) ;;
     pair) flags+=(PAIR_ROWS) ;;
-    pair-interleave) flags+=(PAIR_ROWS INTERLEAVE) ;;
-    pair-interleave-aging) flags+=(PAIR_ROWS INTERLEAVE PAIR_AGING) ;;
+    pair-interleave|pair-interleave-aging)
+        [[ ${4-1} =~ ^[123]$ && $# -le 4 ]] || exit 2
+        flags+=(PAIR_ROWS "INTERLEAVE=${4-1}")
+        if [[ $3 == pair-interleave-aging ]]; then flags+=(PAIR_AGING); fi
+        ;;
     pair-aging) flags+=(PAIR_ROWS PAIR_AGING) ;;
     *) exit 2 ;;
 esac

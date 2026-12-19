@@ -223,7 +223,16 @@ static void ifn_chat_check(void) {
 
 int main(int argc, char **argv) {
     setbuf(stdout, NULL);
-    IFN_CHECK(argc == 3 || argc == 4 || (argc == 5 && !strcmp(argv[4],"--interleave")));
+    unsigned stride = 0;
+    IFN_CHECK(argc >= 3);
+    if (argc >= 5) {
+        IFN_CHECK(!strcmp(argv[4], "--interleave"));
+        stride = 1;
+        if (argc >= 6) {
+            IFN_CHECK(strlen(argv[5]) == 1 && argv[5][0] >= '1' && argv[5][0] <= '3');
+            stride = (unsigned)(argv[5][0] - '0');
+        }
+    }
     FILE *f = fopen(argv[2], "r");
     IFN_CHECK(f);
     for (size_t i = 0; i < 8192; ++i)
@@ -263,7 +272,9 @@ int main(int argc, char **argv) {
     IFN_CHECK(!api->session_prepare(session, NULL));
     printf("prepare=%.3f\n", ifn_now() - start);
     if (argc >= 4)
-        ifn_pair_check(argv[3],argc == 5);
+        ifn_pair_check(argv[3], stride);
+    for (int i = 6; i < argc; ++i)
+        ifn_pair_check(argv[i], stride);
     ifn_raw(8192, 512, 1, 0);
     ifn_raw(32, 4, 2, 0);
     long delays[] = {-1, 300, 4800};

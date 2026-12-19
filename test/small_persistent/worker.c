@@ -192,6 +192,9 @@ static int ifn_yield_peer(void *ctx, size_t layer) {
         return 1;
     if (!y->sink->ready(y->sink->context))
         return 0;
+    /* Keep both handoffs short. Cancellation is polled even on skipped layers. */
+    if (layer != IFN_SMALL_LAYERS - 1 && (layer - 1) % IFN_SMALL_INTERLEAVE)
+        return 0;
     if (ifn_borrow_decode(y->cohort, y->peer))
         return 1;
     y->sink->emit(y->sink->context, y->cohort->lanes[y->peer.slot].token);

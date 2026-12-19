@@ -47,7 +47,7 @@ static void ifn_result_check(ifn_infer_batch_member_v1 *m, unsigned n, ifn_statu
               res.generated_tokens == n && ((ifn_oracle *)m->context)->seen == n);
 }
 
-static void ifn_pair_check(const char *path, bool interleave) {
+static void ifn_pair_check(const char *path, unsigned stride) {
     static ifn_oracle rows[3];
     FILE *f = fopen(path, "r");
     IFN_CHECK(f);
@@ -76,6 +76,7 @@ static void ifn_pair_check(const char *path, bool interleave) {
     IFN_CHECK(!batch->capabilities(session, &cap, NULL) && cap.physical_width == 2);
     ifn_infer_batch_member_v1 m[2];
     ifn_infer_array members = {m, 2, sizeof *m, 0};
+    printf("panel=%s stride=%u\n", path, stride);
     for (unsigned slot = 0; slot < 2; slot++) {
         unsigned peer = 1 - slot;
         ifn_make_member(m + slot, rows, 512);
@@ -87,6 +88,7 @@ static void ifn_pair_check(const char *path, bool interleave) {
         IFN_CHECK(!batch->plan(b, &plan, NULL) && !plan.additional_owned_device_bytes);
         IFN_CHECK(!batch->prepare(b, NULL));
         ifn_infer_batch_ticket_v1 tickets[2], fresh;
+        double wall = ifn_now();
         IFN_CHECK(!refill->begin(b, tickets, 2, NULL));
         double start = ifn_now();
         for (unsigned j = 0; j < 129; j++)
@@ -107,7 +109,8 @@ static void ifn_pair_check(const char *path, bool interleave) {
         IFN_CHECK(!refill->admit(b, slot, m + slot, &fresh, NULL));
         double delay = ifn_now() - start;
         unsigned advanced = rows[1].seen - 131;
-        IFN_CHECK(advanced == (interleave ? 47u : 0u));
+        const unsigned expected_steps[] = {0, 47, 24, 17};
+        IFN_CHECK(advanced == expected_steps[stride]);
         IFN_CHECK(fresh.generation > tickets[slot].generation);
         IFN_CHECK(refill->retire(b, tickets[slot], NULL) == IFN_INFER_INVALID_STATE);
         IFN_CHECK(!refill->step(b, NULL));
@@ -123,8 +126,8 @@ static void ifn_pair_check(const char *path, bool interleave) {
         IFN_CHECK(api->session_close(&session, NULL) == IFN_BUSY);
         IFN_CHECK(!batch->close(&b, NULL));
         printf(
-            "slot=%u tokens=530 initial_pair_rate=%.3f refill_s=%.3f progress=%u max_gap_ms=%.3f\n",
-            slot, rate, delay, advanced, gap * 1000);
+            "slot=%u tokens=530 initial_pair_rate=%.3f refill_s=%.3f progress=%u max_gap_ms=%.3f wall_s=%.3f\n",
+            slot, rate, delay, advanced, gap * 1000, ifn_now()-wall);
     }
     ifn_make_member(m, rows, 7);
     ifn_make_member(m + 1, rows + 1, 3);
@@ -135,7 +138,7 @@ static void ifn_pair_check(const char *path, bool interleave) {
     ifn_result_check(m + 1, 3, IFN_OK);
     IFN_CHECK(!batch->close(&b, NULL));
     IFN_CHECK(!api->request_close(&m[0].request, NULL) && !api->request_close(&m[1].request, NULL));
-    if (interleave) {
+    if (stride) {
         /* Seal a cancelled or exhausted peer inside admission. Both retain
          * their tickets until the outer prompt returns. */
         for (unsigned cancel = 0; cancel < 2; ++cancel) {
