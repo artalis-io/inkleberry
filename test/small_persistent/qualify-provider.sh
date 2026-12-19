@@ -25,7 +25,14 @@ if (h['revision'] != '885d78bfca61a7e9a498e33cfa7ad35850533b8c'
     raise ValueError("Expected the pinned Held-plain oracle")
 print(*h['prompts'][0], *h['runs'][0]['tokens'])
 PY
-sha256sum "$out/fixture" "$out"/client-* "$bin/boundaries" "$prefix"/lib/*.so >"$out/SHA256SUMS"
+args=()
+if [[ ${4:-} == pair ]]; then
+    python3 -B test/small_persistent/fixtures.py --dynamic=0 "$HELD" "$CODE" >"$out/panel"
+    args+=("$out/panel")
+elif [[ $# != 3 ]]; then
+    exit 2
+fi
+sha256sum "$out/fixture" "${args[@]}" "$out"/client-* "$bin/boundaries" "$prefix"/lib/*.so >"$out/SHA256SUMS"
 exec 9>"$GPU_LOCK"
 flock -n 9
 export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$GPU0,$GPU1" OMP_NUM_THREADS=6
@@ -35,5 +42,7 @@ for client in "$bin/boundaries" "$out/client-gcc" "$out/client-g++"; do
     for gpu in "$GPU0" "$GPU1"; do
         INKLEBERRY_TEST_GPU_UUID=$gpu python3 -B tools/run_cuda_smoke.py "${CUDA_ROOT:-/usr/local/cuda-13.5}/lib64" /bin/true
     done
-    timeout 15m "$client" "$MODEL" "$out/fixture" >"$out/$(basename "$client").log"
+    extra=()
+    if [[ $client != "$bin/boundaries" ]]; then extra=("${args[@]}"); fi
+    timeout 15m "$client" "$MODEL" "$out/fixture" "${extra[@]}" >"$out/$(basename "$client").log"
 done

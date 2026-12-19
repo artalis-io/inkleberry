@@ -1,14 +1,40 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+#ifdef IFN_SMALL_PAIR_ROWS
+#include "pair.h"
+#include <time.h>
+
+static double ifn_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + 1e-9 * t.tv_nsec;
+}
+#else
 #include "executor.h"
+#endif
 #include "small/worker.h"
 #include <stdio.h>
 
 struct ifn_small_worker {
+#ifdef IFN_SMALL_PAIR_ROWS
+    ifn_pair pair;
+    ifn_small_cohort cohort;
+    unsigned paired;
+#else
     ifn_executor engine;
+#endif
+    ifn_options allocator;
     bool (*cancelled)(void *);
     void *context;
     bool teardown_failed;
 };
+
+static ifn_executor *ifn_engine_of(ifn_small_worker *w) {
+#ifdef IFN_SMALL_PAIR_ROWS
+    return &w->pair.owner;
+#else
+    return &w->engine;
+#endif
+}
 
 _Static_assert((int)IFN_P1_PROMPT == (int)IFN_SMALL_INPUT_LIMIT &&
                    (int)IFN_P1_OUTPUT == (int)IFN_SMALL_OUTPUT_LIMIT,
@@ -38,9 +64,13 @@ ifn_status ifn_small_worker_devices(char names[IFN_SMALL_DEVICE_NAMES]) {
 }
 
 ifn_status ifn_small_worker_plan(ifn_small_plan *plan) {
-    ifn_small_requirements req = ifn_worker_requirements();
     const ifn_small_limits limits = {SIZE_MAX, SIZE_MAX, {SIZE_MAX, SIZE_MAX}};
+#ifdef IFN_SMALL_PAIR_ROWS
+    return ifn_pair_plan(true, &limits, plan);
+#else
+    ifn_small_requirements req = ifn_worker_requirements();
     return ifn_small_plan_striped(&req, &limits, plan);
+#endif
 }
 
 ifn_status ifn_small_worker_close(ifn_small_worker **ptr) {
@@ -50,13 +80,17 @@ ifn_status ifn_small_worker_close(ifn_small_worker **ptr) {
      * it or treating a NULL worker as proof of reclamation is unsafe. */
     if ((*ptr)->teardown_failed)
         return IFN_GPU_ERROR;
-    ifn_executor *w = &(*ptr)->engine;
+    ifn_options a = (*ptr)->allocator;
+#ifdef IFN_SMALL_PAIR_ROWS
+    if (ifn_pair_close(&(*ptr)->pair)) {
+#else
+    ifn_executor *w = ifn_engine_of(*ptr);
     /* Do not free buffers when device work may still refer to them. */
     for (int g = 0; g < 2; ++g)
         if (cudaSetDevice(g) || cudaDeviceSynchronize())
             return IFN_GPU_ERROR;
-    ifn_options a = w->allocator;
     if (ifn_worker_close(w)) {
+#endif
         (*ptr)->teardown_failed = true;
         return IFN_GPU_ERROR;
     }
@@ -71,9 +105,31 @@ ifn_status ifn_small_worker_open(ifn_small_worker **ptr, const ifn_small_mapped 
     if (!*ptr)
         return IFN_OUT_OF_MEMORY;
     memset(*ptr, 0, sizeof **ptr);
-    ifn_executor *w = &(*ptr)->engine;
+    (*ptr)->allocator = *a;
+    ifn_executor *w = ifn_engine_of(*ptr);
+#ifdef IFN_SMALL_PAIR_ROWS
+    ifn_pair *p = &(*ptr)->pair;
+    if (ifn_pair_open(p, weights, true, a))
+        return IFN_GPU_ERROR;
+    p->scan = true;
+#ifdef IFN_SMALL_PAIR_AGING
+    p->retain = w->stripe[0].average = w->stripe[1].average = true;
+#endif
+    (*ptr)->cohort = (ifn_small_cohort){p,
+                                        IFN_P1_PROMPT,
+                                        IFN_P1_OUTPUT,
+                                        IFN_P1_CONTEXT,
+                                        IFN_SMALL_VOCAB,
+                                        ifn_pair_prompt,
+                                        ifn_pair_advance,
+                                        ifn_pair_reset,
+                                        {{0}},
+                                        false,
+                                        false};
+#else
     if (ifn_prepare(w, weights, a, 0))
         return IFN_GPU_ERROR;
+#endif
     /* Exercise both device stages and both prompt and scalar allocations
        before publication. No caller history or emitted output. */
     const int tokens[] = {1, 2};
@@ -99,7 +155,7 @@ static bool ifn_interrupted(void *ctx, size_t layer) {
 
 ifn_status ifn_small_worker_step(ifn_small_worker *worker, const int32_t *ids, size_t n,
                                  int32_t *out, bool (*cancelled)(void *), void *context) {
-    ifn_executor *w = &worker->engine;
+    ifn_executor *w = ifn_engine_of(worker);
     worker->cancelled = cancelled;
     worker->context = context;
     w->interrupt = ifn_interrupted;
@@ -115,6 +171,37 @@ ifn_status ifn_small_worker_step(ifn_small_worker *worker, const int32_t *ids, s
 }
 
 ifn_status ifn_small_worker_retire(ifn_small_worker *worker) {
-    ifn_executor *w = &worker->engine;
+    ifn_executor *w = ifn_engine_of(worker);
     return w->sequence.lane->position ? ifn_reset_one(w) : IFN_OK;
 }
+
+#ifdef IFN_SMALL_PAIR_ROWS
+ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned slot, const int32_t *ids, size_t n,
+                                  size_t count, int32_t *id) {
+    ifn_small_ticket ticket;
+    ifn_status rc = ifn_small_admit(&w->cohort, slot, ids, n, count, &ticket);
+    if (!rc) {
+        w->paired = 0;
+        *id = w->cohort.lanes[slot].token;
+    }
+    return rc;
+}
+
+ifn_status ifn_small_worker_tick(ifn_small_worker *w, unsigned mask, int32_t ids[2]) {
+    if (mask == 3)
+        ifn_age_pair(&w->pair.owner, w->paired);
+    ifn_status rc = mask == 3 ? ifn_small_tick(&w->cohort) : ifn_small_tick_ready(&w->cohort, mask);
+    if (!rc) {
+        w->paired += mask == 3;
+        for (unsigned i = 0; i < 2; ++i)
+            if (mask & (1u << i))
+                ids[i] = w->cohort.lanes[i].token;
+    }
+    return rc;
+}
+
+ifn_status ifn_small_worker_drop(ifn_small_worker *w, unsigned slot) {
+    ifn_small_ticket t = {w->cohort.lanes[slot].generation, slot};
+    return ifn_small_detach(&w->cohort, t, true);
+}
+#endif

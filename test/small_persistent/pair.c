@@ -52,17 +52,6 @@ static int ifn_compare(ifn_case *r, int step, const float *scores, bool record) 
     return 0;
 }
 
-/* Age only after 128 complete advances of the same pair. */
-static bool ifn_age_pair(ifn_executor *w, int completed) {
-    if (!w->stripe[0].average || !completed || completed % 128)
-        return false;
-    for (int g = 0; g < 2; ++g)
-        for (int l = 0; l < 48; ++l)
-            for (int e = g; e < 384; e += 2)
-                w->stripe[g].score[l][e] /= 2;
-    return true;
-}
-
 static int ifn_panel(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
     ifn_pair *p = c->owner;
     ifn_executor *w = &p->owner;
@@ -228,7 +217,7 @@ int main(int argc, char **argv) {
     fclose(f);
     ifn_small_mapped *m = calloc(1, sizeof *m);
     ifn_pair *p = calloc(1, sizeof *p);
-    int bad = !m || !p || ifn_small_map(m, argv[1], NULL) || ifn_pair_open(p, m, pinned);
+    int bad = !m || !p || ifn_small_map(m, argv[1], NULL) || ifn_pair_open(p, m, pinned, NULL);
     puts(bad ? "initialization failed" : "prepared");
     ifn_small_cohort c = {p,
                           IFN_P1_PROMPT,

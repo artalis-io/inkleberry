@@ -218,9 +218,11 @@ static void ifn_chat_check(void) {
     IFN_CHECK(r.finish_reason == IFN_FINISH_STOP_STRING_V1 && !strcmp(text, "Hello "));
 }
 
+#include "client_pair.h"
+
 int main(int argc, char **argv) {
     setbuf(stdout, NULL);
-    IFN_CHECK(argc == 3);
+    IFN_CHECK(argc == 3 || argc == 4);
     FILE *f = fopen(argv[2], "r");
     IFN_CHECK(f);
     for (size_t i = 0; i < 8192; ++i)
@@ -259,6 +261,8 @@ int main(int argc, char **argv) {
     start = ifn_now();
     IFN_CHECK(!api->session_prepare(session, NULL));
     printf("prepare=%.3f\n", ifn_now() - start);
+    if (argc == 4)
+        ifn_pair_check(argv[3]);
     ifn_raw(8192, 512, 1, 0);
     ifn_raw(32, 4, 2, 0);
     long delays[] = {-1, 300, 4800};

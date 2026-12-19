@@ -1,0 +1,124 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Included by the installed C and C++ consumers. */
+#include <ifn_infer_batch.h>
+
+typedef struct {
+    int32_t ids[8192], want[512];
+    unsigned seen;
+} ifn_oracle;
+
+static uint32_t ifn_check_id(void *ctx, const ifn_infer_event_v1 *ev) {
+    ifn_oracle *o = (ifn_oracle *)ctx;
+    IFN_CHECK(ev->sequence == o->seen && o->seen < 512 && ev->token_count == 1 &&
+              ev->tokens[0] == o->want[o->seen]);
+    ++o->seen;
+    return IFN_CALLBACK_CONTINUE;
+}
+
+static void ifn_make_member(ifn_infer_batch_member_v1 *m, ifn_oracle *o, unsigned count) {
+    ifn_infer_input_v1 in;
+    IFN_INFER_INIT(in);
+    in.kind = IFN_INPUT_TOKENS;
+    in.tokens = o->ids;
+    in.token_count = 8192;
+    ifn_infer_request_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    IFN_CHECK(!api->defaults(IFN_DEFAULT_REQUEST, &cfg, NULL));
+    cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
+    cfg.max_output_tokens = count;
+    IFN_INFER_INIT(*m);
+    o->seen = 0;
+    m->context = o;
+    m->emit = ifn_check_id;
+    IFN_CHECK(!api->request_create(session, &in, &cfg, &m->request, NULL));
+}
+
+static void ifn_result_check(ifn_infer_batch_member_v1 *m, unsigned n, ifn_status rc) {
+    ifn_infer_result_v1 res;
+    IFN_INFER_INIT(res);
+    IFN_CHECK(!api->request_result(m->request, &res, NULL) && res.status == rc &&
+              res.generated_tokens == n && ((ifn_oracle *)m->context)->seen == n);
+}
+
+static void ifn_pair_check(const char *path) {
+    static ifn_oracle rows[3];
+    FILE *f = fopen(path, "r");
+    IFN_CHECK(f);
+    for (unsigned i = 0; i < 3; i++) {
+        for (unsigned j = 0; j < 8192; j++)
+            IFN_CHECK(fscanf(f, "%d", &rows[i].ids[j]) == 1);
+        for (unsigned j = 0; j < 512; j++)
+            IFN_CHECK(fscanf(f, "%d", &rows[i].want[j]) == 1);
+        char digest[65];
+        IFN_CHECK(fscanf(f, "%64s", digest) == 1 && strlen(digest) == 64);
+    }
+    fclose(f);
+    const void *table = NULL;
+    IFN_CHECK(!api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &table, NULL));
+    const ifn_infer_batch_api_v1 *batch = (const ifn_infer_batch_api_v1 *)table;
+    IFN_CHECK(!api->query_extension(IFN_INFER_EXT_BATCH_REFILL_API, 1, &table, NULL));
+    const ifn_infer_batch_refill_api_v1 *refill = (const ifn_infer_batch_refill_api_v1 *)table;
+    IFN_CHECK(api->query_extension(IFN_INFER_EXT_BATCH_PREFILL_API, 1, &table, NULL) ==
+                  IFN_UNSUPPORTED &&
+              !table);
+    ifn_infer_batch_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    IFN_CHECK(!batch->defaults(&cfg, NULL));
+    ifn_infer_batch_capabilities_v1 cap;
+    IFN_INFER_INIT(cap);
+    IFN_CHECK(!batch->capabilities(session, &cap, NULL) && cap.physical_width == 2);
+    ifn_infer_batch_member_v1 m[2];
+    ifn_infer_array members = {m, 2, sizeof *m, 0};
+    for (unsigned slot = 0; slot < 2; slot++) {
+        unsigned peer = 1 - slot;
+        ifn_make_member(m + slot, rows, 512);
+        ifn_make_member(m + peer, rows + 1, 265);
+        ifn_infer_batch *b = NULL;
+        IFN_CHECK(!batch->create(session, &cfg, members, &b, NULL));
+        ifn_infer_batch_memory_plan_v1 plan;
+        IFN_INFER_INIT(plan);
+        IFN_CHECK(!batch->plan(b, &plan, NULL) && !plan.additional_owned_device_bytes);
+        IFN_CHECK(!batch->prepare(b, NULL));
+        ifn_infer_batch_ticket_v1 tickets[2], fresh;
+        IFN_CHECK(!refill->begin(b, tickets, 2, NULL));
+        double start = ifn_now();
+        for (unsigned j = 0; j < 129; j++)
+            IFN_CHECK(!refill->step(b, NULL));
+        double rate = 258 / (ifn_now() - start);
+        uint32_t reply;
+        IFN_CHECK(!api->request_cancel(m[slot].request, &reply, NULL) &&
+                  reply == IFN_CANCEL_ACCEPTED);
+        IFN_CHECK(!refill->step(b, NULL));
+        ifn_result_check(m + slot, 130, IFN_CANCELLED);
+        IFN_CHECK(api->request_close(&m[slot].request, NULL) == IFN_BUSY);
+        IFN_CHECK(!refill->retire(b, tickets[slot], NULL));
+        IFN_CHECK(!api->request_close(&m[slot].request, NULL));
+        ifn_make_member(m + slot, rows + 2, 135);
+        start = ifn_now();
+        IFN_CHECK(!refill->admit(b, slot, m + slot, &fresh, NULL));
+        double delay = ifn_now() - start;
+        IFN_CHECK(fresh.generation > tickets[slot].generation);
+        IFN_CHECK(refill->retire(b, tickets[slot], NULL) == IFN_INFER_INVALID_STATE);
+        for (unsigned j = 0; j < 134; j++)
+            IFN_CHECK(!refill->step(b, NULL));
+        ifn_result_check(m + peer, 265, IFN_OK);
+        ifn_result_check(m + slot, 135, IFN_OK);
+        IFN_CHECK(refill->retire(b, tickets[slot], NULL) == IFN_INFER_INVALID_STATE);
+        IFN_CHECK(!refill->retire(b, fresh, NULL) && !refill->retire(b, tickets[peer], NULL));
+        IFN_CHECK(!api->request_close(&m[0].request, NULL) &&
+                  !api->request_close(&m[1].request, NULL));
+        IFN_CHECK(api->session_close(&session, NULL) == IFN_BUSY);
+        IFN_CHECK(!batch->close(&b, NULL));
+        printf("slot=%u tokens=530 initial_pair_rate=%.3f refill_s=%.3f\n", slot, rate, delay);
+    }
+    ifn_make_member(m, rows, 7);
+    ifn_make_member(m + 1, rows + 1, 3);
+    ifn_infer_batch *b = NULL;
+    IFN_CHECK(!batch->create(session, &cfg, members, &b, NULL));
+    IFN_CHECK(!batch->prepare(b, NULL) && !batch->run(b, NULL));
+    ifn_result_check(m, 7, IFN_OK);
+    ifn_result_check(m + 1, 3, IFN_OK);
+    IFN_CHECK(!batch->close(&b, NULL));
+    IFN_CHECK(!api->request_close(&m[0].request, NULL) && !api->request_close(&m[1].request, NULL));
+    puts("P4 refill passed");
+}

@@ -87,6 +87,10 @@ static uint32_t ifn_emit(void *ctx, const ifn_infer_event_v1 *ev) {
     return fail_drain ? IFN_CALLBACK_CANCEL : IFN_CALLBACK_CONTINUE;
 }
 
+#ifdef IFN_SMALL_PAIR_ROWS
+#include "protocol_pair.h"
+#endif
+
 int main(void) {
     const void *t = NULL;
     IFN_CHECK(!ifn_infer_get_api(1, 1, &t));
@@ -97,9 +101,11 @@ int main(void) {
               b.max_active_runs == 1);
     IFN_CHECK(!(b.compiled_features & (IFN_INFER_CAP_SPECULATION | IFN_INFER_CAP_PREFIX_CACHE |
                                        IFN_INFER_CAP_IMAGE_INPUT)));
+#ifndef IFN_SMALL_PAIR_ROWS
     const void *ext = t;
     IFN_CHECK(api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &ext, NULL) == IFN_UNSUPPORTED &&
               !ext);
+#endif
     ifn_infer_model_config_v1 mc;
     IFN_INFER_INIT(mc);
     IFN_CHECK(!api->defaults(IFN_DEFAULT_MODEL, &mc, NULL));
@@ -148,6 +154,14 @@ int main(void) {
     c.temperature = 1;
     IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_UNSUPPORTED && !current);
     c.temperature = 0;
+#ifdef IFN_SMALL_PAIR_ROWS
+    ifn_check_refill(s, &in, c, false);
+    ifn_check_refill(s, &in, c, true);
+    IFN_CHECK(!api->session_close(&s, NULL));
+    IFN_CHECK(!api->model_close(&m, NULL));
+    puts("P4 provider protocol passed");
+    return 0;
+#endif
     IFN_CHECK(!api->request_create(s, &in, &c, &old, NULL));
     uint32_t reply;
     IFN_CHECK(!api->request_cancel(old, &reply, NULL) && reply == IFN_CANCEL_ACCEPTED);

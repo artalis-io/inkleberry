@@ -46,12 +46,39 @@ static void ifn_swap_history(ifn_pair *p) {
     }
 }
 
-static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model, bool pinned) {
-    ifn_executor *w = &p->owner;
+/* Age only after 128 complete advances of the same pair. */
+static bool ifn_age_pair(ifn_executor *w, int completed) {
+    if (!w->stripe[0].average || !completed || completed % 128)
+        return false;
+    for (int g = 0; g < 2; ++g)
+        for (int l = 0; l < 48; ++l)
+            for (int e = g; e < 384; e += 2)
+                w->stripe[g].score[l][e] /= 2;
+    return true;
+}
+
+enum { IFN_PAIR_SLOT = 32u << 20 };
+
+static ifn_status ifn_pair_plan(bool pinned, const ifn_small_limits *limits, ifn_small_plan *plan) {
     ifn_small_requirements req = ifn_worker_requirements();
-    const size_t slot = 32u << 20;
     if (pinned)
-        req.pinned_staging += 4 * slot;
+        req.pinned_staging += 4 * IFN_PAIR_SLOT;
+    ifn_status rc = ifn_small_plan_striped(&req, limits, plan);
+    if (rc)
+        return rc;
+    for (int g = 0; g < 2; ++g) {
+        size_t *bytes = &plan->peak.device[g];
+        if (!ifn_size_add(*bytes, plan->kv, bytes) ||
+            !ifn_size_add(*bytes, plan->convolution, bytes) ||
+            !ifn_size_add(*bytes, plan->attention_scratch, bytes) || *bytes > limits->device[g])
+            return IFN_LIMIT;
+    }
+    return IFN_OK;
+}
+
+static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model, bool pinned,
+                         const ifn_options *options) {
+    ifn_executor *w = &p->owner;
     ifn_small_limits limits = {10ull << 30, pinned ? 144u << 20 : 16u << 20, {0, 0}};
     for (int g = 0; g < 2; g++) {
         size_t total;
@@ -59,16 +86,9 @@ static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model, bool pinned
             return -1;
     }
     ifn_small_plan plan;
-    if (ifn_small_plan_striped(&req, &limits, &plan))
+    if (ifn_pair_plan(pinned, &limits, &plan))
         return -1;
-    for (int g = 0; g < 2; ++g) {
-        size_t *bytes = &plan.peak.device[g];
-        if (!ifn_size_add(*bytes, plan.kv, bytes) ||
-            !ifn_size_add(*bytes, plan.convolution, bytes) ||
-            !ifn_size_add(*bytes, plan.attention_scratch, bytes) || *bytes > limits.device[g])
-            return -1;
-    }
-    if (ifn_prepare(w, model, NULL, 0))
+    if (ifn_prepare(w, model, options, 0))
         return -1;
     w->plan = plan;
     p->other.lane = ifn_small_text_create_post(IFN_P1_CONTEXT, "cpu-avx2-fp32-v1", 24);
@@ -76,7 +96,7 @@ static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model, bool pinned
         return -1;
     for (int g = 0; g < 2; ++g) {
         if (pinned) {
-            if (ifn_stage_reserve(w->stripe[g].team, g, slot))
+            if (ifn_stage_reserve(w->stripe[g].team, g, IFN_PAIR_SLOT))
                 return -1;
             w->stripe[g].pinned = true;
         }

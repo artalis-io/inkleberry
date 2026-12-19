@@ -335,7 +335,7 @@ static ifn_status ifn_lane_close(ifn_infer_session **p, ifn_infer_error_v1 *e) {
     ifn_infer_model *m = s->model;
     if (!ifn_infer_lock(&s->busy))
         return ifn_reply(e, IFN_BUSY, IFN_STAGE_CLOSE);
-    if (s->children || !ifn_infer_lock(&m->busy)) {
+    if (s->batch || s->children || !ifn_infer_lock(&m->busy)) {
         ifn_infer_unlock(&s->busy);
         return ifn_reply(e, IFN_BUSY, IFN_STAGE_CLOSE);
     }
@@ -381,6 +381,10 @@ static ifn_status ifn_run_small(ifn_infer_request *r, ifn_infer_emit_fn emit, vo
     ifn_infer_session *s = r->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_reply(e, IFN_BUSY, IFN_STAGE_VALIDATE);
+    if (s->batch) {
+        ifn_infer_unlock(&s->busy);
+        return ifn_reply(e, IFN_BUSY, IFN_STAGE_VALIDATE);
+    }
     /* Siblings created before a fatal run still own their input. Seal
      * each on dispatch without touching the poisoned worker or emitting. */
     if (s->state == IFN_HANDLE_POISONED && atomic_load(&r->phase) == IFN_REQUEST_PREPARED) {
@@ -430,10 +434,26 @@ static ifn_status ifn_run_small(ifn_infer_request *r, ifn_infer_emit_fn emit, vo
     return rc;
 }
 
+#ifdef IFN_SMALL_PAIR_ROWS
+#include "batch.h"
+#endif
+
 static ifn_status ifn_query_small(uint64_t id, uint32_t version, const void **out,
                                   ifn_infer_error_v1 *e) {
+#ifdef IFN_SMALL_PAIR_ROWS
+    if (out && version <= 1) {
+        if (id == IFN_INFER_EXT_BATCH_API)
+            *out = &ifn_small_batches;
+        else if (id == IFN_INFER_EXT_BATCH_REFILL_API)
+            *out = &ifn_small_refills;
+        else
+            *out = NULL;
+        return ifn_reply(e, *out ? IFN_OK : IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
+    }
+#else
     (void)id;
     (void)version;
+#endif
     if (out)
         *out = NULL;
     return ifn_reply(e, out ? IFN_UNSUPPORTED : IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);

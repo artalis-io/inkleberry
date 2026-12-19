@@ -8,6 +8,12 @@ prefix=$2
 mkdir -p "$prefix/include" "$prefix/lib"
 (cd "$out" && sha256sum -c SHA256SUMS)
 flags=(LONG_PROMPT EXTENDED_PROMPT RESIDENT_FRAMES MACRO_PROMPT PASS_22016 VERIFY_ROWS LOOKUP_TARGET GREEDY_LANES PARALLEL_SOFTCAP DEVICE_ROWS ATTENTION_TILE=512 WIDE_DENSE ROW_DOTS PARALLEL_ROWS ROW_LIMIT=8)
+case ${3:-singleton} in
+    singleton) ;;
+    pair) flags+=(PAIR_ROWS) ;;
+    pair-aging) flags+=(PAIR_ROWS PAIR_AGING) ;;
+    *) exit 2 ;;
+esac
 read -ra host <<<"$(sed -n 's/^HOST = //p' config/sources.mk)"
 "${CC:-gcc}" -std=c11 -O2 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fopenmp -flto \
     -shared -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections,--no-undefined,--version-script=src/infer/infer.exports \
@@ -17,7 +23,7 @@ read -ra host <<<"$(sed -n 's/^HOST = //p' config/sources.mk)"
     test/inkling2_small_moe.c src/cpu/attention.c "$out/decoder_exp.c" src/cpu/forward.c \
     src/cpu/weights.c src/cpu/weight_decode.c src/cpu/simd.c "$out/small-avx2.o" \
     src/engine/small/plan.c src/engine/small/greedy.c src/model/small/{small_checkpoint,mapped}.c "${host[@]}" \
-    -L"$out" -L"$cuda/lib64" -Wl,-rpath,'$ORIGIN' -Wl,-rpath,"$cuda/lib64" \
+    -L"$out" -L"$cuda/lib64" -Wl,-rpath,\$ORIGIN -Wl,-rpath,"$cuda/lib64" \
     -l:persistent.so -l:frame.so -l:stage.so -lcudart -lm -o "$prefix/lib/libinkleberry-small.so"
 cp "$out"/{persistent,frame,stage}.so "$prefix/lib/"
 cp include/ifn*.h "$prefix/include/"
