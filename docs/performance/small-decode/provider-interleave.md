@@ -106,3 +106,65 @@ SHA-256 manifests. The measured provider library hashes follow.
 | pair | `b361c818eb0ffe080d77b988f6f739b5f9d09be6c7716c6d5b5989ca4107f131` |
 | pair-interleave | `37b65734b282f52a9e1281be72ad0118cea60eca728c4fe020103cff8713f395` |
 | pair-interleave-aging | `073a163d17753e21605a5a04772abebe0ce0eb638e3dd839b560047702e9961d` |
+
+## Choosing how often to advance the surviving request
+
+At `61e402557356cb3bad697bd70560d513b34fce8d`, the optional fourth
+argument to `provider.sh` selects an interval of 1, 2 or 3 layers for
+either interleaved build. The first and last opportunities stay in
+place, and cancellation is checked even when decode is skipped. Leaving
+the interval unspecified keeps the one-layer schedule. Its library hash
+matched the previous interleaved build.
+
+On core-1 we used one freshly loaded process per interval, in order
+2, 1, 3. Each processed three 8,192-token prompt panels in both slot
+orders, retaining the expert cache across panels. No aging or prefix
+reuse. Each row summarizes six observations. Admission times are
+medians with ranges. The gap column is the worst survivor callback
+interval across all six schedules. Wall time runs from initial begin
+through close, including both initial prompts and 530 token checks.
+
+| Layers | Peer tokens during admission | Admission, s | Worst gap, ms | Median wall, s |
+|---:|---:|---:|---:|---:|
+| 1 | 47 | 8.118 (7.499–8.375) | 294.362 | 34.764 |
+| 2 | 24 | 7.227 (6.735–7.404) | 484.411 | 34.438 |
+| 3 | 17 | 6.928 (6.256–7.019) | 695.538 | 34.407 |
+
+Two layers saved a median 889 ms in matched pairs. All six observed
+gaps stayed under 500 ms, with only 16 ms of margin in the worst case.
+Keep it opt-in for admission-sensitive workloads. Three layers missed
+the target in every run. Keep one layer for smoother streaming.
+These short, ordered trials cannot establish a latency guarantee or a
+general throughput improvement.
+
+To repeat with the same resident build, pinned P2 fixture and GPU
+reservation as above, use the installed C consumer under the same
+two-device lock and idle checks. The `qualify-provider.sh` single-panel
+equivalent accepts `interleave 2` for both C and C++.
+
+```bash
+p=test/small_persistent
+for i in 0 1 2; do
+    python3 -B "$p/fixtures.py" --dynamic=$i "$HELD" "$CODE" >"panel$i"
+done
+for n in 2 1 3; do
+    bash "$p/provider.sh" resident "s$n" pair-interleave "$n"
+    gcc -std=c11 -Wall -Wextra -Werror -O2 -I"s$n/include" "$p/client.c" \
+        -L"s$n/lib" -Wl,-rpath,"$PWD/s$n/lib" -linkleberry-small -pthread -o "consumer$n"
+    timeout 18m "./consumer$n" "$MODEL" qualification/fixture panel0 \
+        --interleave "$n" panel1 panel2 >"s$n.log"
+done
+```
+
+All 9,738 checked pair IDs matched across the three builds. Each
+panel includes 2 × 530 IDs plus 10 completion and 12 peer
+completion/cancellation IDs. P2 replay, chat and cancellation checks
+also passed in each process. C++17 compiled and linked for interval 2.
+The three-panel GPU comparison used C11 only. Device-wide memory
+sampled every 500 ms peaked at 93,940 and 95,282 MiB on the two RTX
+PRO 6000 Blackwell Max-Q cards. This schedule reuses existing scratch.
+
+Core-1 scratch evidence lives under `$ROOT/p4-stride-1797702119111`
+in `run.sh`, `session.log`, `native.csv`, `s[123].log` and the three
+verified SHA-256 manifests. The interval-2 provider hash is
+`0964de975c02fba84dbd4867c1ba3fef99034e15e05c0b3e6307928a224f8471`.
