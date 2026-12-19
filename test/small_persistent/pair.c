@@ -81,6 +81,13 @@ static int ifn_panel(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
     for (int t = 1; t < length; ++t) {
         bool both = t < a->count && b && t < b->count;
         double start = ifn_now();
+        /* Test-only paired aging. Count this work inside the timed advance. */
+        if (both && w->stripe[0].average && t > 1 && (t - 1) % 128 == 0) {
+            for (int g = 0; g < 2; ++g)
+                for (int l = 0; l < 48; ++l)
+                    for (int e = g; e < 384; e += 2)
+                        w->stripe[g].score[l][e] /= 2;
+        }
         if (ifn_small_tick(c))
             return 1;
         double dt = ifn_now() - start;
@@ -159,7 +166,8 @@ int main(int argc, char **argv) {
     const bool flow = argc == 4 && !strcmp(argv[3], "--flow");
     const bool timeline = argc == 4 && !strcmp(argv[3], "--timeline");
     const bool parity = timeline || (argc == 4 && !strcmp(argv[3], "--parity"));
-    const bool interference = argc == 4 && !strcmp(argv[3], "--interference");
+    const bool aging = argc == 4 && !strcmp(argv[3], "--aging");
+    const bool interference = aging || (argc == 4 && !strcmp(argv[3], "--interference"));
     const bool generation = interference || (argc == 4 && !strcmp(argv[3], "--generation"));
 #ifdef IFN_SMALL_WIDE_WORKER
     if ((!parity || timeline) && !generation)
@@ -177,7 +185,7 @@ int main(int argc, char **argv) {
     if (argc != 3 && !study && !mixed && !scan && !turnover && !generation)
         return 2;
 #ifdef IFN_SMALL_CACHE_CAPTURE
-    if (argc != 3)
+    if (argc != 3 && (!generation || interference))
         return 2;
     const bool capture_only = true;
     trace = fopen("picks.bin", "wbx");
@@ -243,18 +251,20 @@ int main(int argc, char **argv) {
         p->scan = true;
         p->study = interference;
         bad = ifn_panel(&c, a, NULL) || ifn_panel(&c, b, NULL);
-        for (int j = 0; !bad && j < (interference ? 3 : 1); ++j) {
+        for (int j = 0; !bad && !capture_only && j < (interference ? 3 : 1); ++j) {
             p->retain = j == 1;
+            for (int g = 0; g < 2; ++g)
+                p->owner.stripe[g].average = aging && p->retain;
             if (interference)
-                puts(p->retain ? "combined" : "control");
+                puts(!p->retain ? "control" : aging ? "aging" : "combined");
             bad = ifn_panel(&c, a, b) || ifn_panel(&c, b, a);
         }
-        if (!bad)
+        if (!bad && !capture_only)
             bad = ifn_refill_trial(&c, a, b);
         if (!bad && interference)
             bad = ifn_mixed(&c, a, b) || ifn_mixed(&c, b, a);
         if (!bad)
-            puts(interference ? "interference passed" : "generation passed");
+            puts(capture_only ? "routes passed" : interference ? "interference passed" : "generation passed");
     }
     if (parity && !bad)
         bad = ifn_parity(&c, cases, timeline);

@@ -10,20 +10,20 @@ from pathlib import Path
 import struct
 
 
-def load(path):
+def load(path, *, prompt=8192, steps=128, widths=(1, 1, 2, 2)):
     panels = []
     with Path(path).open("rb") as f:
-        for width in (1, 1, 2, 2):
+        for width in widths:
             events = []
-            for step in range(-width, 128):
+            for step in range(-width, steps):
                 for layer in range(48):
-                    count = 8192 * 8 if step < 0 else width * 8
+                    count = prompt * 8 if step < 0 else width * 8
                     if struct.unpack("=iii", f.read(12)) != (layer, count, step < 0):
                         raise ValueError("unexpected layer or route count")
                     ids = array("i")
                     ids.fromfile(f, count)
                     uses = Counter(ids)
-                    if min(uses) < 0 or max(uses) >= 384:
+                    if min(uses) < 0 or max(uses) >= 384 or (step >= 0 and width == 1 and len(uses) != 8):
                         raise ValueError("invalid expert")
                     if step < 0:
                         uses.tail = Counter(ids[-32 * 8 :])
@@ -35,9 +35,11 @@ def load(path):
 
 
 class Pool:
-    def __init__(self, index):
+    def __init__(self, index, wide=False):
         mx = index >= 2
         self.size = (560, 640)[index % 2] if mx else 3400
+        if wide:
+            self.size = (504, 552)[index % 2] if mx else 3100
         self.bytes = 4608 * 6912 * (33 if mx else 18) // 32
         self.live = {}
         self.heap = []
@@ -92,19 +94,21 @@ def restore(pools, scores, events, budget):
     return moved
 
 
-def replay(panels, modes, budget=None, *, starts=None):
-    pools = [Pool(i) for i in range(4)]
+def replay(panels, modes, budget=None, *, starts=None, wide=False, observe=None, decay_interval=0):
+    pools = [Pool(i, wide) for i in range(4)]
     scores = [0] * (384 * 48)
     results = []
     for events, mode in zip(panels, modes, strict=True):
+        interval = 8 if mode == "decay" else decay_interval if mode.endswith("-age") else 0
+        mode = mode.removesuffix("-age")
         pre = dec = restored = 0
-        ticks = [0] * 128
+        ticks = [0] * (events[-1][0] + 1)
         for step, layer, uses in events:
             base = layer * 384
             if step < 0:
                 # Only unvisited layers keep the credit. Subtract it before
                 # merging the old score into the newly visited layer.
-                bonus = 32 if mode in ("scan-last", "scan", "restore") else 0
+                bonus = 32 if mode in ("scan-last", "scan", "restore", "scan-max", "scan-mean") else 0
                 if bonus and layer == 0:
                     scores = [v + bonus for v in scores]
                     for pool in pools:
@@ -124,6 +128,8 @@ def replay(panels, modes, budget=None, *, starts=None):
                         if mode in ("sum", "scan", "restore")
                         else max(seed, prior)
                     )
+                    if mode == "scan-mean" and step == -1 and events[0][0] == -2:
+                        scores[base + e] = (prior + seed) // 2
                     pool = pools[2 * (layer >= 40) + e % 2]
                     if e not in uses and base + e in pool.live:
                         heapq.heappush(
@@ -134,7 +140,9 @@ def replay(panels, modes, budget=None, *, starts=None):
                     starts.append([set(pool.live) for pool in pools])
                 if budget and mode == "restore" and layer == step == 0:
                     restored = restore(pools, scores, events, budget)
-                if mode == "decay" and layer == 0 and step and step % 8 == 0:
+                if observe and layer == 0 and step in (0, 128, 256, 384):
+                    observe(len(results), step, scores, pools)
+                if interval and layer == 0 and step and step % interval == 0:
                     scores = [v // 2 for v in scores]
                     for pool in pools:
                         pool.heap = [

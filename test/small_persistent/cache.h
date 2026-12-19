@@ -20,7 +20,7 @@ typedef struct {
 #ifdef IFN_SMALL_PAIR_ROWS
     bool pinned;
     double packing;
-    bool retain_peer, scan_ahead, collect;
+    bool retain_peer, scan_ahead, collect, average;
     uint16_t recent[48][384];
 #endif
     ifn_slot_pool pool[2];
@@ -183,8 +183,10 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
             unsigned seed = 4 * n;
 #ifdef IFN_SMALL_PAIR_ROWS
             /* The current layer is eviction-ineligible during its entire scan. */
-            if (s[g].retain_peer)
-                seed += s[g].score[l][e];
+            if (s[g].retain_peer) {
+                unsigned prior = s[g].score[l][e];
+                seed = s[g].average ? (prior + (seed > 28 ? 28 : seed)) / 2 : prior + seed;
+            }
 #endif
             s[g].score[l][e] = seed > 28 ? 28 : seed;
         }

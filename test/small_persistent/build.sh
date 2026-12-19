@@ -13,6 +13,7 @@ source_name=${2:-run}
 case $source_name in
     pair) target=pair; flags+=(PAIR_ROWS) ;;
     wide) target=wide; source_name=pair; flags+=(PAIR_ROWS WIDE_WORKER) ;;
+    wide-capture) target=wide-capture; source_name=pair; flags+=(PAIR_ROWS WIDE_WORKER CACHE_CAPTURE) ;;
     capture) target=capture; source_name=pair; flags+=(PAIR_ROWS CACHE_CAPTURE) ;;
     run|boundaries|faults) target=${2:-run} ;;
     *) exit 2 ;;

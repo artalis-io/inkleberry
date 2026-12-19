@@ -113,8 +113,9 @@ def check_flow(fields, slot, early):
 
 
 def summarize(path, mode="pair"):
-    interference = mode in ("interference", "wide-interference")
-    require(interference or mode in ("pair", "wide", "generation", "mixed", "retention",
+    aging = mode in ("aging", "wide-aging")
+    interference = aging or mode in ("interference", "wide-interference")
+    require(interference or mode in ("pair", "wide", "routes", "wide-routes", "generation", "mixed", "retention",
                                       "serial", "capture", "scan", "restore", "turnover",
                                       "flow", "packed"), mode)
     study = interference or mode in ("serial", "retention", "scan", "restore")
@@ -203,12 +204,16 @@ def summarize(path, mode="pair"):
             print(label, "prompt ms", total, "gap ms p50/p95/max", gaps[23], gaps[45], gaps[-1])
 
     require(next(lines) == "prepared", "worker initialization")
-    if interference or mode in ("generation", "wide"):
+    if interference or mode in ("generation", "wide", "routes", "wide-routes"):
         row = (21800 if mode.startswith("wide") else 8192, 512)
         for label in ("A", "B"):
             panel(label, [row])
+        if mode.endswith("routes"):
+            require(next(lines) == "routes passed" and next(lines, None) is None, "completion")
+            return
         arms = []
-        for name in (("control", "combined", "control") if interference else ("",)):
+        candidate = "aging" if aging else "combined"
+        for name in (("control", candidate, "control") if interference else ("",)):
             if interference:
                 require(next(lines) == name, name)
             arms.append([panel((name + " " + label).strip(), [row, row]) for label in ("AB", "BA")])
@@ -216,7 +221,7 @@ def summarize(path, mode="pair"):
             for label, (before, trial, after) in zip(("AB", "BA"), zip(*arms)):
                 metrics = ("prompt_GiB", "decode_GiB", "rate", "p99_ms", "total_s")
                 require(all(arm[k] > 0 for arm in (before, trial, after) for k in metrics), label)
-                print(label, "combined vs mean controls %",
+                print(label, candidate, "vs mean controls %",
                       {k: round(200*trial[k]/(before[k]+after[k])-100, 2) for k in metrics})
         event = fields("refill", "survivor_pause_ms")
         require(int(event["refill"]) == row[0] and float(event["survivor_pause_ms"]) > 0, event)
@@ -225,7 +230,7 @@ def summarize(path, mode="pair"):
             mixed_gaps()
         end = "interference passed" if interference else "generation passed"
         require(next(lines) == end and next(lines, None) is None, "completion")
-        return
+        return arms
     if mode == "packed":
         lengths = [4096, 4096, 2048, 3584, 3584, 2048]
         for i, size in enumerate(lengths):
