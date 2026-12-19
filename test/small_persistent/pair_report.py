@@ -75,8 +75,45 @@ def check_turnover(fields, requests, first):
               *(round(gaps[ceil(len(gaps)*q)-1], 3) for q in (.5, .95, 1)))
 
 
+def check_flow(fields, slot, early):
+    def expect(**expected):
+        row = fields(*expected)
+        require(all(v is None or int(row[k]) == v for k, v in expected.items()), row)
+        return row
+
+    def emit(req, token, layer=0):
+        if layer:
+            expect(**{"yield": layer, "interval_ms": None})
+        expect(request=req, token=token, borrowed=int(bool(layer)), gap_ms=None)
+        if (req, token) in ((5, 60), (6, 12)):
+            expect(retired=req, cancelled=0, reset_ms=None)
+
+    expect(slot=slot, early=early)
+    expect(admit=4, slot=slot, prompt=47, budget=12)
+    for i in range(11):
+        emit(4, i+1, i)
+    emit(5, 1)
+    expect(admit=6, slot=slot, prompt=8192, budget=12)
+    for i in range(1, 48):
+        emit(5, i+1, i)
+    emit(6, 1)
+    row = fields("cancel_ms", "idle_ms", "outer_ms", "queued_ms")
+    idle, outer, queued = (float(row[k]) for k in ("idle_ms", "outer_ms", "queued_ms"))
+    require(0 < max(idle, outer) < queued and (idle < outer) == bool(early), row)
+    for i in range(49, 53):
+        emit(5, i)
+    emit(6, 2)
+    for i in range(3, 13):
+        for lane in (0, 1):
+            if lane == slot:
+                emit(6, i)
+            elif i <= 10:
+                emit(5, i+50)
+    print("slot", slot, "early", early, row)
+
+
 def summarize(path, mode="pair"):
-    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan", "restore", "turnover"), mode)
+    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan", "restore", "turnover", "flow"), mode)
     study = mode in ("serial", "retention", "scan", "restore")
     lines = iter(Path(path).read_text().splitlines())
 
@@ -148,6 +185,14 @@ def summarize(path, mode="pair"):
                         decode_GiB=int(result["uploaded"])/2**30)
 
     require(next(lines) == "prepared", "worker initialization")
+    if mode == "flow":
+        for i, row in enumerate(((47, 12), (8192, 60), (8192, 12))):
+            panel(f"isolated {i}", [row])
+        for slot in (0, 1):
+            for early in (0, 1, 0):
+                check_flow(fields, slot, early)
+        require(next(lines) == "flow passed" and next(lines, None) is None, "completion")
+        return
     if mode == "turnover":
         fixtures = [(8192, 173), (31, 9), (1023, 97), (1025, 65), (47, 21), (8192, 512)]
         for i, row in enumerate(fixtures):
