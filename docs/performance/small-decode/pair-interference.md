@@ -167,3 +167,5 @@ Ten archived summaries parsed successfully and the final reader rejected
 13 corruptions per length (`negative.py` in the lab). Local check,
 admission, install, install-contract, audit, lint, Ruff and ShellCheck
 passed. No new sanitizer, hosted CI or HTTP qualification is claimed.
+
+See [expert score saturation and aging](expert-scores.md) for the full-route replay and repeated two-GPU experiments.
