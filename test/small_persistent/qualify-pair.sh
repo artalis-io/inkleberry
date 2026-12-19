@@ -12,6 +12,7 @@ args=()
 case $mode in
     pair) ;;
     wide) program=wide; args+=(--generation); fixture=--wide ;;
+    dynamic-[012]) args+=(--dynamic); fixture="--dynamic=${mode#dynamic-}" ;;
     aging) args+=(--aging); fixture=--generation ;;
     wide-aging) program=wide; args+=(--aging); fixture=--wide ;;
     interference) args+=(--interference); fixture=--generation ;;
@@ -24,7 +25,7 @@ case $mode in
     retention|serial|mixed) args+=("--$mode") ;;
     *) exit 2 ;;
 esac
-if [[ $# == 4 && $4 == --pinned && $mode =~ ^(wide|aging|wide-aging|routes|wide-routes|generation|interference|wide-interference|packed|flow)$ ]]; then
+if [[ $# == 4 && $4 == --pinned && $mode =~ ^(dynamic-[012]|wide|aging|wide-aging|routes|wide-routes|generation|interference|wide-interference|packed|flow)$ ]]; then
     args+=(--pinned)
 elif [[ $# -gt 3 ]]; then
     exit 2

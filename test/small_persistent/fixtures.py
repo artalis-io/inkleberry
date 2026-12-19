@@ -10,6 +10,7 @@ parser.add_argument("code", type=Path)
 parser.add_argument("--pair", action="store_true")
 parser.add_argument("--wide", action="store_true")
 parser.add_argument("--generation", action="store_true")
+parser.add_argument("--dynamic", type=int, choices=range(3))
 parser.add_argument("--scan", action="store_true")
 args = parser.parse_args()
 held, code = [json.loads(p.read_bytes()) for p in (args.held, args.code)]
@@ -47,8 +48,17 @@ def row(panel, i, length=8192, out=512):
           *(run["tokens"] if full else [-1] * out))
 
 
-if args.generation:
-    for panel, i in [(held, 0), (code, 1)]:
+if args.generation or args.dynamic is not None:
+    selection = [(held, 0), (code, 1)]
+    if args.dynamic is not None:
+        if held["sha256"] != code["sha256"]:
+            raise ValueError("Incompatible checkpoint hashes")
+        selection = [
+            [(held, 1), (code, 0), (held, 3)],
+            [(code, 4), (held, 5), (code, 3)],
+            [(held, 6), (code, 6), (code, 5)],
+        ][args.dynamic]
+    for panel, i in selection:
         run = panel["runs"][i]
         if len(panel["prompts"][i]) != 8192 or len(run["tokens"]) != 512:
             raise ValueError("Unexpected generation dimensions")

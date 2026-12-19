@@ -26,11 +26,26 @@ def scan_summary(arms, mode):
               *(round(v, 2) for v in (median(changes), estimates[0], estimates[-1])))
 
 
-def check_turnover(fields, requests, first):
+def check_turnover(fields, requests, first, *, dynamic=False, aging=False):
     # Reconstruct the FIFO independently. A completed ticket never emits again.
     active = {}
     delivered = [0] * len(requests)
-    cancels = {2: 5, 4: 11}
+    cancels = ({1: 177} if first else {}) if dynamic else {2: 5, 4: 11}
+    advances, survivor = [], []
+    paired = ages = 0
+
+    def advance():
+        nonlocal paired, ages
+        if not dynamic:
+            return
+        paired += 1
+        if aging and paired > 1 and (paired - 1) % 128 == 0:
+            ages += 1
+        event = fields("pair", "ms", "aged")
+        require(int(event["pair"]) == paired and int(event["aged"]) == ages
+                and float(event["ms"]) > 0, event)
+        advances.append(float(event["ms"]))
+
     arrivals, borrowed, resets, ordinary = [], [], [], []
 
     def emit(slot, layer=0):
@@ -44,6 +59,8 @@ def check_turnover(fields, requests, first):
                 and int(item["borrowed"]) == bool(layer), item)
         gaps = arrivals if delivered[index] == 1 else borrowed if layer else ordinary
         gaps.append(float(item["gap_ms"]))
+        if index == 0 and delivered[index] > 1:
+            survivor.append(gaps[-1])
         if delivered[index] == cancels.get(index, requests[index][1]):
             done = fields("retired", "cancelled", "reset_ms")
             require(int(done["retired"]) == index and int(done["cancelled"]) == (index in cancels), done)
@@ -52,8 +69,10 @@ def check_turnover(fields, requests, first):
 
     for index, (length, count) in enumerate(requests):
         while len(active) == 2:
+            advance()
             emit(0)
             emit(1)
+        paired = 0
         slot = first if first not in active else 1-first
         event = fields("admit", "slot", "prompt", "budget")
         require([int(event[k]) for k in ("admit", "slot", "prompt", "budget")]
@@ -65,14 +84,33 @@ def check_turnover(fields, requests, first):
         active[slot] = index
         emit(slot)
     while active:
+        if len(active) == 2:
+            advance()
         for slot in sorted(active):
             emit(slot)
+    refill = arrivals[-1]
     print("first slot", first, "delivered", delivered)
     for name, gaps in (("admission", arrivals), ("borrowed", borrowed),
                        ("other", ordinary), ("retirement", resets)):
         gaps.sort()
         print(name, len(gaps), "ms p50/p95/max",
               *(round(gaps[ceil(len(gaps)*q)-1], 3) for q in (.5, .95, 1)))
+
+    if dynamic:
+        totals = fields("paired_seconds", "paired_bytes")
+        wall = fields("total_seconds", "total_bytes")
+        seconds = float(totals["paired_seconds"])
+        require(len(advances) == 417 and delivered == [512, 177, 256] and len(borrowed) == 94, delivered)
+        require(isclose(sum(advances), seconds*1000, abs_tol=.001), totals)
+        require(0 < seconds < float(wall["total_seconds"])
+                and 0 < int(totals["paired_bytes"]) < int(wall["total_bytes"]), wall)
+        require(min(arrivals + borrowed + ordinary) > 0, "missing delivery interval")
+        advances.sort()
+        return dict(rate=2*len(advances)/seconds, delivered_rate=sum(delivered)/float(wall["total_seconds"]),
+                    p95_ms=advances[ceil(.95*len(advances))-1], p99_ms=advances[ceil(.99*len(advances))-1],
+                    refill_ms=refill, survivor_max_ms=max(survivor),
+                    paired_GiB=int(totals["paired_bytes"])/2**30,
+                    all_GiB=int(wall["total_bytes"])/2**30, total_s=float(wall["total_seconds"]))
 
 
 def check_flow(fields, slot, early):
@@ -115,7 +153,8 @@ def check_flow(fields, slot, early):
 def summarize(path, mode="pair"):
     aging = mode in ("aging", "wide-aging")
     interference = aging or mode in ("interference", "wide-interference")
-    require(interference or mode in ("pair", "wide", "routes", "wide-routes", "generation", "mixed", "retention",
+    dynamic = mode in ("dynamic-0", "dynamic-1", "dynamic-2")
+    require(dynamic or interference or mode in ("pair", "wide", "routes", "wide-routes", "generation", "mixed", "retention",
                                       "serial", "capture", "scan", "restore", "turnover",
                                       "flow", "packed"), mode)
     study = interference or mode in ("serial", "retention", "scan", "restore")
@@ -204,6 +243,22 @@ def summarize(path, mode="pair"):
             print(label, "prompt ms", total, "gap ms p50/p95/max", gaps[23], gaps[45], gaps[-1])
 
     require(next(lines) == "prepared", "worker initialization")
+    if dynamic:
+        for i in range(3):
+            panel(f"isolated {i}", [(8192, 512)])
+        arms = []
+        for name in ("control", "aging", "control"):
+            require(next(lines) == name, name)
+            arm = []
+            for first in (0, 1):
+                require(next(lines) == f"first={first}", first)
+                rows = [(8192, 512), (8192, 512 if first else 177), (8192, 256)]
+                result = check_turnover(fields, rows, first, dynamic=True, aging=name == "aging")
+                print(name, first, {k: round(v, 3) for k, v in result.items()})
+                arm.append(result)
+            arms.append(arm)
+        require(next(lines) == "dynamic passed" and next(lines, None) is None, "completion")
+        return arms
     if interference or mode in ("generation", "wide", "routes", "wide-routes"):
         row = (21800 if mode.startswith("wide") else 8192, 512)
         for label in ("A", "B"):

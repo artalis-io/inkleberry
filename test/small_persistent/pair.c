@@ -52,6 +52,17 @@ static int ifn_compare(ifn_case *r, int step, const float *scores, bool record) 
     return 0;
 }
 
+/* Age only after 128 complete advances of the same pair. */
+static bool ifn_age_pair(ifn_executor *w, int completed) {
+    if (!w->stripe[0].average || !completed || completed % 128)
+        return false;
+    for (int g = 0; g < 2; ++g)
+        for (int l = 0; l < 48; ++l)
+            for (int e = g; e < 384; e += 2)
+                w->stripe[g].score[l][e] /= 2;
+    return true;
+}
+
 static int ifn_panel(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
     ifn_pair *p = c->owner;
     ifn_executor *w = &p->owner;
@@ -81,13 +92,8 @@ static int ifn_panel(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
     for (int t = 1; t < length; ++t) {
         bool both = t < a->count && b && t < b->count;
         double start = ifn_now();
-        /* Test-only paired aging. Count this work inside the timed advance. */
-        if (both && w->stripe[0].average && t > 1 && (t - 1) % 128 == 0) {
-            for (int g = 0; g < 2; ++g)
-                for (int l = 0; l < 48; ++l)
-                    for (int e = g; e < 384; e += 2)
-                        w->stripe[g].score[l][e] /= 2;
-        }
+        if (both)
+            ifn_age_pair(w, t - 1);
         if (ifn_small_tick(c))
             return 1;
         double dt = ifn_now() - start;
@@ -173,10 +179,11 @@ int main(int argc, char **argv) {
     if ((!parity || timeline) && !generation)
         return 2;
 #endif
+    const bool dynamic = argc == 4 && !strcmp(argv[3], "--dynamic");
     const bool packed = argc == 4 && !strcmp(argv[3], "--packed");
-    if (pinned && !(parity || generation || packed || flow))
+    if (pinned && !(parity || generation || dynamic || packed || flow))
         return 2;
-    const bool turnover = parity || packed || flow || (argc == 4 && !strcmp(argv[3], "--turnover"));
+    const bool turnover = dynamic || parity || packed || flow || (argc == 4 && !strcmp(argv[3], "--turnover"));
     const bool restore = argc == 4 && !strcmp(argv[3], "--restore");
     const bool scan = restore || (argc == 4 && !strcmp(argv[3], "--scan"));
     const bool mixed = argc == 4 && !strcmp(argv[3], "--mixed");
@@ -199,14 +206,14 @@ int main(int argc, char **argv) {
     FILE *f = fopen(argv[2], "r");
     if (!f)
         return 1;
-    for (int i = 0; i < (parity ? 7 : (scan || turnover) ? 6 : 2); ++i) {
+    for (int i = 0; i < (dynamic ? 3 : parity ? 7 : (scan || turnover) ? 6 : 2); ++i) {
         for (int j = 0; j < IFN_P1_PROMPT; ++j)
             if (fscanf(f, "%d", &cases[i].ids[j]) != 1)
                 return 1;
-        for (int j = 0; j < (generation ? 512 : parity ? 1 : 4); ++j)
+        for (int j = 0; j < (generation || dynamic ? 512 : parity ? 1 : 4); ++j)
             if (fscanf(f, "%d", &cases[i].expected[j]) != 1)
                 return 1;
-        if (generation) {
+        if (generation || dynamic) {
             char digest[65];
             if (fscanf(f, "%64s", digest) != 1 ||
                 !ifn_sha256_unhex(digest, strlen(digest), cases[i].oracle))
@@ -266,7 +273,9 @@ int main(int argc, char **argv) {
         if (!bad)
             puts(capture_only ? "routes passed" : interference ? "interference passed" : "generation passed");
     }
-    if (parity && !bad)
+    if (dynamic && !bad)
+        bad = ifn_dynamic(&c, cases);
+    else if (parity && !bad)
         bad = ifn_parity(&c, cases, timeline);
     else if (turnover && !bad)
         bad = packed ? ifn_packed(&c, cases) : flow ? ifn_flow(&c, cases) : ifn_turnover(&c, cases);
