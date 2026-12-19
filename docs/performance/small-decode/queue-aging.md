@@ -120,3 +120,5 @@ and service states were unchanged.
 Local check, Small admission, install, install-contract, audit, lint,
 ShellCheck, Ruff and five offline unit tests passed. Hosted CI and
 fresh sanitizer runs were outside this experiment.
+
+See the [installed Small batch and refill qualification](provider-refill.md) for the optional two-request provider builds.
