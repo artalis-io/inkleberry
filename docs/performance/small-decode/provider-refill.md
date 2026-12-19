@@ -110,5 +110,5 @@ states were unchanged.
 | pair-aging library | `0cf83207dfb540e99a6e33006c3436873dab74a14fcaac7a8a4e6071d5da3a28` |
 | panel | `d4ee69054364a159a018cd616987c989c1c211b0566143b751f3004e5cbc4b40` |
 
-The next gate is to bound the survivor pause during refill while preserving
-independent callbacks, cancellation and ownership of both histories.
+The [layer-interleaving follow-up](provider-interleave.md) measures an
+optional schedule that lets the surviving stream progress during refill.
