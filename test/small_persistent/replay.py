@@ -92,7 +92,7 @@ def restore(pools, scores, events, budget):
     return moved
 
 
-def replay(panels, modes, budget=None):
+def replay(panels, modes, budget=None, *, starts=None):
     pools = [Pool(i) for i in range(4)]
     scores = [0] * (384 * 48)
     results = []
@@ -104,7 +104,7 @@ def replay(panels, modes, budget=None):
             if step < 0:
                 # Only unvisited layers keep the credit. Subtract it before
                 # merging the old score into the newly visited layer.
-                bonus = 32 if mode in ("scan", "restore") else 0
+                bonus = 32 if mode in ("scan-last", "scan", "restore") else 0
                 if bonus and layer == 0:
                     scores = [v + bonus for v in scores]
                     for pool in pools:
@@ -115,7 +115,7 @@ def replay(panels, modes, budget=None):
                 for e in range(384):
                     prior = (
                         scores[base + e] - bonus
-                        if mode != "last" and step == -1 and events[0][0] == -2
+                        if mode not in ("last", "scan-last") and step == -1 and events[0][0] == -2
                         else 0
                     )
                     seed = min(28, math.isqrt(uses[e]) // 4 * 4)
@@ -130,6 +130,8 @@ def replay(panels, modes, budget=None):
                             pool.heap, (scores[base + e], pool.live[base + e], base + e)
                         )
             else:
+                if starts is not None and layer == step == 0:
+                    starts.append([set(pool.live) for pool in pools])
                 if budget and mode == "restore" and layer == step == 0:
                     restored = restore(pools, scores, events, budget)
                 if mode == "decay" and layer == 0 and step and step % 8 == 0:
