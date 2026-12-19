@@ -229,3 +229,36 @@ the separate host build under `host/`, launch script `http-run.sh`
 and `http.qOLRQeEt/{http.log,http.err,SHA256SUMS}`. The verified host
 binary hash was
 `e8751d6cada37e12c0752f833acd7e6364091c8c1d6c6126c8ee2f0a12783907`.
+
+## Mixed HTTP workload
+
+Append `--mixed` to the loopback test command above. Driver
+`7075ec33ee432620d30b0b98d98e9cd778a06361` runs the smoke sequence
+first and retains one loaded worker. It sets the cohort wait to 100 ms
+for this run so two barrier-synchronized clients can start together.
+The default remains 2 ms. The same host, interval-2 provider, pins and
+dual-GPU guard were used on core-1. Raw evidence is in
+`$ROOT/p4-stride-1797702119111/http.atosPSDw`. The host, provider,
+pins and test script passed SHA-256 verification.
+
+| Scenario | Observed result |
+|---|---|
+| Two simultaneous 256-token streams | Both matched isolated content, reasoning and usage. The fast reader completed while the other reader paused 80 ms per text fragment. |
+| Four extra requests with the same principal | All returned 429 with Retry-After of one second. None reached inference. |
+| Three replacement disconnects | The client observed two active jobs and no response for 150 ms before closing the incoming connection. All three 7,020-token prompts retired cancelled with zero output. |
+| Six short replacements after each disconnect | All 18 matched isolated replay. The three surviving streams also matched isolated execution. |
+| Final replay and drain | 34 admissions, 34 matching terminal records, 22 refills including the smoke run, zero retained work or dropped observations. Both GPUs returned to idle. |
+
+**Cancellation latency remains open.** From client close to observed
+retirement took 3.674, 3.697 and 3.696 seconds, including metrics polling.
+The provider checks the incoming request before synchronous prompt
+admission. Borrowed steps poll the surviving peer. Cancellation during
+admission can therefore occupy a slot for most of the prompt. The next
+experiment should check incoming cancellation at safe layer boundaries,
+preserve the surviving history and verify immediate reuse against this
+same workload.
+
+This single run covers per-principal pressure. The two-request limit
+prevents this principal from filling the global queue. A paced reader
+also does not establish that kernel socket buffers filled. No sustained
+overload or endurance claim follows from this test.
