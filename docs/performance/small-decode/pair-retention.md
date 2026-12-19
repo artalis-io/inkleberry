@@ -163,3 +163,5 @@ native runs exited successfully. The final GPU readings were 2 and 26 MiB.
 No service state was changed. The new wrapper modes were syntax checked
 and the underlying commands exercised individually. No hosted CI, full
 release qualification or serving soak was run for this feasibility study.
+
+The [scan experiment](pair-scan.md) tests the two objectives separately on six new prompts.
