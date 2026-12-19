@@ -234,3 +234,5 @@ bash "$probe" resident "$HELD" return wide
 python3 -B test/small_persistent/parity.py "$HELD" --wide --compare direct staged return
 bash test/small_persistent/qualify-pair.sh resident wide-generation wide --pinned
 ```
+
+See [paired cache and admission interference](pair-interference.md) for controlled retention and interleaving measurements.
