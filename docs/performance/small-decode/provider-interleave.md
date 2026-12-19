@@ -358,3 +358,50 @@ establish transient device peaks or multi-hour stability.
 Core-1 evidence is under `$ROOT/p4-cancel-1797706823007` in
 `sustained-1797707705566/run.sh` and
 `http.LkocQ2tL/{http.log,http.err,SHA256SUMS}`.
+
+## Heterogeneous HTTP replay
+
+On core-1, driver `31964b89529846d9bcb5830cdc7c8a7552db9f88`
+used the same host, interval-2 provider and exclusive GPU reservation
+as the sustained test. Repeat its command with `--varied` in place of
+`--sustained`. The [fixtures](../../../test/small_persistent/http_varied.py)
+pair a short creative or coding request with a longer repeated document
+followed by a counting instruction. The test compares isolated greedy
+outputs with concurrent responses. It measures execution consistency,
+without grading the answers or requiring complete JSON at the output cap.
+
+| Pair | Survivor input / output tokens | Document input / output tokens | Prefill / decode retirement (ms) | Worst survivor text gap (ms) |
+|---|---:|---:|---:|---:|
+| English prose | 32 / 192 | 1,043 / 96 | 108.75 / 108.98 | 292.94 |
+| Hungarian prose | 38 / 256 | 2,713 / 128 | 107.63 / 105.83 | 347.07 |
+| TypeScript and C | 29 / 320 | 5,525 / 160 | 111.25 / 108.14 | 472.24 |
+| JSON | 28 / 384 | 7,415 / 192 | 107.47 / 105.92 | 482.26 |
+
+* During prefill the document entered slot 1. Disconnects followed
+  observations of two active requests by 250, 500, 850 and 1,250 ms.
+  Each cancelled request accounted for its prompt and zero output.
+* During decode the document started in slot 0. After its first text
+  fragment the other stream started in slot 1. The client disconnected
+  after reading 8, 24, 48 and 64 text fragments respectively. The
+  server recorded 26, 26, 48 and 64 generated tokens. Both streamed
+  channels matched prefixes of the isolated response.
+* All eight surviving streams and eight full document replays matched
+  their controls in content, reasoning, finish reason and usage.
+  Per-slot counters confirmed 16 live refills across the eight schedules.
+  Median observed cancellation was 107.82 ms with 100 ms polling.
+  The four cases do not establish a general 500 ms streaming guarantee.
+* Including smoke checks, all 40 admitted IDs had matching terminal
+  records and completed cleanup. The process drained with zero retained
+  jobs. Both GPUs returned to idle.
+
+The first trial disconnected after 50 ms while the document was still
+queued. The driver now checks actual input and generation counts as
+well as slot reuse. The second trial exposed a 13,715-token JSON prompt
+that exceeded the 8,192-token context. The final run retained that input
+as an HTTP 400 control, confirmed rejection before inference, and used
+410 JSON rows for the valid case.
+
+Core-1 evidence under `$ROOT/p4-cancel-1797706823007` includes the
+earlier trials `http.cilBACLf` and `http.O4s2uXA3`, the final launcher
+`varied-1797712756424/run.sh` and the verified final logs and binary
+manifest in `http.c1FcQY5K`.
