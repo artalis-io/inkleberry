@@ -118,7 +118,7 @@ def qualify(port, key, mixed, pid):
             0 < answer["usage"]["completion_tokens"] <= body["max_tokens"],
             "invalid usage",
         )
-        return msg, answer["usage"]
+        return msg, answer["usage"], choice["finish_reason"]
 
     def events(response):
         for line in response:
@@ -193,6 +193,176 @@ def qualify(port, key, mixed, pid):
     if not mixed:
         return
 
+    def wait_active():
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            current = metrics()
+            if current["ifn_serving_active_jobs"] == 2:
+                return current
+            time.sleep(0.01)
+        raise RuntimeError("requests did not overlap")
+
+    if mixed == "--varied":
+        from http_varied import cases, verify
+
+        def stream_body(body):
+            return dict(body, stream=True, stream_options={"include_usage": True})
+
+        def receive(response, expected, started=None, cut=None, first=None):
+            channels = {"content": "", "reasoning_content": ""}
+            times = []
+            finish = usage = None
+            for event in events(response):
+                if event.get("usage"):
+                    usage = event["usage"]
+                if not event["choices"]:
+                    continue
+                choice = event["choices"][0]
+                finish = choice.get("finish_reason") or finish
+                if text(event):
+                    times.append(time.monotonic())
+                    for channel in channels:
+                        channels[channel] += choice["delta"].get(channel, "")
+                    if len(times) == 1:
+                        if started:
+                            started.set()
+                        if first:
+                            first()
+                    if len(times) == cut:
+                        verify(channels, expected[0], partial=True)
+                        return None
+            check(cut is None, "stream ended before cancellation")
+            verify(channels, expected[0])
+            check(finish == expected[2] and usage == expected[1], "terminal mismatch")
+            return round(max(b - a for a, b in itertools.pairwise(times)) * 1000, 2)
+
+        def run_peer(body, expected, ready):
+            with request(path, stream_body(body)) as response:
+                return receive(response, expected, started=ready)
+
+        def exercise(
+            pool, count, name, survivor, incoming, reference, other, delay, cut, stage
+        ):
+            before = metrics()
+            ready = Event()
+            peer = None
+
+            def launch():
+                nonlocal peer
+                peer = pool.submit(run_peer, survivor, reference, ready)
+                check(ready.wait(15), "peer failed to start")
+
+            if stage == "prefill":
+                launch()
+                pending = send(path, stream_body(incoming))
+                try:
+                    wait_active()
+                    check(
+                        not select.select([pending.sock], [], [], delay)[0],
+                        "replacement already responded",
+                    )
+                    start = time.monotonic()
+                finally:
+                    pending.close()
+            else:
+                with request(path, stream_body(incoming)) as response:
+                    receive(response, other, cut=cut, first=launch)
+                    start = time.monotonic()
+            cancelled = retired(count + 1)
+            drain = round((time.monotonic() - start) * 1000, 2)
+            outcome = 'ifn_serving_jobs_total{outcome="cancelled"}'
+            check(cancelled[outcome] == before[outcome] + 1, "wrong disposition")
+            inputs = "ifn_serving_input_tokens_total"
+            outputs = "ifn_serving_generated_tokens_total"
+            generated = cancelled[outputs] - before[outputs]
+            check(
+                cancelled[inputs] - before[inputs] == other[1]["prompt_tokens"],
+                "cancelled before native admission",
+            )
+            check(
+                generated == 0
+                if stage == "prefill"
+                else 0 < generated < incoming["max_tokens"],
+                "wrong cancellation phase",
+            )
+            check(not peer.done(), "peer ended before replay")
+            check(regular(incoming) == other, "reused slot replay mismatch")
+            gap = peer.result()
+            count += 3
+            drained(count)
+            after = metrics()
+            offsets = [
+                after[k] - before[k]
+                for k in (
+                    'ifn_serving_refill_admissions_total{slot="0"}',
+                    'ifn_serving_refill_admissions_total{slot="1"}',
+                )
+            ]
+            check(
+                offsets == ([0, 2] if stage == "prefill" else [1, 1]),
+                ("unexpected slots", offsets),
+            )
+            print(
+                json.dumps(
+                    {
+                        "case": name,
+                        "stage": stage,
+                        "retired": count,
+                        "cancel_ms": drain,
+                        "generated_before_cancel": generated,
+                        "peer_gap_ms": gap,
+                        "slot_refills": offsets,
+                    }
+                )
+            )
+            return count
+
+        # Keep the original over-context JSON fixture as a rejection control.
+        oversized = next(
+            case[2] for case in cases(chat, json_rows=760) if case[0] == "json"
+        )
+        before = metrics()
+        with request(path, oversized, expected=400) as response:
+            response.read()
+        count = 7
+        drained(count)
+        limit = "ifn_http_context_limits_total"
+        check(metrics()[limit] == before[limit] + 1, "expected context-limit rejection")
+        with ThreadPoolExecutor(1) as pool:
+            for name, survivor, incoming, delay, cut in cases(chat):
+                reference = regular(survivor)
+                other = regular(incoming)
+                count += 2
+                drained(count)
+                check(
+                    reference[1]["completion_tokens"] == survivor["max_tokens"]
+                    and other[1]["completion_tokens"] == incoming["max_tokens"],
+                    (name, "short isolated generation"),
+                )
+                print(
+                    json.dumps(
+                        {"case": name, "survivor": reference[1], "incoming": other[1]}
+                    )
+                )
+
+                for stage in ("prefill", "decode"):
+                    count = exercise(
+                        pool,
+                        count,
+                        name,
+                        survivor,
+                        incoming,
+                        reference,
+                        other,
+                        delay,
+                        cut,
+                        stage,
+                    )
+        check(regular(short) == replay, "post-pressure replay mismatch")
+        drained(count + 1)
+        print(json.dumps({"retired": count + 1, "ready": True, "retained": 0}))
+        return
+
     # Compare both content channels and usage under pressure to isolated decode.
     isolated = regular({k: v for k, v in stream.items() if not k.startswith("stream")})
     check(isolated[1]["completion_tokens"] == 256, "stream too short for reuse")
@@ -223,15 +393,6 @@ def qualify(port, key, mixed, pid):
             all(value == isolated[0][name] for name, value in channels.items()),
             "stream content mismatch",
         )
-
-    def wait_active():
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            current = metrics()
-            if current["ifn_serving_active_jobs"] == 2:
-                return current
-            time.sleep(0.01)
-        raise RuntimeError("requests did not overlap")
 
     def refills(values):
         return sum(
@@ -318,7 +479,10 @@ def qualify(port, key, mixed, pid):
 
 
 def main(server, provider, model, manifest, mode=None):
-    check(mode in (None, "--mixed", "--sustained"), "expected --mixed or --sustained")
+    check(
+        mode in (None, "--mixed", "--sustained", "--varied"),
+        "expected --mixed, --sustained or --varied",
+    )
     pins = re.findall(r'"([0-9a-f]{64})"', Path(manifest).read_text())
     check(len(pins) == 28, "expected the pinned Small manifest")
     key = secrets.token_hex(32)
