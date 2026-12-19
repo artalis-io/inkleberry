@@ -249,16 +249,62 @@ pins and test script passed SHA-256 verification.
 | Six short replacements after each disconnect | All 18 matched isolated replay. The three surviving streams also matched isolated execution. |
 | Final replay and drain | 34 admissions, 34 matching terminal records, 22 refills including the smoke run, zero retained work or dropped observations. Both GPUs returned to idle. |
 
-**Cancellation latency remains open.** From client close to observed
+**Baseline before layer cancellation.** From client close to observed
 retirement took 3.674, 3.697 and 3.696 seconds, including metrics polling.
 The provider checks the incoming request before synchronous prompt
 admission. Borrowed steps poll the surviving peer. Cancellation during
-admission can therefore occupy a slot for most of the prompt. The next
-experiment should check incoming cancellation at safe layer boundaries,
-preserve the surviving history and verify immediate reuse against this
-same workload.
+admission can therefore occupy a slot for most of the prompt. The follow-up below repeats this workload.
 
 This single run covers per-principal pressure. The two-request limit
 prevents this principal from filling the global queue. A paced reader
 also does not establish that kernel socket buffers filled. No sustained
 overload or endurance claim follows from this test.
+
+## Cancelling an incoming prompt
+
+Revision `6e4a47a516f3825842c768977fda2aa6d5607f66` lets the Small
+pair worker poll the incoming request at each joined prompt layer
+boundary. A borrowed decode finishes independently. The existing
+abort path fences both devices and validates each layer's attention
+and convolution positions before resetting the destination history.
+An abort failure still poisons the worker. After a successful abort,
+the caller retires the cancelled public ticket as usual. The native
+slot has no new attachment.
+
+The same mixed HTTP test on core-1 used the previous host binary,
+checkpoint pins, two-layer interval and 100 ms cohort wait. Rebuild
+the experimental provider with
+`bash test/small_persistent/provider.sh resident s2 pair-interleave 2`
+and repeat the guarded HTTP command above with `--mixed`.
+
+| 7,020-token replacement | Previous retirement, ms | Layer cancellation, ms |
+|---|---:|---:|
+| First | 3,674 | 104 |
+| Second | 3,697 | 102 |
+| Third | 3,696 | 107 |
+
+All three observations met the 500 ms cancellation target. Polling
+every 100 ms limits timing resolution. This measures client close
+to observed retirement and includes transport and scheduling time.
+No cancelled replacement produced output. All three surviving streams
+and 18 short replacements matched isolated execution. The run logged
+34 matched admissions and retirements, 22 refills and no retained jobs.
+The initial stream's longest observed text gap was 293.64 ms.
+
+A separate installed C11 consumer checked both physical slots with
+8,192-token inputs. Survivor callbacks cancelled the incoming request
+at layer boundaries 1 and 25. Each cancellation produced zero tokens
+and zero completed prompt rows. The next admission reused that slot,
+rejected the stale ticket and matched eight replay tokens alongside
+96 survivor tokens. The ordinary full-admission schedules measured
+514.533 and 483.160 ms worst survivor gaps. One exceeded the separate
+500 ms streaming target. Keep the two-layer interval opt-in.
+
+Host protocol tests ran with address and undefined behavior sanitizers.
+Both C11 and C++17 consumers compiled. The GPU run used C11 with
+`./client-gcc "$MODEL" fixture panel0 --interleave 2` and the previous
+pinned fixture. Core-1 scratch evidence is in
+`$ROOT/p4-cancel-1797706823007` under `protocol.log`, `mixed/run.sh`,
+`http.VT76p3TE/`, `native.sh`, `native.log` and `native.sha256`.
+Provider SHA-256
+`59f36569c7fe6707c03f261684814ef8c836414388cbbb544cbd38fbc4071dd4`.
