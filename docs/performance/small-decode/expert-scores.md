@@ -224,3 +224,5 @@ rejected 26 deliberate corruptions across the first two sessions.
 The final summary reader checked matching binary and request digests,
 distinct results and identical traffic across repeats. No fresh sanitizer,
 hosted CI, public provider or HTTP qualification was performed.
+
+See [aging during cancellation and slot replacement](dynamic-aging.md) for the held-out 8K schedules.
