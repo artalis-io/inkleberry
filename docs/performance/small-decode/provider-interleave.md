@@ -168,3 +168,64 @@ Core-1 scratch evidence lives under `$ROOT/p4-stride-1797702119111`
 in `run.sh`, `session.log`, `native.csv`, `s[123].log` and the three
 verified SHA-256 manifests. The interval-2 provider hash is
 `0964de975c02fba84dbd4867c1ba3fef99034e15e05c0b3e6307928a224f8471`.
+
+## Experimental HTTP refill
+
+Host revision `2cbd28df3193ba6993de21cee764528cda376cea` adds a
+development-only positional profile named `small`. It serves greedy
+text chat as `inkling-small` on loopback. The packaged service does
+not accept this profile. Mini, the public ABI and the default serving
+policy are unchanged. The provider verifies the 28 pinned files. The
+host also checks the model ID, tokenizer digest and aggregate fingerprint
+before session creation. The fingerprint is SHA-256 over the concatenated
+lowercase hex digest strings in pin order.
+
+Use the same isolated two-GPU reservation and interval-2 build above.
+With both GPUs idle, CUDA visibility set to the reserved UUIDs and the
+lock held, run the following in a fresh checkout with the built provider
+and generated checkpoint pins available.
+
+```bash
+make -j2 serving-native
+for gpu in "$GPU0" "$GPU1"; do
+    INKLEBERRY_TEST_GPU_UUID="$gpu" python3 -B tools/run_cuda_smoke.py "$CUDA_ROOT/lib64" /bin/true
+done
+timeout 12m python3 -Bu test/small_persistent/http_refill.py \
+    .build/inkleberry-serve s2/lib/libinkleberry-small.so "$MODEL" \
+    .build/small_checkpoint_pins.inc
+```
+
+The [test](../../../test/small_persistent/http_refill.py) launches
+`MODEL PROVIDER 0 small` with an ephemeral API key, expected hashes,
+`INKLEBERRY_SERVE_POLICY=throughput`, `INKLEBERRY_SERVE_REFILL=1` and
+`INKLEBERRY_SERVE_PREFILL_SLICES=0`. Use a pair provider. The scheduler
+requires batch capabilities and the selected lifecycle interface.
+Small supports ticketed refill (ID6). Fixed batches still require ID5
+and caller-driven slices require ID7. Default context is 8,192 tokens,
+configurable up to 8,704 with separate 8,192 input and 512 output limits.
+
+### One loopback run on core-1
+
+* Four incomplete startup configurations failed before serving.
+  An unauthenticated chat returned 401 with zero admissions.
+* A 256-token SSE stream continued as a second prompt of 7,020 tokens
+  entered slot 1. Metrics recorded one refill. The second request
+  finished first, in 4.170 s including 54 ms queue time. Its first
+  model output took 4.046 s. The longest client-observed gap between
+  nonempty stream fragments was 281.72 ms.
+* An isolated replay of the second prompt matched the message and
+  usage. Disconnecting another stream cancelled it after one token.
+  A subsequent short chat matched the initial message and usage.
+  Six requests were admitted and retired. The server exited cleanly.
+
+This checks the real scheduler, Keel transport and installed experimental
+provider on a synthetic repeated-padding prompt. The text gap measures
+client fragments over one stream. It cannot establish a tail percentile
+or cover sustained overload, slow readers or device failure. The worker
+still owns the full admission call. Keep this path opt-in.
+
+Evidence on core-1 is under `$ROOT/p4-stride-1797702119111`, with
+the separate host build under `host/`, launch script `http-run.sh`
+and `http.qOLRQeEt/{http.log,http.err,SHA256SUMS}`. The verified host
+binary hash was
+`e8751d6cada37e12c0752f833acd7e6364091c8c1d6c6126c8ee2f0a12783907`.
