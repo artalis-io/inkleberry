@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Cross-check first predictions and report rates without mixing context semantics."""
 from pathlib import Path
+from statistics import median
 import json
 import math
 import sys
@@ -69,10 +70,45 @@ def report(doc, path, mode):
     print(mode, "first token IDs and logit hashes verified")
 
 
+def compare(doc, paths):
+    """Require the same binary, inputs, expert bytes and outputs in all arms."""
+    require(len(paths) == 3, "expected direct, pinned and return directories")
+    timings = []
+    for arm, path in enumerate(map(Path, paths)):
+        manifest = [line.split()[0] for line in (path/"inputs.sha256").read_text().splitlines()]
+        require(len(manifest) == 3 and all(len(bytes.fromhex(h)) == 32 for h in manifest),
+                "binary and inputs")
+        result = path/"results"
+        report(doc, result, "parity")
+        lines = result.read_text().splitlines()
+        packs = [line.split() for line in lines if line.startswith("packing_s=")]
+        rows = [line.split() for line in lines if line.startswith("arm=")]
+        require(len(packs) == (len(rows) if arm == 1 else 0), "unexpected staging mode")
+        for pack in packs:
+            times = pack[0].split("=")[1].split(",")
+            require(len(times) == 2 and all(0 < float(t) < math.inf for t in times)
+                    and pack[1:] == ["pinned_budget=150994944"], "staging counters")
+        identity = manifest, [row[:2] + row[3:] for row in rows]
+        if arm == 0:
+            baseline = identity
+        require(identity == baseline, "changed inputs, uploads or predictions")
+        timings.append([float(row[2].split("=")[1]) for row in rows])
+    for label, names in (("fresh", {"arm=rotation"}), ("contiguous", {"arm=before", "arm=after"}),
+                         ("packed", {"arm=packed"})):
+        indices = [i for i, row in enumerate(rows) if i and row[0] in names]
+        samples = [[arm[i] for i in indices] for arm in timings]
+        speeds = [8192*len(indices)/sum(row) for row in samples]
+        deltas = [100*(2*b/(a+c)-1) for a, b, c in zip(*samples)]
+        print(label, "tok/s", *(round(v, 2) for v in speeds), "paired latency % median/min/max",
+              *(round(f(deltas), 2) for f in (median, min, max)))
+
+
 if __name__ == "__main__":
     data = load(sys.argv[1])
     if len(sys.argv) == 2:
         for prompt, run in zip(data["prompts"], data["runs"]):
             print(*prompt, *run["tokens"])
+    elif sys.argv[2] == "--compare":
+        compare(data, sys.argv[3:])
     else:
         report(data, *sys.argv[2:])

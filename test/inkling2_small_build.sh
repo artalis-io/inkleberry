@@ -57,7 +57,7 @@ build_small_cuda() {
         cuda/kernels_gemv.cu -Xlinker=--no-undefined "${libs[@]}" -o "$out/$name.so"
 }
 if [[ ${INKLEBERRY_SMALL_PERSISTENT:-0} == 1 ]]; then
-    build_small_cuda persistent "${accelerated[@]}"
+    build_small_cuda persistent PERSISTENT_SCAN "${accelerated[@]}"
     (cd "$out" && sha256sum ./*.so > SHA256SUMS)
     exit 0
 fi

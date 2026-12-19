@@ -43,6 +43,42 @@ int main(int argc, char **argv) {
                      (old && target != old) ||
                      cudaMemcpy(back, target, n, cudaMemcpyDeviceToHost) || memcmp(src, back, n);
         }
+        // Fill and wrap both slots without a per-expert stream barrier.
+        // Overwrite the source immediately after every synchronous pack.
+        double packing = 0;
+        void *burst = NULL;
+        const void *data = NULL;
+        cudaEvent_t ready = NULL;
+        cudaStream_t stream = NULL;
+        if (!failed)
+            failed = ifn_stage_pack(s, d, n, parts, sizes, &data, &ready, &packing) != cudaErrorInvalidValue ||
+                     ifn_stage_reserve(s, d, SIZE_MAX) != cudaErrorInvalidValue ||
+                     ifn_stage_reserve(s, d, n) ||
+                     ifn_stage_reserve(s, d, n) != cudaErrorInvalidValue ||
+                     ifn_stage_pack(s, d, n + 1, parts, sizes, &data, &ready, &packing) != cudaErrorInvalidValue ||
+                     ifn_stage_pack(s, d, n - 1, parts, sizes, &data, &ready, &packing) != cudaErrorInvalidValue ||
+                     cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) ||
+                     cudaMalloc(&burst, 5 * n);
+        for (int j = 0; j < 5 && !failed; ++j) {
+            memset(src, j + 1, n);
+            failed = ifn_stage_pack(s, d, n, parts, sizes, &data, &ready, &packing) ||
+                     cudaMemcpyAsync((unsigned char *)burst + j * n, data, n, cudaMemcpyHostToDevice, stream) ||
+                     cudaEventRecord(ready, stream);
+        }
+        if (stream) {
+            failed |= cudaStreamSynchronize(stream) != cudaSuccess;
+            failed |= cudaStreamDestroy(stream) != cudaSuccess;
+        }
+        for (int j = 0; j < 5 && !failed; ++j) {
+            memset(src, j + 1, n);
+            failed = cudaMemcpy(back, (unsigned char *)burst + j * n, n, cudaMemcpyDeviceToHost) ||
+                     memcmp(src, back, n);
+        }
+        if (!failed)
+            failed = ifn_stage_upload(s, d, n, parts, sizes, &target) ||
+                     cudaMemcpy(back, target, n, cudaMemcpyDeviceToHost) || memcmp(src, back, n);
+        if (burst && cudaFree(burst))
+            failed = 1;
         if (target && cudaFree(target))
             failed = 1;
     }
@@ -50,6 +86,6 @@ int main(int argc, char **argv) {
     free(back);
     failed |= ifn_stage_close(s);
     if (!failed)
-        puts("Decode staging passed on both devices.");
+        puts("Decode and pinned prefill staging passed on both devices.");
     return failed ? 1 : 0;
 }

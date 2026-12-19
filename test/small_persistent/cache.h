@@ -18,6 +18,8 @@ typedef struct {
     void *work, *team;
     int gpu;
 #ifdef IFN_SMALL_PAIR_ROWS
+    bool pinned;
+    double packing;
     bool retain_peer, scan_ahead, collect;
     uint16_t recent[48][384];
 #endif
@@ -86,8 +88,19 @@ static int ifn_upload(ifn_stripe *s, const ifn_small_mapped *m, int l, int e, bo
     }
     if (offset != p->stride)
         return -1;
-    int err = prompt ? ifn_small_cuda_scan_overwrite(s->work, dst, offset, parts, src->bytes, 4)
-                     : ifn_stage_upload(s->team, s->gpu, offset, parts, src->bytes, &dst);
+    int err;
+    if (!prompt)
+        err = ifn_stage_upload(s->team, s->gpu, offset, parts, src->bytes, &dst);
+#ifdef IFN_SMALL_PAIR_ROWS
+    else if (s->pinned) {
+        const void *data = NULL;
+        cudaEvent_t ready = NULL;
+        err = ifn_stage_pack(s->team, s->gpu, offset, parts, src->bytes, &data, &ready, &s->packing) ||
+              ifn_small_cuda_scan_packed(s->work, dst, data, offset, ready);
+    }
+#endif
+    else
+        err = ifn_small_cuda_scan_overwrite(s->work, dst, offset, parts, src->bytes, 4);
     if (err || dst != base || ifn_small_cuda_route_update(s->work, l, e, &desc))
         return -1;
     p->key[slot] = 384 * l + e;

@@ -138,9 +138,14 @@ static int ifn_refill_trial(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
 #include "parity.h"
 
 int main(int argc, char **argv) {
+    const bool pinned = argc == 5 && !strcmp(argv[4], "--pinned");
+    if (pinned)
+        --argc;
     const bool flow = argc == 4 && !strcmp(argv[3], "--flow");
     const bool timeline = argc == 4 && !strcmp(argv[3], "--timeline");
     const bool parity = timeline || (argc == 4 && !strcmp(argv[3], "--parity"));
+    if (pinned && !parity)
+        return 2;
     const bool packed = argc == 4 && !strcmp(argv[3], "--packed");
     const bool turnover = parity || packed || flow || (argc == 4 && !strcmp(argv[3], "--turnover"));
     const bool restore = argc == 4 && !strcmp(argv[3], "--restore");
@@ -176,7 +181,7 @@ int main(int argc, char **argv) {
     fclose(f);
     ifn_small_mapped *m = calloc(1, sizeof *m);
     ifn_pair *p = calloc(1, sizeof *p);
-    int bad = !m || !p || ifn_small_map(m, argv[1], NULL) || ifn_pair_open(p, m);
+    int bad = !m || !p || ifn_small_map(m, argv[1], NULL) || ifn_pair_open(p, m, pinned);
     puts(bad ? "initialization failed" : "prepared");
     ifn_small_cohort c = {p,
                           IFN_P1_PROMPT,

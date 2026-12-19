@@ -18,6 +18,7 @@ static int ifn_measure_prompt(ifn_small_cohort *c, ifn_case *a, ifn_case *b, boo
     ifn_case *row[] = {a, b};
     ifn_small_ticket tickets[2];
     uint64_t before[2] = {w->stripe[0].bytes, w->stripe[1].bytes};
+    w->stripe[0].packing = w->stripe[1].packing = 0;
     w->stage_event = trace ? ifn_mark_stage : NULL;
     if (trace)
         nvtxRangePushA(label);
@@ -30,6 +31,9 @@ static int ifn_measure_prompt(ifn_small_cohort *c, ifn_case *a, ifn_case *b, boo
     w->stage_event = NULL;
     if (bad)
         return 1;
+    if (w->stripe[0].pinned)
+        printf("packing_s=%.9f,%.9f pinned_budget=%zu\n", w->stripe[0].packing,
+               w->stripe[1].packing, w->plan.peak.pinned);
     printf("arm=%s rows=%d seconds=%.9f gpu0=%llu gpu1=%llu", label,
            a->length + (b ? b->length : 0), elapsed,
            (unsigned long long)(w->stripe[0].bytes - before[0]),

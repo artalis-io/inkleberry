@@ -10,6 +10,8 @@ ref=$(realpath "$2")
 mkdir "$3"
 out=$(realpath "$3")
 mode=$4
+extra=()
+if [[ $# == 5 && $5 == --pinned ]]; then extra=(--pinned); elif [[ $# != 4 ]]; then exit 2; fi
 prefix=()
 case $mode in
     parity) ;;
@@ -31,5 +33,5 @@ for gpu in "$GPU0" "$GPU1"; do
 done
 ulimit -c 0
 model=$(realpath "$MODEL")
-(cd "$out" && timeout 15m "${prefix[@]}" "$bin/pair" "$model" requests "--$mode") 2>&1 | tee "$out/results"
+(cd "$out" && timeout 15m "${prefix[@]}" "$bin/pair" "$model" requests "--$mode" "${extra[@]}") 2>&1 | tee "$out/results"
 python3 -B test/small_persistent/parity.py "$ref" "$out/results" "$mode" | tee "$out/summary"

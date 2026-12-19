@@ -46,10 +46,13 @@ static void ifn_swap_history(ifn_pair *p) {
     }
 }
 
-static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model) {
+static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model, bool pinned) {
     ifn_executor *w = &p->owner;
     ifn_small_requirements req = ifn_worker_requirements();
-    ifn_small_limits limits = {10ull << 30, 16u << 20, {0, 0}};
+    const size_t slot = 32u << 20;
+    if (pinned)
+        req.pinned_staging += 4 * slot;
+    ifn_small_limits limits = {10ull << 30, pinned ? 144u << 20 : 16u << 20, {0, 0}};
     for (int g = 0; g < 2; g++) {
         size_t total;
         if (cudaSetDevice(g) || cudaMemGetInfo(&limits.device[g], &total))
@@ -72,6 +75,11 @@ static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model) {
     if (!p->other.lane)
         return -1;
     for (int g = 0; g < 2; ++g) {
+        if (pinned) {
+            if (ifn_stage_reserve(w->stripe[g].team, g, slot))
+                return -1;
+            w->stripe[g].pinned = true;
+        }
         void **s = &p->other.state[g];
         if (ifn_small_cuda_sequence_create_range(g, IFN_P1_CONTEXT, 24 * g, 24 * g + 24, 0, s) ||
             ifn_small_cuda_sequence_share_dense(*s, w->sequence.state[g]) ||

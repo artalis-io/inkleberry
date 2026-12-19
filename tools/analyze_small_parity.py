@@ -10,7 +10,7 @@ from analyze_small_campaign import (analyze, device_spans, expert_events, expert
                                     stage_activity, stage_transfers)
 
 
-def measure(db, name, counters):
+def measure(db, name, counters, pinned=False):
     spans = list(db.execute("SELECT start,end FROM NVTX_EVENTS WHERE text=? AND end>start", (name,)))
     if len(spans) != 1:
         raise ValueError(f"Expected one {name} span")
@@ -25,7 +25,10 @@ def measure(db, name, counters):
         SELECT start,end,copyKind,srcKind,dstKind,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY
         WHERE start>=? AND end<=? ORDER BY start""", (a, b))
     traffic = stage_transfers(stages, copies, a, b)
-    windows, dma = expert_overlap(spans, expert_events(db, (a, b)))
+    events = expert_events(db, (a, b), whole=True) if pinned else expert_events(db, (a, b))
+    windows, dma = expert_overlap(spans, events)
+    if pinned and windows[0]["pageable_bytes"]:
+        raise ValueError("Pageable expert DMA in pinned run")
     dma["both_devices_union"] = windows[0]
     for i, row in enumerate(dma["devices"]):
         if row["pinned_bytes"] + row["pageable_bytes"] != int(counters[f"gpu{i}"]):
@@ -40,12 +43,14 @@ def measure(db, name, counters):
 
 
 def summarize(root):
+    lines = (root/"results").read_text().splitlines()
+    pinned = any(line.startswith("packing_s=") for line in lines)
     rows = [dict(p.split("=", 1) for p in line.split()) for line in
-            (root/"results").read_text().splitlines() if line.startswith(("arm=before ", "arm=packed "))]
+            lines if line.startswith(("arm=before ", "arm=packed "))]
     if [r["arm"] for r in rows] != ["before", "packed"] or any(r["rows"] != "8192" for r in rows):
         raise ValueError("Expected a complete contiguous and packed comparison")
     with closing(sqlite3.connect((root/"trace.sqlite").resolve().as_uri()+"?mode=ro", uri=True)) as db:
-        return {r["arm"]: measure(db, r["arm"], r) for r in rows}
+        return {r["arm"]: measure(db, r["arm"], r, pinned) for r in rows}
 
 
 if __name__ == "__main__":

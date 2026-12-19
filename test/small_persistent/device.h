@@ -59,6 +59,13 @@ int ifn_small_cuda_scan_drain(void *);
 int ifn_small_cuda_route_update(void *, int, int, const ifn_small_descriptor *);
 int ifn_small_cuda_maya_tc_picks(void *, unsigned long long *);
 int ifn_stage_open(void **, const int *);
+int ifn_stage_reserve(void *, int, size_t);
+#ifdef IFN_SMALL_PAIR_ROWS
+#include <cuda_runtime_api.h>
+int ifn_stage_pack(void *, int, size_t, const void *const *, const size_t *, const void **,
+                   cudaEvent_t *, double *);
+int ifn_small_cuda_scan_packed(void *, void *, const void *, size_t, cudaEvent_t);
+#endif
 int ifn_stage_close(void *);
 int ifn_stage_upload(void *, int, size_t, const void *const *, const size_t *, void **);
 #endif

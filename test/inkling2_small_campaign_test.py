@@ -399,6 +399,9 @@ class Continuation(unittest.TestCase):
             db.execute("CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(start,end,deviceId,srcKind,bytes,copyKind,dstKind)")
             db.executemany("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (?,?,?,?,?,1,2)", rows)
             db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (0,1,0,1,92160,1,2)")
+            whole = [(0, 1, 0, 1, nv), (1, 2, 1, 1, mx)]
+            db.executemany("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (?,?,?,?,?,1,2)", whole)
+            self.assertCountEqual(expert_events(db, (0, 2), whole=True), whole)
             events = expert_events(db, (0, 2), staged=True)
             self.assertCountEqual(list(checked_stage_events(events, tiers, chunk)), rows)
         for replacement in ([], [(1, 2, 1, 1, 165888)]*2, [(1, 2, 1, 0, 331776)], [(1, 2, 0, 1, 331776)]):
