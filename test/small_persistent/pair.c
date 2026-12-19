@@ -131,10 +131,11 @@ static int ifn_refill_trial(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
 #include "interleave.h"
 
 int main(int argc, char **argv) {
+    const bool scan = argc == 4 && !strcmp(argv[3], "--scan");
     const bool mixed = argc == 4 && !strcmp(argv[3], "--mixed");
     const bool serial = argc == 4 && !strcmp(argv[3], "--serial");
     const bool study = serial || (argc == 4 && !strcmp(argv[3], "--retention"));
-    if (argc != 3 && !study && !mixed)
+    if (argc != 3 && !study && !mixed && !scan)
         return 2;
 #ifdef IFN_SMALL_CACHE_CAPTURE
     if (argc != 3)
@@ -147,11 +148,11 @@ int main(int argc, char **argv) {
     const bool capture_only = false;
 #endif
     setbuf(stdout, NULL);
-    ifn_case cases[2] = {0};
+    ifn_case cases[6] = {0};
     FILE *f = fopen(argv[2], "r");
     if (!f)
         return 1;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < (scan ? 6 : 2); ++i) {
         for (int j = 0; j < 8192; ++j)
             if (fscanf(f, "%d", &cases[i].ids[j]) != 1)
                 return 1;
@@ -180,7 +181,20 @@ int main(int argc, char **argv) {
 #else
     const int panels[][4] = {{31, 47, 5, 7}, {1023, 1025, 10, 8}, {8192, 8192, 129, 129}};
 #endif
-    for (size_t i = 0; !bad && i < sizeof panels / sizeof *panels; i++) {
+    for (int k = 0; scan && !bad && k < 3; ++k) {
+        ifn_case *a = cases + 2 * k, *b = a + 1;
+        a->length = b->length = 8192;
+        a->count = b->count = 129;
+        p->study = p->retain = true;
+        printf("fixture=%d\n", k);
+        bad = ifn_panel(&c, a, NULL) || ifn_panel(&c, b, NULL);
+        for (int j = 0; !bad && j < 3; ++j) {
+            p->scan = j == 1;
+            puts(p->scan ? "scan" : "combined");
+            bad = ifn_panel(&c, a, b) || ifn_panel(&c, b, a);
+        }
+    }
+    for (size_t i = 0; !scan && !bad && i < sizeof panels / sizeof *panels; i++) {
         if ((study || mixed) && panels[i][0] != 8192)
             continue;
         ifn_case *a = cases, *b = cases + 1;
@@ -211,7 +225,7 @@ int main(int argc, char **argv) {
     if (fclose(trace))
         bad = 1;
 #endif
-    if (!bad && !capture_only && !study && !mixed) {
+    if (!bad && !capture_only && !study && !mixed && !scan) {
         p->local_gate = true;
         puts("local-gate control");
         bad = ifn_panel(&c, cases, cases + 1) || ifn_panel(&c, cases + 1, cases);

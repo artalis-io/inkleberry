@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Summarize a completed native pair run. Token and logit checks run inside C."""
+from itertools import product
+from statistics import median
 from math import ceil, isclose, isfinite
 from pathlib import Path
 import sys
@@ -10,9 +12,23 @@ def require(ok, label):
         raise ValueError(label)
 
 
+def scan_summary(arms):
+    # The two orders share prompts. Resample whole fixture pairs, keeping both
+    # directions and both neighbouring controls together (3**3 resamples).
+    for metric in arms[0][0]:
+        rows = [[p[metric] for p in arm] for arm in arms]
+        for name, row in zip(("before", "scan", "after"), rows):
+            print(metric, name, "median/min/max", *(round(f(row), 3) for f in (median, min, max)))
+        changes = [100 * (2*b/(a+c) - 1) for a,b,c in zip(*rows)]
+        estimates = sorted(median(changes[2*k+i] for k in sample for i in (0, 1))
+                           for sample in product(range(3), repeat=3))
+        print(metric, "paired % median and cluster bootstrap range",
+              *(round(v, 2) for v in (median(changes), estimates[0], estimates[-1])))
+
+
 def summarize(path, mode="pair"):
-    require(mode in ("pair", "mixed", "retention", "serial", "capture"), mode)
-    study = mode in ("serial", "retention")
+    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan"), mode)
+    study = mode in ("serial", "retention", "scan")
     lines = iter(Path(path).read_text().splitlines())
 
     def fields(*keys):
@@ -27,8 +43,11 @@ def summarize(path, mode="pair"):
             prompt = fields("prompt", "seconds")
             require(int(prompt["prompt"]) == length, prompt)
             prefill += float(prompt["seconds"])
+            require(float(prompt["seconds"]) > 0, prompt)
         if study:
             uploaded = int(fields("prompt_uploaded")["prompt_uploaded"])
+            if mode == "scan":
+                require(uploaded > 0, "missing prompt traffic")
         intervals = []
         counts = [n for _, n in members]
         for i in range(1, max(counts)):
@@ -58,7 +77,26 @@ def summarize(path, mode="pair"):
             gpu = fields("gpu", "used", "budget")
             require(int(gpu["gpu"]) == i and 0 < int(gpu["used"]) <= int(gpu["budget"]), gpu)
 
+        if mode == "scan" and groups:
+            return dict(prompt_s=prefill, total_s=prefill + elapsed, rate=useful/elapsed,
+                        p95_ms=tails[1], prompt_GiB=uploaded/2**30,
+                        decode_GiB=int(result["uploaded"])/2**30)
+
     require(next(lines) == "prepared", "worker initialization")
+    if mode == "scan":
+        row = (8192, 129)
+        arms = [[], [], []]
+        for k in range(3):
+            require(next(lines) == f"fixture={k}", "unexpected fixture")
+            for label in ("A", "B"):
+                panel(f"{k} {label}", [row])
+            for arm, name in zip(arms, ("combined", "scan", "combined")):
+                require(next(lines) == name, name)
+                for label in ("AB", "BA"):
+                    arm.append(panel(f"{k} {name} {label}", [row, row]))
+        require(next(lines, None) is None, "unexpected trailing data")
+        scan_summary(arms)
+        return
     if mode != "pair":
         row = (8192, 129)
         for label in ("A", "B"):

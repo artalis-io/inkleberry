@@ -7,16 +7,18 @@ set -euo pipefail
 bin=$(realpath "$1")
 mode=${3:-pair}
 program=pair
+fixture=--pair
 args=()
 case $mode in
     pair) ;;
     capture) program=capture ;;
+    scan) args+=(--scan); fixture=--scan ;;
     retention|serial|mixed) args+=("--$mode") ;;
     *) exit 2 ;;
 esac
 mkdir "$2"
 out=$(realpath "$2")
-python3 -B test/small_persistent/fixtures.py --pair "$HELD" "$CODE" >"$out/requests"
+python3 -B test/small_persistent/fixtures.py "$fixture" "$HELD" "$CODE" >"$out/requests"
 (cd "$bin" && sha256sum -c SHA256SUMS)
 sha256sum "$bin/$program" "$out/requests" >"$out/inputs.sha256"
 exec 9>>"$GPU_LOCK"

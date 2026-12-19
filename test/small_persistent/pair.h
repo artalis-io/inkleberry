@@ -28,7 +28,7 @@ typedef struct {
     float scores[2 * IFN_SMALL_VOCAB];
     uint64_t groups, distinct;
     ifn_pair_cost cost;
-    bool local_gate, retain, study, serial;
+    bool local_gate, retain, study, serial, scan;
 } ifn_pair;
 
 static void ifn_swap_history(ifn_pair *p) {
@@ -194,9 +194,13 @@ static ifn_status ifn_pair_prompt(void *ctx, unsigned slot, const int *ids, size
     ifn_pair *p = ctx;
     if (slot)
         ifn_swap_history(p);
-    for (int g = 0; g < 2; ++g)
+    for (int g = 0; g < 2; ++g) {
+        p->owner.stripe[g].scan_ahead = p->scan && n > 1;
         p->owner.stripe[g].retain_peer = p->retain && n > 1 && p->other.lane->position;
+    }
     ifn_status st = ifn_step(&p->owner, ids, n);
+    for (int g = 0; g < 2; ++g)
+        p->owner.stripe[g].scan_ahead = false;
     if (slot)
         ifn_swap_history(p);
     if (!st)

@@ -74,15 +74,27 @@ def replay(panels, modes):
         for step, layer, uses in events:
             base = layer * 384
             if step < 0:
+                # Only unvisited layers keep the credit. Subtract it before
+                # merging the old score into the newly visited layer.
+                bonus = 32 if mode == "scan" else 0
+                if bonus and layer == 0:
+                    scores = [v + bonus for v in scores]
+                    for pool in pools:
+                        pool.heap = [
+                            (scores[k], age, k) for k, age in pool.live.items()
+                        ]
+                        heapq.heapify(pool.heap)
                 for e in range(384):
                     prior = (
-                        scores[base + e]
+                        scores[base + e] - bonus
                         if mode != "last" and step == -1 and events[0][0] == -2
                         else 0
                     )
                     seed = min(28, math.isqrt(uses[e]) // 4 * 4)
                     scores[base + e] = (
-                        min(28, prior + seed) if mode == "sum" else max(seed, prior)
+                        min(28, prior + seed)
+                        if mode in ("sum", "scan")
+                        else max(seed, prior)
                     )
                     pool = pools[2 * (layer >= 40) + e % 2]
                     if e not in uses and base + e in pool.live:
@@ -153,6 +165,10 @@ if __name__ == "__main__":
         if list(zip(prompts, decode, strict=True)) != expected:
             raise ValueError("native expert traffic disagrees with trace replay")
         print("Verified eight prefill and decode panels")
+    if not args.serial:
+        for policy in ("sum", "scan"):
+            trial = replay(data + data[2:], ["last"] * 4 + [policy] * 2)
+            print("after matched controls", policy, trial[-2:])
     print("last", baseline)
     for policy in ("max", "sum", "decay"):
         print(policy, replay(data, [policy] * 4))

@@ -18,7 +18,7 @@ typedef struct {
     void *work, *team;
     int gpu;
 #ifdef IFN_SMALL_PAIR_ROWS
-    bool retain_peer;
+    bool retain_peer, scan_ahead;
 #endif
     ifn_slot_pool pool[2];
     uint8_t live[48][384], score[48][384];
@@ -41,6 +41,12 @@ static unsigned ifn_victim(ifn_stripe *s, ifn_slot_pool *pool, int layer) {
         if (l == layer)
             continue;
         unsigned rank = s->score[l][e];
+#ifdef IFN_SMALL_PAIR_ROWS
+        /* During a forward scan, prefer victims already consumed. The
+         * 0..31 decode score still orders victims inside each class. */
+        if (s->scan_ahead && l > layer)
+            rank += 32;
+#endif
         uint64_t age = s->stamp[l][e];
         if (rank < low || (rank == low && age < oldest)) {
             low = rank;
