@@ -35,6 +35,10 @@ typedef struct {
     bool (*interrupt)(void *, size_t);
     void *request;
     int split;
+#ifdef IFN_SMALL_PAIR_ROWS
+    int (*boundary)(void *,size_t);
+    void *schedule;
+#endif
     void *probe;
     void (*observe)(void *, const float *, size_t);
     void (*reset_probe)(void *, bool);
@@ -47,6 +51,10 @@ static ifn_status ifn_load_layer(void *ctx, size_t l, const uint8_t **out) {
         w->split = (int)l;
         return IFN_CANCELLED;
     }
+#ifdef IFN_SMALL_PAIR_ROWS
+    if (l && w->boundary && w->sequence.lane->resident && w->boundary(w->schedule, l))
+        return IFN_GPU_ERROR;
+#endif
     memcpy(out, w->model->layer[l], sizeof w->model->layer[l]);
     return IFN_OK;
 }

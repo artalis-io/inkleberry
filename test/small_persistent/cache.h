@@ -17,6 +17,9 @@ typedef struct {
 typedef struct {
     void *work, *team;
     int gpu;
+#ifdef IFN_SMALL_PAIR_ROWS
+    bool retain_peer;
+#endif
     ifn_slot_pool pool[2];
     uint8_t live[48][384], score[48][384];
     uint64_t stamp[48][384], clock, hits, uploads, bytes;
@@ -98,7 +101,10 @@ static int ifn_refill(ifn_stripe *s, const ifn_small_mapped *m, int l, const ifn
         s->stamp[l][e] = ++s->clock;
         if (prompt) {
             unsigned rank = d->tail[e] / 32;
-            s->score[l][e] = rank < 7 ? rank : 7;
+#ifdef IFN_SMALL_PAIR_ROWS
+            if (!s->retain_peer)
+#endif
+                s->score[l][e] = rank < 7 ? rank : 7;
             s->hits += d->uses[e] - 1;
         } else {
             unsigned score = s->score[l][e] + 4;
@@ -115,6 +121,10 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
     ifn_demand d[2] = {0};
     if (!picks)
         return -1;
+#ifdef IFN_SMALL_CACHE_CAPTURE
+    if (ifn_record_picks(l, picks, count, prompt))
+        return -1;
+#endif
     unsigned misses = 0;
     for (int i = 0; i < count; i++) {
         int e = picks[i];
@@ -142,7 +152,13 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
             int g = e & 1;
             unsigned n = (unsigned)sqrt(d[g].uses[e]) / 4;
             /* Seed decode independently of the prompt scan retention rank. */
-            s[g].score[l][e] = 4 * (n > 7 ? 7 : n);
+            unsigned seed = 4 * n;
+#ifdef IFN_SMALL_PAIR_ROWS
+            /* The current layer is eviction-ineligible during its entire scan. */
+            if (s[g].retain_peer)
+                seed += s[g].score[l][e];
+#endif
+            s[g].score[l][e] = seed > 28 ? 28 : seed;
         }
     }
     return errors[0] || errors[1];

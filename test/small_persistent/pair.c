@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #define _POSIX_C_SOURCE 200809L
+#ifdef IFN_SMALL_CACHE_CAPTURE
+#include "capture.h"
+#endif
 #include "pair.h"
 #include "sha256.h"
 #include <stdio.h>
@@ -41,6 +44,7 @@ static int ifn_panel(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
     ifn_small_ticket tickets[2];
     double elapsed = 0;
     int useful = 0;
+    uint64_t before = w->stripe[0].bytes + w->stripe[1].bytes;
     uint64_t groups = p->groups, distinct = p->distinct;
     for (unsigned i = 0; i < (b ? 2u : 1u); ++i) {
         ifn_case *r = rows[i];
@@ -54,6 +58,8 @@ static int ifn_panel(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
     int length = b && b->count > a->count ? b->count : a->count;
     p->cost = (ifn_pair_cost){0};
     uint64_t bytes = w->stripe[0].bytes + w->stripe[1].bytes;
+    if (p->study)
+        printf("prompt_uploaded=%llu\n", (unsigned long long)(bytes - before));
     for (int t = 1; t < length; ++t) {
         bool both = t < a->count && b && t < b->count;
         double start = ifn_now();
@@ -75,13 +81,14 @@ static int ifn_panel(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
         }
         printf("step=%d active=%d ms=%.6f\n", t, both ? 2 : 1, dt * 1e3);
     }
-    if (p->groups - groups != (b ? 48ull * ((a->count < b->count ? a->count : b->count) - 1) : 0))
+    if (p->groups - groups !=
+        (b && !p->serial ? 48ull * ((a->count < b->count ? a->count : b->count) - 1) : 0))
         return 1;
     printf("width=%d useful=%d seconds=%.6f rate=%.3f groups=%llu distinct=%llu uploaded=%llu\n",
            b ? 2 : 1, useful, elapsed, useful / elapsed, (unsigned long long)(p->groups - groups),
            (unsigned long long)(p->distinct - distinct),
            (unsigned long long)(w->stripe[0].bytes + w->stripe[1].bytes - bytes));
-    if (b)
+    if (b && !p->serial)
         printf("attention=%.6f select=%.6f stage=%.6f finish=%.6f conv=%.6f head=%.6f\n",
                p->cost.attention, p->cost.select, p->cost.stage, p->cost.finish, p->cost.conv,
                p->cost.head);
@@ -121,9 +128,24 @@ static int ifn_refill_trial(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
            ifn_small_detach(c, peer, false) || ifn_small_detach(c, replacement, false);
 }
 
+#include "interleave.h"
+
 int main(int argc, char **argv) {
+    const bool mixed = argc == 4 && !strcmp(argv[3], "--mixed");
+    const bool serial = argc == 4 && !strcmp(argv[3], "--serial");
+    const bool study = serial || (argc == 4 && !strcmp(argv[3], "--retention"));
+    if (argc != 3 && !study && !mixed)
+        return 2;
+#ifdef IFN_SMALL_CACHE_CAPTURE
     if (argc != 3)
         return 2;
+    const bool capture_only = true;
+    trace = fopen("picks.bin", "wbx");
+    if (!trace)
+        return 1;
+#else
+    const bool capture_only = false;
+#endif
     setbuf(stdout, NULL);
     ifn_case cases[2] = {0};
     FILE *f = fopen(argv[2], "r");
@@ -153,19 +175,43 @@ int main(int argc, char **argv) {
                           {{0}},
                           false,
                           false};
+#ifdef IFN_SMALL_CACHE_CAPTURE
+    const int panels[][4] = {{8192, 8192, 129, 129}};
+#else
     const int panels[][4] = {{31, 47, 5, 7}, {1023, 1025, 10, 8}, {8192, 8192, 129, 129}};
+#endif
     for (size_t i = 0; !bad && i < sizeof panels / sizeof *panels; i++) {
+        if ((study || mixed) && panels[i][0] != 8192)
+            continue;
         ifn_case *a = cases, *b = cases + 1;
         a->length = panels[i][0];
         b->length = panels[i][1];
         a->count = panels[i][2];
         b->count = panels[i][3];
-        bad = ifn_panel(&c, a, NULL) || ifn_panel(&c, b, NULL) || ifn_panel(&c, a, b) ||
-              ifn_panel(&c, b, a) || ifn_refill_trial(&c, a, b);
+        p->study = study;
+        p->serial = serial;
+        bad = ifn_panel(&c, a, NULL) || ifn_panel(&c, b, NULL);
+        if (mixed) {
+            p->retain = true;
+            if (!bad)
+                bad = ifn_mixed(&c, a, b) || ifn_mixed(&c, b, a);
+            break;
+        }
+        bad = bad || ifn_panel(&c, a, b) || ifn_panel(&c, b, a);
+        if (study) {
+            for (int j = 0; !bad && j < 2; ++j) {
+                p->retain = j == 0;
+                puts(p->retain ? "combined" : "control");
+                bad = ifn_panel(&c, a, b) || ifn_panel(&c, b, a);
+            }
+        } else if (!bad && !capture_only)
+            bad = ifn_refill_trial(&c, a, b);
     }
-    /* Close the bracket with the original local-staging control on
-     * the same 8K IDs and output budget, without reloading the model. */
-    if (!bad) {
+#ifdef IFN_SMALL_CACHE_CAPTURE
+    if (fclose(trace))
+        bad = 1;
+#endif
+    if (!bad && !capture_only && !study && !mixed) {
         p->local_gate = true;
         puts("local-gate control");
         bad = ifn_panel(&c, cases, cases + 1) || ifn_panel(&c, cases + 1, cases);

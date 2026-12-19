@@ -11,14 +11,15 @@ fi
 flags=(LONG_PROMPT EXTENDED_PROMPT RESIDENT_FRAMES MACRO_PROMPT PASS_22016 VERIFY_ROWS LOOKUP_TARGET GREEDY_LANES PARALLEL_SOFTCAP DEVICE_ROWS ATTENTION_TILE=512 WIDE_DENSE ROW_DOTS PARALLEL_ROWS ROW_LIMIT=8)
 case ${2:-run} in
     pair) target=pair; flags+=(PAIR_ROWS) ;;
+    capture) target=capture; flags+=(PAIR_ROWS CACHE_CAPTURE) ;;
     run|boundaries|faults) target=${2:-run} ;;
     *) exit 2 ;;
 esac
 "${CC:-gcc}" -std=c11 -O2 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fopenmp -flto \
     -Iinclude -Isrc -Isrc/core -Isrc/engine -Isrc/infer -Isrc/model -Isrc/cpu -Isrc/platform -Itest -I.build -I"$out" -I"$cuda/include" \
-    "${flags[@]/#/-DIFN_SMALL_}" -DIFN_CPU_HAVE_AVX2 "test/small_persistent/$target.c" \
+    "${flags[@]/#/-DIFN_SMALL_}" -DIFN_CPU_HAVE_AVX2 "test/small_persistent/${target/capture/pair}.c" \
     test/inkling2_small_moe.c src/cpu/attention.c "$out/decoder_exp.c" src/cpu/forward.c \
     src/cpu/weights.c src/cpu/weight_decode.c src/cpu/simd.c "$out/small-avx2.o" \
     src/engine/small/plan.c src/engine/small/greedy.c src/model/small/{small_checkpoint,mapped}.c libinkleberry.a \
-    -L"$out" -L"$cuda/lib64" -Wl,-rpath,'$ORIGIN' -Wl,-rpath,"$cuda/lib64" \
+    -L"$out" -L"$cuda/lib64" -Wl,-rpath,\$ORIGIN -Wl,-rpath,"$cuda/lib64" \
     -l:persistent.so -l:frame.so -l:stage.so -lcudart -lm -o "$out/$target"

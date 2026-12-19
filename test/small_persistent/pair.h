@@ -28,7 +28,7 @@ typedef struct {
     float scores[2 * IFN_SMALL_VOCAB];
     uint64_t groups, distinct;
     ifn_pair_cost cost;
-    bool local_gate;
+    bool local_gate, retain, study, serial;
 } ifn_pair;
 
 static void ifn_swap_history(ifn_pair *p) {
@@ -194,6 +194,8 @@ static ifn_status ifn_pair_prompt(void *ctx, unsigned slot, const int *ids, size
     ifn_pair *p = ctx;
     if (slot)
         ifn_swap_history(p);
+    for (int g = 0; g < 2; ++g)
+        p->owner.stripe[g].retain_peer = p->retain && n > 1 && p->other.lane->position;
     ifn_status st = ifn_step(&p->owner, ids, n);
     if (slot)
         ifn_swap_history(p);
@@ -204,6 +206,15 @@ static ifn_status ifn_pair_prompt(void *ctx, unsigned slot, const int *ids, size
 
 static ifn_status ifn_pair_advance(void *ctx, unsigned mask, const int *ids, int *next) {
     ifn_pair *p = ctx;
+    if (mask == 3 && p->serial) {
+        for (unsigned i = 0; i < 2; ++i) {
+            ifn_status st = ifn_pair_prompt(p, i, ids + i, 1, next + i);
+            if (st)
+                return st;
+            memcpy(p->scores + i * IFN_SMALL_VOCAB, p->owner.logits, sizeof p->owner.logits);
+        }
+        return IFN_OK;
+    }
     if (mask == 3) {
         ifn_status st = ifn_pair_step(p, ids);
         if (!st)
