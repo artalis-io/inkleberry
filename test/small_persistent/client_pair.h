@@ -4,14 +4,20 @@
 
 typedef struct {
     int32_t ids[8192], want[512];
-    unsigned seen;
+    unsigned seen, cancel_at;
+    double previous, max_gap;
 } ifn_oracle;
 
 static uint32_t ifn_check_id(void *ctx, const ifn_infer_event_v1 *ev) {
     ifn_oracle *o = (ifn_oracle *)ctx;
     IFN_CHECK(ev->sequence == o->seen && o->seen < 512 && ev->token_count == 1 &&
               ev->tokens[0] == o->want[o->seen]);
-    ++o->seen;
+    double now = ifn_now();
+    if (o->previous && now - o->previous > o->max_gap)
+        o->max_gap = now - o->previous;
+    o->previous = now;
+    if (++o->seen == o->cancel_at)
+        return IFN_CALLBACK_CANCEL;
     return IFN_CALLBACK_CONTINUE;
 }
 
@@ -27,7 +33,8 @@ static void ifn_make_member(ifn_infer_batch_member_v1 *m, ifn_oracle *o, unsigne
     cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
     cfg.max_output_tokens = count;
     IFN_INFER_INIT(*m);
-    o->seen = 0;
+    o->seen = o->cancel_at = 0;
+    o->previous = o->max_gap = 0;
     m->context = o;
     m->emit = ifn_check_id;
     IFN_CHECK(!api->request_create(session, &in, &cfg, &m->request, NULL));
@@ -40,7 +47,7 @@ static void ifn_result_check(ifn_infer_batch_member_v1 *m, unsigned n, ifn_statu
               res.generated_tokens == n && ((ifn_oracle *)m->context)->seen == n);
 }
 
-static void ifn_pair_check(const char *path) {
+static void ifn_pair_check(const char *path, bool interleave) {
     static ifn_oracle rows[3];
     FILE *f = fopen(path, "r");
     IFN_CHECK(f);
@@ -94,12 +101,18 @@ static void ifn_pair_check(const char *path) {
         IFN_CHECK(!refill->retire(b, tickets[slot], NULL));
         IFN_CHECK(!api->request_close(&m[slot].request, NULL));
         ifn_make_member(m + slot, rows + 2, 135);
+        IFN_CHECK(rows[1].seen == 131);
+        rows[1].max_gap = 0;
         start = ifn_now();
         IFN_CHECK(!refill->admit(b, slot, m + slot, &fresh, NULL));
         double delay = ifn_now() - start;
+        unsigned advanced = rows[1].seen - 131;
+        IFN_CHECK(advanced == (interleave ? 47u : 0u));
         IFN_CHECK(fresh.generation > tickets[slot].generation);
         IFN_CHECK(refill->retire(b, tickets[slot], NULL) == IFN_INFER_INVALID_STATE);
-        for (unsigned j = 0; j < 134; j++)
+        IFN_CHECK(!refill->step(b, NULL));
+        double gap = rows[1].max_gap;
+        for (unsigned j = 1; j < 134; j++)
             IFN_CHECK(!refill->step(b, NULL));
         ifn_result_check(m + peer, 265, IFN_OK);
         ifn_result_check(m + slot, 135, IFN_OK);
@@ -109,7 +122,9 @@ static void ifn_pair_check(const char *path) {
                   !api->request_close(&m[1].request, NULL));
         IFN_CHECK(api->session_close(&session, NULL) == IFN_BUSY);
         IFN_CHECK(!batch->close(&b, NULL));
-        printf("slot=%u tokens=530 initial_pair_rate=%.3f refill_s=%.3f\n", slot, rate, delay);
+        printf(
+            "slot=%u tokens=530 initial_pair_rate=%.3f refill_s=%.3f progress=%u max_gap_ms=%.3f\n",
+            slot, rate, delay, advanced, gap * 1000);
     }
     ifn_make_member(m, rows, 7);
     ifn_make_member(m + 1, rows + 1, 3);
@@ -120,5 +135,28 @@ static void ifn_pair_check(const char *path) {
     ifn_result_check(m + 1, 3, IFN_OK);
     IFN_CHECK(!batch->close(&b, NULL));
     IFN_CHECK(!api->request_close(&m[0].request, NULL) && !api->request_close(&m[1].request, NULL));
+    if (interleave) {
+        /* Seal a cancelled or exhausted peer inside admission. Both retain
+         * their tickets until the outer prompt returns. */
+        for (unsigned cancel = 0; cancel < 2; ++cancel) {
+            ifn_make_member(m, rows, cancel ? 64 : 4);
+            rows[0].cancel_at = cancel ? 4 : 0;
+            members.count = 1;
+            IFN_CHECK(!batch->create(session, &cfg, members, &b, NULL));
+            IFN_CHECK(!batch->prepare(b, NULL));
+            ifn_infer_batch_ticket_v1 t[2];
+            IFN_CHECK(!refill->begin(b, t, 1, NULL));
+            ifn_make_member(m + 1, rows + 1, 2);
+            IFN_CHECK(!refill->admit(b, 1, m + 1, t + 1, NULL));
+            ifn_result_check(m, 4, cancel ? IFN_CANCELLED : IFN_OK);
+            IFN_CHECK(!refill->retire(b, t[0], NULL));
+            IFN_CHECK(!refill->step(b, NULL));
+            ifn_result_check(m + 1, 2, IFN_OK);
+            IFN_CHECK(!batch->close(&b, NULL));
+            IFN_CHECK(!api->request_close(&m[0].request, NULL) &&
+                      !api->request_close(&m[1].request, NULL));
+        }
+        puts("P4 peer cancellation and completion passed");
+    }
     puts("P4 refill passed");
 }

@@ -11,6 +11,8 @@ flags=(LONG_PROMPT EXTENDED_PROMPT RESIDENT_FRAMES MACRO_PROMPT PASS_22016 VERIF
 case ${3:-singleton} in
     singleton) ;;
     pair) flags+=(PAIR_ROWS) ;;
+    pair-interleave) flags+=(PAIR_ROWS INTERLEAVE) ;;
+    pair-interleave-aging) flags+=(PAIR_ROWS INTERLEAVE PAIR_AGING) ;;
     pair-aging) flags+=(PAIR_ROWS PAIR_AGING) ;;
     *) exit 2 ;;
 esac

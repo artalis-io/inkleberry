@@ -176,10 +176,50 @@ ifn_status ifn_small_worker_retire(ifn_small_worker *worker) {
 }
 
 #ifdef IFN_SMALL_PAIR_ROWS
+#ifdef IFN_SMALL_INTERLEAVE
+#include "borrow.h"
+
+typedef struct {
+    ifn_small_cohort *cohort;
+    ifn_small_ticket peer;
+    const ifn_small_peer_sink *sink;
+    size_t layer;
+} ifn_small_yield;
+
+static int ifn_yield_peer(void *ctx, size_t layer) {
+    ifn_small_yield *y = ctx;
+    if (layer != ++y->layer)
+        return 1;
+    if (!y->sink->ready(y->sink->context))
+        return 0;
+    if (ifn_borrow_decode(y->cohort, y->peer))
+        return 1;
+    y->sink->emit(y->sink->context, y->cohort->lanes[y->peer.slot].token);
+    return 0;
+}
+#endif
+
 ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned slot, const int32_t *ids, size_t n,
-                                  size_t count, int32_t *id) {
+                                  size_t count, int32_t *id, const ifn_small_peer_sink *sink) {
     ifn_small_ticket ticket;
+#ifdef IFN_SMALL_INTERLEAVE
+    ifn_executor *owner = &w->pair.owner;
+    if (slot >= 2 || owner->boundary || owner->schedule)
+        return IFN_GPU_ERROR;
+    unsigned peer = 1 - slot;
+    ifn_small_yield y = {&w->cohort, {w->cohort.lanes[peer].generation, peer}, sink, 0};
+    if (sink && n > 1) {
+        owner->schedule = &y;
+        owner->boundary = ifn_yield_peer;
+    }
+#else
+    (void)sink;
+#endif
     ifn_status rc = ifn_small_admit(&w->cohort, slot, ids, n, count, &ticket);
+#ifdef IFN_SMALL_INTERLEAVE
+    owner->boundary = NULL;
+    owner->schedule = NULL;
+#endif
     if (!rc) {
         w->paired = 0;
         *id = w->cohort.lanes[slot].token;

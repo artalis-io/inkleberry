@@ -2,6 +2,7 @@
 /* Black-box installed consumer. Only use the v1 table and plain token IDs. */
 #define _POSIX_C_SOURCE 200809L
 #include <ifn_infer.h>
+#include <stdbool.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -222,7 +223,7 @@ static void ifn_chat_check(void) {
 
 int main(int argc, char **argv) {
     setbuf(stdout, NULL);
-    IFN_CHECK(argc == 3 || argc == 4);
+    IFN_CHECK(argc == 3 || argc == 4 || (argc == 5 && !strcmp(argv[4],"--interleave")));
     FILE *f = fopen(argv[2], "r");
     IFN_CHECK(f);
     for (size_t i = 0; i < 8192; ++i)
@@ -261,8 +262,8 @@ int main(int argc, char **argv) {
     start = ifn_now();
     IFN_CHECK(!api->session_prepare(session, NULL));
     printf("prepare=%.3f\n", ifn_now() - start);
-    if (argc == 4)
-        ifn_pair_check(argv[3]);
+    if (argc >= 4)
+        ifn_pair_check(argv[3],argc == 5);
     ifn_raw(8192, 512, 1, 0);
     ifn_raw(32, 4, 2, 0);
     long delays[] = {-1, 300, 4800};

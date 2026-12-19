@@ -174,8 +174,19 @@ static void ifn_deliver(ifn_small_slot *slot, int32_t id) {
         ifn_seal(slot, IFN_OK, id == 200006);
 }
 
+static bool ifn_peer_ready(void *ctx) {
+    ifn_small_slot *peer = ctx;
+    if (!peer->done && ifn_infer_request_cancelled(peer->member.request))
+        ifn_seal(peer, IFN_CANCELLED, false);
+    return !peer->done;
+}
+
+static void ifn_peer_emit(void *ctx, int32_t id) {
+    ifn_deliver(ctx, id);
+}
+
 static ifn_status ifn_child_prompt(ifn_infer_batch *b, unsigned i,
-                                   ifn_infer_batch_ticket_v1 *ticket) {
+                                   ifn_infer_batch_ticket_v1 *ticket, bool replacement) {
     ifn_small_slot *slot = b->slots + i;
     ifn_infer_request *r = slot->member.request;
     ++slot->generation;
@@ -186,9 +197,14 @@ static ifn_status ifn_child_prompt(ifn_infer_batch *b, unsigned i,
     if (ifn_infer_request_cancelled(r)) {
         ifn_seal(slot, IFN_CANCELLED, false);
     } else {
+        /* Only explicit refill may advance an existing peer. Never emit
+         * extra tokens inside initial begin or one-shot execution. */
+        ifn_small_slot *peer = b->slots + (1 - i);
+        const ifn_small_peer_sink sink = {peer, ifn_peer_ready, ifn_peer_emit};
         int32_t id;
         if (ifn_small_worker_admit(((ifn_small_session *)b->session)->worker, i, r->tokens,
-                                   r->token_count, r->config.max_output_tokens, &id))
+                                   r->token_count, r->config.max_output_tokens, &id,
+                                   replacement && peer->native && !peer->done ? &sink : NULL))
             return ifn_child_fault(b);
         slot->native = true;
         ifn_infer_request_prefilled(r, r->token_count);
@@ -231,7 +247,7 @@ static ifn_status ifn_begin_small(ifn_infer_batch *b, ifn_infer_batch_ticket_v1 
     b->refill = true;
     ifn_status rc = IFN_OK;
     for (unsigned i = 0; i < n && !rc; i++)
-        rc = ifn_child_prompt(b, i, tickets + i);
+        rc = ifn_child_prompt(b, i, tickets + i, false);
     return ifn_leave(b->session, rc, e);
 }
 
@@ -249,7 +265,7 @@ static ifn_status ifn_run_child(ifn_infer_batch *b, ifn_infer_error_v1 *e) {
     ifn_status rc = IFN_OK;
     for (unsigned i = 0; i < 2 && !rc; i++)
         if (b->slots[i].member.request)
-            rc = ifn_child_prompt(b, i, NULL);
+            rc = ifn_child_prompt(b, i, NULL, false);
     while (!rc && b->state == IFN_BATCH_RUNNING)
         rc = ifn_child_tick(b);
     return ifn_leave(b->session, rc, e);
@@ -276,7 +292,7 @@ static ifn_status ifn_admit_small(ifn_infer_batch *b, uint32_t i,
     if (!rc) {
         slot->member = *m;
         m->request->batch = b;
-        rc = ifn_child_prompt(b, i, ticket);
+        rc = ifn_child_prompt(b, i, ticket, true);
     }
     return ifn_leave(b->session, rc, e);
 }

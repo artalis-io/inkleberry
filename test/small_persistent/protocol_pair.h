@@ -4,9 +4,14 @@ static bool fail_admission;
 static unsigned attached;
 
 ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned i, const int32_t *ids, size_t n,
-                                  size_t count, int32_t *id) {
+                                  size_t count, int32_t *id, const ifn_small_peer_sink *sink) {
     IFN_CHECK(w == &worker && i < 2 && !(attached & (1u << i)) && n == 1 && ids[0] == 42 &&
               count == 2);
+    if (sink) {
+        IFN_CHECK(sink->ready(sink->context));
+        sink->emit(sink->context, 200006);
+        IFN_CHECK(!sink->ready(sink->context));
+    }
     if (fail_admission)
         return IFN_GPU_ERROR;
     attached |= 1u << i;
@@ -56,7 +61,8 @@ static void ifn_check_refill(ifn_infer_session *s, ifn_infer_input_v1 *in,
     IFN_CHECK(f->begin(b, tickets, 1, NULL) == IFN_INVALID_ARGUMENT);
     IFN_CHECK(!f->begin(b, tickets, 2, NULL) && attached == 1);
     IFN_CHECK(a->run(b, NULL) == IFN_INFER_INVALID_STATE);
-    IFN_CHECK(!f->step(b, NULL));
+    if (!fail)
+        IFN_CHECK(!f->step(b, NULL));
     IFN_CHECK(!f->retire(b, tickets[1], NULL));
     IFN_CHECK(!api->request_close(&m[1].request, NULL));
     IFN_CHECK(!api->request_create(s, in, &cfg, &m[1].request, NULL));
