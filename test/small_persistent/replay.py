@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Offline replay of the native 8K A, B, AB, BA expert pick trace."""
 
+import argparse
 from array import array
 from collections import Counter
 import heapq
 import math
 from pathlib import Path
 import struct
-import sys
 
 
 def load(path):
@@ -111,14 +111,41 @@ def replay(panels, modes):
     return results
 
 
+def alternating(data):
+    # Reuse isolated routes, visiting all 48 layers on one history before
+    # switching to its peer. The two ordered prefill scans stay unchanged.
+    panels = data[:2]
+    for pair, first, second in (
+        (data[2], data[0], data[1]),
+        (data[3], data[1], data[0]),
+    ):
+        events = pair[:96]
+        for offset in range(48, len(first), 48):
+            events.extend(first[offset : offset + 48])
+            events.extend(second[offset : offset + 48])
+        panels.append(events)
+    return panels
+
+
 if __name__ == "__main__":
-    data = load(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--serial", action="store_true", help="alternate independent scalar steps"
+    )
+    parser.add_argument("trace", type=Path)
+    parser.add_argument(
+        "results", type=Path, nargs="?", help="verify the corresponding eight-panel run"
+    )
+    args = parser.parse_args()
+    data = load(args.trace)
+    if args.serial:
+        data = alternating(data)
     baseline = replay(data, ["last"] * 4)
-    if len(sys.argv) == 3:
+    if args.results:
         # The hardware study continues with combined AB/BA then control AB/BA.
         panels = data + data[2:] * 2
         expected = replay(panels, ["last"] * 4 + ["sum"] * 2 + ["last"] * 2)
-        lines = Path(sys.argv[2]).read_text().splitlines()
+        lines = args.results.read_text().splitlines()
         prompts = [
             int(s.split("=")[1]) for s in lines if s.startswith("prompt_uploaded=")
         ]

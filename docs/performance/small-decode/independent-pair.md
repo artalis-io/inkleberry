@@ -146,3 +146,6 @@ experts from both prompts. Measure the same inputs under interleaved scalar
 decode to separate cache pressure from grouped execution costs. Require
 bounded prefill interference and matched numerical checks before admitting
 a prompt alongside live decode.
+
+See the [retention and interference study](pair-retention.md) for the matched
+alternating scalar control and the layer-boundary prefill experiment.
