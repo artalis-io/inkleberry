@@ -22,7 +22,7 @@ def check(ok, detail):
         raise RuntimeError(detail)
 
 
-def qualify(port, key, mixed):
+def qualify(port, key, mixed, pid):
     def send(path, data, auth=True):
         client = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         headers = {"Content-Type": "application/json", "Connection": "close"}
@@ -65,6 +65,29 @@ def qualify(port, key, mixed):
                 return values
             time.sleep(0.1)
         raise RuntimeError(f"expected {count} retirements")
+
+    def drained(target):
+        deadline = time.monotonic() + 10
+        while True:
+            final = retired(target)
+            if not any(
+                final["ifn_" + name]
+                for name in (
+                    "http_retained_responses",
+                    "serving_retained_jobs",
+                    "serving_active_jobs",
+                    "serving_queued_jobs",
+                )
+            ):
+                break
+            check(time.monotonic() < deadline, "retained work after final replay")
+            time.sleep(0.05)
+        check(
+            final["ifn_serving_ready"]
+            and final["ifn_serving_jobs_admitted_total"] == target
+            and not final["ifn_http_observation_dropped_total"],
+            "incomplete cleanup",
+        )
 
     path = "/v1/chat/completions"
 
@@ -237,7 +260,13 @@ def qualify(port, key, mixed):
 
         # Synchronize with live work instead of guessing when a prompt starts.
         count = 9
-        for wave in range(3):
+        waves = 3
+        samples = []
+        if mixed == "--sustained":
+            import http_resources
+
+            waves = http_resources.WAVES
+        for wave in range(waves):
             started = Event()
             survivor = pool.submit(consume, None, False, started)
             check(started.wait(15), "survivor did not start")
@@ -267,6 +296,10 @@ def qualify(port, key, mixed):
             current = retired(count)
             check(refills(current) - refills(after) == 7, "lost live admissions")
             after = current
+            if mixed == "--sustained":
+                drained(count)
+                samples.append(http_resources.snapshot(pid))
+                print(json.dumps({"wave": wave, "idle": samples[-1]}))
             print(
                 json.dumps(
                     {
@@ -278,32 +311,14 @@ def qualify(port, key, mixed):
                 )
             )
     check(regular(short) == replay, "post-pressure replay mismatch")
-    deadline = time.monotonic() + 10
-    while True:
-        final = retired(count + 1)
-        if not any(
-            final["ifn_" + name]
-            for name in (
-                "http_retained_responses",
-                "serving_retained_jobs",
-                "serving_active_jobs",
-                "serving_queued_jobs",
-            )
-        ):
-            break
-        check(time.monotonic() < deadline, "retained work after final replay")
-        time.sleep(0.05)
-    check(
-        final["ifn_serving_ready"]
-        and final["ifn_serving_jobs_admitted_total"] == count + 1
-        and not final["ifn_http_observation_dropped_total"],
-        "incomplete cleanup",
-    )
+    drained(count + 1)
+    if samples:
+        print(json.dumps({"idle_growth": http_resources.growth(samples)}))
     print(json.dumps({"retired": count + 1, "ready": True, "retained": 0}))
 
 
 def main(server, provider, model, manifest, mode=None):
-    check(mode in (None, "--mixed"), "expected --mixed")
+    check(mode in (None, "--mixed", "--sustained"), "expected --mixed or --sustained")
     pins = re.findall(r'"([0-9a-f]{64})"', Path(manifest).read_text())
     check(len(pins) == 28, "expected the pinned Small manifest")
     key = secrets.token_hex(32)
@@ -332,7 +347,7 @@ def main(server, provider, model, manifest, mode=None):
         check(select.select([proc.stdout], [], [], 360)[0], "startup deadline")
         line = proc.stdout.readline()
         check(line, "startup failed")
-        qualify(json.loads(line)["port"], key, mode)
+        qualify(json.loads(line)["port"], key, mode, proc.pid)
     finally:
         if proc.poll() is None:
             proc.terminate()

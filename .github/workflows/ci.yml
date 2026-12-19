@@ -26,6 +26,7 @@ jobs:
         run: |
           CC=${{ matrix.cc }} bash test/small_persistent/protocol.sh
           python3 test/small_persistent/recovery.py --check
+          python3 -B test/small_persistent/test_http_resources.py
       - name: Verify isolated production build and CUDA provenance
         if: matrix.os == 'ubuntu-24.04' && matrix.cc == 'gcc'
         run: make reference-free-check CC=${{ matrix.cc }} CXX=${{ matrix.cxx }}
