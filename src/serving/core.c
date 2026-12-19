@@ -608,14 +608,17 @@ ifn_serving_status ifn_serving_worker_bind(ifn_serving *s, const ifn_infer_api_v
             memcmp(caps.execution_profile.data, s->config.execution_profile,
                    caps.execution_profile.bytes))
             return IFN_SERVING_PROVIDER_ERROR;
-        raw = NULL;
+        s->batch_api = batch;
+    }
+    /* Fixed membership and refill have mutually exclusive lifecycle tables. */
+    if (s->config.policy && !s->config.refill) {
+        const void *raw = NULL;
         if (api->query_extension(IFN_INFER_EXT_BATCH_LIFECYCLE_API, 1, &raw, NULL) || !raw)
             return IFN_SERVING_PROVIDER_ERROR;
         const ifn_infer_batch_lifecycle_api_v1 *life = raw;
         if (life->struct_size < sizeof *life || life->version != 1 || !life->begin || !life->step ||
             !life->retire)
             return IFN_SERVING_PROVIDER_ERROR;
-        s->batch_api = batch;
         s->lifecycle_api = life;
     }
     if (s->config.refill && !s->config.prefill_slices) {

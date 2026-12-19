@@ -118,9 +118,33 @@ static int ifn_serve_authorize(void *context, ifn_infer_bytes authorization, cha
     return 1;
 }
 
+/* Small verifies its pinned shards internally. Compare the resulting
+ * fingerprint and tokenizer with operator expectations before preparation. */
+static bool ifn_serve_matches(ifn_infer_bytes actual, const char *expected) {
+    return actual.data && expected && actual.bytes == strlen(expected) &&
+           !memcmp(actual.data, expected, actual.bytes);
+}
+
+static ifn_status ifn_serve_verify_small(const ifn_infer_api_v1 *api, ifn_infer_model *model,
+                                         ifn_infer_error_v1 *error) {
+    ifn_infer_model_info_v1 info;
+    IFN_INFER_INIT(info);
+    if (!api->model_info)
+        return IFN_UNSUPPORTED;
+    ifn_status rc = api->model_info(model, &info, error);
+    if (rc)
+        return rc;
+    if (!info.fingerprint_verified || !ifn_serve_matches(info.model_id, "Inkling-2-Small") ||
+        !ifn_serve_matches(info.artifact_fingerprint, getenv("INKLEBERRY_WEIGHTS_SHA256")) ||
+        !ifn_serve_matches(info.tokenizer_id, getenv("INKLEBERRY_TOKENIZER_SHA256")))
+        return IFN_FORMAT;
+    return IFN_OK;
+}
+
 static void *ifn_serve_worker(void *context) {
     ifn_serve_host *h = context;
     const ifn_infer_api_v1 *a = h->api;
+    const bool small = !strcmp(h->profile, "small");
     ifn_infer_model *model = NULL;
     ifn_infer_session *session = NULL;
     ifn_infer_model_config_v1 mc;
@@ -143,7 +167,7 @@ static void *ifn_serve_worker(void *context) {
         status = a->defaults(IFN_DEFAULT_REQUEST, &h->defaults, &error);
     manifest.tokenizer_sha256 = ifn_serve_bytes(getenv("INKLEBERRY_TOKENIZER_SHA256"));
     manifest.weights_sha256 = ifn_serve_bytes(getenv("INKLEBERRY_WEIGHTS_SHA256"));
-    if (strcmp(h->profile, "ar"))
+    if (!small && strcmp(h->profile, "ar"))
         manifest.mtp_sha256 = ifn_serve_bytes(getenv("INKLEBERRY_MTP_SHA256"));
     verification.id = IFN_INFER_EXT_ARTIFACT_MANIFEST;
     verification.version = 1;
@@ -153,7 +177,8 @@ static void *ifn_serve_worker(void *context) {
     IFN_INFER_INIT(vision);
     ifn_infer_extension_v1 model_extensions[2];
     model_extensions[0] = verification;
-    mc.extensions = (ifn_infer_array){model_extensions, 1, sizeof model_extensions[0], 0};
+    if (!small)
+        mc.extensions = (ifn_infer_array){model_extensions, 1, sizeof model_extensions[0], 0};
     if (h->options->vision && !status) {
         const void *table = NULL;
         status = a->query_extension
@@ -178,7 +203,7 @@ static void *ifn_serve_worker(void *context) {
         mc.required_features |= IFN_INFER_CAP_IMAGE_INPUT;
         sc.execution_profile = ifn_serve_bytes("fp8-eager");
     }
-    if (strcmp(h->profile, "ar")) {
+    if (!small && strcmp(h->profile, "ar")) {
         mc.weight_profile = ifn_serve_bytes("nvfp4-mtp");
         IFN_INFER_INIT(h->tuning);
         IFN_INFER_INIT(h->extension);
@@ -192,7 +217,7 @@ static void *ifn_serve_worker(void *context) {
         h->extension.payload_bytes = sizeof h->tuning;
         h->defaults.extensions = (ifn_infer_array){&h->extension, 1, sizeof h->extension, 0};
     }
-    if (h->options->throughput) {
+    if (h->options->throughput && !small) {
         sc.execution_profile =
             ifn_serve_bytes(!strcmp(h->profile, "mtp1") ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1
                                                         : IFN_INFER_BATCH_PROFILE_MMA_V1);
@@ -215,6 +240,8 @@ static void *ifn_serve_worker(void *context) {
         status = a->model_create(&mc, &model, &error);
     if (!status)
         status = a->model_load(model, &source, &error);
+    if (!status && small)
+        status = ifn_serve_verify_small(a, model, &error);
     if (!status)
         status = a->session_create(model, &sc, &session, &error);
     if (!status)
@@ -331,10 +358,11 @@ int main(int argc, char **argv) {
         }
     } else {
         if (argc < 3 || argc > 5) {
-            fprintf(stderr,
-                    "usage: %s MODEL_DIRECTORY PROVIDER_LIBRARY [PORT] [ar|fixed|adaptive]\n"
-                    "       %s --serve | --check-config | --version\n",
-                    argv[0], argv[0]);
+            fprintf(
+                stderr,
+                "usage: %s MODEL_DIRECTORY PROVIDER_LIBRARY [PORT] [ar|fixed|adaptive|mtp1|small]\n"
+                "       %s --serve | --check-config | --version\n",
+                argv[0], argv[0]);
             return 2;
         }
         char *end = NULL;
@@ -346,7 +374,8 @@ int main(int argc, char **argv) {
         options.provider = argv[2];
         options.profile = argc > 4 ? argv[4] : "ar";
         if (strcmp(options.profile, "ar") && strcmp(options.profile, "fixed") &&
-            strcmp(options.profile, "adaptive") && strcmp(options.profile, "mtp1"))
+            strcmp(options.profile, "adaptive") && strcmp(options.profile, "mtp1") &&
+            strcmp(options.profile, "small"))
             return 2;
         if (ifn_serve_options_hashes(options.profile))
             return 2;
@@ -433,10 +462,12 @@ int main(int argc, char **argv) {
     config.serving.refill = options.refill;
     config.serving.prefill_slices = options.prefill_slices;
     config.serving.policy = options.throughput ? IFN_SERVING_THROUGHPUT : IFN_SERVING_LATENCY;
+    const bool small = !strcmp(options.profile, "small");
     if (options.throughput)
         snprintf(config.serving.execution_profile, sizeof config.serving.execution_profile, "%s",
-                 !strcmp(options.profile, "mtp1") ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1
-                                                  : IFN_INFER_BATCH_PROFILE_MMA_V1);
+                 small                              ? "small-bf16-nvfp4x4-review-v1"
+                 : !strcmp(options.profile, "mtp1") ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1
+                                                    : IFN_INFER_BATCH_PROFILE_MMA_V1);
     config.serving.cohort_wait_ns =
         options.throughput ? (uint64_t)options.cohort_wait_ms * 1000000 : 0;
     config.serving.ring_slots = 64;
@@ -461,7 +492,7 @@ int main(int argc, char **argv) {
     config.transport.request_timeout_ms = options.deadline_ms;
     config.transport.tick_ms = 5;
     config.network = ifn_transport_keel_api(); /* The only concrete-backend selection. */
-    config.model_alias = "inkling-mini";
+    config.model_alias = small ? "inkling-small" : "inkling-mini";
     config.request_namespace = request_namespace;
     config.build_id = options.build_id;
     if (!config.build_id)
