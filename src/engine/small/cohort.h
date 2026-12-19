@@ -35,15 +35,15 @@ static bool ifn_small_current(const ifn_small_cohort *c, ifn_small_ticket t) {
            c->lanes[t.slot].generation == t.generation;
 }
 
-static ifn_status ifn_small_admit(ifn_small_cohort *c, unsigned slot, const int *ids, size_t n,
-                                  size_t count, ifn_small_ticket *ticket) {
+static ifn_status ifn_small_can_admit(const ifn_small_cohort *c, unsigned slot, const int *ids,
+                                      size_t n, size_t count, const ifn_small_ticket *ticket) {
     if (c->poisoned)
         return IFN_GPU_ERROR;
     if (c->draining)
         return IFN_BUSY;
     if (slot >= 2 || !ids || !n || !count || !ticket)
         return IFN_INVALID_ARGUMENT;
-    ifn_small_member *m = &c->lanes[slot];
+    const ifn_small_member *m = &c->lanes[slot];
     if (m->attached)
         return IFN_BUSY;
     if (m->generation == UINT64_MAX || n > c->prompt_limit || count > c->output_limit ||
@@ -52,6 +52,15 @@ static ifn_status ifn_small_admit(ifn_small_cohort *c, unsigned slot, const int 
     for (size_t i = 0; i < n; ++i)
         if (ids[i] < 0 || ids[i] >= c->vocabulary)
             return IFN_INVALID_ARGUMENT;
+    return IFN_OK;
+}
+
+static ifn_status ifn_small_admit(ifn_small_cohort *c, unsigned slot, const int *ids, size_t n,
+                                  size_t count, ifn_small_ticket *ticket) {
+    ifn_status st = ifn_small_can_admit(c, slot, ids, n, count, ticket);
+    if (st)
+        return st;
+    ifn_small_member *m = &c->lanes[slot];
     int token = -1;
     if (c->prompt(c->owner, slot, ids, n, &token) || token < 0 || token >= c->vocabulary) {
         c->poisoned = true;
@@ -64,9 +73,11 @@ static ifn_status ifn_small_admit(ifn_small_cohort *c, unsigned slot, const int 
 
 /* Publish neither lane until both outputs are validated. Finished lanes
  * remain attached until explicit retirement, even as the peer advances. */
-static ifn_status ifn_small_tick(ifn_small_cohort *c) {
+static ifn_status ifn_small_tick_ready(ifn_small_cohort *c, unsigned ready) {
     if (c->poisoned)
         return IFN_GPU_ERROR;
+    if (ready & ~3u)
+        return IFN_INVALID_ARGUMENT;
     int ids[2] = {0}, next[2] = {-1, -1};
     unsigned mask = 0;
     for (unsigned i = 0; i < 2; ++i)
@@ -76,6 +87,9 @@ static ifn_status ifn_small_tick(ifn_small_cohort *c) {
         }
     if (!mask)
         return IFN_INVALID_ARGUMENT;
+    mask &= ready;
+    if (!mask)
+        return IFN_BUSY;
     if (c->advance(c->owner, mask, ids, next))
         c->poisoned = true;
     for (unsigned i = 0; i < 2; ++i)
@@ -89,6 +103,10 @@ static ifn_status ifn_small_tick(ifn_small_cohort *c) {
             --c->lanes[i].remaining;
         }
     return IFN_OK;
+}
+
+static ifn_status ifn_small_tick(ifn_small_cohort *c) {
+    return ifn_small_tick_ready(c, 3);
 }
 
 static ifn_status ifn_small_detach(ifn_small_cohort *c, ifn_small_ticket t, bool cancel) {

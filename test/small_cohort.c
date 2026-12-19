@@ -90,7 +90,35 @@ static int ifn_turnover_check(void) {
     return 0;
 }
 
+static int ifn_pressure_check(void) {
+    for (unsigned s = 0; s < 2; ++s) {
+        ifn_fake f = {0};
+        ifn_small_cohort c = {&f,          8,         6,     9,     16,   ifn_prompt,
+                              ifn_advance, ifn_reset, {{0}}, false, false};
+        ifn_small_ticket tickets[2];
+        int ids[] = {2, 3};
+        for (unsigned i = 0; i < 2; ++i)
+            IFN_CHECK(!ifn_small_admit(&c, i, ids, 2, 3, tickets + i));
+        c.draining = true;
+        IFN_CHECK(ifn_small_tick_ready(&c, 4) == IFN_INVALID_ARGUMENT);
+        IFN_CHECK(ifn_small_tick_ready(&c, 0) == IFN_BUSY && !f.mask);
+        unsigned ready = 1u << (1 - s);
+        for (unsigned i = 0; i < 2; ++i) {
+            IFN_CHECK(!ifn_small_tick_ready(&c, ready) && f.mask == ready);
+            IFN_CHECK(c.lanes[s].remaining == 2 && c.lanes[s].token == 3 + (int)s);
+        }
+        IFN_CHECK(ifn_small_tick_ready(&c, ready) == IFN_BUSY);
+        IFN_CHECK(!ifn_small_detach(&c, tickets[1 - s], false));
+        IFN_CHECK(ifn_small_admit(&c, 1 - s, ids, 2, 3, tickets + 1 - s) == IFN_BUSY);
+        IFN_CHECK(!ifn_small_tick(&c) && f.mask == (1u << s));
+        IFN_CHECK(!ifn_small_tick(&c) && c.lanes[s].token == 5 + (int)s);
+        IFN_CHECK(!ifn_small_detach(&c, tickets[s], false) && f.resets == 3);
+    }
+    return 0;
+}
+
 int main(void) {
+    IFN_CHECK(!ifn_pressure_check());
     IFN_CHECK(!ifn_turnover_check());
     int ids[] = {2, 3, -1};
     for (unsigned fault = 0; fault <= 4; ++fault) {
