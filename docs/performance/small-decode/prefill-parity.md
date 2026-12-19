@@ -359,3 +359,5 @@ library. The toolkit-local executable worked. See `post/test.sh` for the
 guarded invocation. The full model was not run under memcheck. Nine
 corruptions of the comparison inputs were rejected, including a changed
 binary digest, byte counters, missing completion and altered logits.
+
+See [full pinned generation and 21,800-token histories](pinned-generation.md) for the longer context, cancellation and paired results.
