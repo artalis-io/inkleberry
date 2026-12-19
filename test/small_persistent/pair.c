@@ -55,6 +55,9 @@ static int ifn_panel(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
         if (ifn_compare(r, 0, w->logits, !b))
             return 1;
     }
+    if (p->restore)
+        printf("restore_s=%.6f gpu0=%llu gpu1=%llu\n", p->restore_seconds,
+               (unsigned long long)p->restored[0], (unsigned long long)p->restored[1]);
     int length = b && b->count > a->count ? b->count : a->count;
     p->cost = (ifn_pair_cost){0};
     uint64_t bytes = w->stripe[0].bytes + w->stripe[1].bytes;
@@ -131,7 +134,8 @@ static int ifn_refill_trial(ifn_small_cohort *c, ifn_case *a, ifn_case *b) {
 #include "interleave.h"
 
 int main(int argc, char **argv) {
-    const bool scan = argc == 4 && !strcmp(argv[3], "--scan");
+    const bool restore = argc == 4 && !strcmp(argv[3], "--restore");
+    const bool scan = restore || (argc == 4 && !strcmp(argv[3], "--scan"));
     const bool mixed = argc == 4 && !strcmp(argv[3], "--mixed");
     const bool serial = argc == 4 && !strcmp(argv[3], "--serial");
     const bool study = serial || (argc == 4 && !strcmp(argv[3], "--retention"));
@@ -185,12 +189,14 @@ int main(int argc, char **argv) {
         ifn_case *a = cases + 2 * k, *b = a + 1;
         a->length = b->length = 8192;
         a->count = b->count = 129;
+        p->restore = p->scan = false;
         p->study = p->retain = true;
         printf("fixture=%d\n", k);
         bad = ifn_panel(&c, a, NULL) || ifn_panel(&c, b, NULL);
         for (int j = 0; !bad && j < 3; ++j) {
-            p->scan = j == 1;
-            puts(p->scan ? "scan" : "combined");
+            p->scan = restore || j == 1;
+            p->restore = restore && j == 1;
+            puts(p->restore ? "restore" : p->scan ? "scan" : "combined");
             bad = ifn_panel(&c, a, b) || ifn_panel(&c, b, a);
         }
     }

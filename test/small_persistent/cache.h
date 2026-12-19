@@ -18,7 +18,8 @@ typedef struct {
     void *work, *team;
     int gpu;
 #ifdef IFN_SMALL_PAIR_ROWS
-    bool retain_peer, scan_ahead;
+    bool retain_peer, scan_ahead, collect;
+    uint16_t recent[48][384];
 #endif
     ifn_slot_pool pool[2];
     uint8_t live[48][384], score[48][384];
@@ -144,6 +145,14 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
         if (!s[g].live[l][e])
             misses |= 1u << g;
     }
+#ifdef IFN_SMALL_PAIR_ROWS
+    if (prompt && s->collect) {
+        for (int i = count > 32 * 8 ? count - 32 * 8 : 0; i < count; ++i) {
+            int e = picks[i];
+            ++s[e & 1].recent[l][e];
+        }
+    }
+#endif
     int errors[2] = {0};
     if (misses == 3) {
 #pragma omp parallel for num_threads(2)

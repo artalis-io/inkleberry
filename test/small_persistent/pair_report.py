@@ -12,12 +12,12 @@ def require(ok, label):
         raise ValueError(label)
 
 
-def scan_summary(arms):
+def scan_summary(arms, mode):
     # The two orders share prompts. Resample whole fixture pairs, keeping both
     # directions and both neighbouring controls together (3**3 resamples).
     for metric in arms[0][0]:
         rows = [[p[metric] for p in arm] for arm in arms]
-        for name, row in zip(("before", "scan", "after"), rows):
+        for name, row in zip(("before", mode, "after"), rows):
             print(metric, name, "median/min/max", *(round(f(row), 3) for f in (median, min, max)))
         changes = [100 * (2*b/(a+c) - 1) for a,b,c in zip(*rows)]
         estimates = sorted(median(changes[2*k+i] for k in sample for i in (0, 1))
@@ -27,8 +27,8 @@ def scan_summary(arms):
 
 
 def summarize(path, mode="pair"):
-    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan"), mode)
-    study = mode in ("serial", "retention", "scan")
+    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan", "restore"), mode)
+    study = mode in ("serial", "retention", "scan", "restore")
     lines = iter(Path(path).read_text().splitlines())
 
     def fields(*keys):
@@ -37,17 +37,27 @@ def summarize(path, mode="pair"):
         require(all(isfinite(float(v)) and float(v) >= 0 for v in row.values()), row)
         return row
 
-    def panel(label, members):
+    def panel(label, members, restore=False):
         prefill = 0.0
         for length, _ in members:
             prompt = fields("prompt", "seconds")
             require(int(prompt["prompt"]) == length, prompt)
             prefill += float(prompt["seconds"])
             require(float(prompt["seconds"]) > 0, prompt)
+        restored = 0
+        if restore:
+            event = fields("restore_s", "gpu0", "gpu1")
+            seconds = float(event["restore_s"])
+            sizes = [int(event[key]) for key in ("gpu0", "gpu1")]
+            require(0 < seconds <= float(prompt["seconds"]) + .001, event)
+            require(all(0 <= size <= 2**31 for size in sizes), event)
+            restored = sum(sizes)
+            require(restored > 0, "inactive restoration")
+            print("  restoration seconds/GiB", seconds, restored / 2**30)
         if study:
             uploaded = int(fields("prompt_uploaded")["prompt_uploaded"])
-            if mode == "scan":
-                require(uploaded > 0, "missing prompt traffic")
+            if mode in ("scan", "restore"):
+                require(uploaded > restored, "missing prompt traffic")
         intervals = []
         counts = [n for _, n in members]
         for i in range(1, max(counts)):
@@ -62,6 +72,7 @@ def summarize(path, mode="pair"):
         require(int(result["groups"]) == groups and 8*groups <= int(result["distinct"]) <= 16*groups, result)
         require(elapsed > 0 and isclose(sum(intervals), elapsed*1000, abs_tol=.001), result)
         require(isclose(useful/elapsed, float(result["rate"]), abs_tol=.002), result)
+        first_eight = sum(intervals[:8])
         intervals.sort()
         tails = [intervals[ceil(len(intervals)*q)-1] for q in (.5, .95, .99)]
         print(label, "aggregate tok/s", result["rate"], "step ms p50/p95/p99",
@@ -77,25 +88,26 @@ def summarize(path, mode="pair"):
             gpu = fields("gpu", "used", "budget")
             require(int(gpu["gpu"]) == i and 0 < int(gpu["used"]) <= int(gpu["budget"]), gpu)
 
-        if mode == "scan" and groups:
+        if mode in ("scan", "restore") and groups:
             return dict(prompt_s=prefill, total_s=prefill + elapsed, rate=useful/elapsed,
-                        p95_ms=tails[1], prompt_GiB=uploaded/2**30,
+                        first8_ms=first_eight, p95_ms=tails[1], p99_ms=tails[2], prompt_GiB=uploaded/2**30,
                         decode_GiB=int(result["uploaded"])/2**30)
 
     require(next(lines) == "prepared", "worker initialization")
-    if mode == "scan":
+    if mode in ("scan", "restore"):
         row = (8192, 129)
         arms = [[], [], []]
         for k in range(3):
             require(next(lines) == f"fixture={k}", "unexpected fixture")
             for label in ("A", "B"):
                 panel(f"{k} {label}", [row])
-            for arm, name in zip(arms, ("combined", "scan", "combined")):
+            control = "scan" if mode == "restore" else "combined"
+            for arm, name in zip(arms, (control, mode, control)):
                 require(next(lines) == name, name)
                 for label in ("AB", "BA"):
-                    arm.append(panel(f"{k} {name} {label}", [row, row]))
+                    arm.append(panel(f"{k} {name} {label}", [row, row], name == "restore"))
         require(next(lines, None) is None, "unexpected trailing data")
-        scan_summary(arms)
+        scan_summary(arms, mode)
         return
     if mode != "pair":
         row = (8192, 129)

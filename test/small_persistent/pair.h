@@ -28,7 +28,9 @@ typedef struct {
     float scores[2 * IFN_SMALL_VOCAB];
     uint64_t groups, distinct;
     ifn_pair_cost cost;
-    bool local_gate, retain, study, serial, scan;
+    bool local_gate, retain, study, serial, scan, restore;
+    double restore_seconds;
+    uint64_t restored[2];
 } ifn_pair;
 
 static void ifn_swap_history(ifn_pair *p) {
@@ -190,17 +192,86 @@ static ifn_status ifn_pair_step(ifn_pair *p, const int ids[2]) {
     return IFN_OK;
 }
 
+/* Only after the second complete prompt, before publishing its prediction.
+ * Build a bounded shortlist before replacing any entries. Preserve traversal
+ * order on ties. Even the smallest expert exceeds 16 MiB. */
+static int ifn_restore_stripe(ifn_stripe *s, const ifn_small_mapped *model) {
+    enum { limit = 128 };
+
+    struct entry {
+        int layer, expert, priority;
+    } top[limit];
+
+    int count = 0;
+    for (int l = 0; l < 48; ++l) {
+        for (int e = s->gpu; e < 384; e += 2) {
+            if (s->live[l][e] || !s->recent[l][e])
+                continue;
+            int rank = s->score[l][e] + 8 * s->recent[l][e];
+            int i = count;
+            while (i && top[i - 1].priority < rank) {
+                if (i < limit)
+                    top[i] = top[i - 1];
+                --i;
+            }
+            if (i < limit) {
+                top[i] = (struct entry){l, e, rank};
+                if (count < limit)
+                    ++count;
+            }
+        }
+    }
+    size_t left = 2ull << 30;
+    int err = 0;
+    for (int i = 0; i < count; ++i) {
+        int l = top[i].layer, e = top[i].expert;
+        size_t bytes = s->pool[l >= 40].stride;
+        if (bytes > left)
+            continue;
+        err = ifn_upload(s, model, l, e, true);
+        if (err)
+            break;
+        left -= bytes;
+        s->stamp[l][e] = ++s->clock;
+    }
+    return ifn_small_cuda_scan_drain(s->work) || err;
+}
+
+static ifn_status ifn_restore_pair(ifn_pair *p) {
+    ifn_executor *w = &p->owner;
+    w->poisoned = true;
+    double start = ifn_now();
+    int errors[2] = {0};
+#pragma omp parallel for num_threads(2)
+    for (int g = 0; g < 2; ++g) {
+        uint64_t before = w->stripe[g].bytes;
+        errors[g] = ifn_restore_stripe(w->stripe + g, w->model);
+        p->restored[g] = w->stripe[g].bytes - before;
+    }
+    p->restore_seconds = ifn_now() - start;
+    if (errors[0] || errors[1])
+        return IFN_GPU_ERROR;
+    w->poisoned = false;
+    return IFN_OK;
+}
+
 static ifn_status ifn_pair_prompt(void *ctx, unsigned slot, const int *ids, size_t n, int *token) {
     ifn_pair *p = ctx;
     if (slot)
         ifn_swap_history(p);
     for (int g = 0; g < 2; ++g) {
+        ifn_stripe *s = p->owner.stripe + g;
+        s->collect = p->restore && n > 1;
+        if (s->collect && !p->other.lane->position)
+            memset(s->recent, 0, sizeof s->recent);
         p->owner.stripe[g].scan_ahead = p->scan && n > 1;
         p->owner.stripe[g].retain_peer = p->retain && n > 1 && p->other.lane->position;
     }
     ifn_status st = ifn_step(&p->owner, ids, n);
     for (int g = 0; g < 2; ++g)
         p->owner.stripe[g].scan_ahead = false;
+    if (!st && p->restore && n > 1 && p->other.lane->position)
+        st = ifn_restore_pair(p);
     if (slot)
         ifn_swap_history(p);
     if (!st)

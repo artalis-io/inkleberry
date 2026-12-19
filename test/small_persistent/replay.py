@@ -25,6 +25,8 @@ def load(path):
                     uses = Counter(ids)
                     if min(uses) < 0 or max(uses) >= 384:
                         raise ValueError("invalid expert")
+                    if step < 0:
+                        uses.tail = Counter(ids[-32 * 8 :])
                     events.append((step, layer, uses))
             panels.append(events)
         if f.read(1):
@@ -65,18 +67,44 @@ class Pool:
         return traffic
 
 
-def replay(panels, modes):
+def restore(pools, scores, events, budget):
+    # Match the native shortlist. Both prompts precede the first decode tick.
+    recent = Counter()
+    for step, layer, uses in events:
+        if step >= 0:
+            break
+        for e, count in uses.tail.items():
+            recent[layer * 384 + e] += count
+    moved = 0
+    for g in range(2):
+        left = budget
+        candidates = []
+        for key, count in recent.items():
+            pool = pools[2 * (key // 384 >= 40) + g]
+            if key % 2 == g and key not in pool.live:
+                candidates.append((-(scores[key] + 8 * count), key))
+        for _, key in sorted(candidates)[:128]:
+            layer, e = divmod(key, 384)
+            pool = pools[2 * (layer >= 40) + g]
+            if pool.bytes <= left:
+                left -= pool.visit(layer, [e], scores)
+        moved += budget - left
+    return moved
+
+
+def replay(panels, modes, budget=None):
     pools = [Pool(i) for i in range(4)]
     scores = [0] * (384 * 48)
     results = []
     for events, mode in zip(panels, modes, strict=True):
-        pre = dec = 0
+        pre = dec = restored = 0
+        ticks = [0] * 128
         for step, layer, uses in events:
             base = layer * 384
             if step < 0:
                 # Only unvisited layers keep the credit. Subtract it before
                 # merging the old score into the newly visited layer.
-                bonus = 32 if mode == "scan" else 0
+                bonus = 32 if mode in ("scan", "restore") else 0
                 if bonus and layer == 0:
                     scores = [v + bonus for v in scores]
                     for pool in pools:
@@ -93,7 +121,7 @@ def replay(panels, modes):
                     seed = min(28, math.isqrt(uses[e]) // 4 * 4)
                     scores[base + e] = (
                         min(28, prior + seed)
-                        if mode in ("sum", "scan")
+                        if mode in ("sum", "scan", "restore")
                         else max(seed, prior)
                     )
                     pool = pools[2 * (layer >= 40) + e % 2]
@@ -102,6 +130,8 @@ def replay(panels, modes):
                             pool.heap, (scores[base + e], pool.live[base + e], base + e)
                         )
             else:
+                if budget and mode == "restore" and layer == step == 0:
+                    restored = restore(pools, scores, events, budget)
                 if mode == "decay" and layer == 0 and step and step % 8 == 0:
                     scores = [v // 2 for v in scores]
                     for pool in pools:
@@ -119,7 +149,10 @@ def replay(panels, modes):
                     pre += moved
                 else:
                     dec += moved
-        results.append((pre, dec))
+                    ticks[step] += moved
+        results.append(
+            (pre, dec, restored, ticks) if budget is not None else (pre, dec)
+        )
     return results
 
 
@@ -169,6 +202,22 @@ if __name__ == "__main__":
         for policy in ("sum", "scan"):
             trial = replay(data + data[2:], ["last"] * 4 + [policy] * 2)
             print("after matched controls", policy, trial[-2:])
+        for mib in (0, 512, 2048):
+            panels = data + data[2:]
+            modes = ["last"] * 2 + ["scan"] * 2 + ["restore"] * 2
+            for order, (_, dec, moved, ticks) in zip(
+                ("AB", "BA"), replay(panels, modes, mib << 20)[-2:]
+            ):
+                print(
+                    order,
+                    "cap MiB/GPU",
+                    mib,
+                    "restore, decode, first eight, p95 bytes",
+                    moved,
+                    dec,
+                    sum(ticks[:8]),
+                    sorted(ticks)[121],
+                )
     print("last", baseline)
     for policy in ("max", "sum", "decay"):
         print(policy, replay(data, [policy] * 4))
