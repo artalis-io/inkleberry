@@ -89,7 +89,12 @@ def summarize(path, mode="pair"):
             require(int(gpu["gpu"]) == i and 0 < int(gpu["used"]) <= int(gpu["budget"]), gpu)
 
         if mode in ("scan", "restore") and groups:
+            # Admission is serial. The incoming request starts at the second
+            # prompt, so its early response includes any restoration delay.
+            incoming_ms = float(prompt["seconds"]) * 1000
             return dict(prompt_s=prefill, total_s=prefill + elapsed, rate=useful/elapsed,
+                        incoming_first8_ms=incoming_ms + first_eight,
+                        incoming_total_ms=incoming_ms + 1000*elapsed,
                         first8_ms=first_eight, p95_ms=tails[1], p99_ms=tails[2], prompt_GiB=uploaded/2**30,
                         decode_GiB=int(result["uploaded"])/2**30)
 

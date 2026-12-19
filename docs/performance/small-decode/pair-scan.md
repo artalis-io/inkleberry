@@ -128,3 +128,5 @@ The regenerated summary matched byte for byte. Missing headers, relabelled
 arms and a truncated final panel were rejected. Both prior eight-panel
 traffic replays still match. Local check, admission, install-contract,
 audit and lint targets passed. No hosted CI or serving qualification ran.
+
+The [restoration trial](pair-restore.md) measures the full admission cost of proactive uploads.
