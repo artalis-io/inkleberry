@@ -9,7 +9,15 @@
 #include "small/greedy.h"
 #include "internal.h"
 
-enum { IFN_P1_PROMPT = 8192, IFN_P1_CONTEXT = 8704, IFN_P1_OUTPUT = 512 };
+#ifdef IFN_SMALL_WIDE_WORKER
+enum { IFN_P1_PROMPT = 21800 };
+#else
+enum { IFN_P1_PROMPT = 8192 };
+#endif
+enum { IFN_P1_OUTPUT = 512, IFN_P1_CONTEXT = IFN_P1_PROMPT + IFN_P1_OUTPUT };
+_Static_assert((int)IFN_P1_PROMPT <= (int)IFN_SMALL_PROMPT_ROWS &&
+                   (int)IFN_P1_CONTEXT <= (int)IFN_SMALL_MAX_PROMPT,
+               "worker exceeds compiled prompt or sequence bounds");
 
 typedef struct {
     ifn_small_text_lane *lane;
@@ -215,6 +223,18 @@ static ifn_small_requirements ifn_worker_requirements(void) {
                                   16 * mib,
                                   {{3400, 560, 8192 * mib, 7168 * mib, 1024 * mib},
                                    {3400, 640, 6144 * mib, 7168 * mib, 1024 * mib}}};
+#ifdef IFN_SMALL_WIDE_WORKER
+    /* Fixed two-history lab profile. The projection tile is already allocated
+     * for 22016 rows. Only the resident frame bank scales with prompt length
+     * here. The planner accounts for both KV histories separately. */
+    const size_t extra = (IFN_P1_PROMPT - 8192u) * IFN_SMALL_WIDTH * sizeof(float);
+    req.device[0].workspace += extra * (1 + IFN_SMALL_HALF / IFN_SMALL_BLOCK);
+    req.device[1].workspace += extra * (1 + IFN_SMALL_BLOCKS);
+    req.device[0].nvfp4_slots = req.device[1].nvfp4_slots = 3100;
+    req.device[0].mxfp8_slots = 504;
+    req.device[1].mxfp8_slots = 552;
+    req.host_fixed = 9 * 1024 * mib;
+#endif
     return req;
 }
 

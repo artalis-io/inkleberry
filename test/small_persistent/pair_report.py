@@ -113,7 +113,7 @@ def check_flow(fields, slot, early):
 
 
 def summarize(path, mode="pair"):
-    require(mode in ("pair", "mixed", "retention", "serial", "capture", "scan", "restore", "turnover", "flow", "packed"), mode)
+    require(mode in ("pair", "wide", "generation", "mixed", "retention", "serial", "capture", "scan", "restore", "turnover", "flow", "packed"), mode)
     study = mode in ("serial", "retention", "scan", "restore")
     lines = iter(Path(path).read_text().splitlines())
 
@@ -185,6 +185,14 @@ def summarize(path, mode="pair"):
                         decode_GiB=int(result["uploaded"])/2**30)
 
     require(next(lines) == "prepared", "worker initialization")
+    if mode in ("generation", "wide"):
+        row = (21800 if mode == "wide" else 8192, 512)
+        for label in ("A", "B", "AB", "BA"):
+            panel(label, [row] * len(label))
+        event = fields("refill", "survivor_pause_ms")
+        require(int(event["refill"]) == row[0] and float(event["survivor_pause_ms"]) > 0, event)
+        require(next(lines) == "generation passed" and next(lines, None) is None, "completion")
+        return
     if mode == "packed":
         lengths = [4096, 4096, 2048, 3584, 3584, 2048]
         for i, size in enumerate(lengths):

@@ -13,17 +13,21 @@ mode=$4
 extra=()
 if [[ $# == 5 && $5 == --pinned ]]; then extra=(--pinned); elif [[ $# != 4 ]]; then exit 2; fi
 prefix=()
+program=pair
+fixture=()
+request=$mode
 case $mode in
     parity) ;;
+    wide) program=wide; fixture=(--wide); request=parity ;;
     timeline)
         prefix=(nsys profile --sample=none --cpuctxsw=none "--trace=cuda,nvtx"
                 --capture-range=cudaProfilerApi --capture-range-end=stop --export=sqlite
                 -o "$out/trace") ;;
     *) exit 2 ;;
 esac
-python3 -B test/small_persistent/parity.py "$ref" >"$out/requests"
+python3 -B test/small_persistent/parity.py "$ref" "${fixture[@]}" >"$out/requests"
 (cd "$bin" && sha256sum -c SHA256SUMS)
-sha256sum "$bin/pair" "$out/requests" "$ref" >"$out/inputs.sha256"
+sha256sum "$bin/$program" "$out/requests" "$ref" >"$out/inputs.sha256"
 exec 9>>"$GPU_LOCK"
 flock -n 9
 export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES="$GPU0,$GPU1" OMP_NUM_THREADS=6
@@ -33,5 +37,5 @@ for gpu in "$GPU0" "$GPU1"; do
 done
 ulimit -c 0
 model=$(realpath "$MODEL")
-(cd "$out" && timeout 15m "${prefix[@]}" "$bin/pair" "$model" requests "--$mode" "${extra[@]}") 2>&1 | tee "$out/results"
-python3 -B test/small_persistent/parity.py "$ref" "$out/results" "$mode" | tee "$out/summary"
+(cd "$out" && timeout 15m "${prefix[@]}" "$bin/$program" "$model" requests "--$request" "${extra[@]}") 2>&1 | tee "$out/results"
+python3 -B test/small_persistent/parity.py "$ref" "${fixture[@]}" "$out/results" "$mode" | tee "$out/summary"

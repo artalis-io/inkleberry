@@ -8,9 +8,26 @@ parser = argparse.ArgumentParser()
 parser.add_argument("held", type=Path)
 parser.add_argument("code", type=Path)
 parser.add_argument("--pair", action="store_true")
+parser.add_argument("--wide", action="store_true")
+parser.add_argument("--generation", action="store_true")
 parser.add_argument("--scan", action="store_true")
 args = parser.parse_args()
 held, code = [json.loads(p.read_bytes()) for p in (args.held, args.code)]
+if args.wide:
+    if (held["revision"] != "885d78bfca61a7e9a498e33cfa7ad35850533b8c"
+            or code["revision"] != held["revision"] or code["sha256"] != held["sha256"]
+            or code["prefill_profile"] != "native-nvfp4x4-f32-v1"
+            or held["prefill_profile"] != code["prefill_profile"]
+            or code["continuation"] != "scalar-stripe-v1" or code["generate"] != 512
+            or len(code["runs"]) != 2 or code["prompts"] != held["prompts"][:2]):
+        raise ValueError("Mismatched long prompt oracles")
+    for i, run in enumerate(code["runs"]):
+        if (len(code["prompts"][i]) != 21800 or len(run["tokens"]) != 512
+                or run["prefill_logits_sha256"] != held["runs"][i]["logits_sha256"]):
+            raise ValueError("Mismatched long prediction")
+        print(*code["prompts"][i], *run["tokens"], run["logits_sha256"])
+    raise SystemExit(0)
+
 for x in (held, code):
     if (x["revision"] != "885d78bfca61a7e9a498e33cfa7ad35850533b8c"
             or x["continuation"] != "scalar-stripe-v1"
@@ -29,6 +46,14 @@ def row(panel, i, length=8192, out=512):
           run["logits_sha256"] if full else "-", *prompt[:length],
           *(run["tokens"] if full else [-1] * out))
 
+
+if args.generation:
+    for panel, i in [(held, 0), (code, 1)]:
+        run = panel["runs"][i]
+        if len(panel["prompts"][i]) != 8192 or len(run["tokens"]) != 512:
+            raise ValueError("Unexpected generation dimensions")
+        print(*panel["prompts"][i], *run["tokens"], run["logits_sha256"])
+    raise SystemExit(0)
 
 if args.scan or args.pair:
     # Exclude original development rows. The third pair uses two code sources.

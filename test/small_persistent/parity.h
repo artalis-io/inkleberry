@@ -55,10 +55,22 @@ static int ifn_parity(ifn_small_cohort *c, ifn_case *cases, bool trace) {
     ifn_pair *p = c->owner;
     p->scan = true;
     for (int i = 0; i < 7; ++i) {
-        cases[i].length = 8192;
+        cases[i].length = IFN_P1_PROMPT;
         cases[i].count = 1;
         if (!trace && ifn_measure_prompt(c, cases + i, NULL, true, "rotation", false))
             return 1;
+    }
+    if (IFN_P1_PROMPT != 8192) {
+        for (int g = 0; g < 2; ++g) {
+            size_t free_bytes, total;
+            size_t budget = p->owner.plan.peak.device[g];
+            if (cudaSetDevice(g) || cudaMemGetInfo(&free_bytes, &total) ||
+                total - free_bytes > budget)
+                return 1;
+            printf("gpu=%d used=%zu budget=%zu\n", g, total - free_bytes, budget);
+        }
+        puts("wide passed");
+        return 0;
     }
     for (int i = 1; i <= (trace ? 1 : 3); ++i) {
         ifn_case *whole = cases + i;

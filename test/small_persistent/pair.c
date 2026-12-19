@@ -9,8 +9,10 @@
 #include <time.h>
 
 typedef struct {
-    int ids[8192], expected[4], tokens[512], length, count;
-    unsigned char hash[512][32];
+    int ids[IFN_P1_PROMPT], expected[512], tokens[512], length, count;
+    unsigned char hash[512][32], oracle[32];
+    bool verify;
+    ifn_sha256 digest;
 } ifn_case;
 
 static double ifn_now(void) {
@@ -25,12 +27,25 @@ static int ifn_compare(ifn_case *r, int step, const float *scores, bool record) 
     if (id < 0 || id >= IFN_SMALL_VOCAB ||
         !ifn_sha256_hash(scores, IFN_SMALL_VOCAB * sizeof(float), hash))
         return 1;
+    if (record && r->verify) {
+        if (!step)
+            ifn_sha256_init(&r->digest);
+        if (id != r->expected[step] ||
+            !ifn_sha256_update(&r->digest, scores, IFN_SMALL_VOCAB * sizeof(float)))
+            return 1;
+        if (step + 1 == r->count) {
+            unsigned char all[32];
+            ifn_sha256_final(&r->digest, all);
+            if (memcmp(all, r->oracle, sizeof all))
+                return 1;
+        }
+    }
     if (record) {
         memcpy(r->hash[step], hash, 32);
         r->tokens[step] = id;
     }
     if (memcmp(r->hash[step], hash, 32) || r->tokens[step] != id ||
-        (r->length == 8192 && step < 4 && r->expected[step] != id)) {
+        (r->length == IFN_P1_PROMPT && step < 4 && r->expected[step] != id)) {
         printf("mismatch length=%d step=%d got=%d solo=%d\n", r->length, step, id, r->tokens[step]);
         return 1;
     }
@@ -144,16 +159,21 @@ int main(int argc, char **argv) {
     const bool flow = argc == 4 && !strcmp(argv[3], "--flow");
     const bool timeline = argc == 4 && !strcmp(argv[3], "--timeline");
     const bool parity = timeline || (argc == 4 && !strcmp(argv[3], "--parity"));
-    if (pinned && !parity)
+    const bool generation = argc == 4 && !strcmp(argv[3], "--generation");
+#ifdef IFN_SMALL_WIDE_WORKER
+    if ((!parity || timeline) && !generation)
         return 2;
+#endif
     const bool packed = argc == 4 && !strcmp(argv[3], "--packed");
+    if (pinned && !(parity || generation || packed || flow))
+        return 2;
     const bool turnover = parity || packed || flow || (argc == 4 && !strcmp(argv[3], "--turnover"));
     const bool restore = argc == 4 && !strcmp(argv[3], "--restore");
     const bool scan = restore || (argc == 4 && !strcmp(argv[3], "--scan"));
     const bool mixed = argc == 4 && !strcmp(argv[3], "--mixed");
     const bool serial = argc == 4 && !strcmp(argv[3], "--serial");
     const bool study = serial || (argc == 4 && !strcmp(argv[3], "--retention"));
-    if (argc != 3 && !study && !mixed && !scan && !turnover)
+    if (argc != 3 && !study && !mixed && !scan && !turnover && !generation)
         return 2;
 #ifdef IFN_SMALL_CACHE_CAPTURE
     if (argc != 3)
@@ -171,12 +191,19 @@ int main(int argc, char **argv) {
     if (!f)
         return 1;
     for (int i = 0; i < (parity ? 7 : (scan || turnover) ? 6 : 2); ++i) {
-        for (int j = 0; j < 8192; ++j)
+        for (int j = 0; j < IFN_P1_PROMPT; ++j)
             if (fscanf(f, "%d", &cases[i].ids[j]) != 1)
                 return 1;
-        for (int j = 0; j < (parity ? 1 : 4); ++j)
+        for (int j = 0; j < (generation ? 512 : parity ? 1 : 4); ++j)
             if (fscanf(f, "%d", &cases[i].expected[j]) != 1)
                 return 1;
+        if (generation) {
+            char digest[65];
+            if (fscanf(f, "%64s", digest) != 1 ||
+                !ifn_sha256_unhex(digest, strlen(digest), cases[i].oracle))
+                return 1;
+            cases[i].verify = true;
+        }
     }
     fclose(f);
     ifn_small_mapped *m = calloc(1, sizeof *m);
@@ -199,6 +226,25 @@ int main(int argc, char **argv) {
 #else
     const int panels[][4] = {{31, 47, 5, 7}, {1023, 1025, 10, 8}, {8192, 8192, 129, 129}};
 #endif
+    if ((parity || generation) && !bad) {
+        ifn_small_ticket t = {0};
+        size_t n = c.prompt_limit, out = c.output_limit;
+        if (ifn_small_admit(&c, 0, cases->ids, n + 1, 1, &t) != IFN_LIMIT ||
+            ifn_small_admit(&c, 0, cases->ids, n, out + 1, &t) != IFN_LIMIT ||
+            c.poisoned || c.lanes[0].generation || c.lanes[0].attached ||
+            ifn_small_can_admit(&c, 0, cases->ids, n, out, &t))
+            bad = 1;
+    }
+    if (generation && !bad) {
+        ifn_case *a = cases, *b = cases + 1;
+        a->length = b->length = IFN_P1_PROMPT;
+        a->count = b->count = 512;
+        p->scan = true;
+        bad = ifn_panel(&c, a, NULL) || ifn_panel(&c, b, NULL) || ifn_panel(&c, a, b) ||
+              ifn_panel(&c, b, a) || ifn_refill_trial(&c, a, b);
+        if (!bad)
+            puts("generation passed");
+    }
     if (parity && !bad)
         bad = ifn_parity(&c, cases, timeline);
     else if (turnover && !bad)
@@ -218,7 +264,8 @@ int main(int argc, char **argv) {
             bad = ifn_panel(&c, a, b) || ifn_panel(&c, b, a);
         }
     }
-    for (size_t i = 0; !scan && !turnover && !bad && i < sizeof panels / sizeof *panels; i++) {
+    for (size_t i = 0; !scan && !turnover && !generation && !bad &&
+                       i < sizeof panels / sizeof *panels; i++) {
         if ((study || mixed) && panels[i][0] != 8192)
             continue;
         ifn_case *a = cases, *b = cases + 1;
@@ -249,7 +296,7 @@ int main(int argc, char **argv) {
     if (fclose(trace))
         bad = 1;
 #endif
-    if (!bad && !capture_only && !study && !mixed && !scan && !turnover) {
+    if (!bad && !capture_only && !study && !mixed && !scan && !turnover && !generation) {
         p->local_gate = true;
         puts("local-gate control");
         bad = ifn_panel(&c, cases, cases + 1) || ifn_panel(&c, cases + 1, cases);

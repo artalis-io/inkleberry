@@ -11,11 +11,18 @@ fixture=--pair
 args=()
 case $mode in
     pair) ;;
+    wide) program=wide; args+=(--generation); fixture=--wide ;;
+    generation) args+=(--generation); fixture=--generation ;;
     capture) program=capture ;;
     scan|restore|turnover|flow|packed) args+=("--$mode"); fixture=--scan ;;
     retention|serial|mixed) args+=("--$mode") ;;
     *) exit 2 ;;
 esac
+if [[ $# == 4 && $4 == --pinned && $mode =~ ^(wide|generation|packed|flow)$ ]]; then
+    args+=(--pinned)
+elif [[ $# -gt 3 ]]; then
+    exit 2
+fi
 mkdir "$2"
 out=$(realpath "$2")
 python3 -B test/small_persistent/fixtures.py "$fixture" "$HELD" "$CODE" >"$out/requests"
