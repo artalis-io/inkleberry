@@ -97,6 +97,9 @@ and rotated arm order before a default change. The installed single-request
 provider, HTTP streaming, multi-client fairness and 21.8K dynamic
 membership remain outside this test.
 
+See the [four-replacement follow-up](queue-aging.md) for rotated arm
+order and longer queues.
+
 ## Reproduction
 
 Source revision `d2bc0528f2ba4a52846dc57dbc234c0b44990c01`.
