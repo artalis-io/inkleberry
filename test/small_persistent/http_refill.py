@@ -31,11 +31,23 @@ COUNTERS = (
 )
 
 
-def qualify(port, key, mixed, pid, offsets=None, references=None):
+def cancellation_ms(before, after, observed_ms):
+    count = "ifn_http_disconnect_retirements_total"
+    ns = "ifn_http_disconnect_retirement_nanoseconds_total"
+    check(after[count] - before[count] == 1, "missing retirement timestamp")
+    duration = (after[ns] - before[ns]) / 1e6
+    check(0 <= duration <= observed_ms + 0.01, "invalid retirement timing")
+    return round(duration, 3)
+
+
+def qualify(port, key, mixed, pid, offsets=None, references=None, backend=None):
     def send(path, data, auth=True):
-        client = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        private = backend and path == "/metrics"
+        client = http.client.HTTPConnection(
+            "127.0.0.1", backend if private else port, timeout=120
+        )
         headers = {"Content-Type": "application/json", "Connection": "close"}
-        if auth:
+        if auth and not private:
             headers["Authorization"] = "Bearer " + key
         client.request(
             "POST" if data else "GET", path, json.dumps(data) if data else None, headers
@@ -226,7 +238,7 @@ def qualify(port, key, mixed, pid, offsets=None, references=None):
             time.sleep(0.01)
         raise RuntimeError("requests did not overlap")
 
-    if mixed == "--varied":
+    if mixed in ("--balanced", "--varied"):
         from http_varied import cases, verify
 
         def stream_body(body):
@@ -258,7 +270,10 @@ def qualify(port, key, mixed, pid, offsets=None, references=None):
             check(cut is None, "stream ended before cancellation")
             verify(channels, expected[0])
             check(finish == expected[2] and usage == expected[1], "terminal mismatch")
-            return round(max(b - a for a, b in itertools.pairwise(times)) * 1000, 2)
+            gap, index = max(
+                (b - a, i) for i, (a, b) in enumerate(itertools.pairwise(times))
+            )
+            return round(gap * 1000, 2), index
 
         def run_peer(body, expected, ready):
             with request(path, stream_body(body)) as response:
@@ -268,6 +283,7 @@ def qualify(port, key, mixed, pid, offsets=None, references=None):
             pool, count, name, survivor, incoming, reference, other, delay, cut, stage
         ):
             before = metrics()
+            begin = time.monotonic()
             ready = Event()
             peer = None
 
@@ -311,7 +327,9 @@ def qualify(port, key, mixed, pid, offsets=None, references=None):
             )
             check(not peer.done(), "peer ended before replay")
             check(regular(incoming) == other, "reused slot replay mismatch")
-            gap = peer.result()
+            gap, index = peer.result()
+            elapsed = time.monotonic() - begin
+            event_ms = cancellation_ms(before, cancelled, drain)
             count += 3
             drained(count)
             after = metrics()
@@ -335,11 +353,79 @@ def qualify(port, key, mixed, pid, offsets=None, references=None):
                         "cancel_ms": drain,
                         "generated_before_cancel": generated,
                         "peer_gap_ms": gap,
+                        "gap_index": index,
+                        "event_ms": round(event_ms, 3),
+                        "useful_tps": (
+                            reference[1]["completion_tokens"]
+                            + other[1]["completion_tokens"]
+                        )
+                        / elapsed,
+                        "elapsed_s": elapsed,
                         "slot_refills": offsets,
                     }
                 )
             )
             return count
+
+        if mixed == "--balanced":
+            # Reverse which lane finishes first, keeping the prompt pair identical.
+            count = 6
+            with ThreadPoolExecutor(2) as pool:
+                for name, survivor, incoming, _, _ in cases(chat):
+                    reference, other = regular(survivor), regular(incoming)
+                    count += 2
+                    drained(count)
+                    for slot in (0, 1, 1, 0):
+                        before = metrics()
+                        ready = Event()
+                        begin = time.monotonic()
+
+                        def submit(
+                            lane,
+                            survivor=survivor,
+                            ready=ready,
+                            reference=reference,
+                            slot=slot,
+                        ):
+                            if lane == slot:
+                                return pool.submit(regular, short)
+                            return pool.submit(run_peer, survivor, reference, ready)
+
+                        tasks = [submit(0)]
+                        while metrics()["ifn_serving_jobs_admitted_total"] == count:
+                            check(time.monotonic() - begin < 2, "first arrival")
+                        tasks.append(submit(1))
+                        check(
+                            tasks[slot].result() == replay and ready.wait(10),
+                            "initial pair",
+                        )
+                        check(regular(incoming) == other, "refill mismatch")
+                        gap, index = tasks[1 - slot].result()
+                        elapsed = time.monotonic() - begin
+                        count += 3
+                        after = drained(count)
+                        changes = [after[k] - before[k] for k in COUNTERS[3:]]
+                        check(
+                            changes == ([1, 0] if slot == 0 else [0, 1]),
+                            ("wrong vacancy", changes),
+                        )
+                        tokens = sum(
+                            r[1]["completion_tokens"]
+                            for r in (replay, reference, other)
+                        )
+                        print(
+                            json.dumps(
+                                {
+                                    "case": name,
+                                    "slot": slot,
+                                    "peer_gap_ms": gap,
+                                    "gap_index": index,
+                                    "elapsed_s": elapsed,
+                                    "tokens": tokens,
+                                }
+                            )
+                        )
+            return after
 
         # Keep the original over-context JSON fixture as a rejection control.
         oversized = next(
@@ -455,6 +541,7 @@ def qualify(port, key, mixed, pid, offsets=None, references=None):
             started = Event()
             survivor = pool.submit(consume, None, False, started)
             check(started.wait(15), "survivor did not start")
+            admitted = metrics()
             pending = send(path, long)
             try:
                 wait_active()
@@ -491,6 +578,7 @@ def qualify(port, key, mixed, pid, offsets=None, references=None):
                         "wave": wave,
                         "retired": count,
                         "cancellation_s": round(drain, 3),
+                        "event_ms": cancellation_ms(admitted, cancelled, drain * 1000),
                         "refills": refills(current),
                     }
                 )
@@ -504,19 +592,22 @@ def qualify(port, key, mixed, pid, offsets=None, references=None):
     return final
 
 
-def endurance(port, key, pid):
+def endurance(port, key, pid, backend=None, offsets=None, monitor=None):
     import http_resources
 
-    offsets = dict.fromkeys(COUNTERS, 0)
+    if offsets is None:
+        offsets = dict.fromkeys(COUNTERS, 0)
     references = {}
     samples = {"--mixed": [], "--varied": []}
     start = time.monotonic()
     for cycle, mode in enumerate(itertools.cycle(samples), 1):
-        final = qualify(port, key, mode, pid, offsets, references)
+        final = qualify(port, key, mode, pid, offsets, references, backend)
         for name in COUNTERS:
             offsets[name] += int(final[name])
         idle = http_resources.snapshot(pid)
         samples[mode].append(idle)
+        if monitor:
+            print(json.dumps({"monitor_cycle": cycle, "stats": monitor()}))
         elapsed = time.monotonic() - start
         print(
             json.dumps(
@@ -546,8 +637,9 @@ def endurance(port, key, pid):
 
 def main(server, provider, model, manifest, mode=None):
     check(
-        mode in (None, "--mixed", "--sustained", "--varied", "--endurance"),
-        "expected --mixed, --sustained, --varied or --endurance",
+        mode
+        in (None, "--mixed", "--sustained", "--balanced", "--varied", "--endurance"),
+        "expected --balanced, --mixed, --sustained, --varied or --endurance",
     )
     pins = re.findall(r'"([0-9a-f]{64})"', Path(manifest).read_text())
     check(len(pins) == 28, "expected the pinned Small manifest")
