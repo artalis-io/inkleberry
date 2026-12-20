@@ -40,7 +40,9 @@ def cancellation_ms(before, after, observed_ms):
     return round(duration, 3)
 
 
-def qualify(port, key, mixed, pid, offsets=None, references=None, backend=None):
+def qualify(
+    port, key, mixed, pid, offsets=None, references=None, backend=None, sample=None
+):
     def send(path, data, auth=True):
         private = backend and path == "/metrics"
         client = http.client.HTTPConnection(
@@ -273,7 +275,7 @@ def qualify(port, key, mixed, pid, offsets=None, references=None, backend=None):
             gap, index = max(
                 (b - a, i) for i, (a, b) in enumerate(itertools.pairwise(times))
             )
-            return round(gap * 1000, 2), index
+            return round(gap * 1000, 2), index, times[0]
 
         def run_peer(body, expected, ready):
             with request(path, stream_body(body)) as response:
@@ -327,7 +329,7 @@ def qualify(port, key, mixed, pid, offsets=None, references=None, backend=None):
             )
             check(not peer.done(), "peer ended before replay")
             check(regular(incoming) == other, "reused slot replay mismatch")
-            gap, index = peer.result()
+            gap, index, _ = peer.result()
             elapsed = time.monotonic() - begin
             event_ms = cancellation_ms(before, cancelled, drain)
             count += 3
@@ -402,7 +404,7 @@ def qualify(port, key, mixed, pid, offsets=None, references=None, backend=None):
                         # Response completion can precede release of the principal permit.
                         retired(count + 1)
                         check(regular(incoming) == other, "refill mismatch")
-                        gap, index = tasks[1 - slot].result()
+                        gap, index, first_text = tasks[1 - slot].result()
                         elapsed = time.monotonic() - begin
                         count += 3
                         after = drained(count)
@@ -420,6 +422,9 @@ def qualify(port, key, mixed, pid, offsets=None, references=None, backend=None):
                                 {
                                     "case": name,
                                     "slot": slot,
+                                    "peer_first_ms": round(
+                                        1000 * (first_text - begin), 2
+                                    ),
                                     "peer_gap_ms": gap,
                                     "gap_index": index,
                                     "elapsed_s": elapsed,
@@ -427,6 +432,8 @@ def qualify(port, key, mixed, pid, offsets=None, references=None, backend=None):
                                 }
                             )
                         )
+                        if sample:
+                            sample()
             return after
 
         # Keep the original over-context JSON fixture as a rejection control.
@@ -637,11 +644,50 @@ def endurance(port, key, pid, backend=None, offsets=None, monitor=None):
         )
 
 
+def fairness(port, key, pid):
+    import http_resources
+
+    offsets = dict.fromkeys(COUNTERS, 0)
+    references = {}
+    samples = []
+
+    def sample():
+        idle = http_resources.snapshot(pid)
+        samples.append(idle)
+        print(json.dumps({"idle": idle}))
+
+    for cycle in range(3):
+        for mode in ("--balanced", "--varied"):
+            final = qualify(port, key, mode, pid, offsets, references, sample=sample)
+            for name in COUNTERS:
+                offsets[name] += int(final[name])
+            print(json.dumps({"cycle": cycle, "mode": mode, "counters": offsets}))
+        sample()
+    check(len(samples) == 51, "missing drained snapshots")
+    digest = hashlib.sha256(json.dumps(references, sort_keys=True).encode()).hexdigest()
+    print(
+        json.dumps(
+            {
+                "reference_sha256": digest,
+                "idle_growth": http_resources.growth(samples, endurance=True),
+            }
+        )
+    )
+
+
 def main(server, provider, model, manifest, mode=None):
     check(
         mode
-        in (None, "--mixed", "--sustained", "--balanced", "--varied", "--endurance"),
-        "expected --balanced, --mixed, --sustained, --varied or --endurance",
+        in (
+            None,
+            "--mixed",
+            "--sustained",
+            "--balanced",
+            "--varied",
+            "--endurance",
+            "--fairness",
+        ),
+        "expected --balanced, --mixed, --sustained, --varied, --fairness or --endurance",
     )
     pins = re.findall(r'"([0-9a-f]{64})"', Path(manifest).read_text())
     check(len(pins) == 28, "expected the pinned Small manifest")
@@ -674,6 +720,8 @@ def main(server, provider, model, manifest, mode=None):
         port = json.loads(line)["port"]
         if mode == "--endurance":
             endurance(port, key, proc.pid)
+        elif mode == "--fairness":
+            fairness(port, key, proc.pid)
         else:
             qualify(port, key, mode, proc.pid)
     finally:

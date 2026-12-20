@@ -12,6 +12,9 @@ flags=(LONG_PROMPT EXTENDED_PROMPT RESIDENT_FRAMES MACRO_PROMPT PASS_22016 VERIF
 worker=worker.c
 library=libinkleberry-small.so
 case ${3:-singleton} in
+    pair-interleave-start)
+        flags+=(PAIR_ROWS INTERLEAVE=1 INTERLEAVE_START)
+        ;;
     test-terminal)
         worker=terminal_worker.c
         library=terminal-test-only.so

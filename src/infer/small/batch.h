@@ -186,7 +186,7 @@ static void ifn_peer_emit(void *ctx, int32_t id) {
 }
 
 static ifn_status ifn_child_prompt(ifn_infer_batch *b, unsigned i,
-                                   ifn_infer_batch_ticket_v1 *ticket, bool replacement) {
+                                   ifn_infer_batch_ticket_v1 *ticket, bool advance_peer) {
     ifn_small_slot *slot = b->slots + i;
     ifn_infer_request *r = slot->member.request;
     ++slot->generation;
@@ -197,15 +197,14 @@ static ifn_status ifn_child_prompt(ifn_infer_batch *b, unsigned i,
     if (ifn_infer_request_cancelled(r)) {
         ifn_seal(slot, IFN_CANCELLED, false);
     } else {
-        /* Only explicit refill may advance an existing peer. Never emit
-         * extra tokens inside initial begin or one-shot execution. */
+        /* Only the ticketed path may opt into extra callbacks. */
         ifn_small_slot *peer = b->slots + (1 - i);
         const ifn_small_peer_sink sink = {peer, ifn_peer_ready, ifn_peer_emit};
         int32_t id;
         ifn_status rc =
             ifn_small_worker_admit(((ifn_small_session *)b->session)->worker, i, r->tokens,
                                    r->token_count, r->config.max_output_tokens, &id,
-                                   replacement && peer->native && !peer->done ? &sink : NULL,
+                                   advance_peer && peer->native && !peer->done ? &sink : NULL,
                                    ifn_infer_request_cancelled, r);
         if (rc == IFN_CANCELLED && ifn_infer_request_cancelled(r)) {
             /* The public ticket still needs retirement, but no native lane attached. */
@@ -254,8 +253,14 @@ static ifn_status ifn_begin_small(ifn_infer_batch *b, ifn_infer_batch_ticket_v1 
         return ifn_leave(b->session, IFN_INFER_INVALID_STATE, e);
     b->refill = true;
     ifn_status rc = IFN_OK;
+    bool interleave = false;
+#ifdef IFN_SMALL_INTERLEAVE_START
+    /* Both requests are retained until retirement. Slot zero is already
+     * attached while slot one loads, just as on explicit refill. */
+    interleave = true;
+#endif
     for (unsigned i = 0; i < n && !rc; i++)
-        rc = ifn_child_prompt(b, i, tickets + i, false);
+        rc = ifn_child_prompt(b, i, tickets + i, interleave && i == 1);
     return ifn_leave(b->session, rc, e);
 }
 

@@ -477,3 +477,5 @@ python3 -B reconcile.py | diff - reconciled.txt
 
 The archive contains no model weights. Access to the original checkpoint
 is still required to repeat inference.
+
+See the [gateway and slot-order qualification](provider-gateway.md) for the next experiments.

@@ -183,7 +183,7 @@ typedef struct {
     ifn_small_cohort *cohort;
     ifn_small_ticket peer;
     const ifn_small_peer_sink *sink;
-    size_t layer;
+    size_t layer, interval;
 } ifn_small_yield;
 
 static int ifn_yield_peer(void *ctx, size_t layer) {
@@ -193,7 +193,7 @@ static int ifn_yield_peer(void *ctx, size_t layer) {
     if (!y->sink->ready(y->sink->context))
         return 0;
     /* Keep both handoffs short. Cancellation is polled even on skipped layers. */
-    if (layer != IFN_SMALL_LAYERS - 1 && (layer - 1) % IFN_SMALL_INTERLEAVE)
+    if (layer != IFN_SMALL_LAYERS - 1 && (layer - 1) % y->interval)
         return 0;
     /* The interrupt belongs to the suspended prompt. A borrowed token must
      * finish on its own history even if the incoming client disconnects. */
@@ -221,7 +221,13 @@ ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned slot, const int3
     owner->request = w;
 #ifdef IFN_SMALL_INTERLEAVE
     unsigned peer = 1 - slot;
-    ifn_small_yield y = {&w->cohort, {w->cohort.lanes[peer].generation, peer}, sink, 0};
+    ifn_small_yield y = {
+        &w->cohort, {w->cohort.lanes[peer].generation, peer}, sink, 0, IFN_SMALL_INTERLEAVE};
+#ifdef IFN_SMALL_INTERLEAVE_START
+    /* Tiny prompts have short layers. Avoid charging a full decode per layer. */
+    if (n <= 64)
+        y.interval = 8;
+#endif
     if (sink && n > 1) {
         owner->schedule = &y;
         owner->boundary = ifn_yield_peer;

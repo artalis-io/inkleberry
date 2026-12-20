@@ -2,7 +2,7 @@
 /* CPU-only failure schedules through the provider's installed tables. */
 static bool fail_admission;
 static ifn_infer_request *cancel_admission;
-static unsigned attached;
+static unsigned attached, peer_calls;
 
 ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned i, const int32_t *ids, size_t n,
                                   size_t count, int32_t *id, const ifn_small_peer_sink *sink,
@@ -17,6 +17,7 @@ ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned i, const int32_t
         return IFN_CANCELLED;
     }
     if (sink) {
+        ++peer_calls;
         IFN_CHECK(sink->ready(sink->context));
         sink->emit(sink->context, 200006);
         IFN_CHECK(!sink->ready(sink->context));
@@ -109,4 +110,33 @@ static void ifn_check_refill(ifn_infer_session *s, ifn_infer_input_v1 *in,
               res.status == (fail ? IFN_GPU_ERROR : IFN_CANCELLED));
     IFN_CHECK(!api->request_close(&m[0].request, NULL) && !api->request_close(&m[1].request, NULL));
     IFN_CHECK(fail || !attached);
+    if (fail)
+        return;
+
+    /* Only the opt-in ticketed begin may advance the first member during
+     * second admission. One-shot execution keeps its immutable schedule. */
+    for (unsigned ticketed = 0; ticketed < 2; ++ticketed) {
+        for (unsigned i = 0; i < 2; ++i)
+            IFN_CHECK(!api->request_create(s, in, &cfg, &m[i].request, NULL));
+        IFN_CHECK(!a->create(s, &c, list, &b, NULL) && !a->prepare(b, NULL));
+        peer_calls = 0;
+        if (ticketed) {
+            IFN_CHECK(!f->begin(b, tickets, 2, NULL));
+#ifdef IFN_SMALL_INTERLEAVE_START
+            IFN_CHECK(peer_calls == 1);
+#else
+            IFN_CHECK(!peer_calls);
+#endif
+            IFN_CHECK(!f->step(b, NULL));
+        } else {
+            IFN_CHECK(!a->run(b, NULL) && !peer_calls);
+        }
+        IFN_CHECK(!a->close(&b, NULL) && !attached);
+        for (unsigned i = 0; i < 2; ++i) {
+            IFN_INFER_INIT(res);
+            IFN_CHECK(!api->request_result(m[i].request, &res, NULL) && !res.status &&
+                      res.generated_tokens == 2);
+            IFN_CHECK(!api->request_close(&m[i].request, NULL));
+        }
+    }
 }
