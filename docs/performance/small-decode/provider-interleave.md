@@ -456,3 +456,24 @@ Evidence on core-1 under
 launcher, binary and harness hashes, HTTP logs, reconciliation script
 and results. SHA-256 of `evidence.sha256` is
 `f320e23cd0b0c4631d0c24ed86b5c8a6dcef24fce8002233c33e8d36d4f47a1f`.
+
+### Accepted control and binary identity
+
+The accepted scope is the preceding eight-hour run with the experimental
+two-layer provider and caller-driven slices disabled. The
+[binary manifest](evidence/SHA256SUMS) pins the executable, provider,
+three component libraries, checkpoint manifest and harness. The
+[log manifest](evidence/evidence.sha256) covers the original logs
+and reconciliation tools. An independent [archive](evidence/control.sha256)
+of the binaries and evidence was copied off core-1 and verified on the
+controller. To verify an extracted copy, run from its root
+
+```sh
+shasum -a 256 -c endurance-1797713668808/SHA256SUMS
+cd endurance-1797713668808
+shasum -a 256 -c evidence.sha256
+python3 -B reconcile.py | diff - reconciled.txt
+```
+
+The archive contains no model weights. Access to the original checkpoint
+is still required to repeat inference.
