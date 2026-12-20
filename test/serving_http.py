@@ -531,6 +531,8 @@ class Http(unittest.TestCase):
         values = self.idle_metrics(2)
         self.assertEqual(values['ifn_serving_jobs_total{outcome="cancelled"}'], 1)
         self.assertEqual(values['ifn_serving_jobs_total{outcome="ok"}'], 1)
+        self.assertEqual(values['ifn_http_disconnect_retirements_total'], 1)
+        self.assertGreater(values['ifn_http_disconnect_retirement_nanoseconds_total'], 0)
         self.assertEqual(values['ifn_http_chat_responses_aborted_total'], 1)
         self.assertEqual(values['ifn_serving_run_seconds_count'], 2)
 

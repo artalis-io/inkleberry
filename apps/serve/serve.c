@@ -379,6 +379,12 @@ int main(int argc, char **argv) {
             return 2;
         if (ifn_serve_options_hashes(options.profile))
             return 2;
+        /* Only the experimental Small CLI opts into the service trust boundary. */
+        if (!strcmp(options.profile, "small") && getenv("INKLEBERRY_SERVE_MODE") &&
+            strcmp(getenv("INKLEBERRY_SERVE_MODE"), "standalone")) {
+            if (ifn_serve_option_mode(&options))
+                return 2;
+        }
         options.key = getenv("INKLEBERRY_API_KEY");
         if (options.key && (!*options.key || strlen(options.key) > 256))
             return 2;

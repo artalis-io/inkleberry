@@ -1,9 +1,9 @@
 {
   "scope": "Provider startup worker, boot/publication handshake, close ordering and caller module-retention branches. No native CUDA semantics; module unload and join are explicit caller obligations.",
   "files": {
-    "apps/serve/serve.c": "0334d4984dddc12a32493d817c9150685488fa0aab64a4c26d016f7ec4123206",
+    "apps/serve/serve.c": "bc79398ddf04174d9e54d56330ee282fac97b25d4460581eca04d571fa26763a",
     "src/serving/core.c": "f589034aee1b7cd961529ae8e3ea52babe7d18ecd3a5750227f6afbd09a9ef25",
-    "src/serving/http/server.c": "d686e87820f8b0ab98e30c1453fb56f0f0c0573cfa28bdb7d718883623144e1c",
+    "src/serving/http/server.c": "132ee3fb0e8c17b89842b62c34b0bc4ee283d769f595ed45cf2a2fd5c3196e1a",
     "include/ifn_infer.h": "850fdcf643b761b404feca6159d64062f8319b2bcf9ec6717da2b6a6b221096a",
     "include/serving/ifn_serving.h": "65d0f3a132da50da15ddc5a72c1697d00368b33049882a9b064a1c7ab9e15496",
     "include/serving/ifn_http.h": "830c89b0c9e50d7045d38509ef8b9bbf34cc463a4f8a1b66f7822127c21adf52",

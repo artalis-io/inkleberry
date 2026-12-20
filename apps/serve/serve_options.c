@@ -159,9 +159,10 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
         return ifn_serve_option_error("refill requires throughput policy");
     if (!strcmp(o->profile, "small")) {
         if (!o->refill || o->prefill_slices || o->vision || o->prefix_cache || o->tools ||
-            !o->key || o->context_tokens > 8704)
-            return ifn_serve_option_error("experimental Small requires authenticated text "
-                                          "throughput, refill, no slices and context <= 8704");
+            (!o->key && !o->gateway_managed) || o->context_tokens > 8704)
+            return ifn_serve_option_error(
+                "experimental Small requires a key or explicit gateway mode, text "
+                "throughput, refill, no slices and context <= 8704");
         return 0;
     }
     if (o->throughput &&
@@ -177,7 +178,7 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
 
 /* Authentication belongs to the composition root. Never infer trust from a
  * missing credential, hostname resolution, or a forwarded client header. */
-static int ifn_serve_option_mode(ifn_serve_options *o) {
+int ifn_serve_option_mode(ifn_serve_options *o) {
     const char *mode = getenv("INKLEBERRY_SERVE_MODE");
     const char *bind = getenv("INKLEBERRY_SERVE_BIND_ADDRESS");
     if (mode && strcmp(mode, "standalone") && strcmp(mode, "gateway-managed"))

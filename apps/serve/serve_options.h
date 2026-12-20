@@ -18,6 +18,7 @@ typedef struct {
 } ifn_serve_options;
 
 void ifn_serve_options_defaults(ifn_serve_options *);
+int ifn_serve_option_mode(ifn_serve_options *);
 int ifn_serve_options_context(ifn_serve_options *);
 int ifn_serve_options_policy(ifn_serve_options *);
 /* Caller supplies the immutable paired provider path; no GPU/library is loaded. */
