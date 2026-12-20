@@ -399,6 +399,8 @@ def qualify(port, key, mixed, pid, offsets=None, references=None, backend=None):
                             tasks[slot].result() == replay and ready.wait(10),
                             "initial pair",
                         )
+                        # Response completion can precede release of the principal permit.
+                        retired(count + 1)
                         check(regular(incoming) == other, "refill mismatch")
                         gap, index = tasks[1 - slot].result()
                         elapsed = time.monotonic() - begin
