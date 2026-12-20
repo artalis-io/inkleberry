@@ -405,3 +405,54 @@ Core-1 evidence under `$ROOT/p4-cancel-1797706823007` includes the
 earlier trials `http.cilBACLf` and `http.O4s2uXA3`, the final launcher
 `varied-1797712756424/run.sh` and the verified final logs and binary
 manifest in `http.c1FcQY5K`.
+
+## Eight-hour mixed HTTP endurance on core-1, 19–20 December 2026 UTC
+
+Passed on two RTX PRO 6000 Blackwell Max-Q GPUs. Harness revision
+`51e4ac18735d607cc54108dfd6cd4562ce2fafd1` reused the host and Small
+provider binaries checked against `http.c1FcQY5K/SHA256SUMS`. From the
+same lab root with the GPU reservation and model environment above, run
+
+```sh
+timeout --kill-after=120s 9h python3 -Bu "$run/http_refill.py" \
+  host/.build/inkleberry-serve s2/lib/libinkleberry-small.so \
+  "$MODEL" .build/small_checkpoint_pins.inc --endurance
+```
+
+The authenticated loopback server used opt-in throughput, refill, no
+prefill slices and a 100 ms cohort wait. One process (PID 1824182)
+alternated 92 mixed and 92 varied cycles over 28,830.201 seconds after
+startup. The harness finished the active cycle at the deadline. Eleven
+regular request bodies retained their first responses as cross-cycle
+controls for content, reasoning, usage and finish reason.
+
+| Observation | Result |
+|---|---:|
+| Admitted / retired / unique matching terminal records | 6,808 / 6,808 / 6,808 |
+| Completed / output limit | 2,576 / 2,944 |
+| Deliberate disconnects before / after HTTP 200 | 644 / 552 |
+| Admitted over-context controls (400) | 92 |
+| Pre-admission unauthorized (401) / saturated (429) | 184 / 368 |
+| Live refills in slots 0 / 1 | 368 / 3,220 |
+| Retained jobs or responses at drain / dropped observations | 0 / 0 |
+
+All terminal records reported complete cleanup and zero close status.
+Across 276 mixed replacement cancellations, observed retirement took
+105 ms median, 111 ms p95 and 112 ms maximum with 100 ms polling.
+Across 736 varied cases the largest text gap per surviving stream
+had median 377.39 ms, p95 498.01 ms and maximum 528.26 ms.
+30 cases exceeded 500 ms. This qualifies continuity and replay on
+these workloads, without establishing a 500 ms service guarantee.
+
+All 184 drained snapshots showed 93,930 and 95,248 MiB per process on
+the two GPUs, 29 threads, 65 descriptors and zero swap. After excluding
+two warm-ups per mode, the last five samples' median anonymous RSS
+exceeded the first five by 12 KiB in each mode. Peak observed RSS was
+373,143.57 MiB including file-backed weights. Shutdown exited cleanly
+and GPU usage returned to 2 and 26 MiB.
+
+Evidence on core-1 under
+`$ROOT/p4-cancel-1797706823007/endurance-1797713668808` includes the
+launcher, binary and harness hashes, HTTP logs, reconciliation script
+and results. SHA-256 of `evidence.sha256` is
+`f320e23cd0b0c4631d0c24ed86b5c8a6dcef24fce8002233c33e8d36d4f47a1f`.
