@@ -64,12 +64,10 @@ ifn_status ifn_small_worker_devices(char names[IFN_SMALL_DEVICE_NAMES]) {
 }
 
 ifn_status ifn_small_worker_plan(ifn_small_plan *plan) {
-    const ifn_small_limits limits = {SIZE_MAX, SIZE_MAX, {SIZE_MAX, SIZE_MAX}};
 #ifdef IFN_SMALL_PAIR_ROWS
-    return ifn_pair_plan(true, &limits, plan);
+    return ifn_execution_plan(2, true, plan);
 #else
-    ifn_small_requirements req = ifn_worker_requirements();
-    return ifn_small_plan_striped(&req, &limits, plan);
+    return ifn_execution_plan(1, false, plan);
 #endif
 }
 
@@ -100,7 +98,7 @@ ifn_status ifn_small_worker_close(ifn_small_worker **ptr) {
 }
 
 ifn_status ifn_small_worker_open(ifn_small_worker **ptr, const ifn_small_mapped *weights,
-                                 const ifn_options *a) {
+                                 const ifn_small_plan *plan, const ifn_options *a) {
     *ptr = a->allocate(a->context, sizeof **ptr);
     if (!*ptr)
         return IFN_OUT_OF_MEMORY;
@@ -109,8 +107,9 @@ ifn_status ifn_small_worker_open(ifn_small_worker **ptr, const ifn_small_mapped 
     ifn_executor *w = ifn_engine_of(*ptr);
 #ifdef IFN_SMALL_PAIR_ROWS
     ifn_pair *p = &(*ptr)->pair;
-    if (ifn_pair_open(p, weights, true, a))
-        return IFN_GPU_ERROR;
+    ifn_status rc = ifn_pair_open(p, weights, plan, a);
+    if (rc)
+        return rc;
     p->scan = true;
 #ifdef IFN_SMALL_PAIR_AGING
     p->retain = w->stripe[0].average = w->stripe[1].average = true;
@@ -127,8 +126,9 @@ ifn_status ifn_small_worker_open(ifn_small_worker **ptr, const ifn_small_mapped 
                                         false,
                                         false};
 #else
-    if (ifn_prepare(w, weights, a, 0))
-        return IFN_GPU_ERROR;
+    ifn_status rc = ifn_prepare(w, weights, a, plan, 0);
+    if (rc)
+        return rc;
 #endif
     /* Exercise both device stages and both prompt and scalar allocations
        before publication. No caller history or emitted output. */

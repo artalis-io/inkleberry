@@ -293,7 +293,7 @@ static ifn_status ifn_lane_prepare(ifn_infer_session *s, ifn_infer_error_v1 *e) 
     else {
         lane->reserved = true;
         rc = ifn_small_worker_open(&lane->worker, &((ifn_small_model *)s->model)->mapping,
-                                   &s->allocator);
+                                   &lane->plan, &s->allocator);
         s->state = rc == IFN_GPU_ERROR ? IFN_HANDLE_POISONED
                    : rc                ? IFN_HANDLE_FAILED
                                        : IFN_HANDLE_READY;

@@ -16,6 +16,22 @@ use the same [server](../../README.md#switch-models-at-startup). Keep
 Follow the [pilot qualification gates](../../docs/performance/small-decode/small-pilot.md)
 before loading a rebuilt artifact. Retain the [MIT notice](cuda/project_maya/LICENSE).
 
+## Worker memory
+
+Session creation computes one [Small resource plan](../../src/engine/small/plan.c).
+The session reports aggregate host and device peaks. Preparation checks each
+GPU's current free memory against its own peak before allocating either stripe.
+A snapshot cannot reserve VRAM against other processes. If capacity has fallen
+below the plan, close the failed session and request fresh admission.
+
+Both serving profiles share expert pools, dense weights and prompt workspace.
+Each lane owns its KV, convolution history and attention scratch. The 144 MiB
+pinned budget includes four 32 MiB upload buffers and counts toward the host
+peak. The 21,800-token research layout has separate budgets and stays outside
+the 8,192-token pilot.
+
+## Source layout
+
 The experimental source set is isolated from the Mini distribution.
 `host/` owns the dual-GPU worker, staging, cache and CPU orchestration.
 `cuda/` owns specialized device implementations. The provider ABI, model

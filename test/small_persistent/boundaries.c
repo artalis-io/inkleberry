@@ -62,7 +62,9 @@ int main(int argc, char **argv) {
     ifn_executor *w = calloc(1, sizeof *w);
     int fail = !m || !w || ifn_small_map(m, argv[1], NULL);
     if (!fail) {
-        fail = ifn_prepare(w, m, NULL, 0) || ifn_cases(w, prompt);
+        ifn_small_plan plan;
+        fail = ifn_execution_plan(1, false, &plan) || ifn_prepare(w, m, NULL, &plan, 0) ||
+               ifn_cases(w, prompt);
         fail |= ifn_worker_close(w);
         ifn_small_unmap(m);
     }

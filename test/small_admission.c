@@ -90,23 +90,64 @@ static int ifn_check_plan(void) {
     IFN_CHECK(ifn_small_plan_build(&r, &max, &p) == IFN_OK);
     /* The striped profile may route all 192 local experts in one window,
      * including MXFP8 on the first device. The layer split stays 24/24. */
-    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_LIMIT);
+    IFN_CHECK(ifn_small_plan_striped(&r, 1, 0, &max, &p) == IFN_LIMIT);
     for (unsigned i = 0; i < 2; i++) {
         r.device[i].nvfp4_slots = 192;
         r.device[i].mxfp8_slots = 192;
     }
-    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_OK);
+    IFN_CHECK(ifn_small_plan_striped(&r, 1, 0, &max, &p) == IFN_OK);
     IFN_CHECK(p.expert_bytes[0] == 192ull * (17915904 + 32845824));
     IFN_CHECK(p.expert_bytes[0] == p.expert_bytes[1]);
     limit = p.peak;
+    ifn_small_plan pair;
+    const size_t slot = 32 * mib;
+    IFN_CHECK(ifn_small_plan_striped(&r, 2, slot, &max, &pair) == IFN_OK);
+    IFN_CHECK(pair.peak.pinned == p.peak.pinned + 4 * slot &&
+              pair.peak.host == p.peak.host + 4 * slot);
+    for (unsigned g = 0; g < 2; ++g) {
+        IFN_CHECK(pair.peak.device[g] ==
+                  p.peak.device[g] + p.kv + p.convolution + p.attention_scratch);
+        IFN_CHECK(pair.expert_bytes[g] == p.expert_bytes[g]);
+        IFN_CHECK(pair.slots[g][0] * pair.stride[0] + pair.slots[g][1] * pair.stride[1] ==
+                  p.expert_bytes[g]);
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        ifn_small_limits live = pair.peak;
+        size_t *field[] = {&live.host, &live.pinned, &live.device[0], &live.device[1]};
+        --*field[i];
+        IFN_CHECK(ifn_small_plan_check(&pair, &live) == IFN_LIMIT);
+        IFN_CHECK(ifn_small_plan_check(&pair, &pair.peak) == IFN_OK);
+        ifn_small_plan rejected;
+        IFN_CHECK(ifn_small_plan_striped(&r, 2, slot, &live, &rejected) == IFN_LIMIT &&
+                  !rejected.peak.host);
+    }
+    IFN_CHECK(ifn_small_plan_striped(&r, 2, SIZE_MAX, &max, &pair) == IFN_LIMIT);
+    IFN_CHECK(ifn_small_plan_striped(&r, 1, slot, &max, &pair) == IFN_INVALID_ARGUMENT);
+    IFN_CHECK(ifn_small_plan_striped(&r, 3, 0, &max, &pair) == IFN_INVALID_ARGUMENT);
     limit.device[1]--;
-    IFN_CHECK(ifn_small_plan_striped(&r, &limit, &p) == IFN_LIMIT && p.peak.host == 0);
+    IFN_CHECK(ifn_small_plan_striped(&r, 1, 0, &limit, &p) == IFN_LIMIT && p.peak.host == 0);
     r.device[0].mxfp8_slots = 191;
-    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_LIMIT);
+    IFN_CHECK(ifn_small_plan_striped(&r, 1, 0, &max, &p) == IFN_LIMIT);
     r.device[0].mxfp8_slots = 1537;
-    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_LIMIT);
+    IFN_CHECK(ifn_small_plan_striped(&r, 1, 0, &max, &p) == IFN_LIMIT);
     r.device[0].mxfp8_slots = 1536;
-    IFN_CHECK(ifn_small_plan_striped(&r, &max, &p) == IFN_OK);
+    IFN_CHECK(ifn_small_plan_striped(&r, 1, 0, &max, &p) == IFN_OK);
+    ifn_small_plan solo, wide;
+    IFN_CHECK(ifn_small_plan_persistent(8192, 1, false, &solo) == IFN_OK);
+    IFN_CHECK(ifn_small_plan_persistent(8192, 2, true, &pair) == IFN_OK);
+    IFN_CHECK(ifn_small_plan_persistent(21800, 2, true, &wide) == IFN_OK);
+    IFN_CHECK(solo.context == 8704 && solo.lanes == 1 && !solo.staging_slot);
+    IFN_CHECK(pair.context == solo.context && pair.lanes == 2 && pair.staging_slot == slot);
+    IFN_CHECK(pair.peak.pinned == 144 * mib && pair.peak.host == (8192 + 144) * mib);
+    IFN_CHECK(wide.context == 22312 && wide.peak.host == (9216 + 144) * mib);
+    for (unsigned g = 0; g < 2; ++g) {
+        IFN_CHECK(pair.expert_bytes[g] == solo.expert_bytes[g]);
+        IFN_CHECK(pair.peak.device[g] ==
+                  solo.peak.device[g] + solo.kv + solo.convolution + solo.attention_scratch);
+        IFN_CHECK(wide.expert_bytes[g] < pair.expert_bytes[g] && wide.kv > pair.kv);
+    }
+    IFN_CHECK(ifn_small_plan_persistent(8193, 2, true, &wide) == IFN_INVALID_ARGUMENT &&
+              !wide.context);
     for (unsigned fail = 0; fail <= IFN_SMALL_RESOURCES; fail++) {
         ifn_trial trial = {.fail = fail};
         ifn_small_budget b = {&trial, ifn_claim, ifn_release_charge};

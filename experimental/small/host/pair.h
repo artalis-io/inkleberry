@@ -57,56 +57,30 @@ static bool ifn_age_pair(ifn_executor *w, int completed) {
     return true;
 }
 
-enum { IFN_PAIR_SLOT = 32u << 20 };
-
-static ifn_status ifn_pair_plan(bool pinned, const ifn_small_limits *limits, ifn_small_plan *plan) {
-    ifn_small_requirements req = ifn_worker_requirements();
-    if (pinned)
-        req.pinned_staging += 4 * IFN_PAIR_SLOT;
-    ifn_status rc = ifn_small_plan_striped(&req, limits, plan);
+static ifn_status ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model,
+                                const ifn_small_plan *plan, const ifn_options *options) {
+    ifn_executor *w = &p->owner;
+    if (!plan || plan->lanes != 2)
+        return IFN_INVALID_ARGUMENT;
+    ifn_status rc = ifn_prepare(w, model, options, plan, 0);
     if (rc)
         return rc;
-    for (int g = 0; g < 2; ++g) {
-        size_t *bytes = &plan->peak.device[g];
-        if (!ifn_size_add(*bytes, plan->kv, bytes) ||
-            !ifn_size_add(*bytes, plan->convolution, bytes) ||
-            !ifn_size_add(*bytes, plan->attention_scratch, bytes) || *bytes > limits->device[g])
-            return IFN_LIMIT;
-    }
-    return IFN_OK;
-}
-
-static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model, bool pinned,
-                         const ifn_options *options) {
-    ifn_executor *w = &p->owner;
-    ifn_small_limits limits = {10ull << 30, pinned ? 144u << 20 : 16u << 20, {0, 0}};
-    for (int g = 0; g < 2; g++) {
-        size_t total;
-        if (cudaSetDevice(g) || cudaMemGetInfo(&limits.device[g], &total))
-            return -1;
-    }
-    ifn_small_plan plan;
-    if (ifn_pair_plan(pinned, &limits, &plan))
-        return -1;
-    if (ifn_prepare(w, model, options, 0))
-        return -1;
-    w->plan = plan;
     p->other.lane = ifn_small_text_create_post(IFN_P1_CONTEXT, "cpu-avx2-fp32-v1", IFN_SMALL_HALF);
     if (!p->other.lane)
-        return -1;
+        return IFN_GPU_ERROR;
     for (int g = 0; g < 2; ++g) {
-        if (pinned) {
-            if (ifn_stage_reserve(w->stripe[g].team, g, IFN_PAIR_SLOT))
-                return -1;
+        if (plan->staging_slot) {
+            if (ifn_stage_reserve(w->stripe[g].team, g, plan->staging_slot))
+                return IFN_GPU_ERROR;
             w->stripe[g].pinned = true;
         }
         void **s = &p->other.state[g];
         if (ifn_small_cuda_sequence_create_range(g, IFN_P1_CONTEXT, IFN_SMALL_HALF * g, IFN_SMALL_HALF * (g + 1), 0, s) ||
             ifn_small_cuda_sequence_share_dense(*s, w->sequence.state[g]) ||
             ifn_small_cuda_attention_post(*s))
-            return -1;
+            return IFN_GPU_ERROR;
     }
-    return 0;
+    return IFN_OK;
 }
 
 static int ifn_pair_close(ifn_pair *p) {
