@@ -22,7 +22,7 @@ static ifn_status ifn_cpu_layer_bind(const ifn_inkling_checkpoint *checkpoint, u
     const ifn_safetensors *file = ifn_inkling_main_file(checkpoint);
     char prefix[64];
     (void)snprintf(prefix, sizeof prefix, "model.llm.layers.%u.", index);
-    bool global = (index + 1) % IFN_INKLING_BLOCK_LAYERS == 0;
+    bool global = IFN_MINI_GLOBAL_LAYER(index);
 
     struct {
         const char *name;

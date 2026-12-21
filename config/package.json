@@ -160,6 +160,7 @@
     "src/model/inkling.c",
     "src/model/inkling.h",
     "src/model/mini_geometry.h",
+    "src/model/mini_schedule.h",
     "src/model/small/geometry.h",
     "src/model/mini_quant.h",
     "src/model/mini_precision.h",

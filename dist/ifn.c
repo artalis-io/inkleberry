@@ -201,6 +201,12 @@ ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const ch
 
 
 
+/* src/model/mini_schedule.h */
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 tensorfish; Copyright (c) 2026 Artalis */
+#ifndef IFN_MINI_SCHEDULE_H
+#define IFN_MINI_SCHEDULE_H
+
 /* src/model/mini_geometry.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_MINI_GEOMETRY_H
@@ -227,6 +233,40 @@ ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const ch
 #define IFN_INKLING_LOOP_END 18
 #define IFN_INKLING_LOOP_PASSES 3
 #define IFN_INKLING_MTP_LAYERS 3
+#define IFN_MINI_GLOBAL_LAYER(layer) (((layer) + 1) % IFN_INKLING_BLOCK_LAYERS == 0)
+#define IFN_MINI_BLOCK_START(layer) ((layer) % IFN_INKLING_BLOCK_LAYERS == 0)
+#endif
+
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define IFN_MINI_LOOP_SPAN (IFN_INKLING_LOOP_END - IFN_INKLING_LOOP_START)
+#define IFN_MINI_TAIL_VISIT (IFN_INKLING_LOOP_START + IFN_INKLING_LOOP_PASSES * IFN_MINI_LOOP_SPAN)
+#if IFN_MINI_TAIL_VISIT + IFN_INKLING_LAYERS - IFN_INKLING_LOOP_END != IFN_INKLING_VISITS
+#error "Mini visit count does not match the repeated block"
+#endif
+
+typedef struct {
+    uint32_t layer, pass;
+    bool loop, global;
+} ifn_mini_visit;
+
+/* A physical weight layer can be visited repeatedly. History is indexed
+ * by visit, never by the returned layer. Caller bounds visit by VISITS. */
+static inline ifn_mini_visit ifn_mini_visit_at(unsigned visit) {
+    ifn_mini_visit v = {visit, 0, false, false};
+    if (visit >= IFN_MINI_TAIL_VISIT) {
+        v.layer = IFN_INKLING_LOOP_END + visit - IFN_MINI_TAIL_VISIT;
+    } else if (visit >= IFN_INKLING_LOOP_START) {
+        unsigned offset = visit - IFN_INKLING_LOOP_START;
+        v.loop = true;
+        v.pass = offset / IFN_MINI_LOOP_SPAN;
+        v.layer = IFN_INKLING_LOOP_START + offset % IFN_MINI_LOOP_SPAN;
+    }
+    v.global = IFN_MINI_GLOBAL_LAYER(v.layer);
+    return v;
+}
 #endif
 
 
@@ -678,10 +718,7 @@ typedef struct {
     ifn_cuda_c_dspark_weights dspark;
 } ifn_ar_model;
 
-typedef struct {
-    uint32_t layer, pass;
-    bool loop, global;
-} ifn_visit;
+typedef ifn_mini_visit ifn_visit;
 
 struct ifn_session {
     ifn_options allocator;
@@ -1257,7 +1294,7 @@ static inline void ifn_forward_input_norm(ifn_session *s, int32_t batch, unsigne
     unsigned l = s->schedule[vi].layer;
     const ifn_layer *lw = &s->model.layers[s->schedule[vi].layer];
     float *pre_tap = NULL;
-    if (v.loop && l == 6) {
+    if (v.loop && l == IFN_INKLING_LOOP_START) {
         if (v.pass == 0)
             pre_tap = s->prelude;
         else {
@@ -1276,7 +1313,7 @@ static inline void ifn_forward_input_norm(ifn_session *s, int32_t batch, unsigne
         pre_tap = s->taps + (size_t)slot * (size_t)batch * 2304;
     }
     bool use_prior = v.loop && state->prior, distinct = v.global || use_prior;
-    float *partial = l % 6 == 0 ? s->partial : NULL;
+    float *partial = IFN_MINI_BLOCK_START(l) ? s->partial : NULL;
     bool half = lw->w_qrgs.kind != 0;
     const void *n[3] = {NULL, NULL, NULL};
     float *o[3] = {NULL, NULL, NULL};
@@ -1307,8 +1344,9 @@ static inline void ifn_forward_input_norm(ifn_session *s, int32_t batch, unsigne
             s->moe_down, 0, prev->mlp_sconv_w, s->mlp_ring[vi - 1], s->residual, s->hidden, pre_tap,
             NULL, partial, s->blocks, state->blocks, w->attn_queries[l - 1], n[0], n[1], n[2], o[0],
             o[1], o[2], oh[0], oh[1], oh[2], count, batch, s->d_pos, NULL, NULL, NULL,
-            vi == 42 ? s->loopcd_h1 : NULL, vi == 42 ? s->loopcd_h2 : NULL,
-            vi == 42 ? s->d_loopcd_cfg : NULL, stream);
+            vi == IFN_MINI_TAIL_VISIT ? s->loopcd_h1 : NULL,
+            vi == IFN_MINI_TAIL_VISIT ? s->loopcd_h2 : NULL,
+            vi == IFN_MINI_TAIL_VISIT ? s->d_loopcd_cfg : NULL, stream);
     } else
         ifn_launch_fused_depth_norm(s->hidden, partial, s->blocks, state->blocks,
                                     l ? w->attn_queries[l - 1] : NULL, n[0], n[1], n[2], o[0], o[1],
@@ -1324,7 +1362,7 @@ static inline void ifn_forward_input_controller(ifn_session *s, int32_t batch, u
     const ifn_layer *lw = &w->layers[l];
     bool use_prior = v.loop && state->prior, half = lw->w_qrgs.kind != 0;
     if (use_prior) {
-        unsigned loc = l - 6;
+        unsigned loc = l - IFN_INKLING_LOOP_START;
         float *xs[3] = {v.global ? s->attn_in[0] : s->mlp_in, v.global ? s->attn_in[1] : s->mlp_in,
                         v.global ? s->attn_in[2] : s->mlp_in};
         float *outs[3] = {s->attn_in[0], s->attn_in[1], s->attn_in[2]};
@@ -1425,7 +1463,7 @@ static inline void ifn_forward_mlp_norm(ifn_session *s, int32_t batch, unsigned 
     unsigned l = s->schedule[vi].layer;
     const ifn_layer *lw = &s->model.layers[s->schedule[vi].layer];
     bool use_prior = v.loop && state->prior;
-    bool boundary = l % 6 == 0;
+    bool boundary = IFN_MINI_BLOCK_START(l);
     ifn_launch_mega_attn_post_mlp_in(
         s->o_proj, lw->attn_sconv_w, s->attn_ring[vi], s->hidden, s->partial, s->blocks,
         state->blocks, boundary ? 1 : 0, s->residual, w->mlp_queries[l],
@@ -1445,7 +1483,8 @@ static inline void ifn_forward_mlp_controller(ifn_session *s, int32_t batch, uns
     if (use_prior) {
         float *xs[1] = {s->mlp_in}, *outs[1] = {s->mlp_normed};
         void *outs_h[1] = {s->mlp_normed_h};
-        const float *q[3] = {w->cross_pass_queries + (2 * (l - 6) + 1) * 2304, NULL, NULL};
+        const float *q[3] = {w->cross_pass_queries + (2 * (l - IFN_INKLING_LOOP_START) + 1) * 2304,
+                             NULL, NULL};
         const ifn_cuda_c_controller_weights *cw[3] = {&lw->ctrl[3], NULL, NULL};
         const void *norms[3] = {lw->mlp_norm, NULL, NULL};
         if (s->weights->config.mode == 2)
@@ -4474,7 +4513,7 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
     char p[96];
     for (unsigned l = 0; l < IFN_INKLING_LAYERS - 1; l++) {
         (void)snprintf(p, sizeof p, "model.llm.attn_res.attn_queries.%u", l);
-        bool global = (l + 2) % IFN_INKLING_BLOCK_LAYERS == 0;
+        bool global = IFN_MINI_GLOBAL_LAYER(l + 1);
         IFN_INKLING_LOCAL_S(0, p, "", IFN_F32, global ? 3 : IFN_INKLING_HIDDEN,
                             global ? IFN_INKLING_HIDDEN : 0, 0);
     }
@@ -4489,7 +4528,7 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
                         IFN_INKLING_HIDDEN, 0);
     for (unsigned l = 0; l < IFN_INKLING_LAYERS; l++) {
         (void)snprintf(p, sizeof p, "model.llm.layers.%u.", l);
-        bool global = (l + 1) % IFN_INKLING_BLOCK_LAYERS == 0;
+        bool global = IFN_MINI_GLOBAL_LAYER(l);
         if (global) {
             IFN_INKLING_LOCAL_S(0, p, "q_input_norm.weight", IFN_BF16, IFN_INKLING_HIDDEN, 0, 0);
             IFN_INKLING_LOCAL_S(0, p, "k_input_norm.weight", IFN_BF16, IFN_INKLING_HIDDEN, 0, 0);
@@ -5760,9 +5799,8 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
     for (unsigned i = 0; i < IFN_INKLING_LAYERS - 1; i++) {
         (void)snprintf(name, sizeof name, "model.llm.attn_res.attn_queries.%u", i);
         (void)snprintf(label, sizeof label, "attn_queries.%u", i);
-        ifn_am_weights_recipe_ifn_weights_recipe_local_raw(w, label, 0, name,
-                                     ((i + 2) % IFN_INKLING_BLOCK_LAYERS == 0 ? 3u : 1u) *
-                                         IFN_INKLING_HIDDEN * 4);
+        ifn_am_weights_recipe_ifn_weights_recipe_local_raw(
+            w, label, 0, name, (IFN_MINI_GLOBAL_LAYER(i + 1) ? 3u : 1u) * IFN_INKLING_HIDDEN * 4);
     }
     for (unsigned i = 0; i < IFN_INKLING_LAYERS; i++) {
         (void)snprintf(name, sizeof name, "model.llm.attn_res.mlp_queries.%u", i);
@@ -5791,7 +5829,7 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
         (void)snprintf(name, sizeof name, "%s%s", prefix, suffix);                                 \
         ifn_am_weights_recipe_ifn_weights_recipe_local_staged_linear(w, label, 0, name, rows, cols, k, false);           \
     } while (0)
-        bool global = (i + 1) % IFN_INKLING_BLOCK_LAYERS == 0;
+        bool global = IFN_MINI_GLOBAL_LAYER(i);
         if (global) {
             IFN_WEIGHTS_RECIPE_LOCAL_RAW("q_in_norm", "q_input_norm.weight",
                                          IFN_INKLING_HIDDEN * 2);
@@ -8702,19 +8740,19 @@ ifn_status ifn_ar_bind(ifn_gpu_weights *w, ifn_ar_model *m) {
         IFN_ENGINE_BIND_LOCAL_B(label, m->mlp_queries[i], IFN_WEIGHT_RAW);
     }
     for (unsigned i = 0; i < IFN_INKLING_LAYERS; i++) {
-        if ((i + 1) % IFN_INKLING_BLOCK_LAYERS != 0) {
+        if (!IFN_MINI_GLOBAL_LAYER(i)) {
             (void)snprintf(label, sizeof label, "layers.%u.attn_norm", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].attn_norm, IFN_WEIGHT_RAW);
         }
-        if ((i + 1) % IFN_INKLING_BLOCK_LAYERS == 0) {
+        if (IFN_MINI_GLOBAL_LAYER(i)) {
             (void)snprintf(label, sizeof label, "layers.%u.q_in_norm", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].q_in_norm, IFN_WEIGHT_RAW);
         }
-        if ((i + 1) % IFN_INKLING_BLOCK_LAYERS == 0) {
+        if (IFN_MINI_GLOBAL_LAYER(i)) {
             (void)snprintf(label, sizeof label, "layers.%u.k_in_norm", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].k_in_norm, IFN_WEIGHT_RAW);
         }
-        if ((i + 1) % IFN_INKLING_BLOCK_LAYERS == 0) {
+        if (IFN_MINI_GLOBAL_LAYER(i)) {
             (void)snprintf(label, sizeof label, "layers.%u.v_in_norm", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].v_in_norm, IFN_WEIGHT_RAW);
         }
@@ -8734,11 +8772,11 @@ ifn_status ifn_ar_bind(ifn_gpu_weights *w, ifn_ar_model *m) {
         IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].k_sconv_w, IFN_WEIGHT_RAW);
         (void)snprintf(label, sizeof label, "layers.%u.v_sconv_w", i);
         IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].v_sconv_w, IFN_WEIGHT_RAW);
-        if ((i + 1) % IFN_INKLING_BLOCK_LAYERS == 0) {
+        if (IFN_MINI_GLOBAL_LAYER(i)) {
             (void)snprintf(label, sizeof label, "layers.%u.k_sconv_proj", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].k_sconv_proj, IFN_WEIGHT_RAW);
         }
-        if ((i + 1) % IFN_INKLING_BLOCK_LAYERS == 0) {
+        if (IFN_MINI_GLOBAL_LAYER(i)) {
             (void)snprintf(label, sizeof label, "layers.%u.v_sconv_proj", i);
             IFN_ENGINE_BIND_LOCAL_B(label, m->layers[i].v_sconv_proj, IFN_WEIGHT_RAW);
         }
@@ -8844,14 +8882,8 @@ ifn_status ifn_ar_bind(ifn_gpu_weights *w, ifn_ar_model *m) {
 }
 
 void ifn_ar_schedule(ifn_visit out[IFN_INKLING_VISITS]) {
-    unsigned i = 0;
-    for (unsigned l = 0; l < IFN_INKLING_LOOP_START; l++)
-        out[i++] = (ifn_visit){l, 0, false, (l + 1) % IFN_INKLING_BLOCK_LAYERS == 0};
-    for (unsigned p = 0; p < IFN_INKLING_LOOP_PASSES; p++)
-        for (unsigned l = IFN_INKLING_LOOP_START; l < IFN_INKLING_LOOP_END; l++)
-            out[i++] = (ifn_visit){l, p, true, (l + 1) % IFN_INKLING_BLOCK_LAYERS == 0};
-    for (unsigned l = IFN_INKLING_LOOP_END; l < IFN_INKLING_LAYERS; l++)
-        out[i++] = (ifn_visit){l, 0, false, (l + 1) % IFN_INKLING_BLOCK_LAYERS == 0};
+    for (unsigned i = 0; i < IFN_INKLING_VISITS; ++i)
+        out[i] = ifn_mini_visit_at(i);
 }
 
 #undef IFN_ENGINE_BIND_LOCAL_B
@@ -9549,12 +9581,12 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
     IFN_PREFILL_NUMERIC_TAP(0, "embedding", s->p_hidden, 2304);
     int32_t blocks = 0;
     bool prior = false, pending = false;
-    for (unsigned vi = 0; vi < 48; vi++) {
+    for (unsigned vi = 0; vi < IFN_INKLING_VISITS; vi++) {
         ifn_visit v = s->schedule[vi];
         unsigned l = v.layer;
         const ifn_layer *lw = &w->layers[l];
         bool prelude = false;
-        if (v.loop && l == 6) {
+        if (v.loop && l == IFN_INKLING_LOOP_START) {
             if (v.pass == 0)
                 prelude = true;
             else {
@@ -9567,7 +9599,8 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
                 prior = true;
             }
         }
-        bool use_prior = v.loop && prior, distinct = v.global || use_prior, boundary = l % 6 == 0;
+        bool use_prior = v.loop && prior, distinct = v.global || use_prior,
+             boundary = IFN_MINI_BLOCK_START(l);
         if (pending) {
             const ifn_layer *prev = &w->layers[s->schedule[vi - 1].layer];
             ifn_launch_prefill_sconv_post_res(s->p_moe_slot_out, 1, prev->mlp_sconv_w,
@@ -9610,7 +9643,7 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
                                     norm[2], out[0], out[1], out[2], half[0], half[1], half[2],
                                     count, n, stream);
         if (use_prior) {
-            unsigned loc = l - 6;
+            unsigned loc = l - IFN_INKLING_LOOP_START;
             const float *q[3] = {w->cross_pass_queries + 2 * loc * 2304,
                                  w->cross_pass_kv_queries + 2 * loc * 2304,
                                  w->cross_pass_kv_queries + (2 * loc + 1) * 2304};
@@ -9674,7 +9707,8 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
                                     use_prior ? NULL : s->p_mlp_normed_h, NULL, NULL, 1, n, stream);
         if (use_prior)
             ifn_am_engine_prefill_ifn_engine_prefill_local_controller(
-                s, s->p_mlp_in, w->cross_pass_queries + (2 * (l - 6) + 1) * 2304, &lw->ctrl[3],
+                s, s->p_mlp_in,
+                w->cross_pass_queries + (2 * (l - IFN_INKLING_LOOP_START) + 1) * 2304, &lw->ctrl[3],
                 lw->mlp_norm, s->p_mlp_normed, s->p_mlp_normed_h, n);
         ifn_cuda_c_linear_weight router = lw->router_nvfp4;
         if (s->weights->config.mode != 2) {

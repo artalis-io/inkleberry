@@ -4,7 +4,7 @@
 #ifndef IFN_ENGINE_INTERNAL_H
 #define IFN_ENGINE_INTERNAL_H
 #include "weights_internal.h"
-#include "mini_geometry.h"
+#include "mini_schedule.h"
 #include "ifn_engine.h"
 #include "engine_control.h"
 #include "prefill_cursor.h"
@@ -51,10 +51,7 @@ typedef struct {
     ifn_cuda_c_dspark_weights dspark;
 } ifn_ar_model;
 
-typedef struct {
-    uint32_t layer, pass;
-    bool loop, global;
-} ifn_visit;
+typedef ifn_mini_visit ifn_visit;
 
 struct ifn_session {
     ifn_options allocator;
