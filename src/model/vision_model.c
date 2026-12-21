@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "vision_model.h"
 #include "ifn_infer_vision.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
 #include "vision_block_layout.h"
 #include <stdio.h>
 #include <string.h>

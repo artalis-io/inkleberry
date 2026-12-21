@@ -2,10 +2,10 @@
 #include "cpu/decoder.h"
 #include "cpu/weight_decode.h"
 
-#define IFN_SMALL_EXPERTS 384
-#define IFN_SMALL_HIDDEN 4608
-#define IFN_SMALL_INTERMEDIATE 2304
-#define IFN_SMALL_TOP 8
+#define IFN_SMALL_EXPERTS IFN_SMALL_MODEL_EXPERTS
+#define IFN_SMALL_HIDDEN IFN_SMALL_MODEL_HIDDEN
+#define IFN_SMALL_INTERMEDIATE IFN_SMALL_MODEL_INTERMEDIATE
+#define IFN_SMALL_TOP IFN_SMALL_MODEL_TOP
 
 ifn_status ifn_small_probe_rank(const uint8_t *, const float *, size_t *, float *);
 

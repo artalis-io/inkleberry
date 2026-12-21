@@ -51,8 +51,8 @@ static bool ifn_age_pair(ifn_executor *w, int completed) {
     if (!w->stripe[0].average || !completed || completed % 128)
         return false;
     for (int g = 0; g < 2; ++g)
-        for (int l = 0; l < 48; ++l)
-            for (int e = g; e < 384; e += 2)
+        for (int l = 0; l < IFN_SMALL_LAYERS; ++l)
+            for (int e = g; e < IFN_SMALL_EXPERTS; e += 2)
                 w->stripe[g].score[l][e] /= 2;
     return true;
 }
@@ -91,7 +91,7 @@ static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model, bool pinned
     if (ifn_prepare(w, model, options, 0))
         return -1;
     w->plan = plan;
-    p->other.lane = ifn_small_text_create_post(IFN_P1_CONTEXT, "cpu-avx2-fp32-v1", 24);
+    p->other.lane = ifn_small_text_create_post(IFN_P1_CONTEXT, "cpu-avx2-fp32-v1", IFN_SMALL_HALF);
     if (!p->other.lane)
         return -1;
     for (int g = 0; g < 2; ++g) {
@@ -101,7 +101,7 @@ static int ifn_pair_open(ifn_pair *p, const ifn_small_mapped *model, bool pinned
             w->stripe[g].pinned = true;
         }
         void **s = &p->other.state[g];
-        if (ifn_small_cuda_sequence_create_range(g, IFN_P1_CONTEXT, 24 * g, 24 * g + 24, 0, s) ||
+        if (ifn_small_cuda_sequence_create_range(g, IFN_P1_CONTEXT, IFN_SMALL_HALF * g, IFN_SMALL_HALF * (g + 1), 0, s) ||
             ifn_small_cuda_sequence_share_dense(*s, w->sequence.state[g]) ||
             ifn_small_cuda_attention_post(*s))
             return -1;
@@ -125,7 +125,7 @@ static int ifn_pair_close(ifn_pair *p) {
 static ifn_status ifn_pair_attention(void *ctx, const uint8_t *const *a, const float *const *b,
                                      size_t l, size_t x, size_t y, float *out) {
     ifn_pair *p = ctx;
-    int g = l >= 24;
+    int g = l >= IFN_SMALL_HALF;
     double start = ifn_now();
     int bad =
         (p->local_gate ? ifn_small_cuda_attention_pair : ifn_small_cuda_attention_pair_resident)(
@@ -139,7 +139,7 @@ static ifn_status ifn_pair_moe(void *ctx, size_t l, const uint8_t *weights, cons
     (void)weights;
     ifn_pair *p = ctx;
     ifn_executor *w = &p->owner;
-    int g = l >= 24, picks[16];
+    int g = l >= IFN_SMALL_HALF, picks[16];
     ifn_stripe *s = &w->stripe[g], *peer = &w->stripe[1 - g];
     ifn_small_route routes[2];
     double start = ifn_now();
@@ -167,7 +167,7 @@ static ifn_status ifn_conv_left(void *ctx, const uint8_t *taps, const float *inp
                                 size_t pos, size_t branch, float *out) {
     ifn_pair *p = ctx;
     double start = ifn_now();
-    int bad = ifn_small_cuda_conv_step(p->owner.sequence.state[l >= 24], taps, input, l, pos,
+    int bad = ifn_small_cuda_conv_step(p->owner.sequence.state[l >= IFN_SMALL_HALF], taps, input, l, pos,
                                        branch, out);
     p->cost.conv += ifn_now() - start;
     return bad ? IFN_GPU_ERROR : IFN_OK;
@@ -177,7 +177,7 @@ static ifn_status ifn_conv_right(void *ctx, const uint8_t *taps, const float *in
                                  size_t pos, size_t branch, float *out) {
     ifn_pair *p = ctx;
     double start = ifn_now();
-    int bad = ifn_small_cuda_conv_step(p->other.state[l >= 24], taps, input, l, pos, branch, out);
+    int bad = ifn_small_cuda_conv_step(p->other.state[l >= IFN_SMALL_HALF], taps, input, l, pos, branch, out);
     p->cost.conv += ifn_now() - start;
     return bad ? IFN_GPU_ERROR : IFN_OK;
 }
@@ -232,8 +232,8 @@ static int ifn_restore_stripe(ifn_stripe *s, const ifn_small_mapped *model) {
     } top[limit];
 
     int count = 0;
-    for (int l = 0; l < 48; ++l) {
-        for (int e = s->gpu; e < 384; e += 2) {
+    for (int l = 0; l < IFN_SMALL_LAYERS; ++l) {
+        for (int e = s->gpu; e < IFN_SMALL_EXPERTS; e += 2) {
             if (s->live[l][e] || !s->recent[l][e])
                 continue;
             int rank = s->score[l][e] + 8 * s->recent[l][e];

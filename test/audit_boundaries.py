@@ -18,6 +18,7 @@ class Boundaries(unittest.TestCase):
             root = Path(tmp)
             for path, header in [('src/model/mini/a.h', '../small/geometry.h'),
                                  ('src/engine/small/a.c', 'mini/weights.h'),
+                                 ('src/model/small/b.h', 'mini_geometry.h'),
                                  ('src/quant/a.h', 'model/geometry.h'),
                                  ('cuda/a.cuh', '../test/fixture.h'),
                                  ('experimental/small/a.c', 'docs/patch.h'),

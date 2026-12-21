@@ -33,12 +33,12 @@ static int ifn_small_row_threads(void) {
 _Static_assert((int)IFN_SMALL_WIDTH == (int)IFN_CPU_SMALL_HIDDEN, "Small hidden width");
 
 enum {
-    IFN_SMALL_INTERMEDIATE = 2304,
-    IFN_SMALL_VOCAB = IFN_INKLING_VOCAB,
+    IFN_SMALL_INTERMEDIATE = IFN_SMALL_MODEL_INTERMEDIATE,
+    IFN_SMALL_VOCAB = IFN_SMALL_MODEL_VOCAB,
     IFN_SMALL_MAX_CONTEXT = 1024,
-    IFN_SMALL_EXPERTS = 384,
-    IFN_SMALL_TOP = 8,
-    IFN_SMALL_LAYER_WEIGHTS = 24
+    IFN_SMALL_EXPERTS = IFN_SMALL_MODEL_EXPERTS,
+    IFN_SMALL_TOP = IFN_SMALL_MODEL_TOP,
+    IFN_SMALL_LAYER_WEIGHTS = IFN_SMALL_MODEL_LAYER_WEIGHTS
 };
 
 ifn_status ifn_small_probe_route(const uint8_t *, const uint8_t *, const float *, float *, size_t *,

@@ -1,20 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "plan.h"
 #include "internal.h"
+#include "../../model/small/geometry.h"
 
 /* Match the long-prompt build of inkling2_small_cuda_attention.cu. Compact
  * local rings are a different layout and must not lower this reservation. */
 enum {
-    IFN_SMALL_STAGE_LAYERS = 24,
-    IFN_SMALL_EXPERTS_PER_LAYER = 384,
-    IFN_SMALL_TOP_K = 8,
+    IFN_SMALL_STAGE_LAYERS = IFN_SMALL_MODEL_LAYERS / 2,
+    IFN_SMALL_EXPERTS_PER_LAYER = IFN_SMALL_MODEL_EXPERTS,
+    IFN_SMALL_TOP_K = IFN_SMALL_MODEL_TOP,
     IFN_SMALL_CONTEXT_LIMIT = 32768,
-    IFN_SMALL_CHANNELS = 4608,
-    IFN_SMALL_KV_CHANNELS = 8 * 128,
-    IFN_SMALL_COMPONENTS = IFN_SMALL_CHANNELS * (IFN_SMALL_CHANNELS + 2304),
+    IFN_SMALL_CHANNELS = IFN_SMALL_MODEL_HIDDEN,
+    IFN_SMALL_KV_CHANNELS = IFN_SMALL_MODEL_KV,
+    IFN_SMALL_COMPONENTS = IFN_SMALL_CHANNELS * (3 * IFN_SMALL_MODEL_INTERMEDIATE),
     IFN_SMALL_NV_BYTES = IFN_SMALL_COMPONENTS / 2 + IFN_SMALL_COMPONENTS / 16,
     IFN_SMALL_MX_BYTES = IFN_SMALL_COMPONENTS + IFN_SMALL_COMPONENTS / 32
 };
+
+_Static_assert(IFN_SMALL_MODEL_LAYERS % 2 == 0 &&
+                   IFN_SMALL_STAGE_LAYERS % IFN_SMALL_MODEL_BLOCK == 0 &&
+                   IFN_SMALL_EXPERTS_PER_LAYER % 2 == 0,
+               "two GPU stripes require whole experts and complete blocks");
 
 static bool ifn_small_add(size_t *sum, size_t count, size_t bytes) {
     size_t value;
@@ -33,12 +39,15 @@ static ifn_status ifn_small_plan_layout(bool striped, const ifn_small_requiremen
     ifn_small_plan p = {0};
     const size_t layers = IFN_SMALL_STAGE_LAYERS;
     const size_t row =
-        2 * IFN_SMALL_CHANNELS + 3 * 6144 + 48 * 16 + 48 + IFN_SMALL_KV_CHANNELS + 32;
+        2 * IFN_SMALL_CHANNELS +
+        IFN_SMALL_MODEL_HEADS * (3 * IFN_SMALL_MODEL_HEAD + IFN_SMALL_MODEL_REL + 1) +
+        IFN_SMALL_KV_CHANNELS + 32;
     /* Six history slots include the three possible rejected target inputs. */
     p.convolution = 2 * 6 * layers * (IFN_SMALL_KV_CHANNELS + IFN_SMALL_CHANNELS) * sizeof(float);
     if (!ifn_small_add(&p.kv, r->context, 2 * layers * IFN_SMALL_KV_CHANNELS * sizeof(float)) ||
         !ifn_small_add(&p.attention_scratch, 512, row * sizeof(float)) ||
-        !ifn_small_add(&p.attention_scratch, r->context, 128 * 48 * sizeof(float)) ||
+        !ifn_small_add(&p.attention_scratch, r->context,
+                       IFN_SMALL_MODEL_HEAD * IFN_SMALL_MODEL_HEADS * sizeof(float)) ||
         !ifn_small_add(&p.full_host_cache, 40 * IFN_SMALL_EXPERTS_PER_LAYER,
                        IFN_SMALL_NV_BYTES + 2 * sizeof(float)) ||
         !ifn_small_add(&p.full_host_cache, 8 * IFN_SMALL_EXPERTS_PER_LAYER, IFN_SMALL_MX_BYTES))

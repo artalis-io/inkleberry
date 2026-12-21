@@ -111,7 +111,8 @@ def model_edges(root):
             if 'serving' not in path.parts:
                 forbidden.add('serving')
             for name in re.findall(r'^\s*#\s*include\s*[<"]([^>"\n]+)', file.read_text(), re.M):
-                if forbidden.intersection(Path(name).parts):
+                if forbidden.intersection(Path(name).parts) or (
+                        'mini' in forbidden and Path(name).name.startswith('mini_')):
                     yield f'{path}: forbidden dependency on {name}'
 
 

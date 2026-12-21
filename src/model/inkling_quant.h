@@ -2,7 +2,7 @@
 #ifndef IFN_INKLING_QUANT_H
 #define IFN_INKLING_QUANT_H
 #include "ifn_weights.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
 
 /* Existing representation IDs are also the CUDA weight-kind IDs.
  * Exact retains the checkpoint's mixed expert formats, not full precision. */

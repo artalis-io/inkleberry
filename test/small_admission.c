@@ -48,6 +48,7 @@ static int ifn_check_plan(void) {
     ifn_small_plan p;
     IFN_CHECK(ifn_small_plan_build(&r, &max, &p) == IFN_OK);
     IFN_CHECK(p.kv == 1536 * mib && p.convolution == 6488064);
+    IFN_CHECK(p.attention_scratch == 261783552);
     IFN_CHECK(p.expert_bytes[0] == 32 * 17915904);
     IFN_CHECK(p.expert_bytes[1] == 32 * (17915904 + 32845824));
     IFN_CHECK(p.peak.host == 148 * mib && p.peak.pinned == 16 * mib);

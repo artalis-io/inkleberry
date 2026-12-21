@@ -21,17 +21,17 @@ typedef struct {
     bool pinned;
     double packing;
     bool retain_peer, scan_ahead, collect, average;
-    uint16_t recent[48][384];
+    uint16_t recent[IFN_SMALL_LAYERS][IFN_SMALL_EXPERTS];
 #endif
     ifn_slot_pool pool[2];
-    uint8_t live[48][384], score[48][384];
-    uint64_t stamp[48][384], clock, hits, uploads, bytes;
+    uint8_t live[IFN_SMALL_LAYERS][IFN_SMALL_EXPERTS], score[IFN_SMALL_LAYERS][IFN_SMALL_EXPERTS];
+    uint64_t stamp[IFN_SMALL_LAYERS][IFN_SMALL_EXPERTS], clock, hits, uploads, bytes;
 } ifn_stripe;
 
 typedef struct {
     int ids[192];
     unsigned count;
-    unsigned uses[384], tail[384];
+    unsigned uses[IFN_SMALL_EXPERTS], tail[IFN_SMALL_EXPERTS];
 } ifn_demand;
 
 static unsigned ifn_victim(ifn_stripe *s, ifn_slot_pool *pool, int layer) {
@@ -40,7 +40,7 @@ static unsigned ifn_victim(ifn_stripe *s, ifn_slot_pool *pool, int layer) {
     unsigned best = pool->capacity, low = UINT32_MAX;
     uint64_t oldest = UINT64_MAX;
     for (unsigned i = 0; i < pool->capacity; i++) {
-        int key = pool->key[i], l = key / 384, e = key % 384;
+        int key = pool->key[i], l = key / IFN_SMALL_EXPERTS, e = key % IFN_SMALL_EXPERTS;
         if (l == layer)
             continue;
         unsigned rank = s->score[l][e];
@@ -71,9 +71,9 @@ static int ifn_upload(ifn_stripe *s, const ifn_small_mapped *m, int l, int e, bo
         return -1;
     int key = p->key[slot];
     if (key >= 0) {
-        if (ifn_small_cuda_route_update(s->work, key / 384, key % 384, NULL))
+        if (ifn_small_cuda_route_update(s->work, key / IFN_SMALL_EXPERTS, key % IFN_SMALL_EXPERTS, NULL))
             return -1;
-        s->live[key / 384][key % 384] = 0;
+        s->live[key / IFN_SMALL_EXPERTS][key % IFN_SMALL_EXPERTS] = 0;
     }
     const ifn_small_source *src = &m->expert[l][e];
     const void *parts[4];
@@ -103,7 +103,7 @@ static int ifn_upload(ifn_stripe *s, const ifn_small_mapped *m, int l, int e, bo
         err = ifn_small_cuda_scan_overwrite(s->work, dst, offset, parts, src->bytes, 4);
     if (err || dst != base || ifn_small_cuda_route_update(s->work, l, e, &desc))
         return -1;
-    p->key[slot] = 384 * l + e;
+    p->key[slot] = IFN_SMALL_EXPERTS * l + e;
     s->live[l][e] = 1;
     s->uploads++;
     s->bytes += offset;
@@ -148,7 +148,7 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
     unsigned misses = 0;
     for (int i = 0; i < count; i++) {
         int e = picks[i];
-        if (e < 0 || e >= 384)
+        if (e < 0 || e >= IFN_SMALL_EXPERTS)
             return -1;
         int g = e & 1;
         if (!d[g].uses[e]++)
@@ -176,7 +176,7 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
             errors[g] = ifn_refill(s + g, m, l, d + g, prompt);
     }
     if (prompt) {
-        for (int e = 0; e < 384; e++) {
+        for (int e = 0; e < IFN_SMALL_EXPERTS; e++) {
             int g = e & 1;
             unsigned n = (unsigned)sqrt(d[g].uses[e]) / 4;
             /* Seed decode independently of the prompt scan retention rank. */

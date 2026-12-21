@@ -2,7 +2,7 @@
 #include "cpu/weights.h"
 #include "cpu/decoder.h"
 #include "cpu/forward.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
 
 #include <assert.h>
 #include <math.h>

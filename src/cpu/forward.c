@@ -3,7 +3,7 @@
 #include "weight_decode.h"
 #include "weights.h"
 #include "inkling.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
 
 #include <math.h>
 #include <string.h>

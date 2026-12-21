@@ -4,7 +4,7 @@
 #ifndef IFN_ENGINE_INTERNAL_H
 #define IFN_ENGINE_INTERNAL_H
 #include "weights_internal.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
 #include "ifn_engine.h"
 #include "engine_control.h"
 #include "prefill_cursor.h"

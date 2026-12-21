@@ -3,7 +3,7 @@
  * Host binding barrier derived from pinned src/weights.zig and constants.zig.
  * No upload, quantization, device allocation or implicit optional-MTP fallback. */
 #include "inkling.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
 #include <stdio.h>
 #include <string.h>
 
