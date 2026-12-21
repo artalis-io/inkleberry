@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* Canonical mixed-row pilot implementation. The archived driver and
  * row-dots generator remain independent reproduction fixtures. */
-#include "cpu/decoder.h"
+#include "cpu/attention.h"
 #include "inkling2_small_handoff.h"
 
 #include <math.h>
@@ -127,7 +127,7 @@ typedef ifn_status (*ifn_small_observe_fn)(void *, const float *, const float *,
 
 static bool ifn_small_stage_init(ifn_small_stage *stage, size_t first, size_t end, size_t capacity,
                                  bool device_attention) {
-    const size_t count = end - first, stride = capacity * IFN_INKLING_KV;
+    const size_t count = end - first, stride = capacity * IFN_SMALL_MODEL_KV;
     stage->first = first;
     stage->end = end;
     if (!count || device_attention)
@@ -664,7 +664,7 @@ static ifn_status ifn_small_layer_window(ifn_small_text_lane *lane, ifn_small_st
         }
     }
     // Save draft inputs before any row updates its hidden state.
-    if (lane->taps && index % 6 == 5 && index < 47) {
+    if (lane->taps && IFN_SMALL_GLOBAL_LAYER(index) && index < IFN_SMALL_LAYERS - 1) {
         for (size_t row = 0; row < count; ++row)
             memcpy(lane->taps + ((base_position + row) * 8 + index / 6) * IFN_SMALL_WIDTH,
                    frames[row].hidden, sizeof frames[row].hidden);

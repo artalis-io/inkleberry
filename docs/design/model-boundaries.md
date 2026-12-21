@@ -168,3 +168,29 @@ The initial solo difference did not persist. Treat these small samples as
 a regression screen. They establish neither a speedup nor tail-latency
 equivalence. No new Mini throughput campaign, GB10 or Ampere qualification,
 hosted CI, endurance run or deployment is included.
+
+## Model assembly and backend operators
+
+Mini's 24 physical layers produce 48 visits. The CPU decoder and the CUDA
+session builder use `ifn_mini_visit_at` in `src/model/mini_schedule.h` to
+resolve the layer, pass and attention mode. Repeated visits share weights.
+Each visit indexes its own sequence history. The CUDA session materializes
+the schedule once. Forward and prefill still call the specialized kernels
+directly. Small owns its separate block boundaries in `src/model/small/geometry.h`.
+
+Choose an implementation by the information it needs.
+
+| Required information | Implementation |
+| --- | --- |
+| Checkpoint keys, tensor shapes and lifetime | Mini binding in `decoder_weights.c` and `forward.c`, Small mappings in `src/model/small/` |
+| Which operators run and in which order | Model decoder or experimental Small host assembly |
+| Validated operands, extents and caller scratch | `src/cpu/operators.h`, `weights.h` and their implementations |
+| Specialized attention shape and history | `src/cpu/attention.h` and `attention.c` |
+| Instruction selection | Existing CPU profile or CUDA adapter |
+
+`make cpu-reference-check` links the SIMD test with the operator sources
+without linking the Mini decoder. It exercises a two-row, three-column
+projection and tied ranking on the available tiers. The Small provider uses
+the same operator sources and its own orchestration. The shared attention
+adapter still requires compatible layout. A model with a different KV or
+history layout needs its own adapter and resource tests.

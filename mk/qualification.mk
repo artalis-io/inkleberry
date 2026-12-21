@@ -1020,8 +1020,8 @@ cpu-context-check: cpu-context-driver
 	$(BUILD_DIR)/cpu-context$(EXE) --window-fixture
 check: cpu-context-check
 
-$(BUILD_DIR)/cpu-simd$(EXE): test/cpu_simd.c src/cpu/simd.c src/cpu/weights.c src/cpu/weight_decode.c $(CPU_REFERENCE_HEADERS) $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(IFN_CPU_SELECTOR_FLAGS),$< src/cpu/simd.c src/cpu/weights.c src/cpu/weight_decode.c $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/cpu-simd$(EXE): test/cpu_simd.c src/cpu/simd.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c $(CPU_REFERENCE_HEADERS) $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(IFN_CPU_SELECTOR_FLAGS),$< src/cpu/simd.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c $(IFN_CPU_SIMD_OBJ) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
 # Private Small qualification only. No dependency from Mini or installed consumers.
 $(BUILD_DIR)/small_checkpoint_pins.inc: tools/small_checkpoint_pins.py tools/inkling2_small_reference.json | $(BUILD_DIR)

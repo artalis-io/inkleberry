@@ -58,12 +58,12 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
     IFN_PREFILL_NUMERIC_TAP(0, "embedding", s->p_hidden, 2304);
     int32_t blocks = 0;
     bool prior = false, pending = false;
-    for (unsigned vi = 0; vi < 48; vi++) {
+    for (unsigned vi = 0; vi < IFN_INKLING_VISITS; vi++) {
         ifn_visit v = s->schedule[vi];
         unsigned l = v.layer;
         const ifn_layer *lw = &w->layers[l];
         bool prelude = false;
-        if (v.loop && l == 6) {
+        if (v.loop && l == IFN_INKLING_LOOP_START) {
             if (v.pass == 0)
                 prelude = true;
             else {
@@ -76,7 +76,8 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
                 prior = true;
             }
         }
-        bool use_prior = v.loop && prior, distinct = v.global || use_prior, boundary = l % 6 == 0;
+        bool use_prior = v.loop && prior, distinct = v.global || use_prior,
+             boundary = IFN_MINI_BLOCK_START(l);
         if (pending) {
             const ifn_layer *prev = &w->layers[s->schedule[vi - 1].layer];
             ifn_launch_prefill_sconv_post_res(s->p_moe_slot_out, 1, prev->mlp_sconv_w,
@@ -119,7 +120,7 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
                                     norm[2], out[0], out[1], out[2], half[0], half[1], half[2],
                                     count, n, stream);
         if (use_prior) {
-            unsigned loc = l - 6;
+            unsigned loc = l - IFN_INKLING_LOOP_START;
             const float *q[3] = {w->cross_pass_queries + 2 * loc * 2304,
                                  w->cross_pass_kv_queries + 2 * loc * 2304,
                                  w->cross_pass_kv_queries + (2 * loc + 1) * 2304};
@@ -183,7 +184,8 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
                                     use_prior ? NULL : s->p_mlp_normed_h, NULL, NULL, 1, n, stream);
         if (use_prior)
             ifn_engine_prefill_local_controller(
-                s, s->p_mlp_in, w->cross_pass_queries + (2 * (l - 6) + 1) * 2304, &lw->ctrl[3],
+                s, s->p_mlp_in,
+                w->cross_pass_queries + (2 * (l - IFN_INKLING_LOOP_START) + 1) * 2304, &lw->ctrl[3],
                 lw->mlp_norm, s->p_mlp_normed, s->p_mlp_normed_h, n);
         ifn_cuda_c_linear_weight router = lw->router_nvfp4;
         if (s->weights->config.mode != 2) {

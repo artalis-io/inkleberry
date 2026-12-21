@@ -52,7 +52,7 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
     char p[96];
     for (unsigned l = 0; l < IFN_INKLING_LAYERS - 1; l++) {
         (void)snprintf(p, sizeof p, "model.llm.attn_res.attn_queries.%u", l);
-        bool global = (l + 2) % IFN_INKLING_BLOCK_LAYERS == 0;
+        bool global = IFN_MINI_GLOBAL_LAYER(l + 1);
         IFN_INKLING_LOCAL_S(0, p, "", IFN_F32, global ? 3 : IFN_INKLING_HIDDEN,
                             global ? IFN_INKLING_HIDDEN : 0, 0);
     }
@@ -67,7 +67,7 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
                         IFN_INKLING_HIDDEN, 0);
     for (unsigned l = 0; l < IFN_INKLING_LAYERS; l++) {
         (void)snprintf(p, sizeof p, "model.llm.layers.%u.", l);
-        bool global = (l + 1) % IFN_INKLING_BLOCK_LAYERS == 0;
+        bool global = IFN_MINI_GLOBAL_LAYER(l);
         if (global) {
             IFN_INKLING_LOCAL_S(0, p, "q_input_norm.weight", IFN_BF16, IFN_INKLING_HIDDEN, 0, 0);
             IFN_INKLING_LOCAL_S(0, p, "k_input_norm.weight", IFN_BF16, IFN_INKLING_HIDDEN, 0, 0);

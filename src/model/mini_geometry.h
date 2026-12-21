@@ -23,4 +23,6 @@
 #define IFN_INKLING_LOOP_END 18
 #define IFN_INKLING_LOOP_PASSES 3
 #define IFN_INKLING_MTP_LAYERS 3
+#define IFN_MINI_GLOBAL_LAYER(layer) (((layer) + 1) % IFN_INKLING_BLOCK_LAYERS == 0)
+#define IFN_MINI_BLOCK_START(layer) ((layer) % IFN_INKLING_BLOCK_LAYERS == 0)
 #endif

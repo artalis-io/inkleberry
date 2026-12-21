@@ -102,6 +102,11 @@ def model_edges(root):
                 continue
             path = file.relative_to(root)
             forbidden = {'test', 'docs'}
+            shared_cpu = path.parent == Path('src/cpu') and path.stem in {
+                'operators', 'weights', 'weight_decode', 'simd', 'neon', 'avx2'}
+            if shared_cpu:
+                forbidden.update(('model', 'mini', 'small', 'engine', 'infer',
+                                  'decoder.h', 'attention.h', 'forward.h', 'inkling.h'))
             if 'quant' in path.parts or path.name == 'quant_blocks.h':
                 forbidden.update(('model', 'mini', 'small', 'serving', 'cuda', 'engine', 'infer'))
             if 'mini' in path.parts or path.name.startswith('mini_'):
@@ -131,13 +136,13 @@ def audit(root):
     # headers and entry points belong to their respective implementation.
     backend_paths = {
         'cpu': ('src/cpu', 'src/infer/cpu'),
-        'cuda': ('src/cuda', 'cuda', 'src/engine', 'src/infer'),
+        'cuda': ('src/cuda', 'cuda', 'src/engine', 'src/infer', 'experimental/small/cuda'),
     }
     for backend, paths in backend_paths.items():
         opposite = 'cuda' if backend == 'cpu' else 'cpu'
         for path in paths:
             for file in sorted((root / path).rglob('*')):
-                if file.suffix not in ('.c', '.h', '.cpp', '.cu', '.cuh'):
+                if file.suffix not in ('.c', '.h', '.cpp', '.hpp', '.cu', '.cuh'):
                     continue
                 if backend == 'cuda' and 'cpu' in file.relative_to(root).parts:
                     continue

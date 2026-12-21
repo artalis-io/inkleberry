@@ -40,7 +40,7 @@ static inline void ifn_forward_input_norm(ifn_session *s, int32_t batch, unsigne
     unsigned l = s->schedule[vi].layer;
     const ifn_layer *lw = &s->model.layers[s->schedule[vi].layer];
     float *pre_tap = NULL;
-    if (v.loop && l == 6) {
+    if (v.loop && l == IFN_INKLING_LOOP_START) {
         if (v.pass == 0)
             pre_tap = s->prelude;
         else {
@@ -59,7 +59,7 @@ static inline void ifn_forward_input_norm(ifn_session *s, int32_t batch, unsigne
         pre_tap = s->taps + (size_t)slot * (size_t)batch * 2304;
     }
     bool use_prior = v.loop && state->prior, distinct = v.global || use_prior;
-    float *partial = l % 6 == 0 ? s->partial : NULL;
+    float *partial = IFN_MINI_BLOCK_START(l) ? s->partial : NULL;
     bool half = lw->w_qrgs.kind != 0;
     const void *n[3] = {NULL, NULL, NULL};
     float *o[3] = {NULL, NULL, NULL};
@@ -90,8 +90,9 @@ static inline void ifn_forward_input_norm(ifn_session *s, int32_t batch, unsigne
             s->moe_down, 0, prev->mlp_sconv_w, s->mlp_ring[vi - 1], s->residual, s->hidden, pre_tap,
             NULL, partial, s->blocks, state->blocks, w->attn_queries[l - 1], n[0], n[1], n[2], o[0],
             o[1], o[2], oh[0], oh[1], oh[2], count, batch, s->d_pos, NULL, NULL, NULL,
-            vi == 42 ? s->loopcd_h1 : NULL, vi == 42 ? s->loopcd_h2 : NULL,
-            vi == 42 ? s->d_loopcd_cfg : NULL, stream);
+            vi == IFN_MINI_TAIL_VISIT ? s->loopcd_h1 : NULL,
+            vi == IFN_MINI_TAIL_VISIT ? s->loopcd_h2 : NULL,
+            vi == IFN_MINI_TAIL_VISIT ? s->d_loopcd_cfg : NULL, stream);
     } else
         ifn_launch_fused_depth_norm(s->hidden, partial, s->blocks, state->blocks,
                                     l ? w->attn_queries[l - 1] : NULL, n[0], n[1], n[2], o[0], o[1],
@@ -107,7 +108,7 @@ static inline void ifn_forward_input_controller(ifn_session *s, int32_t batch, u
     const ifn_layer *lw = &w->layers[l];
     bool use_prior = v.loop && state->prior, half = lw->w_qrgs.kind != 0;
     if (use_prior) {
-        unsigned loc = l - 6;
+        unsigned loc = l - IFN_INKLING_LOOP_START;
         float *xs[3] = {v.global ? s->attn_in[0] : s->mlp_in, v.global ? s->attn_in[1] : s->mlp_in,
                         v.global ? s->attn_in[2] : s->mlp_in};
         float *outs[3] = {s->attn_in[0], s->attn_in[1], s->attn_in[2]};
@@ -208,7 +209,7 @@ static inline void ifn_forward_mlp_norm(ifn_session *s, int32_t batch, unsigned 
     unsigned l = s->schedule[vi].layer;
     const ifn_layer *lw = &s->model.layers[s->schedule[vi].layer];
     bool use_prior = v.loop && state->prior;
-    bool boundary = l % 6 == 0;
+    bool boundary = IFN_MINI_BLOCK_START(l);
     ifn_launch_mega_attn_post_mlp_in(
         s->o_proj, lw->attn_sconv_w, s->attn_ring[vi], s->hidden, s->partial, s->blocks,
         state->blocks, boundary ? 1 : 0, s->residual, w->mlp_queries[l],
@@ -228,7 +229,8 @@ static inline void ifn_forward_mlp_controller(ifn_session *s, int32_t batch, uns
     if (use_prior) {
         float *xs[1] = {s->mlp_in}, *outs[1] = {s->mlp_normed};
         void *outs_h[1] = {s->mlp_normed_h};
-        const float *q[3] = {w->cross_pass_queries + (2 * (l - 6) + 1) * 2304, NULL, NULL};
+        const float *q[3] = {w->cross_pass_queries + (2 * (l - IFN_INKLING_LOOP_START) + 1) * 2304,
+                             NULL, NULL};
         const ifn_cuda_c_controller_weights *cw[3] = {&lw->ctrl[3], NULL, NULL};
         const void *norms[3] = {lw->mlp_norm, NULL, NULL};
         if (s->weights->config.mode == 2)

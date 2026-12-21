@@ -23,7 +23,7 @@ static const uint8_t *ifn_named(ifn_small_mapped *m, int layer, const char *name
 }
 
 static bool ifn_layer_map(ifn_small_mapped *m, int l) {
-    bool dyn = l % IFN_SMALL_MODEL_BLOCK == IFN_SMALL_MODEL_BLOCK - 1;
+    bool dyn = IFN_SMALL_GLOBAL_LAYER(l);
     char query[80], mlp[80];
     snprintf(query, sizeof query, "attn_res.attn_queries.%d", l - 1);
     snprintf(mlp, sizeof mlp, "attn_res.mlp_queries.%d", l);

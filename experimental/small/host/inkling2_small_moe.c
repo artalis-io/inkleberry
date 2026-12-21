@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "cpu/decoder.h"
-#include "cpu/weight_decode.h"
+#include "cpu/operators.h"
+#include "small/geometry.h"
 
 #define IFN_SMALL_EXPERTS IFN_SMALL_MODEL_EXPERTS
 #define IFN_SMALL_HIDDEN IFN_SMALL_MODEL_HIDDEN

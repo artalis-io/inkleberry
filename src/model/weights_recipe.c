@@ -346,9 +346,8 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
     for (unsigned i = 0; i < IFN_INKLING_LAYERS - 1; i++) {
         (void)snprintf(name, sizeof name, "model.llm.attn_res.attn_queries.%u", i);
         (void)snprintf(label, sizeof label, "attn_queries.%u", i);
-        ifn_weights_recipe_local_raw(w, label, 0, name,
-                                     ((i + 2) % IFN_INKLING_BLOCK_LAYERS == 0 ? 3u : 1u) *
-                                         IFN_INKLING_HIDDEN * 4);
+        ifn_weights_recipe_local_raw(
+            w, label, 0, name, (IFN_MINI_GLOBAL_LAYER(i + 1) ? 3u : 1u) * IFN_INKLING_HIDDEN * 4);
     }
     for (unsigned i = 0; i < IFN_INKLING_LAYERS; i++) {
         (void)snprintf(name, sizeof name, "model.llm.attn_res.mlp_queries.%u", i);
@@ -377,7 +376,7 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
         (void)snprintf(name, sizeof name, "%s%s", prefix, suffix);                                 \
         ifn_weights_recipe_local_staged_linear(w, label, 0, name, rows, cols, k, false);           \
     } while (0)
-        bool global = (i + 1) % IFN_INKLING_BLOCK_LAYERS == 0;
+        bool global = IFN_MINI_GLOBAL_LAYER(i);
         if (global) {
             IFN_WEIGHTS_RECIPE_LOCAL_RAW("q_in_norm", "q_input_norm.weight",
                                          IFN_INKLING_HIDDEN * 2);

@@ -49,7 +49,9 @@ campaigns for documentation-only audit migration or present old runs as new ones
 See [maturity comparison](maturity-comparison.md) for remaining quality, coverage
 and architecture priorities after the audit findings are resolved.
 
-Latest read-only review: [12 December C audit](2026-12-12-c-audit.md)
+Model boundaries (C4–C5) — [21 December C audit](2026-12-21-c-audit.md) and [axis audit](2026-12-21-axis-audit.md).
+
+Earlier review: [12 December C audit](2026-12-12-c-audit.md)
 and [architecture axis audit](2026-12-12-axis-audit.md).
 
 Previous review: [6 December C audit](2026-12-06-c-audit.md) and

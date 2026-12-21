@@ -5,8 +5,6 @@
 #include "weight_decode.h"
 #include <stdbool.h>
 
-typedef enum { IFN_CPU_EXPERT_W13, IFN_CPU_EXPERT_W2 } ifn_cpu_expert_bank;
-
 /* Private borrowed view. Keep the validated checkpoint mapped and immutable
  * throughout use. Dimensions are logical elements, not packed byte counts. */
 typedef struct {
@@ -16,9 +14,6 @@ typedef struct {
     float denominator;
     bool nvfp4;
 } ifn_cpu_expert_view;
-
-ifn_status ifn_cpu_expert_bind(const ifn_inkling_checkpoint *, unsigned layer, ifn_cpu_expert_bank,
-                               ifn_cpu_expert_view *out);
 
 /* One output row. Products and accumulation follow logical column order,
  * with no contraction. The output is unchanged on failure. */

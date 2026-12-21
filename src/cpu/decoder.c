@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "decoder.h"
+#include "mini_schedule.h"
 #include "internal.h"
 #include <math.h>
 #include <string.h>
@@ -14,21 +15,8 @@ struct ifn_cpu_lane {
     float *scores;
 };
 
-static unsigned ifn_cpu_visit_layer(unsigned visit) {
-    if (visit < IFN_INKLING_LOOP_START)
-        return visit;
-    const unsigned span = IFN_INKLING_LOOP_END - IFN_INKLING_LOOP_START;
-    unsigned offset = visit - IFN_INKLING_LOOP_START;
-    if (offset < IFN_INKLING_LOOP_PASSES * span)
-        return IFN_INKLING_LOOP_START + offset % span;
-    return IFN_INKLING_LOOP_END + offset - IFN_INKLING_LOOP_PASSES * span;
-}
-
 static size_t ifn_cpu_visit_capacity(unsigned visit, size_t capacity) {
-    return (ifn_cpu_visit_layer(visit) + 1) % IFN_INKLING_BLOCK_LAYERS == 0 ||
-                   capacity < IFN_CPU_WINDOW
-               ? capacity
-               : IFN_CPU_WINDOW;
+    return ifn_mini_visit_at(visit).global || capacity < IFN_CPU_WINDOW ? capacity : IFN_CPU_WINDOW;
 }
 
 ifn_status ifn_cpu_lane_bytes(size_t capacity, size_t *out) {
@@ -107,8 +95,9 @@ typedef struct {
 } ifn_cpu_residuals;
 
 static ifn_status ifn_cpu_layer_advance(ifn_cpu_lane *lane, unsigned visit,
-                                        ifn_cpu_residuals *state, bool messages) {
-    unsigned index = ifn_cpu_visit_layer(visit);
+                                        ifn_cpu_residuals *state, ifn_mini_visit v) {
+    unsigned index = v.layer;
+    bool messages = v.pass != 0;
     const ifn_cpu_layer *layer = &lane->model->layers[index];
     ifn_cpu_visit_state *history = &lane->visits[visit];
     const float *depth[5];
@@ -149,7 +138,7 @@ static ifn_status ifn_cpu_layer_advance(ifn_cpu_lane *lane, unsigned visit,
                                      3 * IFN_CPU_H, projected, IFN_CPU_H, lane->position, residual);
     if (status)
         return status;
-    if (index % IFN_INKLING_BLOCK_LAYERS == 0) {
+    if (IFN_MINI_BLOCK_START(index)) {
         memcpy(state->blocks[state->block_count], state->hidden, sizeof state->hidden);
         depth[state->block_count] = state->blocks[state->block_count];
         ++state->block_count;
@@ -184,15 +173,13 @@ static ifn_status ifn_cpu_token_forward(ifn_cpu_lane *lane, uint32_t token, floa
     ifn_cpu_residuals state;
     state.block_count = 0;
     ifn_status status = ifn_cpu_text_embed(&lane->model->text, token, state.hidden);
-    const unsigned first = IFN_INKLING_LOOP_START;
-    const unsigned span = IFN_INKLING_LOOP_END - first;
-    const unsigned tail = first + IFN_INKLING_LOOP_PASSES * span;
     for (unsigned visit = 0; !status && visit < IFN_INKLING_VISITS; ++visit) {
         if (cancelled && cancelled(context))
             return IFN_CANCELLED;
-        if (visit == first) {
+        ifn_mini_visit v = ifn_mini_visit_at(visit);
+        if (visit == IFN_INKLING_LOOP_START) {
             memcpy(state.prelude, state.hidden, sizeof state.hidden);
-        } else if (visit < tail && (visit == first + span || visit == first + 2 * span)) {
+        } else if (v.pass && v.layer == IFN_INKLING_LOOP_START) {
             /* The previous pass contributes its second completed block and
              * partial block. Both noninitial passes restart after layer 5. */
             memcpy(state.previous_boundary, state.blocks[2], sizeof state.hidden);
@@ -200,7 +187,7 @@ static ifn_status ifn_cpu_token_forward(ifn_cpu_lane *lane, uint32_t token, floa
             memcpy(state.hidden, state.prelude, sizeof state.hidden);
             state.block_count = 1;
         }
-        status = ifn_cpu_layer_advance(lane, visit, &state, visit >= first + span && visit < tail);
+        status = ifn_cpu_layer_advance(lane, visit, &state, v);
     }
     if (status)
         return status;

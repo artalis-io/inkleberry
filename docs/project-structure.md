@@ -13,6 +13,7 @@ change kernel mathematics, model policy or public ownership contracts.
 | `src/core/` | Allocation/error foundations, JSON and SHA-256 | Shared host mechanisms, independent of HTTP. |
 | `src/platform/` | POSIX/Windows mapping and clocks | OS calls stay behind the existing host interfaces. |
 | `src/model/` | Checkpoint loading, tokenizer/chat/streaming, geometry and weight policy | Existing host source group and representation policy are preserved. |
+| `src/cpu/` | Scalar, AVX2 and NEON primitives, shared attention adapters and Mini decoder assembly | Keep [operators and checkpoint bindings](design/model-boundaries.md#model-assembly-and-backend-operators) separate. |
 | `src/infer/` | Opaque model/session/request provider facade | Explicit lifetime, status, cancellation, capabilities and budgets. |
 | `src/engine/`, `src/cuda/` | Native execution state and checked GPU/resource adapters | No HTTP, CLI environment policy, evaluation or service supervision. |
 | `cuda/` | Native CUDA C++ kernels and implementation bridge | Pinned mathematical provenance; C++ here is intentional. |

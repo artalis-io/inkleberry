@@ -1,71 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "weights.h"
-#include "weight_decode.h"
-#include "inkling.h"
-#include "mini_quant.h"
+#include "internal.h"
 
 #include <math.h>
-#include <stdio.h>
-
-static ifn_status ifn_cpu_expert_tensor(const ifn_safetensors *file, const char *stem,
-                                        const char *suffix, size_t expected, const uint8_t **out) {
-    char name[128];
-    int written = snprintf(name, sizeof name, "%s%s", stem, suffix);
-    if (written < 0 || (size_t)written >= sizeof name)
-        return IFN_LIMIT;
-    const void *data;
-    size_t bytes;
-    ifn_status status = ifn_safetensors_named_data(file, name, &data, &bytes);
-    if (status)
-        return status;
-    if (bytes != expected)
-        return IFN_FORMAT;
-    *out = data;
-    return IFN_OK;
-}
-
-ifn_status ifn_cpu_expert_bind(const ifn_inkling_checkpoint *checkpoint, unsigned layer,
-                               ifn_cpu_expert_bank bank, ifn_cpu_expert_view *out) {
-    if (!checkpoint || !out || layer >= IFN_INKLING_LAYERS ||
-        (bank != IFN_CPU_EXPERT_W13 && bank != IFN_CPU_EXPERT_W2))
-        return IFN_INVALID_ARGUMENT;
-    ifn_cpu_expert_view view = {0};
-    view.nvfp4 = IFN_MINI_NVFP4_LAYER(layer);
-    view.experts = IFN_INKLING_EXPERTS;
-    view.rows = bank == IFN_CPU_EXPERT_W13 ? 2 * IFN_INKLING_INTERMEDIATE : IFN_INKLING_HIDDEN;
-    view.columns = bank == IFN_CPU_EXPERT_W13 ? IFN_INKLING_HIDDEN : IFN_INKLING_INTERMEDIATE;
-    size_t width = view.nvfp4 ? IFN_CPU_NVFP4_BLOCK : IFN_CPU_MXFP8_BLOCK;
-    size_t elements;
-    if (!ifn_size_mul(view.experts, view.rows, &elements) ||
-        !ifn_size_mul(elements, view.columns, &elements))
-        return IFN_LIMIT;
-    char stem[96];
-    int written = snprintf(stem, sizeof stem, "model.llm.layers.%u.mlp.experts.%s_weight", layer,
-                           bank == IFN_CPU_EXPERT_W13 ? "w13" : "w2");
-    if (written < 0 || (size_t)written >= sizeof stem)
-        return IFN_LIMIT;
-
-    view.weight_bytes = view.nvfp4 ? elements / IFN_NVFP4_VALUES_PER_BYTE : elements;
-    view.scale_bytes = elements / width;
-    const ifn_safetensors *file = ifn_inkling_main_file(checkpoint);
-    ifn_status status = ifn_cpu_expert_tensor(file, stem, "", view.weight_bytes, &view.weights);
-    if (!status)
-        status = ifn_cpu_expert_tensor(file, stem, "_scale", view.scale_bytes, &view.scales);
-    if (!status && view.nvfp4) {
-        const uint8_t *denominator = NULL;
-        view.amax_bytes = view.experts * 4;
-        status = ifn_cpu_expert_tensor(file, stem, "_amax", view.amax_bytes, &view.amax);
-        if (!status)
-            status = ifn_cpu_expert_tensor(file, stem, "_outer_scale_denominator", 4, &denominator);
-        if (!status)
-            status = ifn_cpu_decode_f32(denominator, &view.denominator);
-        if (!status && view.denominator <= 0.0f)
-            status = IFN_FORMAT;
-    }
-    if (!status)
-        *out = view;
-    return status;
-}
 
 ifn_status ifn_cpu_expert_dot_profile(ifn_cpu_nvfp4_fn decode, const ifn_cpu_expert_view *view,
                                       size_t expert, size_t row, const float *input, size_t count,
