@@ -66,7 +66,8 @@ static ifn_status ifn_startup_model_create(const ifn_infer_model_config_v1 *c,
 static ifn_status ifn_startup_load(ifn_infer_model *m, const ifn_infer_source_v1 *s,
                                    ifn_infer_error_v1 *e) {
     (void)m;
-    (void)s;
+    assert(s->format_id.bytes == sizeof "fixture-format" - 1);
+    assert(!memcmp(s->format_id.data, "fixture-format", s->format_id.bytes));
     (void)e;
     return ifn_startup_stage(5);
 }
@@ -139,7 +140,10 @@ static void ifn_startup_case(unsigned failure, unsigned stop) {
     ifn_serve_options options = {0};
     options.context_tokens = 4096;
     x.host.api = &api;
-    options.profile = ifn_serve_profile_find("ar");
+    const ifn_serve_adapter adapter = {.format_id = "fixture-format"};
+    const ifn_serve_model model = {.adapter = &adapter};
+    const ifn_serve_profile profile = {.model = &model};
+    options.profile = &profile;
     x.host.directory = "fixture";
     x.host.options = &options;
     x.host.http = ifn_flow_network->server;

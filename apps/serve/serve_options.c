@@ -4,6 +4,7 @@
 #endif
 #define _POSIX_C_SOURCE 200809L
 #include "serve_options.h"
+#include "serve_tokenizer.h"
 #include "ifn_infer_vision.h"
 #include "ifn_infer_batch.h"
 #include <errno.h>
@@ -20,9 +21,12 @@ extern char **environ;
 
 /* Resolve once at startup. A missing batch profile disables throughput.
  * A non-null aggregate ID requires provider-side checkpoint verification. */
-static const ifn_serve_model ifn_mini = {
-    .alias = "inkling-mini", .packaged = true, .batch_request = true};
-static const ifn_serve_model ifn_small = {.alias = "inkling-small",
+static const ifn_serve_model ifn_mini = {.adapter = &ifn_serve_inkling,
+                                         .alias = "inkling-mini",
+                                         .packaged = true,
+                                         .batch_request = true};
+static const ifn_serve_model ifn_small = {.adapter = &ifn_serve_inkling,
+                                          .alias = "inkling-small",
                                           .aggregate_id = "Inkling-2-Small",
                                           .cli_gateway = true,
                                           .require_auth = true};

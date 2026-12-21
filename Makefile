@@ -717,8 +717,10 @@ lint: serving-boundary-check
 
 ifneq ($(IFN_WINDOWS),1)
 # Protocol and concrete network libraries are independent of the provider and each other.
-$(BUILD_DIR)/serve-tokenizer$(EXE): test/serve_tokenizer.c apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h $(HOST_STATIC)
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_tokenizer.c apps/serve/serve_tokenizer.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+IFN_SERVE_IO_TEST = apps/serve/serve_tokenizer.c apps/serve/serve_options.c $(BUILD_DIR)/libinkleberry-tools.a $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC)
+IFN_SERVE_IO_DEPS = $(IFN_SERVE_IO_TEST) apps/serve/serve_tokenizer.h apps/serve/serve_options.h $(PUBLIC_HEADERS) $(SERVING_HEADERS)
+$(BUILD_DIR)/serve-tokenizer$(EXE): test/serve_tokenizer.c $(IFN_SERVE_IO_DEPS)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_tokenizer.c $(IFN_SERVE_IO_TEST),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 .PHONY: serving-http serving-http-check
 $(BUILD_DIR)/serving-http.o: $(SERVING_HTTP) $(SERVING_HTTP_HEADERS) $(SERVING_HEADERS) $(PUBLIC_HEADERS) vendor/yyjson/yyjson.h config/serving-dependencies.json $(BUILD_DIR)/config
@@ -808,8 +810,8 @@ serving-package: all $(GENERATE) infer-shared $(CUDA_STATIC) $(GPU_STATIC) $(INF
 endif
 
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/serve-options-test$(EXE): test/serve_options.c apps/serve/serve_options.c apps/serve/serve_options.h $(PUBLIC_HEADERS) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_options.c apps/serve/serve_options.c,$(LDFLAGS),$@)
+$(BUILD_DIR)/serve-options-test$(EXE): test/serve_options.c $(IFN_SERVE_IO_DEPS)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_options.c $(IFN_SERVE_IO_TEST),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 $(BUILD_DIR)/serve-provider.so: test/serve_provider.c test/serving_provider.h $(PUBLIC_HEADERS) $(SERVING_HEADERS) $(BUILD_DIR)/config
 	$(CC) $(CFLAGS) $(WARNFLAGS) -Iinclude -fPIC $(PLAIN_SHARED_FLAGS) test/serve_provider.c $(THREAD_LIBS) $(LDFLAGS) -o $@
 .PHONY: service-package-check
