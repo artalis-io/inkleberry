@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* Canonical mixed-row pilot implementation. The archived driver and
  * row-dots generator remain independent reproduction fixtures. */
-#include "cpu/decoder.h"
+#include "cpu/attention.h"
 #include "inkling2_small_handoff.h"
 
 #include <math.h>

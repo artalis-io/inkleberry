@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "decoder.h"
+#include "attention.h"
 #include "weight_decode.h"
 #include <math.h>
 #include <string.h>

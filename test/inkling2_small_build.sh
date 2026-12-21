@@ -9,7 +9,7 @@ python3 -B docs/performance/small-decode/row-dots.py --quad-host mix \
     <test/inkling2_small_text.c >"$out/text.c"
 "$cc" "${host[@]}" "${cpu[@]/#/-DIFN_SMALL_}" -DIFN_CPU_HAVE_AVX2 -flto -fopenmp \
     -ffunction-sections -fdata-sections -fvisibility=hidden -shared -Wl,--gc-sections -Wl,--no-undefined \
-    "$out/text.c" experimental/small/host/inkling2_small_moe.c src/cpu/attention.c -DIFN_CPU_DEPTH4 src/cpu/decoder_math.c src/cpu/forward.c \
+    "$out/text.c" experimental/small/host/inkling2_small_moe.c src/cpu/attention.c -DIFN_CPU_DEPTH4 src/cpu/operators.c \
     src/cpu/weights.c src/cpu/weight_decode.c src/cpu/simd.c src/core/foundation.c "$out/small-avx2.o" \
     -L"$out" -l:frame.so -Wl,-rpath,\$ORIGIN -lm -o "$out/layerhost.so"
 
