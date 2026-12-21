@@ -18,6 +18,28 @@ static ifn_infer_request *current, *old;
 static size_t steps, retired, emissions, plans;
 static bool fail_drain, interrupt, fail_close, capacity_lost;
 
+typedef struct {
+    size_t live;
+    bool fail;
+} ifn_test_allocator;
+
+static void *ifn_test_allocate(void *context, size_t bytes) {
+    ifn_test_allocator *a = context;
+    if (a->fail)
+        return NULL;
+    void *p = malloc(bytes);
+    if (p)
+        ++a->live;
+    return p;
+}
+
+static void ifn_test_release(void *context, void *p) {
+    ifn_test_allocator *a = context;
+    IFN_CHECK(p && a->live);
+    --a->live;
+    free(p);
+}
+
 struct ifn_small_worker {
     int stub;
 };
@@ -115,22 +137,35 @@ int main(void) {
     mc.required_features = IFN_INFER_CAP_SPECULATION;
     IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_UNSUPPORTED && !m);
     mc.required_features = 0;
-    IFN_CHECK(!api->model_create(&mc, &m, NULL));
-    m->state = IFN_HANDLE_READY;
+    ifn_test_allocator allocator = {.fail = true};
+    mc.allocator = (ifn_infer_allocator){&allocator, ifn_test_allocate, ifn_test_release};
+    IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_OUT_OF_MEMORY && !m && !allocator.live);
+    allocator.fail = false;
+    IFN_CHECK(!api->model_create(&mc, &m, NULL) && allocator.live == 1);
     ifn_infer_session_config_v1 sc;
     IFN_INFER_INIT(sc);
     IFN_CHECK(!api->defaults(IFN_DEFAULT_SESSION, &sc, NULL));
     ifn_infer_session *s = NULL;
+    IFN_CHECK(api->session_create(m, &sc, &s, NULL) == IFN_INFER_NOT_READY && !s);
+    m->state = IFN_HANDLE_READY;
+    allocator.fail = true;
+    IFN_CHECK(api->session_create(m, &sc, &s, NULL) == IFN_OUT_OF_MEMORY && !s);
+    IFN_CHECK(allocator.live == 1 && !atomic_load(&m->budget.live));
+    allocator.fail = false;
     sc.max_owned_device_bytes = 21;
     IFN_CHECK(api->session_create(m, &sc, &s, NULL) == IFN_LIMIT && !s);
     sc.max_owned_device_bytes = 22;
     IFN_CHECK(!api->session_create(m, &sc, &s, NULL));
+    ifn_infer_session *second = NULL;
+    IFN_CHECK(api->session_create(m, &sc, &second, NULL) == IFN_BUSY && !second);
+    IFN_CHECK(allocator.live == 2 && api->model_close(&m, NULL) == IFN_BUSY && m);
     /* A capacity change after admission fails this session. Closing the
      * partial worker returns ownership for a fresh admission. */
     capacity_lost = true;
     IFN_CHECK(api->session_prepare(s, NULL) == IFN_LIMIT);
     IFN_CHECK(api->session_prepare(s, NULL) == IFN_INFER_INVALID_STATE);
     IFN_CHECK(!api->session_close(&s, NULL) && !s);
+    IFN_CHECK(!api->session_close(&s, NULL) && allocator.live == 1 && !atomic_load(&m->budget.live));
     capacity_lost = false;
     IFN_CHECK(!api->session_create(m, &sc, &s, NULL));
     size_t admitted = plans;
@@ -173,7 +208,7 @@ int main(void) {
     ifn_check_refill(s, &in, c, false);
     ifn_check_refill(s, &in, c, true);
     IFN_CHECK(!api->session_close(&s, NULL));
-    IFN_CHECK(!api->model_close(&m, NULL));
+    IFN_CHECK(!api->model_close(&m, NULL) && !m && !allocator.live);
     puts("P4 provider protocol passed");
     return 0;
 #endif
@@ -227,15 +262,19 @@ int main(void) {
     IFN_CHECK(!api->request_close(&pending, NULL));
     IFN_CHECK(!api->request_close(&sealed, NULL));
     IFN_CHECK(!api->request_close(&old, NULL));
+    IFN_CHECK(allocator.live == 2);
+    uint64_t charge = atomic_load(&m->budget.live);
     fail_close = true;
     IFN_CHECK(api->session_close(&s, &error) == IFN_GPU_ERROR && s &&
               (error.flags & IFN_INFER_ERR_CLEANUP_PENDING));
     IFN_CHECK(api->model_close(&m, NULL) == IFN_BUSY);
+    IFN_CHECK(allocator.live == 2 && charge && atomic_load(&m->budget.live) == charge);
+    IFN_CHECK(api->session_create(m, &sc, &second, NULL) == IFN_BUSY && !second);
     fail_close = false;
     IFN_CHECK(!api->session_close(&s, NULL));
     IFN_CHECK(!api->session_create(m, &sc, &s, NULL));
     IFN_CHECK(api->session_prepare(s, NULL) == IFN_BUSY);
     IFN_CHECK(!api->session_close(&s, NULL));
-    IFN_CHECK(!api->model_close(&m, NULL));
+    IFN_CHECK(!api->model_close(&m, NULL) && !m && !allocator.live);
     puts("P2 host schedules passed");
 }
