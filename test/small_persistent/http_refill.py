@@ -240,7 +240,7 @@ def qualify(
             time.sleep(0.01)
         raise RuntimeError("requests did not overlap")
 
-    if mixed in ("--balanced", "--varied"):
+    if mixed in ("--balanced", "--varied", "--gaps"):
         from http_varied import cases, verify
 
         def stream_body(body):
@@ -275,6 +275,8 @@ def qualify(
             gap, index = max(
                 (b - a, i) for i, (a, b) in enumerate(itertools.pairwise(times))
             )
+            if mixed == "--gaps":
+                print(json.dumps({"fragment_times": times}))
             return round(gap * 1000, 2), index, times[0]
 
         def run_peer(body, expected, ready):
@@ -369,11 +371,16 @@ def qualify(
             )
             return count
 
-        if mixed == "--balanced":
+        if mixed in ("--balanced", "--gaps"):
+            panel = cases(chat)
+            if mixed == "--gaps":
+                from http_gaps import matched_cases
+
+                panel = matched_cases(chat, send)
             # Reverse which lane finishes first, keeping the prompt pair identical.
             count = 6
             with ThreadPoolExecutor(2) as pool:
-                for name, survivor, incoming, _, _ in cases(chat):
+                for name, survivor, incoming, _, _ in panel:
                     reference, other = regular(survivor), regular(incoming)
                     count += 2
                     drained(count)
@@ -422,6 +429,8 @@ def qualify(
                                 {
                                     "case": name,
                                     "slot": slot,
+                                    "begin_s": begin,
+                                    "incoming_tokens": other[1]["prompt_tokens"],
                                     "peer_first_ms": round(
                                         1000 * (first_text - begin), 2
                                     ),
@@ -686,8 +695,9 @@ def main(server, provider, model, manifest, mode=None):
             "--varied",
             "--endurance",
             "--fairness",
+            "--gaps",
         ),
-        "expected --balanced, --mixed, --sustained, --varied, --fairness or --endurance",
+        "expected --balanced, --mixed, --sustained, --varied, --fairness, --gaps or --endurance",
     )
     pins = re.findall(r'"([0-9a-f]{64})"', Path(manifest).read_text())
     check(len(pins) == 28, "expected the pinned Small manifest")

@@ -298,3 +298,134 @@ done
 echo 0 >fair/exit.code
 python3 -B "$p/http_fairness.py" fair
 ```
+
+## Interactive gateway endurance, 20–21 December 2026
+
+**Passed for this isolated configuration.** See the [pilot procedure and
+HS integration gates](small-pilot.md). No live service was switched.
+The interactive candidate used the same authenticated HS daemon, HTTP
+host, checkpoint, numerical profile, admission limits and mixed / varied
+workload as the two-layer run. The new lab used a fresh network namespace
+and the opt-in provider identified in the [inputs](evidence/interactive-8h/inputs.sha256).
+The two campaigns ran at different times. This comparison cannot isolate
+small throughput changes from run-to-run variation.
+
+| Measure | Two layers | Initial interleaving |
+| --- | ---: | ---: |
+| Elapsed seconds | 28,834.805 | 28,998.725 |
+| Mixed / varied cycles | 93 / 92 | 92 / 92 |
+| Admissions / retirements | 6,844 / 6,844 | 6,810 / 6,810 |
+| Deliberate disconnects | 1,200 | 1,196 |
+| Retirement event p95, ms | 95.64 | 95.16 |
+| Maximum peer gap median / p95 / max, ms | 372.56 / 495.13 / 526.88 | 233.89 / 277.44 / 328.82 |
+| Useful tok/s across the varied exercises | 22.66 | 22.47 |
+
+Each campaign contains 736 varied exercises. Divide the sum of useful
+completed output tokens by the sum of exercise elapsed seconds. Cancelled
+work consumes wall time but contributes no tokens. The p95 maximum gap
+fell 44.0% with a 0.83% throughput difference. The gateway workload does
+not mirror initial slot order, so this measures the complete schedule,
+including refill cadence. The direct matched test isolates position.
+
+| Surviving stream | Control p95, ms | Interactive p95, ms | Interactive gaps ≥250 ms out of 184 |
+| --- | ---: | ---: | ---: |
+| Prose | 297.94 | 201.88 | 1 |
+| Hungarian | 351.63 | 233.50 | 5 |
+| TypeScript with repeated C input | 468.32 | 260.88 | 34 |
+| JSON | 509.46 | 284.07 | 119 |
+
+A single PID survived all 184 cycles. At drain, both GPUs remained at
+93,930 and 95,248 MiB. Threads stayed at 29, descriptors at 65 and
+swap at zero. Anonymous RSS spanned 10.97 MiB and its steady median
+growth was zero for each family. All 184 monitor snapshots and terminal
+IDs reconciled. The 1,012 timed disconnects exclude smoke disconnects.
+There were 368 and 3,221 refills by slot including the capacity probe.
+
+Three setup attempts were excluded. The first read the host's sysfs
+network listing, the second mapped the fixture user to root and failed
+credential-store setup, and the third could not write the HS monitor
+because its group was unmapped. That attempt stopped at the first
+drain. The successful run restarted from zero. The [namespace check](evidence/interactive-8h/network-proof.json)
+observed only two private IPv4 loopback listeners and no IPv6 listener.
+The parent could bind both addresses independently and could not reach
+either service. The worker retained the unprivileged user identity
+with empty effective and bounding capability sets.
+
+The [reconciliation](evidence/interactive-8h/reconciliation.json) was
+recomputed on the controller from the private copy and matched byte
+for byte. The [archive](evidence/interactive-8h/archive.sha256) is at
+`~/artalis.io/data/inkleberry-small-p4-20261220/interactive-8h/hs8i4.tar.gz`.
+It includes the launch script, raw logs, namespace proof, harness and
+local binaries. Installed HS programs and model weights stay on the
+node. Verify the [run manifest](evidence/interactive-8h/evidence.sha256)
+as for the control, substituting `hs8i4` for `hs8`.
+
+## Where the remaining gaps occur
+
+A separate timing build aligned monotonic timestamps at the provider's
+joined layer boundaries with client SSE fragment times on the same
+host. Each of the 16 exercises compared both content channels and final
+usage to isolated generation. The original C prompt repeats one line.
+The additional repository prompts use prefixes of
+`src/infer/small/batch.h` and `provider.c` at almost identical token
+counts. All comparisons use the same surviving prompt and output budget
+within a pair. This measures service continuity during incoming prefill.
+The tasks do not measure repository editing skill.
+
+| Surviving task / incoming document | Input tokens | Worst gap range, ms | Largest internal interval, ms | Useful tok/s |
+| --- | ---: | ---: | ---: | ---: |
+| TypeScript / repeated C | 5,525 | 241–269 | 268 | 24.25 |
+| TypeScript / repository | 5,526 | 242–287 | 248 | 22.98 |
+| JSON / repeated JSON | 7,415 | 253–274 | 273 | 28.40 |
+| JSON / repository | 7,415 | 293–308 | 307 | 24.57 |
+
+Each row summarizes four reversed-order exercises. Internal intervals
+run between successive borrowed decode emissions, excluding the initial
+and final handoffs. The [individual measurements](evidence/gap-timing/analysis.json)
+also partition each largest observed client gap into prefill work,
+borrowed peer work and time outside the incoming admission. These are
+wall times. They cannot distinguish GPU execution from CPU waits.
+The diagnostic emits timing records and bypasses HS. Use the endurance
+run for the gateway latency distribution.
+
+- All four repeated JSON worst gaps overlapped zero-based layer 41 in
+  the final MXFP8 region. Prompt work occupied 215–231 ms, and a
+  borrowed peer step occupied another 38–43 ms.
+- Six of eight repository worst gaps crossed the end of layer 47.
+  The tail inside admission occupied 153–186 ms, followed by 95–129 ms
+  outside it. Profiling the return to paired execution is worthwhile.
+- All eight JSON-survivor runs also had internal intervals above
+  250 ms, even excluding that handoff. The largest was 307.43 ms.
+  Eliminating the handoff alone cannot close those observed gaps.
+
+**Decision** — keep the two-layer control and allow the opt-in profile
+in isolated evaluations. A sub-250 ms p95 without further first-text
+or throughput cost remains unproven. The long-prompt path already
+serves the peer at all 47 available layer boundaries. First profile
+the late-layer work and the first paired tick separately. A finer
+handoff would need a new safe suspension point, scratch ownership
+checks, exact replay and a fresh matched latency and throughput trial.
+Do not delay client delivery to smooth measured intervals.
+
+To reproduce, build the test-only provider alongside the original
+candidate. Use the same host and checkpoint in a clean reserved lab.
+The first diagnostic attempt submitted generation options to
+`/tokenize` and was rejected. The corrected test sends just the model
+and messages. The timed provider was unchanged on retry.
+
+```bash
+set -euo pipefail
+bash "$p/provider.sh" resident timing pair-interleave-trace
+bash "$p/private_network.sh" python3 -Bu "$p/http_refill.py" "$host" \
+    "$PWD/timing/lib/libinkleberry-small.so" "$MODEL" "$pins" --gaps \
+    >http.log 2>http.err
+python3 -B "$p/http_gaps.py" http.log http.err >analysis.json
+```
+
+[Binary and harness hashes](evidence/gap-timing/inputs.sha256) and
+[raw archive identity](evidence/gap-timing/archive.sha256) correspond to
+`~/artalis.io/data/inkleberry-small-p4-20261220/gap-timing/trace-i2.tar.gz`.
+The archived analyzer produced `results.json`. The current analyzer
+adds internal maxima and exceedance counts from the same raw traces.
+All original fields match, and Linux and macOS reproduced identical
+expanded JSON.

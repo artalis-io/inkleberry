@@ -1,0 +1,30 @@
+{
+  "cycles": 184,
+  "seconds": 28998.725,
+  "backend": {
+    "output_limit": 2946,
+    "completed": 2576,
+    "cancelled": 1196,
+    "rejected": 92
+  },
+  "gateway": {
+    "401": 185,
+    "403": 1,
+    "400": 93,
+    "200": 5520,
+    "499": 1196,
+    "429": 368
+  },
+  "retirement_ms": {
+    "count": 1012,
+    "median": 55.3185,
+    "p95": 95.157,
+    "maximum": 132.689
+  },
+  "peer_gap_ms": {
+    "count": 736,
+    "median": 233.885,
+    "p95": 277.44,
+    "maximum": 328.82
+  }
+}

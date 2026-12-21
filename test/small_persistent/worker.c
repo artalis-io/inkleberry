@@ -199,11 +199,17 @@ static int ifn_yield_peer(void *ctx, size_t layer) {
      * finish on its own history even if the incoming client disconnects. */
     ifn_pair *pair = y->cohort->owner;
     pair->owner.interrupt = NULL;
+#ifdef IFN_SMALL_INTERLEAVE_TRACE
+    double begin = ifn_now();
+#endif
     int failed = ifn_borrow_decode(y->cohort, y->peer);
     pair->owner.interrupt = ifn_interrupted;
     if (failed)
         return 1;
     y->sink->emit(y->sink->context, y->cohort->lanes[y->peer.slot].token);
+#ifdef IFN_SMALL_INTERLEAVE_TRACE
+    fprintf(stderr, "ifn_yield %zu %.9f %.9f\n", layer, begin, ifn_now());
+#endif
     return 0;
 }
 #endif
@@ -235,7 +241,13 @@ ifn_status ifn_small_worker_admit(ifn_small_worker *w, unsigned slot, const int3
 #else
     (void)sink;
 #endif
+#ifdef IFN_SMALL_INTERLEAVE_TRACE
+    double start = ifn_now();
+#endif
     ifn_status rc = ifn_small_admit(&w->cohort, slot, ids, n, count, &ticket);
+#ifdef IFN_SMALL_INTERLEAVE_TRACE
+    fprintf(stderr, "ifn_admit %u %zu %.9f %.9f\n", slot, n, start, ifn_now());
+#endif
     owner->interrupt = NULL;
     owner->request = NULL;
     w->context = NULL;
