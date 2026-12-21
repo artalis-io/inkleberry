@@ -82,6 +82,8 @@ if args.current_api:
     # Keep both published outputs byte-for-byte reproducible in the default mode.
     s = s.replace("cpu/decoder.h", "cpu/small_attention.h")
     s = s.replace("IFN_CPU_SMALL_HIDDEN", "IFN_SMALL_MODEL_HIDDEN")
+    s = s.replace("IFN_INKLING_VOCAB", "IFN_SMALL_MODEL_VOCAB")
+    s = s.replace("IFN_INKLING_KV", "IFN_SMALL_MODEL_KV")
     s = s.replace("ifn_cpu_visit_state", "ifn_cpu_attention_state")
     s = s.replace("ifn_cpu_layer layer", "ifn_cpu_attention_weights layer")
     start = s.index("        .attn_query = w[14]")

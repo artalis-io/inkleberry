@@ -31,6 +31,7 @@ class RowDots(unittest.TestCase):
                                  "--current-api"], input=DRIVER.read_bytes(), capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"cpu/decoder.h", result.stdout)
+        self.assertNotIn(b"IFN_INKLING_", result.stdout)
         self.assertIn(b"cpu/small_attention.h", result.stdout)
         self.assertEqual(result.stdout.count(b"scores, IFN_SMALL_MAX_CONTEXT, projected)"), 2)
 
