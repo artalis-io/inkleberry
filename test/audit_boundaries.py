@@ -21,6 +21,11 @@ class Boundaries(unittest.TestCase):
                                  ('src/core/quant_blocks.h', 'mini_precision.h'),
                                  ('src/engine/small/a.c', 'mini/weights.h'),
                                  ('src/model/small/b.h', 'mini_geometry.h'),
+                                 ('src/cpu/attention.c', 'small/geometry.h'),
+                                 ('src/cpu/attention.h', 'mini_geometry.h'),
+                                 ('src/cpu/attention.h', 'small_attention.h'),
+                                 ('src/cpu/small_attention.h', 'decoder.h'),
+                                 ('src/cpu/decoder.h', 'small_attention.h'),
                                  ('src/cpu/operators.h', 'decoder.h'),
                                  ('src/cpu/operators.c', 'mini_schedule.h'),
                                  ('src/cpu/weights.c', 'small/geometry.h'),
@@ -33,6 +38,7 @@ class Boundaries(unittest.TestCase):
                 p.write_text(f'#include "{header}"')
                 self.assertEqual(len(list(a.model_edges(root))), 1)
                 p.write_text('#include <stdint.h>')
+            (root/'src/cpu/attention.c').write_text('#include "attention.h"')
             self.assertEqual(list(a.model_edges(root)), [])
             (root/'experimental/small/build.sh').write_text('patch <docs/old.patch')
             self.assertEqual(len(list(a.model_edges(root))), 1)

@@ -103,10 +103,16 @@ def model_edges(root):
             path = file.relative_to(root)
             forbidden = {'test', 'docs'}
             shared_cpu = path.parent == Path('src/cpu') and path.stem in {
-                'operators', 'weights', 'weight_decode', 'simd', 'neon', 'avx2'}
+                'attention', 'operators', 'weights', 'weight_decode', 'simd', 'neon', 'avx2'}
             if shared_cpu:
                 forbidden.update(('model', 'mini', 'small', 'engine', 'infer',
-                                  'decoder.h', 'attention.h', 'forward.h', 'inkling.h'))
+                                  'decoder.h', 'small_attention.h', 'forward.h', 'inkling.h'))
+                if path.stem != 'attention':
+                    forbidden.add('attention.h')
+            if path.parent == Path('src/cpu') and path.stem.startswith('decoder'):
+                forbidden.update(('small', 'small_attention.h'))
+            if path == Path('src/cpu/small_attention.h'):
+                forbidden.update(('mini', 'decoder.h', 'forward.h'))
             if 'quant' in path.parts or path.name == 'quant_blocks.h':
                 forbidden.update(('model', 'mini', 'small', 'serving', 'cuda', 'engine', 'infer'))
             if 'mini' in path.parts or path.name.startswith('mini_'):

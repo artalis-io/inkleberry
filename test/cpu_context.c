@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "cpu/decoder.h"
+#include "cpu/small_attention.h"
 #include <assert.h>
 #include <math.h>
 #if defined(__linux__)
@@ -28,7 +29,7 @@ static ifn_status ifn_test_sparse_projection(const uint8_t *weights, size_t byte
         return IFN_INVALID_ARGUMENT;
     if (weights[1] == 0x3f) {
         *out = input[0];
-    } else if (count == IFN_CPU_SMALL_HEADS * IFN_CPU_HEAD &&
+    } else if (count == IFN_SMALL_MODEL_HEADS * IFN_CPU_HEAD &&
                weights[2 * 5 * IFN_CPU_HEAD + 1] == 0x3f) {
         *out = input[5 * IFN_CPU_HEAD];
     } else {
@@ -37,11 +38,19 @@ static ifn_status ifn_test_sparse_projection(const uint8_t *weights, size_t byte
     return IFN_OK;
 }
 
-static void ifn_test_window_fixture(size_t capacity, size_t start, bool small,
+/* Select the adapter outside the fixture. Inlining the Small adapter here
+ * would reserve its scratch even on the constrained Mini thread. */
+typedef ifn_status (*ifn_test_attention_fn)(ifn_cpu_bf16_dot_fn, const ifn_cpu_attention_weights *,
+                                            ifn_cpu_attention_state *, size_t,
+                                            const float *const[3], float *, size_t, float *);
+
+static void ifn_test_window_fixture(size_t capacity, size_t start, ifn_test_attention_fn attention,
                                     ifn_cpu_bf16_dot_fn dot) {
+    const bool small = attention == ifn_cpu_small_attention;
+
     enum {
-        IFN_TEST_SMALL_WIDTH = IFN_CPU_SMALL_HIDDEN,
-        IFN_TEST_SMALL_QUERY = IFN_CPU_SMALL_HEADS * IFN_CPU_HEAD
+        IFN_TEST_SMALL_WIDTH = IFN_SMALL_MODEL_HIDDEN,
+        IFN_TEST_SMALL_QUERY = IFN_SMALL_MODEL_HEADS * IFN_CPU_HEAD
     };
 
     static uint8_t zero[2 * IFN_TEST_SMALL_QUERY * IFN_TEST_SMALL_WIDTH];
@@ -55,21 +64,21 @@ static void ifn_test_window_fixture(size_t capacity, size_t start, bool small,
     output_weights[1] = small ? 0 : 0x3f;
     output_weights[2 * 5 * IFN_CPU_HEAD] = small ? 0x80 : 0;
     output_weights[2 * 5 * IFN_CPU_HEAD + 1] = small ? 0x3f : 0;
-    ifn_cpu_layer layer = {.q = zero,
-                           .k = zero,
-                           .v = value_weights,
-                           .relative = zero,
-                           .gate = zero,
-                           .sink = zero,
-                           .o = output_weights,
-                           .q_scale = zero,
-                           .rel_scale = zero,
-                           .bias_table = zero,
-                           .key_taps = zero,
-                           .value_taps = zero};
+    ifn_cpu_attention_weights layer = {.q = zero,
+                                       .k = zero,
+                                       .v = value_weights,
+                                       .relative = zero,
+                                       .gate = zero,
+                                       .sink = zero,
+                                       .o = output_weights,
+                                       .q_scale = zero,
+                                       .rel_scale = zero,
+                                       .bias_table = zero,
+                                       .key_taps = zero,
+                                       .value_taps = zero};
     static float keys[IFN_CPU_WINDOW * IFN_INKLING_KV], values[IFN_CPU_WINDOW * IFN_INKLING_KV];
     /* Fixture storage is independent of the stack under test. Run serially. */
-    static ifn_cpu_visit_state history;
+    static ifn_cpu_attention_state history;
     memset(&history, 0, sizeof history);
     history.keys = keys;
     history.values = values;
@@ -87,9 +96,7 @@ static void ifn_test_window_fixture(size_t capacity, size_t start, bool small,
     for (size_t position = start; position < start + 7; ++position) {
         input[0] = (float)ifn_test_window_sign(position);
         ifn_status status =
-            small ? ifn_cpu_small_attention(ifn_test_sparse_projection, &layer, &history, position,
-                                            inputs, scores, output)
-                  : ifn_cpu_attention(dot, &layer, &history, position, inputs, scores, output);
+            attention(dot, &layer, &history, position, inputs, scores, IFN_CPU_WINDOW, output);
         assert(status == IFN_OK);
         size_t first = position < capacity ? 0 : position + 1 - capacity;
         int sum = 0;
@@ -106,13 +113,15 @@ static void ifn_test_window_fixture(size_t capacity, size_t start, bool small,
 
 static void *ifn_test_mini_stack(void *unused) {
     (void)unused;
-    ifn_test_window_fixture(3, 0, false, ifn_cpu_bf16_dot);
-    ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, false, ifn_cpu_bf16_dot);
+    ifn_test_window_fixture(3, 0, ifn_cpu_mini_attention, ifn_cpu_bf16_dot);
+    ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, ifn_cpu_mini_attention,
+                            ifn_cpu_bf16_dot);
     if (ifn_cpu_avx2_available()) {
         const ifn_cpu_profile *profile =
             ifn_cpu_profile_find(IFN_CPU_AVX2_PROFILE, sizeof IFN_CPU_AVX2_PROFILE - 1);
         assert(profile);
-        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, false, profile->bf16);
+        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, ifn_cpu_mini_attention,
+                                profile->bf16);
         puts("Mini AVX2 attention passed");
     }
     return NULL;
@@ -132,7 +141,8 @@ int main(int argc, char **argv) {
 #else
         ifn_test_mini_stack(NULL);
 #endif
-        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, true, NULL);
+        ifn_test_window_fixture(IFN_CPU_WINDOW, IFN_CPU_WINDOW - 2, ifn_cpu_small_attention,
+                                ifn_test_sparse_projection);
         puts("CPU attention: partial, full and wrapped local windows match the rolling reference");
         return 0;
     }

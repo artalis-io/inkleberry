@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* CPU opportunity screen only. Keep the CPU dot order, distribute rows. */
-#include "cpu/decoder.h"
+#include "cpu/operators.h"
+#include "small/geometry.h"
 #include "cpu/simd.h"
 #include <math.h>
 #include <omp.h>
 
 __attribute__((visibility("default"))) int
 ifn_small_host_rows(const ifn_cpu_expert_view *banks, const float *input, float *out, int threads) {
-    const size_t hidden = IFN_CPU_SMALL_HIDDEN, intermediate = hidden / 2;
-    float activation[IFN_CPU_SMALL_HIDDEN / 2];
+    const size_t hidden = IFN_SMALL_MODEL_HIDDEN, intermediate = hidden / 2;
+    float activation[IFN_SMALL_MODEL_HIDDEN / 2];
     int failed = 0;
     if (!banks || !input || !out || threads < 1 || threads > 64)
         return 1;

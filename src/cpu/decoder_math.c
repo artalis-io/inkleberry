@@ -11,19 +11,12 @@ ifn_status ifn_cpu_moe(const ifn_cpu_profile *profile, const ifn_cpu_layer *laye
         ifn_cpu_linear(profile->bf16, layer->router, IFN_INKLING_EXPERTS, input, IFN_CPU_H, raw);
     if (status)
         return status;
-    for (size_t i = 0; i < IFN_INKLING_EXPERTS; ++i) {
-        float bias;
-        status = ifn_cpu_decode_f32(layer->router_bias + 4 * i, &bias);
-        if (status)
-            return status;
-        raw[i] = ifn_cpu_sigmoid(raw[i]);
-        rank[i] = raw[i] + bias;
-    }
     size_t chosen[8];
-    ifn_cpu_route_select(rank, IFN_INKLING_EXPERTS, 8, chosen);
-    float sum = 0.0f;
-    for (size_t slot = 0; slot < 8; ++slot)
-        sum += raw[chosen[slot]];
+    float sum;
+    status = ifn_cpu_route_sigmoid(layer->router_bias, raw, IFN_INKLING_EXPERTS, 8, raw, rank,
+                                   chosen, &sum);
+    if (status)
+        return status;
     float scale = 8.0f / (sum + 1e-20f);
     memset(out, 0, IFN_CPU_H * sizeof *out);
     float activation[IFN_INKLING_INTERMEDIATE];

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* Canonical mixed-row pilot implementation. The archived driver and
  * row-dots generator remain independent reproduction fixtures. */
-#include "cpu/attention.h"
+#include "cpu/small_attention.h"
 #include "inkling2_small_handoff.h"
 
 #include <math.h>
@@ -30,7 +30,7 @@ static int ifn_small_row_threads(void) {
 }
 #endif
 
-_Static_assert((int)IFN_SMALL_WIDTH == (int)IFN_CPU_SMALL_HIDDEN, "Small hidden width");
+_Static_assert((int)IFN_SMALL_WIDTH == (int)IFN_SMALL_MODEL_HIDDEN, "Small hidden width");
 
 enum {
     IFN_SMALL_INTERMEDIATE = IFN_SMALL_MODEL_INTERMEDIATE,
@@ -47,7 +47,7 @@ ifn_status ifn_small_probe_route(const uint8_t *, const uint8_t *, const float *
 ifn_status ifn_small_probe_rank(const uint8_t *, const float *, size_t *, float *);
 
 typedef struct {
-    ifn_cpu_visit_state attention;
+    ifn_cpu_attention_state attention;
     float attn_conv[3 * IFN_SMALL_WIDTH];
     float mlp_conv[3 * IFN_SMALL_WIDTH];
 } ifn_small_history;
@@ -137,7 +137,7 @@ static bool ifn_small_stage_init(ifn_small_stage *stage, size_t first, size_t en
     if (!stage->history || !stage->kv)
         return false;
     for (size_t layer = 0; layer < count; ++layer) {
-        ifn_cpu_visit_state *state = &stage->history[layer].attention;
+        ifn_cpu_attention_state *state = &stage->history[layer].attention;
         state->keys = stage->kv + 2 * layer * stride;
         state->values = state->keys + stride;
         state->capacity = capacity;
@@ -414,7 +414,7 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
                                           const ifn_small_projection_ops *ops,
                                           ifn_small_observe_fn observe, void *ctx) {
     float *hidden = frame->hidden;
-    const ifn_cpu_layer layer = {
+    const ifn_cpu_attention_weights layer = {
         .q = w[0],
         .k = w[1],
         .v = w[2],
@@ -429,12 +429,8 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
         .value_taps = w[11],
         .key_dynamic = w[12],
         .value_dynamic = w[13],
-        .attn_query = w[14],
-        .norm = {w[15], w[16], w[17]},
-        .attn_taps = w[18],
-        .mlp_taps = w[21],
-        .router = w[22],
     };
+    const uint8_t *attn_taps = w[18], *mlp_taps = w[21], *router_weights = w[22];
     const float *inputs[3];
     float attention[3 * IFN_SMALL_WIDTH], projected[IFN_SMALL_WIDTH], residual[IFN_SMALL_WIDTH];
     float scores[IFN_SMALL_MAX_CONTEXT];
@@ -460,16 +456,16 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
                 return status;
             prepared = projected;
         }
-        status = ops->convolution(ctx, layer.attn_taps, prepared, index, position, 0, residual);
+        status = ops->convolution(ctx, attn_taps, prepared, index, position, 0, residual);
     } else {
         status =
             ops && ops->linear
                 ? ifn_cpu_small_attention_with_linear(ops->linear, ctx, &layer, &history->attention,
-                                                      position, inputs, scores, projected)
+                                                      position, inputs, scores, IFN_SMALL_MAX_CONTEXT, projected)
                 : ifn_cpu_small_attention(lane->profile->bf16, &layer, &history->attention,
-                                          position, inputs, scores, projected);
+                                          position, inputs, scores, IFN_SMALL_MAX_CONTEXT, projected);
         if (!status)
-            status = ifn_cpu_static_conv(layer.attn_taps, 8 * IFN_SMALL_WIDTH, history->attn_conv,
+            status = ifn_cpu_static_conv(attn_taps, 8 * IFN_SMALL_WIDTH, history->attn_conv,
                                          3 * IFN_SMALL_WIDTH, projected, IFN_SMALL_WIDTH, position,
                                          residual);
     }
@@ -492,8 +488,8 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
     size_t expert_ids[IFN_SMALL_TOP];
     int grouped = 0;
     if (lane->decode_post) {
-        status = lane->decode_post(ctx, index, layer.router, w[23], mlp, expert_ids,
-                                   route_weights, hidden, &grouped, layer.mlp_taps, position);
+        status = lane->decode_post(ctx, index, router_weights, w[23], mlp, expert_ids,
+                                   route_weights, hidden, &grouped, mlp_taps, position);
         if (status)
             return status;
         if (grouped) {
@@ -502,18 +498,18 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
             return IFN_OK;
         }
     } else if (ops && ops->device_route) {
-        status = ops->device_route(ctx, index, layer.router, w[23], mlp,
+        status = ops->device_route(ctx, index, router_weights, w[23], mlp,
                                    observe ? router : NULL, expert_ids, route_weights,
                                    projected, &grouped);
         if (status)
             return status;
     } else {
         if (ops && ops->linear) {
-            status = ops->linear(ctx, layer.router, IFN_SMALL_EXPERTS, mlp, IFN_SMALL_WIDTH, router);
+            status = ops->linear(ctx, router_weights, IFN_SMALL_EXPERTS, mlp, IFN_SMALL_WIDTH, router);
             if (!status)
                 status = ifn_small_probe_rank(w[23], router, expert_ids, route_weights);
         } else {
-            status = ifn_small_probe_route(layer.router, w[23], mlp, router, expert_ids, route_weights);
+            status = ifn_small_probe_route(router_weights, w[23], mlp, router, expert_ids, route_weights);
         }
         if (status)
             return status;
@@ -560,10 +556,10 @@ static ifn_status ifn_small_layer_forward(ifn_small_text_lane *lane, ifn_small_h
             projected[i] += result[i] * weight;
     }
     if (lane->device_attention)
-        status = ops->convolution(ctx, layer.mlp_taps, projected, index, position, 1, hidden);
+        status = ops->convolution(ctx, mlp_taps, projected, index, position, 1, hidden);
     else
         status =
-            ifn_cpu_static_conv(layer.mlp_taps, 8 * IFN_SMALL_WIDTH, history->mlp_conv,
+            ifn_cpu_static_conv(mlp_taps, 8 * IFN_SMALL_WIDTH, history->mlp_conv,
                                 3 * IFN_SMALL_WIDTH, projected, IFN_SMALL_WIDTH, position, hidden);
     if (status)
         return status;

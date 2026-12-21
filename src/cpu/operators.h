@@ -13,6 +13,11 @@ float ifn_cpu_sigmoid(float);
 /* Each input row has already undergone gain-free RMS normalization. */
 ifn_status ifn_cpu_depth_normalized(const uint8_t *, const float *const *, size_t, size_t, float,
                                     float *, float *, float *);
+/* Scores may alias logits. Ranks are separate scratch. Correction biases
+ * affect selection only. The caller owns normalization and output scaling. */
+ifn_status ifn_cpu_route_sigmoid(const uint8_t *bias, const float *logits, size_t experts,
+                                 size_t count, float *scores, float *ranks, size_t *chosen,
+                                 float *sum);
 void ifn_cpu_route_select(float *, size_t, size_t, size_t *);
 ifn_status ifn_cpu_expert_project(ifn_cpu_nvfp4_fn, const ifn_cpu_expert_view *,
                                   const ifn_cpu_expert_view *, size_t, const float *, size_t,
