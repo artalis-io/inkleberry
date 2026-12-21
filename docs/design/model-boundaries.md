@@ -185,8 +185,20 @@ Choose an implementation by the information it needs.
 | Checkpoint keys, tensor shapes and lifetime | Mini binding in `decoder_weights.c` and `forward.c`, Small mappings in `src/model/small/` |
 | Which operators run and in which order | Model decoder or experimental Small host assembly |
 | Validated operands, extents and caller scratch | `src/cpu/operators.h`, `weights.h` and their implementations |
-| Specialized attention shape and history | `src/cpu/attention.h` and `attention.c` |
+| Attention operands, KV history and projection callback | `src/cpu/attention.h` and `attention.c` |
+| Attention dimensions and scratch | Mini in `decoder.c`, Small in `small_attention.h` |
 | Instruction selection | Existing CPU profile or CUDA adapter |
+
+The shared CPU attention implementation accepts whole groups of eight KV
+heads with 128 channels, 16 relative channels, four convolution taps and a
+1024-position bias table. Each adapter checks compatibility at compile time.
+The caller supplies the cache capacity and score and scratch lengths in floats.
+Residual history stays with the decoder. A failed projection can leave a
+partially updated visit, so discard or reset that visit before reuse.
+
+Both decoders rank sigmoid scores with a correction bias and sum the selected
+scores without that bias. They retain their own normalization order to preserve
+FP32 rounding.
 
 `make cpu-reference-check` links the SIMD test with the operator sources
 without linking the Mini decoder. It exercises a two-row, three-column
@@ -194,3 +206,30 @@ projection and tied ranking on the available tiers. The Small provider uses
 the same operator sources and its own orchestration. The shared attention
 adapter still requires compatible layout. A model with a different KV or
 history layout needs its own adapter and resource tests.
+
+## GPU provider ownership (C9)
+
+Mini and Small use the private [lifecycle module](../../src/infer/infer_lifecycle.h)
+for model allocation, session attachment and teardown. Each provider passes
+its full object size, including fields after the shared first member. The
+model's upstream allocator owns the model. Its bounded allocator owns the
+session and backs the nested session budget. The provider holds the model
+gate across admission and attachment. Finish fallible planning first, then
+initialize private fields before publishing the session.
+
+Close acquires the session gate before attempting the model gate. Live
+requests or a batch block release. Cleanup runs under both gates and sees
+the prior session state. Only successful cleanup drops the child count and
+frees the handle. Failure retains the handle in CLOSING, its parent and its
+budget charge for a retry. Small permanently withholds its device lease
+after poisoning or an uncertain close, even if a retry frees the handles.
+Mini owns its native destroy sequence and preparation retry rules.
+
+Providers keep their own checkpoint verification, device admission,
+preparation, cache policy and execution. Shared request code still owns
+cancellation, progress and terminal publication. The independent CPU
+reference provider has a separate handle layout. No public ABI changes.
+
+The handle decision tables cover the Mini facade and common close guards.
+The Small mock protocol checks its extended storage, exclusive admission
+and worker failure paths. Native cleanup still requires device evidence.

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "infer_internal.h"
+#include "infer_lifecycle.h"
 
 static ifn_status ifn_infer_session_local_plan_locked(ifn_infer_session *s,
                                                       ifn_infer_memory_plan_v1 *v) {
@@ -63,25 +63,16 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE, "unknown execution profile");
     if (!ifn_infer_lock(&m->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "model busy");
-    if (m->state != IFN_HANDLE_READY || m->children == UINT32_MAX) {
-        ifn_infer_unlock(&m->busy);
-        return ifn_infer_error(e, IFN_INFER_NOT_READY, IFN_STAGE_VALIDATE, "model not ready");
+    ifn_infer_session *s;
+    rc = ifn_infer_attach_session_locked(m, c, sizeof *s, &s);
+    if (!rc) {
+        s->config = sc;
+        s->profile = profile;
     }
-    ifn_infer_session *s = ifn_infer_alloc(&m->allocator, sizeof *s);
-    if (!s) {
-        ifn_infer_unlock(&m->busy);
-        return ifn_infer_error(e, IFN_OUT_OF_MEMORY, IFN_STAGE_VALIDATE, "allocate session");
-    }
-    memset(s, 0, sizeof *s);
-    s->model = m;
-    s->config = sc;
-    s->profile = profile;
-    s->device_budget = c->max_owned_device_bytes;
-    ifn_infer_budget_init(&s->budget, &m->allocator, c->max_owned_host_bytes - sizeof *s,
-                          &s->allocator);
-    atomic_flag_clear(&s->busy);
-    m->children++;
     ifn_infer_unlock(&m->busy);
+    if (rc)
+        return ifn_infer_error(e, rc, IFN_STAGE_VALIDATE,
+                               rc == IFN_INFER_NOT_READY ? "model not ready" : "allocate session");
     *out = s;
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
@@ -161,33 +152,11 @@ ifn_status ifn_infer_session_clear(ifn_infer_session *s, ifn_infer_error_v1 *e) 
     return ifn_infer_model_native_error(s->model, e, rc, IFN_STAGE_VALIDATE);
 }
 
+static ifn_status ifn_infer_session_local_cleanup(ifn_infer_session *s, uint32_t previous) {
+    (void)previous;
+    return ifn_session_destroy(&s->native);
+}
+
 ifn_status ifn_infer_session_close(ifn_infer_session **ptr, ifn_infer_error_v1 *e) {
-    if (!ptr)
-        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE, "missing handle pointer");
-    ifn_infer_session *s = *ptr;
-    if (!s)
-        return ifn_infer_error(e, IFN_OK, 0, NULL);
-    if (!ifn_infer_lock(&s->busy))
-        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "session busy");
-    if (s->children) {
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "session has requests");
-    }
-    ifn_infer_model *m = s->model;
-    if (!ifn_infer_lock(&m->busy)) {
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "model busy");
-    }
-    s->state = IFN_HANDLE_CLOSING;
-    ifn_status rc = ifn_session_destroy(&s->native);
-    if (rc) {
-        ifn_infer_unlock(&m->busy);
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_model_native_error(s->model, e, rc, IFN_STAGE_CLOSE);
-    }
-    m->children--;
-    ifn_infer_free(&m->allocator, s);
-    *ptr = NULL;
-    ifn_infer_unlock(&m->busy);
-    return ifn_infer_error(e, IFN_OK, 0, NULL);
+    return ifn_infer_release_session(ptr, e, ifn_infer_session_local_cleanup);
 }

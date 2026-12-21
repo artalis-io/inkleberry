@@ -22,18 +22,11 @@ ifn_small_probe_route(const uint8_t *router, const uint8_t *bias, const float *i
 ifn_status ifn_small_probe_rank(const uint8_t *bias, const float *logits, size_t *expert_ids,
                                 float *weights) {
     float scores[IFN_SMALL_EXPERTS], ranks[IFN_SMALL_EXPERTS];
-    for (size_t i = 0; i < IFN_SMALL_EXPERTS; ++i) {
-        float correction;
-        ifn_status status = ifn_cpu_decode_f32(bias + 4 * i, &correction);
-        if (status)
-            return status;
-        scores[i] = ifn_cpu_sigmoid(logits[i]);
-        ranks[i] = scores[i] + correction;
-    }
-    ifn_cpu_route_select(ranks, IFN_SMALL_EXPERTS, IFN_SMALL_TOP, expert_ids);
-    float total = 0.0f;
-    for (size_t slot = 0; slot < IFN_SMALL_TOP; ++slot)
-        total += scores[expert_ids[slot]];
+    float total;
+    ifn_status status = ifn_cpu_route_sigmoid(bias, logits, IFN_SMALL_EXPERTS, IFN_SMALL_TOP,
+                                              scores, ranks, expert_ids, &total);
+    if (status)
+        return status;
     for (size_t slot = 0; slot < IFN_SMALL_TOP; ++slot)
         weights[slot] = (scores[expert_ids[slot]] / (total + 1e-20f)) * 8.0f;
     return IFN_OK;
