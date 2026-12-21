@@ -4,11 +4,19 @@
 `rtx-85b4`. Small remains experimental. Do not assign a live route, grant
 external access, or replace a fleet service from this runbook.
 
+The [HS integration handover](hs-integration-handover.md) tracks work
+required before a managed deployment. The isolated pilot is accepted
+for the recorded hardware and binaries. The **250 ms p95 maximum stream
+gap objective remains open**. The authenticated runs measured 495.13 ms
+on throughput and 277.44 ms on interactive. Keep scheduling and kernels
+frozen during integration unless a reproducible defect requires a fix.
+
 ## Deployment profile
 
 Use one worker, one prepared session and two independent greedy text
-requests. The existing [control](provider-gateway.md) uses the two-layer
-schedule. Select the interactive experiment by replacing only the provider
+requests. The pilot defaults to the [two-layer throughput control](provider-gateway.md).
+Build explicitly with `bash test/small_persistent/provider.sh resident s2 pair-interleave 2`.
+Omitting the build arguments does not select this profile. Select the interactive experiment by replacing only the provider
 library at process start. Never switch a loaded worker in place.
 
 | Setting | Required value |

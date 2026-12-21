@@ -130,6 +130,15 @@ so the driver keeps frequently used experts on the GPUs and fetches
 missing experts from host memory. The packaged server and public C SDK
 still serve **Inkling-2-Mini**.
 
+The experimental Small provider also runs two independent text streams
+through a private Herding Sparks gateway. In an eight-hour run the
+opt-in interactive profile retired all 6,810 requests, including 1,196
+intentional disconnects. Its p95 maximum stream gap was **277 ms**,
+above the 250 ms target. The two-layer throughput profile remains
+the pilot default. See the [pilot runbook](docs/performance/small-decode/small-pilot.md)
+and [gateway measurements](docs/performance/small-decode/provider-gateway.md)
+for the isolated deployment and its limits.
+
 On two RTX PRO 6000 Blackwell Max-Q cards with 512 GB of host RAM,
 we measured one request at a time with 8,192 input tokens and 512
 generated tokens. Each rate pools six warm requests with prefix reuse
