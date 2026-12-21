@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Exercise the physical row addresses against an unbounded absolute history. */
-#include "inkling2_small_local_kv.h"
+#include "../experimental/small/cuda/inkling2_small_local_kv.h"
 #include <assert.h>
 #include <string.h>
 

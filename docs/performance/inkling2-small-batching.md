@@ -1689,7 +1689,7 @@ The two links did transfer simultaneously. The striped run also moved
 [Maya's single-token path](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1889-L1965)
 queues misses on a copy stream before launching hits and gates the
 misses with a device event. The remote stream returns rows and signals
-completion. Here [ep_begin and ep_join](../../test/inkling2_small_cuda_ep.cuh)
+completion. Here [ep_begin and ep_join](../../experimental/small/cuda/inkling2_small_cuda_ep.cuh)
 launch hits first, wait for both host uploaders before submitting
 misses, synchronize the remote stream before returning rows and
 synchronize the owner before scratch reuse. This is a concrete difference
@@ -2133,7 +2133,7 @@ these four pairs.
 
 Hypothesis: each expert used by both lanes can be expanded once,
 then projected twice as wide. The existing `ifn_maya_tc_range`
-in [the adapted projection path](../../test/project_maya/inkling2_small_tc.cuh)
+in [the adapted projection path](../../experimental/small/cuda/project_maya/inkling2_small_tc.cuh)
 already gathers, expands, runs gate/up, applies SwiGLU, expands
 down, runs down and scatters. Only its permutation and range boundaries
 change in this diagnostic. The same 16K buffers are used in both arms.

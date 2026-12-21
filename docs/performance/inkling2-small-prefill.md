@@ -622,8 +622,8 @@ one prompt through its first token only. No sustained decode claim.
 
 Ported the [per-expert prefill loop](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L3021-L3033)
 and adapted its gather, unpack, activation and scatter kernels under the
-[upstream MIT terms](../../test/project_maya/LICENSE). See
-[the standalone Small fixture](../../test/project_maya/inkling2_small_prefill.cuh).
+[upstream MIT terms](../../experimental/small/cuda/project_maya/LICENSE). See
+[the standalone Small fixture](../../experimental/small/cuda/project_maya/inkling2_small_prefill.cuh).
 Source revision `58ad9406b09306780e809c23f8ec70463f398b73`.
 No Qwen4, third-party quantization tables or engine runtime included.
 
@@ -690,7 +690,7 @@ variant with zero errors. Controls use the same test and precision.
 
 In `maya2/run.sh` the same trial also defines
 `-DIFN_SMALL_MAYA_SHADOW` and links `-lcublas`. Run with
-`LENGTH=2048 REPEAT=3`. The [diagnostic](../../test/project_maya/inkling2_small_shadow.cuh)
+`LENGTH=2048 REPEAT=3`. The [diagnostic](../../experimental/small/cuda/project_maya/inkling2_small_shadow.cuh)
 mirrors [Maya's gemm16 orientation](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L548-L562)
 with identical expanded weights and inputs, all operands FP32,
 `CUBLAS_COMPUTE_32F_PEDANTIC`. Only the exact path feeds the next
@@ -718,7 +718,7 @@ reduction contract and independent router, state and logit checks.
 ## Experimental Maya tensor-core profiles
 
 Implemented in `a49db7d` with window checks and a held-out panel in
-`3f186af`. The [MIT-derived qualification path](../../test/project_maya/inkling2_small_tc.cuh)
+`3f186af`. The [MIT-derived qualification path](../../experimental/small/cuda/project_maya/inkling2_small_tc.cuh)
 uses [Maya's gemm16 orientation](https://github.com/mw00/project-maya/blob/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2/ik2_main.cu#L548-L562)
 and cuBLAS on the executor's own CUDA stream. The FP32 reference is
 unchanged and remains the default. Neither test profile is a serving mode.
@@ -857,7 +857,7 @@ expert split in [Maya's Small implementation](https://github.com/mw00/project-ma
 this trial assigns even IDs to GPU 0 and odd IDs to GPU 1. No upstream
 source was copied for this scheduling experiment.
 
-The [fixture](../../test/inkling2_small_cuda_ep.cuh) keeps attention,
+The [fixture](../../experimental/small/cuda/inkling2_small_cuda_ep.cuh) keeps attention,
 convolution, routing and sequence state on the original 24/24 split.
 The peer receives the normalized rows and route packets once per
 window. Each device launches independent refill waves. After projection
@@ -976,7 +976,7 @@ The [callback trace](inkling2-small-profiling.md#where-the-striped-8k-pass-stall
 placed 5.94 seconds of GPU idle time before attention and expert callbacks.
 Test whether their frame inputs can be prepared in CUDA without changing
 the reference reductions. Commit `6192fcd` adds a qualification-only
-[CUDA probe](../../test/inkling2_small_cuda_frame.cu) and
+[CUDA probe](../../experimental/small/cuda/inkling2_small_cuda_frame.cu) and
 [bitwise comparator](../../test/inkling2_small_frame_shadow.h).
 The original CPU preparation still feeds every forward pass.
 
@@ -1090,8 +1090,8 @@ Only the Small long-prompt test host opts in. Mini, decode, MTP and the
 public provider are unchanged. The FP32 expert control and the opt-in
 Maya-style residual expert profile each retain their own logit baseline.
 
-The [host adapter](../../test/inkling2_small_resident.h) feeds the same
-attention tiles and expert windows as the reference. [Device storage](../../test/inkling2_small_resident.cuh)
+The [host adapter](../../experimental/small/host/inkling2_small_resident.h) feeds the same
+attention tiles and expert windows as the reference. [Device storage](../../experimental/small/cuda/inkling2_small_resident.cuh)
 is private to one predicting prompt. It holds normalized blocks and
 one raw hidden row in channel-major order per window. At layer 24 one
 peer copy per window moves four archived blocks plus the hidden row.
@@ -1317,7 +1317,7 @@ would help, though even eliminating all of it cannot reach 500 tok/s
 alone. Test whether a wider GEMM can share weight reads without rounding
 every FP32 activation to a single BF16 value.
 
-At `f4d29d0` the [experimental dense helper](../../test/inkling2_small_dense_tc.cuh)
+At `f4d29d0` the [experimental dense helper](../../experimental/small/cuda/inkling2_small_dense_tc.cuh)
 takes the same checkpoint BF16 matrices. For each FP32 activation it
 extracts a BF16 value by rounding toward zero, subtracts it and repeats
 twice. This covers the 24 significand bits when all three pieces are
@@ -1783,8 +1783,8 @@ outside the exact profile. No change to Mini, decode or serving.
 
 At `36769c7`, the Small qualification fixture can run the Blackwell
 [Project Maya attention algorithm](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_kernels.cu#L818-L1211).
-The [adaptation](../../test/project_maya/inkling2_small_flash.cuh)
-retains the MIT notices and [license](../../test/project_maya/LICENSE).
+The [adaptation](../../experimental/small/cuda/project_maya/inkling2_small_flash.cuh)
+retains the MIT notices and [license](../../experimental/small/cuda/project_maya/LICENSE).
 It omits Hopper-specific code. This is a separate numerical experiment.
 The FP32 path remains the default. No Mini, serving, checkpoint or
 persistent history format changes.
@@ -2078,7 +2078,7 @@ and requires the striped expert path. Host activation captures and
 route probes must use the original transport. Compact route traces
 remain available.
 
-The [frame owner](../../test/inkling2_small_resident.cuh) lends its
+The [frame owner](../../experimental/small/cuda/inkling2_small_resident.cuh) lends its
 existing result tile to one layer window at a time. Each attention
 chunk consumes Q/K/V inputs before replacing its own slice of the
 first branch. The frame update consumes that result before projecting
@@ -2593,7 +2593,7 @@ The [scalar timer](inkling2-small-profiling.md#inside-the-scalar-frame-and-token
 puts the host cost of preparing attention and MLP inputs at 3.31 ms
 per transition. Could we already move this to the existing resident
 CUDA path? At small widths only a few lanes of the warp participate
-in each 4,608-channel reduction. In the [frame fixture](../../test/inkling2_small_cuda_frame.cu),
+in each 4,608-channel reduction. In the [frame fixture](../../experimental/small/cuda/inkling2_small_cuda_frame.cu),
 `-DIFN_SMALL_SHORT_FRAME` instead gives each row and depth a
 256-thread block. Threads form the products in parallel. After one
 barrier, thread zero sums all products in the same FP32 order as
@@ -2882,7 +2882,7 @@ GPUs running expert kernels. Replay spent 5.017 / 0.680 / 2.245 s.
 The zero category includes other GPU work only. This explains why
 speeding up the expert math alone has limited upside on a replay.
 
-The existing [striped path](../../test/inkling2_small_cuda_ep.cuh)
+The existing [striped path](../../experimental/small/cuda/inkling2_small_cuda_ep.cuh)
 launches resident work during route preparation. As misses arrive,
 `ifn_small_flush_wave` waits on the upload stream's event and schedules
 the next group on that GPU. Final reduction stays in route order.

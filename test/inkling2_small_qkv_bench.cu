@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Compare all FP32 outputs, then alternate timing order across banks larger than L2.
 #include "kernels.hpp"
-#include "inkling2_small_qkv.cuh"
+#include "../experimental/small/cuda/inkling2_small_qkv.cuh"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>

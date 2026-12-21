@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Small SM120 qualification only. Compare full matrices against the
 // existing fixed cuBLASLt reduction before measuring any timings.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include "inkling2_small_packed.cuh"
 #include <vector>
 #include <algorithm>

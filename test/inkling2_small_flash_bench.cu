@@ -3,7 +3,7 @@
 #ifndef IFN_SMALL_FLASH
 #error "Build this screen with IFN_SMALL_FLASH"
 #endif
-#include "inkling2_small_cuda_attention.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_attention.cu"
 #include "inkling2_small_attention_fixture.cuh"
 
 int main() {

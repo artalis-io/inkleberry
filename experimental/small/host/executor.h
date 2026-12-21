@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #ifndef IFN_SMALL_PERSISTENT_EXECUTOR_H
 #define IFN_SMALL_PERSISTENT_EXECUTOR_H
-/* Build beside the exact generated P0 host source. Its private forward is
- * called directly so callbacks can borrow the worker without global state. */
+/* The private forward is called directly so callbacks can borrow the worker without global state. */
 #include "text.c"
 #include "cache.h"
 #include "small/plan.h"

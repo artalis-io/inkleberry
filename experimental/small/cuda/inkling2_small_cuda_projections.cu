@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Qualification transport for the Small expert projection. */
 #include "kernels.hpp"
-#include "inkling2_small_handoff.h"
+#include "../host/inkling2_small_handoff.h"
 #include "inkling2_small_cuda_post.cuh"
 #include "kernels_common.cuh"
 

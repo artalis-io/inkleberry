@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Standalone dual-device qualification. Pass seven reserved CPU IDs.
-#include "inkling2_small_decode_stage.c"
+#include "../experimental/small/host/inkling2_small_decode_stage.c"
 #include <stdio.h>
 
 int main(int argc, char **argv) {

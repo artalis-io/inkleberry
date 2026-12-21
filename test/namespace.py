@@ -19,7 +19,7 @@ for header in headers + [root / 'dist/ifn.h']:
     assert 'squid' not in text.lower(), header
 assert not list((root / 'dist').glob('sq.*'))
 # Include internal C/CUDA declarations: public headers alone cannot guard this.
-for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
+for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz', 'experimental']:
     for path in sorted((root / directory).rglob('*')):
         if path.suffix not in ('.c', '.h', '.cu', '.cuh', '.hpp'):
             continue

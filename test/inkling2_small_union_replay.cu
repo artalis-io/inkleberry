@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Isolated shape replay. Compile instead of the projection TU, never link into the engine.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include <vector>
 #include <algorithm>
 

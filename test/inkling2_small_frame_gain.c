@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Native qualification only. Run on AVX-512F/BW hosts with contraction off. */
 #include "cpu/decoder.h"
-#include "inkling2_small_handoff.h"
+#include "../experimental/small/host/inkling2_small_handoff.h"
 #include <float.h>
 #include <math.h>
 #include <string.h>
-#include "inkling2_small_frame_gain.h"
+#include "../experimental/small/host/inkling2_small_frame_gain.h"
 
 static int ifn_compare_gain(const float *input, const uint8_t *gain, ifn_status expected) {
     float oracle[IFN_SMALL_WIDTH], output[IFN_SMALL_WIDTH + 1], copy[IFN_SMALL_WIDTH];

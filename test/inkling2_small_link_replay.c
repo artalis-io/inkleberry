@@ -9,7 +9,7 @@
 // original order. Compare staged, bit 0 pinned and bit 1 pinned.
 // Build with -DIFN_LINK_NT -mavx2 for --retained. Bit 1 marks hits.
 // Compare ring, free retention on misses, and NT writes on misses.
-#include "inkling2_small_decode_stage.c"
+#include "../experimental/small/host/inkling2_small_decode_stage.c"
 #include <stdio.h>
 #include <time.h>
 

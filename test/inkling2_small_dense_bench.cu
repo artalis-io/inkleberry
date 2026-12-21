@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Isolated Small dense projections. No model or checkpoint needed.
-#include "inkling2_small_cuda_attention.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_attention.cu"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>

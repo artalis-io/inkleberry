@@ -95,6 +95,9 @@ def model_edges(root):
     """Check direct includes, including inactive branches, without a CUDA SDK."""
     for directory in ('src', 'cuda', 'experimental/small'):
         for file in sorted((root / directory).rglob('*')):
+            if directory == 'experimental/small' and file.suffix == '.sh':
+                if re.search(r'(?<![\w-])(?:test|docs)/', file.read_text()):
+                    yield f'{file.relative_to(root)}: pilot build depends on qualification inputs'
             if file.suffix not in ('.h', '.c', '.cu', '.cuh', '.hpp', '.inc'):
                 continue
             path = file.relative_to(root)

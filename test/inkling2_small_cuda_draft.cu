@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Short-context Small MTP qualification. Host supplies device addresses
  * into a verified checkpoint. All positions are committed target states. */
-#include "inkling2_small_handoff.h"
+#include "../experimental/small/host/inkling2_small_handoff.h"
 #include "kernels.hpp"
 #include "kernels_common.cuh"
 #include <cmath>

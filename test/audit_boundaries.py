@@ -28,6 +28,8 @@ class Boundaries(unittest.TestCase):
                 self.assertEqual(len(list(a.model_edges(root))), 1)
                 p.write_text('#include <stdint.h>')
             self.assertEqual(list(a.model_edges(root)), [])
+            (root/'experimental/small/build.sh').write_text('patch <docs/old.patch')
+            self.assertEqual(len(list(a.model_edges(root))), 1)
 
     def test_clean_and_transitive_cycle(self):
         with tempfile.TemporaryDirectory() as tmp:

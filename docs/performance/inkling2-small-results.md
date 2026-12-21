@@ -698,7 +698,7 @@ below the fused attention threshold. Keep the experiment isolated.
 At `d7b296d` compile with `-DIFN_SMALL_ROUTER_TILE` in addition to
 the 48-layer settings above. `$RAW/rtile/build.sh` builds the CUDA
 fixture. `operator.sh` builds the [bitwise test](../../test/inkling2_small_router_tile.cu).
-The [shared Small tile](../../test/inkling2_small_dense_tile.cuh)
+The [shared Small tile](../../experimental/small/cuda/inkling2_small_dense_tile.cuh)
 was moved verbatim from the Small attention fixture. Each warp
 retains the original dot order and reduction. The router now covers
 all full 16-row tiles of a window in one grid. The existing dispatcher
@@ -2907,7 +2907,7 @@ future frame allocations. In `trans21b/trial/gpu.csv` at 01:01:33.296
 and 01:01:51.310 CET both devices briefly exceed that target at the
 start of the second and third prompts. GPU 1 rises from 89,094 to
 94,274 MiB, leaving 3,613 MiB. GPU 0 rises by 3,648 MiB.
-[`ifn_small_frames_create`](../../test/inkling2_small_resident.cuh)
+[`ifn_small_frames_create`](../../experimental/small/cuda/inkling2_small_resident.cuh)
 requests 3,646 and 5,179 MiB respectively for 21,800 rows, depths
 5 and 9 and a 16,384-row scratch tile. The prompt frees the frames
 before scalar continuation, allowing the expert cache to grow into

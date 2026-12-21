@@ -149,8 +149,8 @@ take its slot while the other continues.
 Small uses the versioned C provider API through a separate
 `libinkleberry-small.so` build. The [pilot runbook](docs/performance/small-decode/small-pilot.md)
 covers the pinned checkpoint, GPU reservation and private listener.
-Start with the [provider build and replay guide](docs/performance/small-decode/provider-interleave.md#reproduction)
-for the source build. The v0.5.0 downloads contain Mini.
+Use the [Small build instructions](experimental/small/README.md) to create
+the provider and its companion libraries. The v0.5.0 downloads contain Mini.
 
 We tested two schedules through an isolated, authenticated Herding Sparks
 gateway on the same workstation. Each ran for eight hours.

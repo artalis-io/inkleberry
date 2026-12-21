@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SM120a operator study only. No provider registration or fallback.
 #include "kernels_common.cuh"
-#include "inkling2_small_fixed_gemm.cuh"
+#include "../experimental/small/cuda/inkling2_small_fixed_gemm.cuh"
 #include <cuda_fp4.h>
 #include <algorithm>
 #include <cstdio>
@@ -14,8 +14,8 @@
 
 constexpr int ifn_width = 4608;
 
-#include "inkling2_small_nvfp4_pack.cuh"
-#include "inkling2_small_nvfp4_gemm.cuh"
+#include "../experimental/small/cuda/inkling2_small_nvfp4_pack.cuh"
+#include "../experimental/small/cuda/inkling2_small_nvfp4_gemm.cuh"
 
 __global__ void ifn_merge_parts(float *y, int values, int parts) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;

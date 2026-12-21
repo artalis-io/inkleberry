@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Isolated two-device replay of recorded Small expert windows. An optional
 // checkpoint layout adds first-use uploads from one host layer.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

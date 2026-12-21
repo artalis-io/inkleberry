@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * FP32 attention and per-sequence state for the standalone Small probe. */
-#include "inkling2_small_handoff.h"
+#include "../host/inkling2_small_handoff.h"
 #include "inkling2_small_cuda_post.cuh"
 #include "kernels.hpp"
 #ifdef IFN_SMALL_SHARED_QKV

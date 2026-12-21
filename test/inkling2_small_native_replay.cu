@@ -3,7 +3,7 @@
 // group sizes with synthetic weights, without touching either model.
 #include <cublasLt.h>
 #include <cstdint>
-#include "inkling2_small_nvfp4_gemm.cuh"
+#include "../experimental/small/cuda/inkling2_small_nvfp4_gemm.cuh"
 #include "inkling2_small_gemm_replay.cuh"
 #include <cstring>
 

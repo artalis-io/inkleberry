@@ -65,15 +65,15 @@ The most relevant differences in the publication revision are in
 
 | Decision | Maya | Small experimental path |
 |---|---|---|
-| Expert scheduling | Lines 1399–1531 count picks, group by expert and reserve each missing slot once. The compute stream waits at the first dependent expert on an event for up to 24 uploads. | [Striped staging](../../test/inkling2_small_text.py) issues resident work early. [Route publication](../../test/inkling2_small_cuda_projections.cu) fences each descriptor. The optional DMA path fences recycled slots at compute-wave boundaries. |
-| Backing and slots | Lines 785–943 allocate fixed pools by slot size. Packed expert backing allows a single asynchronous copy in the contiguous case. The published run uses pinned host backing. | The device cache can recycle matching retired slots. Changes in size or free-space pressure can force frees and allocations. The experimental [DMA path](../../test/inkling2_small_cuda_projections.cu) queues four chunks for eligible reused slots. Other paths retain synchronous copies. Only part of the host backing is pinned. |
+| Expert scheduling | Lines 1399–1531 count picks, group by expert and reserve each missing slot once. The compute stream waits at the first dependent expert on an event for up to 24 uploads. | [Striped staging](../../test/inkling2_small_text.py) issues resident work early. [Route publication](../../experimental/small/cuda/inkling2_small_cuda_projections.cu) fences each descriptor. The optional DMA path fences recycled slots at compute-wave boundaries. |
+| Backing and slots | Lines 785–943 allocate fixed pools by slot size. Packed expert backing allows a single asynchronous copy in the contiguous case. The published run uses pinned host backing. | The device cache can recycle matching retired slots. Changes in size or free-space pressure can force frees and allocations. The experimental [DMA path](../../experimental/small/cuda/inkling2_small_cuda_projections.cu) queues four chunks for eligible reused slots. Other paths retain synchronous copies. Only part of the host backing is pinned. |
 | Lookahead | Lines 1365–1398 and 2330–2401 start next-layer copies after submitting current experts. With history, the default threshold is 0.999 estimated probability of use. Deeper lookahead hurt upstream. | The selected predictor replays the previous window for this layer during attention and yields to demand. [Early MX and frequency filtering](inkling2-small-results.md) did not establish a win. |
 | Ownership | Lines 248–266 keep attention, KV and dense weights on GPU 0 in EP mode. An optional warm routing profile balances expert ownership by frequency, otherwise a hash chooses the owner. | Attention and KV follow the 24/24 split. Experts alternate by ID. Moving owners can change the order of FP32 partial sums and requires a separate numerical check. |
 
 ### What still differs after porting the expert arithmetic
 
 The [published Small expert loop](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1442-L1517)
-and [our experimental loop](../../test/project_maya/inkling2_small_tc.cuh)
+and [our experimental loop](../../experimental/small/cuda/project_maya/inkling2_small_tc.cuh)
 both gather an expert's rows, expand weights, run two FP16-input
 products with FP32 accumulation around SwiGLU, then scatter. Maya
 adds weighted rows in expert order to one FP32 accumulator per token.
@@ -158,7 +158,7 @@ impact of quantization.
 |---|---|---|
 | Scheduling | [Large layer passes](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3054-L3064) can cover 16,384 or 4,096 tokens depending on available scratch. Attention runs in subchunks up to 512. | [Layer-major already](../../test/inkling2_small_text.c), with attention tiles up to 128 and a separate expert grouping every 2,048 rows. |
 | Routing | [One router GEMM per layer/pass](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2360-L2401), then compact top-eight IDs and weights cross to the host for grouping. One layer of lookahead after queueing experts. | 528 expert callbacks at 21.8K. Frame and activation transfers remain alongside routing. |
-| Experts | [Per-expert gather, FP16 expansion and two GEMMs](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1399-L1531), FP32 accumulation. No single cross-expert GEMM required. | [Similar grouping](../../test/project_maya/inkling2_small_tc.cuh) for layers 0–39, two activation components for precision. Layers 40–47 still use MXFP8 SIMT in this measurement. |
+| Experts | [Per-expert gather, FP16 expansion and two GEMMs](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1399-L1531), FP32 accumulation. No single cross-expert GEMM required. | [Similar grouping](../../experimental/small/cuda/project_maya/inkling2_small_tc.cuh) for layers 0–39, two activation components for precision. Layers 40–47 still use MXFP8 SIMT in this measurement. |
 | Attention | [Fused FP16 path](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1256-L1273) with tensor-core score and value products when eligible. | Separate FP32 score, state and value kernels. Dense projections also pay for residual components and split-K joins. |
 | GPU exchange | GPU 0 sends normalized FP16 rows to GPU 1 and receives one weighted FP32 sum per row. At this length that implies 28.93 GB of expert payload. | 95.715 GB measured in expert intervals in the preceding trace. Combining by rank preserves a different addition order from summing GPU partials. |
 
@@ -322,7 +322,7 @@ independently of expert precision.
   Every row still crosses the cut individually. The ordinary driver
   uses a 90 KiB host → GPU0 → GPU1 → host handoff. The pipeline uses
   a host memmove and switches the stage lock after the final frame.
-- [Attention](../../test/inkling2_small_cuda_attention.cu) has a
+- [Attention](../../experimental/small/cuda/inkling2_small_cuda_attention.cu) has a
   nonblocking stream per stage and lane. BF16 projections use 32-row
   callbacks and 16×16 tiled products with FP32 arithmetic. KV preparation
   and short convolutions group positions, preserving ordered histories,
@@ -332,7 +332,7 @@ independently of expert precision.
   rings require a scalar fallback where grouped writes could overwrite
   live history. The long probe uses distinct positions. A synchronized
   download returns the result for CPU MLP preparation.
-- [Expert dispatch](../../test/inkling2_small_cuda_projections.cu)
+- [Expert dispatch](../../experimental/small/cuda/inkling2_small_cuda_projections.cu)
   groups eight router inputs per launch. Each token returns 8 IDs,
   coefficients and a miss mask. [DeviceExperts](../../test/inkling2_small_text.py)
   stages selected weights, updates device pointers and protects picks
@@ -767,19 +767,19 @@ Neither the warm replay nor its first pass establishes equivalence
 to Maya's fresh prompt. No new decode comparison follows from this test.
 
 - **Dense products.** Maya's [matrix path](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L461-L475)
-  accepts a single FP16 input. [Our K8 path](../../test/inkling2_small_dense_tc.cuh)
+  accepts a single FP16 input. [Our K8 path](../../experimental/small/cuda/inkling2_small_dense_tc.cuh)
   produces 3 BF16 components × 8 partial sums. At the previously
   traced 20,619,067,392 eligible outputs this implies 1.98 TB written
   and 1.98 TB reread for partial sums alone. These are logical bytes.
 - **Expert products.** Both engines gather by expert and run gate/up
   and down GEMMs. [Maya](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1488-L1503)
-  uses one FP16 row per assignment. [Our residual profile](../../test/project_maya/inkling2_small_tc.cuh)
+  uses one FP16 row per assignment. [Our residual profile](../../experimental/small/cuda/project_maya/inkling2_small_tc.cuh)
   sends two through each product. Doubling matrix rows does not imply
   double wall time. Compare single and residual operands independently
   with fixed routing before a full numerical replay.
 - **Expert returns.** [Maya](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1519-L1530)
   ships a 9 KiB FP16 input and returns one 18 KiB FP32 sum per position
-  per layer. [Our striped implementation](../../test/inkling2_small_cuda_ep.cuh)
+  per layer. [Our striped implementation](../../experimental/small/cuda/inkling2_small_cuda_ep.cuh)
   ships 18 KiB and returns 18 KiB per remote selection to preserve
   rank order. At four remote selections out of eight, that is 90 vs
   27 KiB, or 89.8 vs 26.9 GiB over 48 layers and 21,800 positions,
@@ -901,7 +901,7 @@ kernel occupancy. Transfer overlap alone cannot close this gap.
 | Difference | Evidence and consequence |
 |---|---|
 | Host source and timing | Of 149.157 GiB of expert uploads, 89.25 GiB came from pageable memory. Maya pins all expert backing and schedules one layer ahead. Our previous-window predictor gained about 4% on repeats. Test bounded pinned overlap on unseen prompts separately. |
-| Expert temporary storage | Maya immediately scatters each product into one FP32 accumulator per token. Our [per-card reduction](../../test/inkling2_small_cuda_ep.cuh) still reads eight reserved output slots per token across both cards. Each [work area](../../test/inkling2_small_cuda_projections.cu) reserves 1,152 MiB each for up and output and 576 MiB for activation at 8K. |
+| Expert temporary storage | Maya immediately scatters each product into one FP32 accumulator per token. Our [per-card reduction](../../experimental/small/cuda/inkling2_small_cuda_ep.cuh) still reads eight reserved output slots per token across both cards. Each [work area](../../experimental/small/cuda/inkling2_small_cuda_projections.cu) reserves 1,152 MiB each for up and output and 576 MiB for activation at 8K. |
 | Pass count | Maya can use two 16K passes, subject to free memory. Scratch borrowing is disabled in dual mode. We use three 8K passes. Our earlier [width reversal](inkling2-small-results.md#comparing-8k-and-16k-expert-windows) found 975.36 vs 970.49 tok/s with less expert capacity at 16K. Width alone gave little benefit. |
 | Attention | Maya's default 512-row slice and FP16 KV differ from 128 rows and FP32 KV. Our previous 512-row experiment remained close to the control. Changing KV precision would require a separate numerical decision. |
 
@@ -934,8 +934,8 @@ establish a normalized engine speed ratio.
 | Traversal | [Prompt passes](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L3585-L3598) each traverse all layers. | [Every window of a layer](../../test/inkling2_small_text.c#L580-L600) runs before the next layer. This lets the tail reuse that layer's experts. Both paths group tokens by expert. |
 | Ownership | GPU 0 owns dense, KV and routing. [Expert assignment](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2563-L2595) uses a hash or optional historical pick counts. | Dense ownership changes at layer 24. Expert ID parity assigns both cards work in every layer. Changing stripes changes FP32 partial sums and requires numerical qualification. |
 | Overlap | [One layer ahead](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L2337-L2398) from fully pinned expert backing (~323 GiB). With insufficient history it can issue copies even on first use. | [PromptPrefetch](../../test/inkling2_small_text.py) uses past picks during attention and yields at routing. Mapped backing has a bounded pinned subset. First use has no pick history. |
-| Compute | [Expand GGUF weights to FP16, gather rows, GEMM, scatter immediately](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1485-L1529). Both GEMMs accumulate in FP32. | Original NVFP4/MXFP8 checkpoint, experimental tensor-core projections and FP32 KV. [Compact scratch](../../test/inkling2_small_cuda_projections.cu#L103-L135) still keeps eight output slots per row because waves can finish out of order. |
-| Peer link | FP16 input and FP32 partial sum. | [FP32 input, route descriptors and FP32 partial sum](../../test/inkling2_small_cuda_ep.cuh). Extra input alone is 21,800 × 48 × 4,608 × 2 bytes, or 8.98 GiB. |
+| Compute | [Expand GGUF weights to FP16, gather rows, GEMM, scatter immediately](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1485-L1529). Both GEMMs accumulate in FP32. | Original NVFP4/MXFP8 checkpoint, experimental tensor-core projections and FP32 KV. [Compact scratch](../../experimental/small/cuda/inkling2_small_cuda_projections.cu#L103-L135) still keeps eight output slots per row because waves can finish out of order. |
+| Peer link | FP16 input and FP32 partial sum. | [FP32 input, route descriptors and FP32 partial sum](../../experimental/small/cuda/inkling2_small_cuda_ep.cuh). Extra input alone is 21,800 × 48 × 4,608 × 2 bytes, or 8.98 GiB. |
 
 At 16,384 rows the eight output slots reserve 2,304 MiB per card.
 One FP32 accumulator would use 288 MiB, saving at most 2,016 MiB
@@ -1051,7 +1051,7 @@ Both estimates exclude inputs and protocol overhead. These are payload
 estimates for our traces, not measured Maya PCIe counters.
 
 **Decision.** First investigate scheduling late RAM misses within
-the current stripes. [Our reduction](../../test/inkling2_small_cuda_ep.cuh#L11-L23)
+the current stripes. [Our reduction](../../experimental/small/cuda/inkling2_small_cuda_ep.cuh#L11-L23)
 sums even and odd IDs separately. Moving experts between GPUs changes
 those partial sums unless we also route their outputs back to the
 original reduction slots. Any cross-stripe experiment must account
@@ -1061,10 +1061,10 @@ row imbalance alone gives little reason to move every remote output.
 ### NVFP4 on disk versus NVFP4 arithmetic · 16 December
 
 The 40 NVFP4 expert layers store packed weights. In the experimental
-[Small TC path](../../test/project_maya/inkling2_small_tc.cuh#L31-L82)
+[Small TC path](../../experimental/small/cuda/project_maya/inkling2_small_tc.cuh#L31-L82)
 each projection expands those weights to FP16. Both cuBLASLt input
 layouts use CUDA_R_16F and the output and accumulation are FP32
-([fixed GEMM](../../test/inkling2_small_fixed_gemm.cuh#L20-L24)).
+([fixed GEMM](../../experimental/small/cuda/inkling2_small_fixed_gemm.cuh#L20-L24)).
 The [Maya prefill expert loop at the reporting revision](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1485-L1504)
 also expands both projections to FP16. Its published time therefore
 does not demonstrate native FP4 multiplication. A [block-scaled

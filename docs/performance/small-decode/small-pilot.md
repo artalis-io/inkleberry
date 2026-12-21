@@ -15,8 +15,9 @@ frozen during integration unless a reproducible defect requires a fix.
 
 Use one worker, one prepared session and two independent greedy text
 requests. The pilot defaults to the [two-layer throughput control](provider-gateway.md).
-Build explicitly with `bash test/small_persistent/provider.sh resident s2 pair-interleave 2`.
-Omitting the build arguments does not select this profile. Select the interactive experiment by replacing only the provider
+Build from source with `bash experimental/small/build.sh resident s2 throughput`.
+Verify each rebuilt artifact before use. The hashes below identify the
+original qualification binaries. Select the interactive experiment by replacing only the provider
 library at process start. Never switch a loaded worker in place.
 
 | Setting | Required value |

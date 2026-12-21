@@ -16,6 +16,7 @@ change kernel mathematics, model policy or public ownership contracts.
 | `src/infer/` | Opaque model/session/request provider facade | Explicit lifetime, status, cancellation, capabilities and budgets. |
 | `src/engine/`, `src/cuda/` | Native execution state and checked GPU/resource adapters | No HTTP, CLI environment policy, evaluation or service supervision. |
 | `cuda/` | Native CUDA C++ kernels and implementation bridge | Pinned mathematical provenance; C++ here is intentional. |
+| `experimental/small/` | Linux dual-GPU worker, staging and device implementations | [Explicit pilot builds](../experimental/small/README.md) stay outside Mini packages. |
 | `src/serving/core.c` | Admission, queueing, cancellation, copied output and retirement | Uses the public inference vtable, not private engine/CUDA internals. |
 | `src/serving/http/` | HTTP validation, protocol, JSON/SSE and lifecycle coordination | Uses generic transport/model-tool interfaces. |
 | `src/serving/tools/` | Inkling-specific tool templating/projection adapter | Not the repository's developer `tools/`; no network or scheduling ownership. |

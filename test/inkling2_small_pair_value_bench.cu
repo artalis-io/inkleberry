@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Isolate the ordered value sum with different KV banks, strides and positions.
-#include "inkling2_small_cuda_attention.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_attention.cu"
 #include "inkling2_small_attention_fixture.cuh"
 
 int main() {

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #define _POSIX_C_SOURCE 200809L
-#include "inkling2_small_handoff.h"
+#include "../experimental/small/host/inkling2_small_handoff.h"
 
 #include <cuda_runtime_api.h>
 #include <stdio.h>
