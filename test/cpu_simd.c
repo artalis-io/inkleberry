@@ -119,7 +119,7 @@ static ifn_status ifn_test_projection(void *context, const uint8_t *weights, siz
 static void ifn_test_attention_extents(void) {
     enum { IFN_TEST_HEADS = 8, IFN_TEST_FLOATS = IFN_CPU_ATTENTION_FLOATS(IFN_TEST_HEADS) };
 
-    static const uint8_t zero[2 * IFN_CPU_REL * IFN_CPU_WINDOW];
+    static const uint8_t zero[2 * IFN_CPU_REL * IFN_CPU_WINDOW] = {0};
     const ifn_cpu_attention_weights weights = {.q = zero,
                                                .k = zero,
                                                .v = zero,
