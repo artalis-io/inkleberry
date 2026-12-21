@@ -2,11 +2,29 @@
  * Composition-root policy only; no native engine or concrete transport types. */
 #ifndef IFN_SERVE_OPTIONS_H
 #define IFN_SERVE_OPTIONS_H
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
+/* Static host policy. The loaded provider still owns readiness and ABI capabilities. */
 typedef struct {
-    const char *model, *provider, *profile, *key, *build_id, *bind_address;
+    const char *alias, *aggregate_id;
+    bool packaged, cli_gateway, require_auth, batch_request;
+} ifn_serve_model;
+
+typedef struct {
+    const char *name;
+    const ifn_serve_model *model;
+    const char *batch_profile, *mtp_weight_profile;
+    uint32_t draft_tokens, max_context;
+    bool adaptive, latency, vision, refill, require_refill, slices, tools, prefix_cache;
+} ifn_serve_profile;
+
+const ifn_serve_profile *ifn_serve_profile_find(const char *name);
+
+typedef struct {
+    const ifn_serve_profile *profile;
+    const char *model, *provider, *key, *build_id, *bind_address;
     uint32_t gateway_managed;
     char credential[257];
     uint32_t compare_images, latest_image, vision, tools, context_tokens, prefix_cache,
@@ -23,7 +41,7 @@ int ifn_serve_options_context(ifn_serve_options *);
 int ifn_serve_options_policy(ifn_serve_options *);
 /* Caller supplies the immutable paired provider path; no GPU/library is loaded. */
 int ifn_serve_options_environment(ifn_serve_options *, const char *provider);
-int ifn_serve_options_hashes(const char *profile);
+int ifn_serve_options_hashes(const ifn_serve_profile *profile);
 /* Nonblocking datagram, no libsystemd dependency. Missing NOTIFY_SOCKET is a no-op. */
 int ifn_serve_notify(const char *message);
 #endif

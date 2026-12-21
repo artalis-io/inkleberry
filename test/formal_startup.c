@@ -139,7 +139,7 @@ static void ifn_startup_case(unsigned failure, unsigned stop) {
     ifn_serve_options options = {0};
     options.context_tokens = 4096;
     x.host.api = &api;
-    x.host.profile = "ar";
+    options.profile = ifn_serve_profile_find("ar");
     x.host.directory = "fixture";
     x.host.options = &options;
     x.host.http = ifn_flow_network->server;

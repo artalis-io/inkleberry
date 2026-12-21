@@ -29,7 +29,7 @@ typedef struct {
     bool booted, published, bound, work, stop, finished;
     ifn_status status;
     const ifn_infer_api_v1 *api;
-    const char *directory, *profile, *key;
+    const char *directory, *key;
     ifn_serve_options *options;
     bool service;
     ifn_serve_tokenizer *tokenizer;
@@ -125,8 +125,8 @@ static bool ifn_serve_matches(ifn_infer_bytes actual, const char *expected) {
            !memcmp(actual.data, expected, actual.bytes);
 }
 
-static ifn_status ifn_serve_verify_small(const ifn_infer_api_v1 *api, ifn_infer_model *model,
-                                         ifn_infer_error_v1 *error) {
+static ifn_status ifn_serve_verify_aggregate(const char *id, const ifn_infer_api_v1 *api,
+                                             ifn_infer_model *model, ifn_infer_error_v1 *error) {
     ifn_infer_model_info_v1 info;
     IFN_INFER_INIT(info);
     if (!api->model_info)
@@ -134,7 +134,7 @@ static ifn_status ifn_serve_verify_small(const ifn_infer_api_v1 *api, ifn_infer_
     ifn_status rc = api->model_info(model, &info, error);
     if (rc)
         return rc;
-    if (!info.fingerprint_verified || !ifn_serve_matches(info.model_id, "Inkling-2-Small") ||
+    if (!info.fingerprint_verified || !ifn_serve_matches(info.model_id, id) ||
         !ifn_serve_matches(info.artifact_fingerprint, getenv("INKLEBERRY_WEIGHTS_SHA256")) ||
         !ifn_serve_matches(info.tokenizer_id, getenv("INKLEBERRY_TOKENIZER_SHA256")))
         return IFN_FORMAT;
@@ -144,7 +144,7 @@ static ifn_status ifn_serve_verify_small(const ifn_infer_api_v1 *api, ifn_infer_
 static void *ifn_serve_worker(void *context) {
     ifn_serve_host *h = context;
     const ifn_infer_api_v1 *a = h->api;
-    const bool small = !strcmp(h->profile, "small");
+    const ifn_serve_profile *profile = h->options->profile;
     ifn_infer_model *model = NULL;
     ifn_infer_session *session = NULL;
     ifn_infer_model_config_v1 mc;
@@ -167,7 +167,7 @@ static void *ifn_serve_worker(void *context) {
         status = a->defaults(IFN_DEFAULT_REQUEST, &h->defaults, &error);
     manifest.tokenizer_sha256 = ifn_serve_bytes(getenv("INKLEBERRY_TOKENIZER_SHA256"));
     manifest.weights_sha256 = ifn_serve_bytes(getenv("INKLEBERRY_WEIGHTS_SHA256"));
-    if (!small && strcmp(h->profile, "ar"))
+    if (profile->mtp_weight_profile)
         manifest.mtp_sha256 = ifn_serve_bytes(getenv("INKLEBERRY_MTP_SHA256"));
     verification.id = IFN_INFER_EXT_ARTIFACT_MANIFEST;
     verification.version = 1;
@@ -177,7 +177,7 @@ static void *ifn_serve_worker(void *context) {
     IFN_INFER_INIT(vision);
     ifn_infer_extension_v1 model_extensions[2];
     model_extensions[0] = verification;
-    if (!small)
+    if (!profile->model->aggregate_id)
         mc.extensions = (ifn_infer_array){model_extensions, 1, sizeof model_extensions[0], 0};
     if (h->options->vision && !status) {
         const void *table = NULL;
@@ -203,12 +203,13 @@ static void *ifn_serve_worker(void *context) {
         mc.required_features |= IFN_INFER_CAP_IMAGE_INPUT;
         sc.execution_profile = ifn_serve_bytes("fp8-eager");
     }
-    if (!small && strcmp(h->profile, "ar")) {
-        mc.weight_profile = ifn_serve_bytes("nvfp4-mtp");
+    if (profile->mtp_weight_profile)
+        mc.weight_profile = ifn_serve_bytes(profile->mtp_weight_profile);
+    if (profile->draft_tokens) {
         IFN_INFER_INIT(h->tuning);
         IFN_INFER_INIT(h->extension);
-        h->tuning.draft_tokens = !strcmp(h->profile, "adaptive") ? 7 : 4;
-        h->tuning.adaptive = !strcmp(h->profile, "adaptive");
+        h->tuning.draft_tokens = profile->draft_tokens;
+        h->tuning.adaptive = profile->adaptive;
         h->tuning.prompt_lookup = h->tuning.adaptive;
         h->tuning.spec_threshold = .8f;
         h->extension.id = IFN_INFER_EXT_INKLING_REQUEST;
@@ -217,10 +218,8 @@ static void *ifn_serve_worker(void *context) {
         h->extension.payload_bytes = sizeof h->tuning;
         h->defaults.extensions = (ifn_infer_array){&h->extension, 1, sizeof h->extension, 0};
     }
-    if (h->options->throughput && !small) {
-        sc.execution_profile =
-            ifn_serve_bytes(!strcmp(h->profile, "mtp1") ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1
-                                                        : IFN_INFER_BATCH_PROFILE_MMA_V1);
+    if (h->options->throughput && profile->model->batch_request) {
+        sc.execution_profile = ifn_serve_bytes(profile->batch_profile);
         IFN_INFER_INIT(h->batch_profile);
         h->batch_profile.execution_profile = sc.execution_profile;
         IFN_INFER_INIT(h->extension);
@@ -240,8 +239,8 @@ static void *ifn_serve_worker(void *context) {
         status = a->model_create(&mc, &model, &error);
     if (!status)
         status = a->model_load(model, &source, &error);
-    if (!status && small)
-        status = ifn_serve_verify_small(a, model, &error);
+    if (!status && profile->model->aggregate_id)
+        status = ifn_serve_verify_aggregate(profile->model->aggregate_id, a, model, &error);
     if (!status)
         status = a->session_create(model, &sc, &session, &error);
     if (!status)
@@ -351,7 +350,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "--check-config")) {
             printf("{\"status\":\"valid\",\"port\":%u,\"profile\":\"%s\",\"context_tokens\":%u,"
                    "\"mode\":\"%s\",\"bind_address\":\"%s\"}\n",
-                   options.port, options.profile, options.context_tokens,
+                   options.port, options.profile->name, options.context_tokens,
                    options.gateway_managed ? "gateway-managed" : "standalone",
                    options.bind_address);
             return 0;
@@ -372,15 +371,14 @@ int main(int argc, char **argv) {
         options.port = (uint32_t)port;
         options.model = argv[1];
         options.provider = argv[2];
-        options.profile = argc > 4 ? argv[4] : "ar";
-        if (strcmp(options.profile, "ar") && strcmp(options.profile, "fixed") &&
-            strcmp(options.profile, "adaptive") && strcmp(options.profile, "mtp1") &&
-            strcmp(options.profile, "small"))
+        if (argc > 4)
+            options.profile = ifn_serve_profile_find(argv[4]);
+        if (!options.profile)
             return 2;
         if (ifn_serve_options_hashes(options.profile))
             return 2;
         /* Only the experimental Small CLI opts into the service trust boundary. */
-        if (!strcmp(options.profile, "small") && getenv("INKLEBERRY_SERVE_MODE") &&
+        if (options.profile->model->cli_gateway && getenv("INKLEBERRY_SERVE_MODE") &&
             strcmp(getenv("INKLEBERRY_SERVE_MODE"), "standalone")) {
             if (ifn_serve_option_mode(&options))
                 return 2;
@@ -424,7 +422,6 @@ int main(int argc, char **argv) {
         return 1;
     }
     host.directory = options.model;
-    host.profile = options.profile;
     host.key = options.key;
     host.options = &options;
     host.service = service;
@@ -468,12 +465,9 @@ int main(int argc, char **argv) {
     config.serving.refill = options.refill;
     config.serving.prefill_slices = options.prefill_slices;
     config.serving.policy = options.throughput ? IFN_SERVING_THROUGHPUT : IFN_SERVING_LATENCY;
-    const bool small = !strcmp(options.profile, "small");
     if (options.throughput)
         snprintf(config.serving.execution_profile, sizeof config.serving.execution_profile, "%s",
-                 small                              ? "small-bf16-nvfp4x4-review-v1"
-                 : !strcmp(options.profile, "mtp1") ? IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1
-                                                    : IFN_INFER_BATCH_PROFILE_MMA_V1);
+                 options.profile->batch_profile);
     config.serving.cohort_wait_ns =
         options.throughput ? (uint64_t)options.cohort_wait_ms * 1000000 : 0;
     config.serving.ring_slots = 64;
@@ -498,7 +492,7 @@ int main(int argc, char **argv) {
     config.transport.request_timeout_ms = options.deadline_ms;
     config.transport.tick_ms = 5;
     config.network = ifn_transport_keel_api(); /* The only concrete-backend selection. */
-    config.model_alias = small ? "inkling-small" : "inkling-mini";
+    config.model_alias = options.profile->model->alias;
     config.request_namespace = request_namespace;
     config.build_id = options.build_id;
     if (!config.build_id)

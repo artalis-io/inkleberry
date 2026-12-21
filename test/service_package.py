@@ -41,6 +41,37 @@ class Service(unittest.TestCase):
     def check(self,**values):
         return subprocess.run([str(OPTIONS),str(PROVIDER)],env=dict(self.env,**values),capture_output=True,text=True)
 
+    def test_profile_discovery(self):
+        expected = {
+            "ar": "inkling-mini grouped-mma-v1 - 0 0",
+            "fixed": "inkling-mini - nvfp4-mtp 4 0",
+            "adaptive": "inkling-mini - nvfp4-mtp 7 1",
+            "mtp1": "inkling-mini grouped-mma-mtp1-v1 nvfp4-mtp 0 0",
+            "small": "inkling-small small-bf16-nvfp4x4-review-v1 - 0 0",
+        }
+        for name, description in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(subprocess.check_output(
+                    [OPTIONS, PROVIDER, name], text=True).strip(), description)
+        for name in ("", "AR", "small-extra", "unknown"):
+            with self.subTest(name=name):
+                self.assertEqual(self.check(INKLEBERRY_SERVE_PROFILE=name).returncode, 2)
+                result = subprocess.run([SERVER, self.model, PROVIDER, "0", name],
+                                        env=self.env, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+
+    def test_latency_drafts_require_mtp_artifact(self):
+        for name in ("fixed", "adaptive"):
+            with self.subTest(name=name):
+                config = dict(INKLEBERRY_SERVE_PROFILE=name)
+                self.assertEqual(self.check(**config).returncode, 2)
+                config["INKLEBERRY_MTP_SHA256"] = "2" * 64
+                self.assertEqual(self.check(**config).returncode, 0)
+                self.assertEqual(self.check(**config, INKLEBERRY_SERVE_POLICY="throughput").returncode, 2)
+        (self.model / "mtp.safetensors").unlink()
+        self.assertEqual(self.check().returncode, 0)
+        self.assertEqual(self.check(**config).returncode, 2)
+
     def test_shipped_environment_example_is_accepted(self):
         values={}
         for line in (ROOT/'deploy/service.env.example').read_text().splitlines():
