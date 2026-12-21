@@ -4,9 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <serving/ifn_http.h>
 #include <serving/ifn_transport_keel.h>
-#include <ifn_infer_inkling.h>
 #include <ifn_core.h>
-#include <serving/ifn_tools_inkling.h>
 #include <ifn_infer_vision.h>
 #include <dlfcn.h>
 #include <ifn_version.h>
@@ -32,9 +30,8 @@ typedef struct {
     const char *directory, *key;
     ifn_serve_options *options;
     bool service;
-    ifn_serve_tokenizer *tokenizer;
+    ifn_serve_io io;
     ifn_infer_request_config_v1 defaults;
-    ifn_infer_inkling_request_v1 tuning;
     ifn_infer_extension_v1 extension;
     ifn_infer_batch_request_v1 batch_profile;
     ifn_http_server *http;
@@ -205,19 +202,8 @@ static void *ifn_serve_worker(void *context) {
     }
     if (profile->mtp_weight_profile)
         mc.weight_profile = ifn_serve_bytes(profile->mtp_weight_profile);
-    if (profile->draft_tokens) {
-        IFN_INFER_INIT(h->tuning);
-        IFN_INFER_INIT(h->extension);
-        h->tuning.draft_tokens = profile->draft_tokens;
-        h->tuning.adaptive = profile->adaptive;
-        h->tuning.prompt_lookup = h->tuning.adaptive;
-        h->tuning.spec_threshold = .8f;
-        h->extension.id = IFN_INFER_EXT_INKLING_REQUEST;
-        h->extension.version = 1;
-        h->extension.payload = &h->tuning;
-        h->extension.payload_bytes = sizeof h->tuning;
-        h->defaults.extensions = (ifn_infer_array){&h->extension, 1, sizeof h->extension, 0};
-    }
+    if (h->io.request_extensions.count)
+        h->defaults.extensions = h->io.request_extensions;
     if (h->options->throughput && profile->model->batch_request) {
         sc.execution_profile = ifn_serve_bytes(profile->batch_profile);
         IFN_INFER_INIT(h->batch_profile);
@@ -234,7 +220,7 @@ static void *ifn_serve_worker(void *context) {
         mc.max_owned_host_bytes = sc.max_owned_host_bytes =
             (uint64_t)h->options->host_budget_mib * 1024 * 1024;
     source.directory = ifn_serve_bytes(h->directory);
-    source.format_id = ifn_serve_bytes("inkling-safetensors");
+    source.format_id = ifn_serve_bytes(profile->model->adapter->format_id);
     if (!status)
         status = a->model_create(&mc, &model, &error);
     if (!status)
@@ -429,14 +415,16 @@ int main(int argc, char **argv) {
         dlclose(module);
         return 1;
     }
-    if (ifn_serve_tokenizer_open(options.model, getenv("INKLEBERRY_TOKENIZER_SHA256"),
-                                 &host.tokenizer)) {
+    const ifn_serve_adapter *adapter = options.profile->model->adapter;
+    if (!adapter || !adapter->format_id || !adapter->open ||
+        adapter->open(&options, getenv("INKLEBERRY_TOKENIZER_SHA256"), &host.io)) {
         fputs("Cannot load verified CPU tokenizer\n", stderr);
         dlclose(module);
         return 1;
     }
     pthread_t worker;
     if (pthread_create(&worker, NULL, ifn_serve_worker, &host)) {
+        host.io.close(host.io.context);
         dlclose(module);
         return 1;
     }
@@ -447,6 +435,7 @@ int main(int argc, char **argv) {
     pthread_mutex_unlock(&host.gate);
     if (boot) {
         pthread_join(worker, NULL);
+        host.io.close(host.io.context);
         return 1;
     }
     char request_namespace[33];
@@ -502,19 +491,14 @@ int main(int argc, char **argv) {
         config.model_id = "unverified";
     config.observe = ifn_serve_log_observe;
     config.observation_context = log;
-    if (options.tools || options.vision) {
-        config.tools = ifn_inkling_tools_api();
-        config.tools_codec = ifn_serve_tokenizer_codec(host.tokenizer, 1);
-    }
-    if (options.vision) {
-        config.images = options.compare_images ? ifn_inkling_compare_images_api()
-                        : options.latest_image ? ifn_inkling_latest_image_api()
-                                               : ifn_inkling_images_api();
+    config.tools = host.io.tools;
+    config.tools_codec = host.io.worker;
+    config.images = host.io.images;
+    if (options.vision)
         config.image_tokens = options.vision_cells;
-    }
-    config.count_tokens = ifn_serve_tokenizer_count;
-    config.tokenizer_context = host.tokenizer;
-    config.count_codec = ifn_serve_tokenizer_codec(host.tokenizer, 0);
+    config.count_tokens = host.io.count;
+    config.tokenizer_context = host.io.context;
+    config.count_codec = host.io.loop;
     config.context_tokens = options.context_tokens;
     config.deadline_ns = (uint64_t)options.deadline_ms * 1000000;
     config.stall_ns = (uint64_t)options.stall_ms * 1000000;
@@ -569,7 +553,7 @@ int main(int argc, char **argv) {
         (void)ifn_serve_log_stop(&log);
         return 1;
     }
-    ifn_serve_tokenizer_close(host.tokenizer);
+    host.io.close(host.io.context);
     (void)ifn_serve_log_stop(&log);
     dlclose(module);
     pthread_cond_destroy(&host.changed);

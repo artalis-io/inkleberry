@@ -1,0 +1,50 @@
+{
+  "repository": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+  "revision": "001e8a39c5a0559a4da5683056bcc5547f0a2a18",
+  "files": {
+    "LICENSE.md": {
+      "bytes": 3010,
+      "sha256": "6fe2ba6703c7530629e338d7e6cbb5e31a3bce8140872798fd75f21f2f70d38b"
+    },
+    "README.md": {
+      "bytes": 15310,
+      "sha256": "be54cc52f7d865b7ce6fe4f7aad3e2062e53c7f828327836404587cef1bed436"
+    },
+    "consolidated-00001-of-00004.safetensors": {
+      "bytes": 19998636842,
+      "sha256": "f7a6ffbcbe96242076b318ede8d13e9e38564722a32408d8518a8120ba25ba3e",
+      "header_bytes": 2132128,
+      "header_sha256": "b8ab3726f7cf96174393661cd101e88de06bc5b60fb8235f82de78496065872d"
+    },
+    "consolidated-00002-of-00004.safetensors": {
+      "bytes": 19978548978,
+      "sha256": "6b7d762f3d42c0814af95b8072eeb80cf6fdf84bce5a11872cc76d8d7b5f156e",
+      "header_bytes": 2489568,
+      "header_sha256": "0028ffb25aaebb42c32db52ba9cd9ade35122b88989f9836f97bc56eea32b60b"
+    },
+    "consolidated-00003-of-00004.safetensors": {
+      "bytes": 19998712196,
+      "sha256": "c223213ae9037270e62d21d140c9df7dea0811c7f7cd5586b2cb1eeb59e3e1c5",
+      "header_bytes": 1880680,
+      "header_sha256": "af038c1add54b10f1936f9efd14d33848d3d8438540e2319279686d83d58f452"
+    },
+    "consolidated-00004-of-00004.safetensors": {
+      "bytes": 3314684526,
+      "sha256": "259048d286b6ba23b26c9664336be73976a7d9f296ac975420152c9a26b5bf54",
+      "header_bytes": 228456,
+      "header_sha256": "b18c9257bd75ed2510d270100f07ea7c3156e299fbc862ec76cbdd5e814ac019"
+    },
+    "consolidated.safetensors.index.json": {
+      "bytes": 5169469,
+      "sha256": "9e0350894488e0523c593261ce9a952fb89ef2c8b086ad75cba7943c848bd36c"
+    },
+    "params.json": {
+      "bytes": 3908,
+      "sha256": "71eac6d54e6636845b090254b840e7950992e0be5ff4a0fe0ef5e8fa03b4a297"
+    },
+    "tekken.json": {
+      "bytes": 33528416,
+      "sha256": "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c"
+    }
+  }
+}

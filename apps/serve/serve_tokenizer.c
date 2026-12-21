@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
- * CPU preprocessing composition: canonical public chat/tokenizer APIs only. */
+ * Inkling family adapter for Mini and Small. */
 #include "serve_tokenizer.h"
 #include <ifn_chat.h>
+#include <serving/ifn_tools_inkling.h>
 #include <ifn_infer_inkling.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,10 +13,12 @@ typedef struct {
     ifn_tokenizer_scratch *scratch;
 } ifn_serve_codec;
 
-struct ifn_serve_tokenizer {
+typedef struct {
     ifn_tokenizer *tokenizer;
     ifn_serve_codec loop, worker;
-};
+    ifn_infer_inkling_request_v1 tuning;
+    ifn_infer_extension_v1 extension;
+} ifn_serve_tokenizer;
 
 static ifn_status ifn_serve_encode(void *context, const char *text, size_t bytes, uint32_t special,
                                    int32_t *out, size_t capacity, size_t *needed) {
@@ -28,7 +31,8 @@ static ifn_status ifn_serve_decode(void *context, int32_t id, const void **out, 
     return ifn_tokenizer_decode(((ifn_serve_codec *)context)->tokenizer, id, 0, out, bytes);
 }
 
-void ifn_serve_tokenizer_close(ifn_serve_tokenizer *c) {
+static void ifn_serve_tokenizer_close(void *context) {
+    ifn_serve_tokenizer *c = context;
     if (!c)
         return;
     ifn_tokenizer_scratch_destroy(c->loop.scratch);
@@ -37,8 +41,8 @@ void ifn_serve_tokenizer_close(ifn_serve_tokenizer *c) {
     free(c);
 }
 
-ifn_status ifn_serve_tokenizer_open(const char *directory, const char *hash,
-                                    ifn_serve_tokenizer **out) {
+static ifn_status ifn_serve_tokenizer_open(const char *directory, const char *hash,
+                                           ifn_serve_tokenizer **out) {
     if (out)
         *out = NULL;
     if (!out || !directory || !hash || strlen(hash) != 64)
@@ -78,12 +82,13 @@ ifn_status ifn_serve_tokenizer_open(const char *directory, const char *hash,
     return IFN_OK;
 }
 
-ifn_tool_codec ifn_serve_tokenizer_codec(ifn_serve_tokenizer *c, int worker) {
+static ifn_tool_codec ifn_serve_tokenizer_codec(ifn_serve_tokenizer *c, int worker) {
     return (ifn_tool_codec){worker ? &c->worker : &c->loop, ifn_serve_encode, ifn_serve_decode};
 }
 
-ifn_status ifn_serve_tokenizer_count(void *context, const ifn_infer_input_v1 *in,
-                                     const ifn_infer_request_config_v1 *config, uint64_t *out) {
+static ifn_status ifn_serve_tokenizer_count(void *context, const ifn_infer_input_v1 *in,
+                                            const ifn_infer_request_config_v1 *config,
+                                            uint64_t *out) {
     if (out)
         *out = 0;
     ifn_serve_tokenizer *c = context;
@@ -152,3 +157,45 @@ ifn_status ifn_serve_tokenizer_count(void *context, const ifn_infer_input_v1 *in
         *out = needed;
     return status;
 }
+
+static ifn_status ifn_serve_inkling_open(const ifn_serve_options *options, const char *hash,
+                                         ifn_serve_io *out) {
+    if (!out)
+        return IFN_INVALID_ARGUMENT;
+    *out = (ifn_serve_io){0};
+    if (!options || !options->profile)
+        return IFN_INVALID_ARGUMENT;
+    ifn_serve_tokenizer *c = NULL;
+    ifn_status status = ifn_serve_tokenizer_open(options->model, hash, &c);
+    if (status)
+        return status;
+    out->context = c;
+    out->close = ifn_serve_tokenizer_close;
+    out->count = ifn_serve_tokenizer_count;
+    out->loop = ifn_serve_tokenizer_codec(c, 0);
+    if (options->tools || options->vision) {
+        out->tools = ifn_inkling_tools_api();
+        out->worker = ifn_serve_tokenizer_codec(c, 1);
+    }
+    if (options->vision)
+        out->images = options->compare_images ? ifn_inkling_compare_images_api()
+                      : options->latest_image ? ifn_inkling_latest_image_api()
+                                              : ifn_inkling_images_api();
+    const ifn_serve_profile *profile = options->profile;
+    if (profile->draft_tokens) {
+        IFN_INFER_INIT(c->tuning);
+        IFN_INFER_INIT(c->extension);
+        c->tuning.draft_tokens = profile->draft_tokens;
+        c->tuning.adaptive = profile->adaptive;
+        c->tuning.prompt_lookup = c->tuning.adaptive;
+        c->tuning.spec_threshold = .8f;
+        c->extension.id = IFN_INFER_EXT_INKLING_REQUEST;
+        c->extension.version = 1;
+        c->extension.payload = &c->tuning;
+        c->extension.payload_bytes = sizeof c->tuning;
+        out->request_extensions = (ifn_infer_array){&c->extension, 1, sizeof c->extension, 0};
+    }
+    return IFN_OK;
+}
+
+const ifn_serve_adapter ifn_serve_inkling = {"inkling-safetensors", ifn_serve_inkling_open};

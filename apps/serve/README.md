@@ -30,6 +30,21 @@ The packaged service accepts Mini profiles only. Small requires the explicit
 CLI provider path and either a backend key or gateway-managed loopback mode.
 Changing models requires replacing the worker.
 
+## Model input and output
+
+Each model descriptor selects an internal [adapter](serve_tokenizer.h) before
+the provider worker starts. Mini and Small share the [Inkling implementation](serve_tokenizer.c).
+It owns the verified tokenizer, chat counts, distinct loop and worker scratch,
+optional tool and image handlers and the storage backing draft request
+extensions. The worker takes the checkpoint format from the same adapter.
+The host releases the adapter after worker join and HTTP destruction on
+normal shutdown. Provider text generation still owns stop detection and
+reasoning channels. Batch request extensions remain a host policy.
+
+A new family must supply its own format and opener. Do not select a tokenizer
+by filename or alias, or borrow Inkling token IDs. Keep packaged file checks
+specific to the supported distribution. There is no Mistral serving profile.
+
 ## Mini throughput
 
 Set `INKLEBERRY_SERVE_POLICY=throughput` for two lanes. The cohort wait is

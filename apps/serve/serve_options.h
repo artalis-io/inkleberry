@@ -8,6 +8,7 @@
 
 /* Static host policy. The loaded provider still owns readiness and ABI capabilities. */
 typedef struct {
+    const struct ifn_serve_adapter *adapter;
     const char *alias, *aggregate_id;
     bool packaged, cli_gateway, require_auth, batch_request;
 } ifn_serve_model;
