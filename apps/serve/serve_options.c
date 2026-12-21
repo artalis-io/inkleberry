@@ -80,7 +80,8 @@ static int ifn_serve_option_hash(const char *name) {
 int ifn_serve_options_hashes(const char *profile) {
     return ifn_serve_option_hash("INKLEBERRY_TOKENIZER_SHA256") ||
            ifn_serve_option_hash("INKLEBERRY_WEIGHTS_SHA256") ||
-           (strcmp(profile, "ar") && ifn_serve_option_hash("INKLEBERRY_MTP_SHA256"));
+           (strcmp(profile, "ar") && strcmp(profile, "small") &&
+            ifn_serve_option_hash("INKLEBERRY_MTP_SHA256"));
 }
 
 static int ifn_serve_option_regular(const char *path) {
@@ -156,6 +157,14 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
         return ifn_serve_option_error("prefill slices require refill");
     if (o->refill && !o->throughput)
         return ifn_serve_option_error("refill requires throughput policy");
+    if (!strcmp(o->profile, "small")) {
+        if (!o->refill || o->prefill_slices || o->vision || o->prefix_cache || o->tools ||
+            (!o->key && !o->gateway_managed) || o->context_tokens > 8704)
+            return ifn_serve_option_error(
+                "experimental Small requires a key or explicit gateway mode, text "
+                "throughput, refill, no slices and context <= 8704");
+        return 0;
+    }
     if (o->throughput &&
         ((strcmp(o->profile, "ar") && strcmp(o->profile, "mtp1")) || o->prefix_cache))
         return ifn_serve_option_error("throughput requires ar or mtp1 and disabled prefix cache");
@@ -169,7 +178,7 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
 
 /* Authentication belongs to the composition root. Never infer trust from a
  * missing credential, hostname resolution, or a forwarded client header. */
-static int ifn_serve_option_mode(ifn_serve_options *o) {
+int ifn_serve_option_mode(ifn_serve_options *o) {
     const char *mode = getenv("INKLEBERRY_SERVE_MODE");
     const char *bind = getenv("INKLEBERRY_SERVE_BIND_ADDRESS");
     if (mode && strcmp(mode, "standalone") && strcmp(mode, "gateway-managed"))

@@ -1933,6 +1933,21 @@ static int ifn_small_scan_begin(ifn_small_cuda_work *work) {
     return cudaSuccess;
 }
 
+#ifdef IFN_SMALL_PERSISTENT_SCAN
+// Reuse the scan stream and queued count. A missing-expert wave may start
+// inside route_update, before the final layer drain. Its publication fence
+// must cover every upload. The slot event protects only host buffer reuse.
+extern "C" __attribute__((visibility("default"))) int
+ifn_small_cuda_scan_packed(ifn_small_cuda_work *work, void *target, const void *data,
+                           size_t bytes, cudaEvent_t ready) {
+    if (!work || !target || !data || !bytes || !ready)
+        return cudaErrorInvalidValue;
+    IFN_SMALL_CUDA_TRY(ifn_small_scan_begin(work));
+    IFN_SMALL_CUDA_TRY(cudaMemcpyAsync(target, data, bytes, cudaMemcpyHostToDevice, work->uploads));
+    return cudaEventRecord(ready, work->uploads);
+}
+#endif
+
 #ifdef IFN_SMALL_SCAN_STAGE
 // A null input requests a fresh cache slot. Recycled slots stay owned
 // by the caller on error. Drain even if event publication itself fails.

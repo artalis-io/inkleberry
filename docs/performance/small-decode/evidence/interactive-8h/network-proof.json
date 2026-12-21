@@ -1,0 +1,1 @@
+{"parent": "net:[4026531833]", "worker": "net:[4026533731]", "ports": [42957, 39457], "host_refused": true, "privileges": {"PPid": "2148937", "Uid": "1000\t1000\t1000\t1000", "CapEff": "0000000000000000", "CapBnd": "0000000000000000", "NoNewPrivs": "1"}}

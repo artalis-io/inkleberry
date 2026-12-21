@@ -112,6 +112,7 @@ static const ifn_infer_batch_refill_api_v1 *ifn_serving_refill_bad;
 
 static ifn_status ifn_serving_refill_query(uint64_t id, uint32_t version, const void **out,
                                            ifn_infer_error_v1 *error) {
+    assert(id != IFN_INFER_EXT_BATCH_LIFECYCLE_API);
     if (id == IFN_INFER_EXT_BATCH_REFILL_API) {
         *out = ifn_serving_refill_bad;
         return *out ? IFN_OK : IFN_UNSUPPORTED;
@@ -120,7 +121,7 @@ static ifn_status ifn_serving_refill_query(uint64_t id, uint32_t version, const 
 }
 
 static void ifn_serving_refill_negotiation(void) {
-    for (unsigned mode = 0; mode < 7; mode++) {
+    for (unsigned mode = 0; mode < 8; mode++) {
         ifn_serving_test t;
         ifn_serving_test_init(&t);
         ifn_serving_batch_setup();
@@ -146,9 +147,10 @@ static void ifn_serving_refill_negotiation(void) {
             bad.retire = NULL;
         ifn_serving_refill_bad = mode ? &bad : NULL;
         ifn_serving_batch_provider.query_extension = ifn_serving_refill_query;
-        assert(ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model,
-                                       &t.session) == IFN_SERVING_PROVIDER_ERROR);
-        assert(!ifn_serving_ready(t.server));
+        assert(
+            ifn_serving_worker_bind(t.server, &ifn_serving_batch_provider, &t.model, &t.session) ==
+            (mode == 7 ? IFN_SERVING_OK : IFN_SERVING_PROVIDER_ERROR));
+        assert(!!ifn_serving_ready(t.server) == (mode == 7));
         ifn_serving_test_end(&t);
     }
 }

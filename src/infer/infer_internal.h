@@ -133,6 +133,10 @@ ifn_status ifn_infer_request_options(ifn_infer_request *, const ifn_infer_reques
 ifn_status ifn_infer_request_create(ifn_infer_session *, const ifn_infer_input_v1 *,
                                     const ifn_infer_request_config_v1 *, ifn_infer_request **,
                                     ifn_infer_error_v1 *);
+ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infer_input_v1 *input,
+                                            const ifn_infer_request_config_v1 *config,
+                                            ifn_infer_request **out, ifn_infer_error_v1 *e,
+                                            size_t max_input);
 ifn_status ifn_infer_request_run(ifn_infer_request *, ifn_infer_emit_fn, void *,
                                  ifn_infer_error_v1 *);
 ifn_status ifn_infer_request_cancel(ifn_infer_request *, uint32_t *, ifn_infer_error_v1 *);
@@ -165,6 +169,9 @@ void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
 bool ifn_infer_request_cancelled(void *);
 void ifn_infer_request_prefilled(void *, uint64_t);
 int ifn_infer_request_token_event(void *, int32_t);
+/* A NULL reset requires a provider that already retired its sequence. */
+ifn_status ifn_infer_request_publish(ifn_infer_request *, ifn_decode_stats *, ifn_status,
+                                     ifn_infer_error_v1 *, ifn_status (*)(ifn_session *));
 ifn_status ifn_infer_request_complete(ifn_infer_request *, ifn_decode_stats *, ifn_status,
                                       ifn_infer_error_v1 *);
 #endif

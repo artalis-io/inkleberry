@@ -44,7 +44,7 @@ typedef struct {
     size_t frame_bytes, content_bytes, reasoning_bytes, answer_bytes, offset;
     uint64_t stamp, progress, created, input_tokens;
     size_t last_pending;
-    uint64_t arrival_ns;
+    uint64_t arrival_ns, disconnected_ns;
     ifn_http_observation observation;
 } ifn_http_job;
 
@@ -59,6 +59,7 @@ struct ifn_http_server {
      * shut down (or failed) and every remaining job is being cancelled. */
     bool closing, cancelling, unusable, running, failed, pumping;
     uint64_t shutdown_at, cancel_at;
+    uint64_t disconnect_retirements, disconnect_retirement_ns;
     uint64_t chat_requests, completed_responses, aborted_responses, output_limits,
         incomplete_generations, observation_drops, context_limits, errors[7];
 };
@@ -239,20 +240,23 @@ static void ifn_http_metrics_reply(ifn_http_server *s, ifn_transport_id id) {
                   {"ifn_serving_retained_jobs", m.retained},
                   {"ifn_serving_queue_capacity", m.queue_capacity},
                   {"ifn_serving_retained_capacity", m.retained_capacity}},
-      counters[] = {{"ifn_serving_jobs_admitted_total", m.admitted},
-                    {"ifn_serving_jobs_retired_total", m.retired},
-                    {"ifn_serving_input_tokens_total", m.input_tokens},
-                    {"ifn_serving_generated_tokens_total", m.generated_tokens},
-                    {"ifn_serving_prefix_reused_tokens_total", m.prefix_reused_tokens},
-                    {"ifn_serving_prefix_reuse_requests_total", m.prefix_reuse_requests},
-                    {"ifn_serving_decode_tokens_total", m.decode_tokens},
-                    {"ifn_http_chat_requests_total", s->chat_requests},
-                    {"ifn_http_chat_responses_completed_total", s->completed_responses},
-                    {"ifn_http_chat_responses_aborted_total", s->aborted_responses},
-                    {"ifn_http_output_limits_total", s->output_limits},
-                    {"ifn_http_incomplete_generations_total", s->incomplete_generations},
-                    {"ifn_http_observation_dropped_total", s->observation_drops},
-                    {"ifn_http_context_limits_total", s->context_limits}};
+      counters[] = {
+          {"ifn_serving_jobs_admitted_total", m.admitted},
+          {"ifn_serving_jobs_retired_total", m.retired},
+          {"ifn_serving_input_tokens_total", m.input_tokens},
+          {"ifn_serving_generated_tokens_total", m.generated_tokens},
+          {"ifn_serving_prefix_reused_tokens_total", m.prefix_reused_tokens},
+          {"ifn_serving_prefix_reuse_requests_total", m.prefix_reuse_requests},
+          {"ifn_serving_decode_tokens_total", m.decode_tokens},
+          {"ifn_http_chat_requests_total", s->chat_requests},
+          {"ifn_http_chat_responses_completed_total", s->completed_responses},
+          {"ifn_http_chat_responses_aborted_total", s->aborted_responses},
+          {"ifn_http_output_limits_total", s->output_limits},
+          {"ifn_http_incomplete_generations_total", s->incomplete_generations},
+          {"ifn_http_observation_dropped_total", s->observation_drops},
+          {"ifn_http_disconnect_retirements_total", s->disconnect_retirements},
+          {"ifn_http_disconnect_retirement_nanoseconds_total", s->disconnect_retirement_ns},
+          {"ifn_http_context_limits_total", s->context_limits}};
 
     for (size_t i = 0; i < sizeof gauges / sizeof *gauges; i++)
         if (!ifn_http_metric_text(text, sizeof text, &used, "# TYPE %s gauge\n%s %" PRIu64 "\n",
@@ -408,6 +412,18 @@ static void ifn_http_retired(void *context, ifn_serving_id id, const ifn_serving
         if (!job->used || job->job.slot != id.slot || job->job.generation != id.generation)
             continue;
         ifn_http_observation *o = &job->observation;
+        /* Measure on the loop, independent of observer polling and log delivery. */
+        if (job->disconnected_ns && r->reason == IFN_SERVING_REASON_CANCEL) {
+            uint64_t now = ifn_http_now(s);
+            if (now >= job->disconnected_ns) {
+                uint64_t elapsed = now - job->disconnected_ns;
+                ifn_http_increment(&s->disconnect_retirements);
+                if (UINT64_MAX - s->disconnect_retirement_ns < elapsed)
+                    s->disconnect_retirement_ns = UINT64_MAX;
+                else
+                    s->disconnect_retirement_ns += elapsed;
+            }
+        }
         o->native_called = r->native_called;
         o->native_reason = r->reason;
         o->native_status = r->native_status;
@@ -1176,6 +1192,8 @@ static void ifn_http_closed(void *context, ifn_transport_id id, int completed) {
     ifn_http_job *j = ifn_http_lookup(context, id);
     if (j && !j->closed) {
         j->closed = true;
+        if (!completed)
+            j->disconnected_ns = ifn_http_now(s);
         j->observation.response_complete = completed != 0;
         ifn_http_increment(completed ? &s->completed_responses : &s->aborted_responses);
     }

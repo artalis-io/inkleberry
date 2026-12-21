@@ -2205,6 +2205,10 @@ ifn_status ifn_infer_request_options(ifn_infer_request *, const ifn_infer_reques
 ifn_status ifn_infer_request_create(ifn_infer_session *, const ifn_infer_input_v1 *,
                                     const ifn_infer_request_config_v1 *, ifn_infer_request **,
                                     ifn_infer_error_v1 *);
+ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infer_input_v1 *input,
+                                            const ifn_infer_request_config_v1 *config,
+                                            ifn_infer_request **out, ifn_infer_error_v1 *e,
+                                            size_t max_input);
 ifn_status ifn_infer_request_run(ifn_infer_request *, ifn_infer_emit_fn, void *,
                                  ifn_infer_error_v1 *);
 ifn_status ifn_infer_request_cancel(ifn_infer_request *, uint32_t *, ifn_infer_error_v1 *);
@@ -2237,6 +2241,9 @@ void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
 bool ifn_infer_request_cancelled(void *);
 void ifn_infer_request_prefilled(void *, uint64_t);
 int ifn_infer_request_token_event(void *, int32_t);
+/* A NULL reset requires a provider that already retired its sequence. */
+ifn_status ifn_infer_request_publish(ifn_infer_request *, ifn_decode_stats *, ifn_status,
+                                     ifn_infer_error_v1 *, ifn_status (*)(ifn_session *));
 ifn_status ifn_infer_request_complete(ifn_infer_request *, ifn_decode_stats *, ifn_status,
                                       ifn_infer_error_v1 *);
 #endif
@@ -11270,6 +11277,7 @@ ifn_status ifn_infer_defaults(uint32_t kind, void *out, ifn_infer_error_v1 *e) {
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
 
+#ifndef IFN_INFER_COMMON_ONLY
 ifn_status ifn_infer_backend_info(ifn_infer_backend_info_v1 *out, ifn_infer_error_v1 *e) {
     ifn_infer_backend_info_v1 v = {0};
     v.backend_id = ifn_infer_text("artalis.inkleberry");
@@ -11333,6 +11341,7 @@ ifn_status ifn_infer_get_api(uint32_t major, uint32_t minor, const void **out) {
     *out = &ifn_am_infer_ifn_infer_local_api;
     return IFN_OK;
 }
+#endif
 
 
 /* Module: src/infer/infer_model.c */
@@ -12249,6 +12258,13 @@ static void ifn_am_infer_request_ifn_infer_request_local_release_request(ifn_inf
 ifn_status ifn_infer_request_create(ifn_infer_session *s, const ifn_infer_input_v1 *input,
                                     const ifn_infer_request_config_v1 *config,
                                     ifn_infer_request **out, ifn_infer_error_v1 *e) {
+    return ifn_infer_request_create_bounded(s, input, config, out, e, SIZE_MAX);
+}
+
+ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infer_input_v1 *input,
+                                            const ifn_infer_request_config_v1 *config,
+                                            ifn_infer_request **out, ifn_infer_error_v1 *e,
+                                            size_t max_input) {
     if (out)
         *out = NULL;
     if (!s || !out)
@@ -12279,6 +12295,8 @@ ifn_status ifn_infer_request_create(ifn_infer_session *s, const ifn_infer_input_
     ifn_status rc = ifn_infer_request_options(r, config, &chat);
     if (!rc)
         rc = ifn_am_infer_request_ifn_infer_request_local_encode(r, input, &chat);
+    if (!rc && r->token_count > max_input)
+        rc = IFN_INFER_CONTEXT_LIMIT;
     if (!rc)
         rc = ifn_infer_vision_create(r, input, config);
     ifn_text_span stops[8];
@@ -12353,8 +12371,8 @@ void ifn_infer_request_start(ifn_infer_request *r, ifn_infer_emit_fn emit, void 
     r->started = ifn_infer_now();
 }
 
-ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
-                                      ifn_infer_error_v1 *e) {
+ifn_status ifn_infer_request_publish(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
+                                     ifn_infer_error_v1 *e, ifn_status (*reset)(ifn_session *)) {
     ifn_infer_session *s = r->session;
     ifn_infer_error_v1 native_error, cleanup_error;
     IFN_INFER_INIT(native_error);
@@ -12373,8 +12391,8 @@ ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *st
     unsigned sealed = atomic_fetch_or_explicit(&r->control, IFN_INFER_SEALED, memory_order_acq_rel);
     bool was_cancelled = (sealed & IFN_INFER_CANCEL) != 0 || rc == IFN_CANCELLED;
     ifn_status cleanup = IFN_OK;
-    if (!r->batch && (was_cancelled || rc) && s->state == IFN_HANDLE_READY) {
-        cleanup = ifn_session_reset(s->native);
+    if (reset && !r->batch && (was_cancelled || rc) && s->state == IFN_HANDLE_READY) {
+        cleanup = reset(s->native);
         if (cleanup)
             (void)ifn_infer_native_error(&cleanup_error, cleanup, IFN_STAGE_DRAIN);
         if (cleanup)
@@ -12448,6 +12466,11 @@ ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *st
     /* No access to r after releasing session: close holds the same lease. */
     atomic_store_explicit(&r->running, false, memory_order_release);
     return rc;
+}
+
+ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
+                                      ifn_infer_error_v1 *e) {
+    return ifn_infer_request_publish(r, stats, rc, e, ifn_session_reset);
 }
 
 ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context,

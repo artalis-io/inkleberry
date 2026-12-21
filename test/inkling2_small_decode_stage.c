@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 enum { IFN_WORKERS = 7, IFN_SLOTS = 3, IFN_CHUNK = 1 << 20 };
 
@@ -23,6 +24,10 @@ typedef struct {
     cudaStream_t stream;
     cudaEvent_t ready[IFN_SLOTS];
     unsigned char *buffer;
+    // Prompt and decode are mutually exclusive. Share the slot events.
+    unsigned char *scan;
+    size_t capacity;
+    unsigned next;
 } ifn_ring;
 
 typedef struct ifn_stage {
@@ -120,6 +125,8 @@ int ifn_stage_close(ifn_stage *s) {
             if (r->ready[j])
                 failed |= cudaEventDestroy(r->ready[j]) != cudaSuccess;
         failed |= cudaStreamDestroy(r->stream) != cudaSuccess;
+        if (r->scan)
+            failed |= cudaFreeHost(r->scan) != cudaSuccess;
         if (r->buffer)
             failed |= cudaFreeHost(r->buffer) != cudaSuccess;
     }
@@ -176,6 +183,60 @@ fail:
 release:
     free(s);
     return 1;
+}
+
+// Only the persistent pair experiment reserves two whole-expert slots.
+// Each successful pack borrows a slot until the caller records its event on
+// the scan stream. The caller must fence waves on that stream and drain it
+// before closing the stage. Submission errors retire the worker.
+int ifn_stage_reserve(ifn_stage *s, int d, size_t capacity) {
+    if (!s || d < 0 || d > 1 || !capacity || capacity > SIZE_MAX / 2 || s->gpu[d].scan)
+        return cudaErrorInvalidValue;
+    ifn_ring *r = &s->gpu[d];
+    cudaError_t err = cudaSetDevice(d);
+    if (err == cudaSuccess)
+        err = cudaMallocHost((void **)&r->scan, 2 * capacity);
+    if (err == cudaSuccess)
+        r->capacity = capacity;
+    return err;
+}
+
+int ifn_stage_pack(ifn_stage *s, int d, size_t n, const void *const *parts,
+                   const size_t *sizes, const void **data, cudaEvent_t *ready, double *packing) {
+    if (!s || d < 0 || d > 1 || !parts || !sizes || !data || !ready || !n || !packing)
+        return cudaErrorInvalidValue;
+    ifn_ring *r = &s->gpu[d];
+    if (n > r->capacity)
+        return cudaErrorInvalidValue;
+    size_t left = n;
+    for (int i = 0; i < 4; ++i) {
+        if (!parts[i] || !sizes[i] || sizes[i] > left)
+            return cudaErrorInvalidValue;
+        left -= sizes[i];
+    }
+    if (left)
+        return cudaErrorInvalidValue;
+    unsigned j = r->next;
+    cudaError_t err = cudaSetDevice(d);
+    if (err == cudaSuccess)
+        err = cudaEventSynchronize(r->ready[j]);
+    if (err != cudaSuccess)
+        return err;
+    unsigned char *base = r->scan + j * r->capacity;
+    struct timespec begin, end;
+    if (clock_gettime(CLOCK_MONOTONIC, &begin))
+        return cudaErrorUnknown;
+    for (int i = 0; i < 4; ++i) {
+        ifn_copy_chunk(s, base + left, parts[i], sizes[i]);
+        left += sizes[i];
+    }
+    if (clock_gettime(CLOCK_MONOTONIC, &end))
+        return cudaErrorUnknown;
+    *packing += (end.tv_sec - begin.tv_sec) + 1e-9 * (end.tv_nsec - begin.tv_nsec);
+    *data = base;
+    *ready = r->ready[j];
+    r->next ^= 1u;
+    return cudaSuccess;
 }
 
 int ifn_stage_upload(ifn_stage *s, int d, size_t n, const void *const *parts,

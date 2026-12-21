@@ -248,8 +248,10 @@ def checked_stage_events(events, tiers, chunk):
         raise ValueError("Staged transfer histogram disagrees with decode counters")
 
 
-def expert_events(db, interval, staged=False):
+def expert_events(db, interval, staged=False, *, whole=False):
     sizes = {size for layout in expert_layouts() for size in layout}
+    if whole:
+        sizes = {sum(layout) for layout in expert_layouts()}
     if staged:
         chunk = 1 << 20
         sizes |= {size % chunk for size in sizes if size % chunk} | {chunk}
