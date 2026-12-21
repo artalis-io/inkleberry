@@ -60,6 +60,10 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz']:
                 if name in logger_seams:
                     assert binding.strip() == logger_seams[name], (path, binding)
                     continue
+            if path == root/'test/small_persistent/terminal_worker.c' and name == 'ifn_small_worker_tick':
+                # The isolated terminal-failure fixture wraps exactly the real tick.
+                assert binding.strip() == 'ifn_small_real_tick', (path, binding)
+                continue
             if path == root/'test/small_persistent/faults.c':
                 # Private fault injection seams in this test translation unit only.
                 seams = {'ifn_small_cuda_scan_overwrite': 'ifn_copy_fault',
