@@ -21,6 +21,9 @@ class Boundaries(unittest.TestCase):
                                  ('src/core/quant_blocks.h', 'mini_precision.h'),
                                  ('src/engine/small/a.c', 'mini/weights.h'),
                                  ('src/model/small/b.h', 'mini_geometry.h'),
+                                 ('src/cpu/operators.h', 'decoder.h'),
+                                 ('src/cpu/operators.c', 'mini_schedule.h'),
+                                 ('src/cpu/weights.c', 'small/geometry.h'),
                                  ('src/quant/a.h', 'model/geometry.h'),
                                  ('cuda/a.cuh', '../test/fixture.h'),
                                  ('experimental/small/a.c', 'docs/patch.h'),
@@ -111,6 +114,15 @@ class Boundaries(unittest.TestCase):
             findings = a.audit(root)[0]
             self.assertTrue(any('cpu backend depends on cuda' in s for s in findings))
             self.assertTrue(any('cuda backend depends on cpu' in s for s in findings))
+
+    def test_small_cuda_does_not_depend_on_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fixture(root)
+            gpu = root / 'experimental/small/cuda'
+            gpu.mkdir(parents=True)
+            (gpu / 'math.hpp').write_text('#include "cpu/operators.h"')
+            self.assertTrue(any('cuda backend depends on cpu' in s for s in a.audit(root)[0]))
 
     def test_unbalanced_input_rejected(self):
         with self.assertRaises(ValueError):a.functions('int ifn_bad(void){')

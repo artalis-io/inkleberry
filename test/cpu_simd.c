@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "cpu/simd.h"
-#include "cpu/weights.h"
+#include "cpu/operators.h"
+#if defined(IFN_INKLING_HIDDEN) || defined(IFN_SMALL_MODEL_HIDDEN)
+#error "Reusable operators must compile without model geometry"
+#endif
 #include <assert.h>
 #include <float.h>
 #include <math.h>
@@ -77,10 +79,23 @@ static void ifn_test_nvfp4_simd(ifn_cpu_nvfp4_fn decode) {
     }
 }
 
+/* Deliberately unrelated to either checkpoint's dimensions. */
+static void ifn_test_operator_composition(ifn_cpu_bf16_dot_fn dot) {
+    const uint8_t rows[] = {0, 0x3f, 0, 0x40, 0, 0xbf, 0, 0x3f, 0, 0x40, 0, 0xbf};
+    const float input[] = {2.0f, 3.0f, 4.0f};
+    float scores[2] = {0};
+    size_t chosen[2];
+    assert(ifn_cpu_linear(dot, rows, 2, input, 3, scores) == IFN_OK);
+    assert(scores[0] == 5.0f && scores[1] == scores[0]);
+    ifn_cpu_route_select(scores, 2, 2, chosen);
+    assert(chosen[0] == 0 && chosen[1] == 1);
+}
+
 int main(void) {
 #ifdef IFN_CPU_HAVE_AVX2
     if (ifn_cpu_avx2_available()) {
         ifn_test_bf16_simd(ifn_cpu_bf16_dot_avx2);
+        ifn_test_operator_composition(ifn_cpu_bf16_dot_avx2);
         ifn_test_nvfp4_simd(ifn_cpu_decode_nvfp4_avx2);
         puts("AVX2 BF16 products and NVFP4 blocks agree bit-for-bit with scalar FP32");
         return 0;
@@ -89,12 +104,14 @@ int main(void) {
 #ifdef IFN_CPU_HAVE_NEON
     if (ifn_cpu_neon_available()) {
         ifn_test_bf16_simd(ifn_cpu_bf16_dot_neon);
+        ifn_test_operator_composition(ifn_cpu_bf16_dot_neon);
         ifn_test_nvfp4_simd(ifn_cpu_decode_nvfp4_neon);
         puts("NEON BF16 products and NVFP4 blocks agree bit-for-bit with scalar FP32");
         return 0;
     }
 #endif
     ifn_test_bf16_simd(ifn_cpu_bf16_dot);
+    ifn_test_operator_composition(ifn_cpu_bf16_dot);
     ifn_test_nvfp4_simd(ifn_cpu_decode_nvfp4);
     puts("SIMD plan unavailable on this build or host; scalar fixture passed");
     return 0;
