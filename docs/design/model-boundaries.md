@@ -39,3 +39,132 @@ count. Review median regressions above 1% for Mini singleton and prefill or
 2% for Mini batching and Small, accounting for repeat variability. Requalify
 changed execution on the relevant targets before promotion. Repeat endurance
 when ownership, cleanup, asynchronous reuse or scheduling changes.
+
+## Adding a model after C3
+
+Start with a model-owned geometry header, checkpoint tensor map and storage
+policy. Mini uses the `src/model/mini_*.h` headers. Small keeps its equivalents
+in `src/model/small/`. The NVFP4 layer cutoffs are 20 and 40 respectively.
+Only the physical packing constants belong in `src/core/quant_blocks.h`.
+Mini's optional weight conversions are separate from the on-disk layout.
+Small's accelerated arithmetic remains subject to its own numerical contract.
+
+Keep capacities in the model's resource plan. Reuse shared CPU attention
+only for compatible head, relative-position, KV and window dimensions.
+The existing entry points have independent scratch sizes. Add a specialized
+entry point if another shape requires one. Preserve fixed CUDA specialization
+and check its assumptions at compile time. No runtime registry is required.
+
+Run `make audit-boundary-check` for direct include rules and their negative
+fixtures. The check covers model-specific headers, shared block definitions
+and the experimental pilot's build inputs. It does not resolve macro-generated
+includes or prove properties of indirect dependencies.
+
+## C0–C3 qualification
+
+Candidate `2e6c3c76d4018f8962feec231bd005540382b12d` against the control
+above. The final change after the candidate archive was created added only
+two Python audit checks and their fixtures. The signed tree includes both.
+
+For the candidate, replace the three control build commands with
+
+```sh
+bash experimental/small/build.sh resident s2 throughput
+bash experimental/small/build.sh interactive s3 interactive
+```
+
+The throughput build also succeeded with both `test/` and `docs/` absent.
+The historical research build still uses its own generator. The pilot has
+no runtime dependency on that generator.
+
+On core-1, the rebuilt control and candidate produced the following matching
+SHA-256 digests. These are comparison identities for this build environment.
+Keep the deployment pins in the pilot runbook unchanged.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Small throughput provider | `6bb983b48af5f4a00d4d2ef0a709b969a2b15255a38c0b3f5330e45b8bfc4bd3` |
+| Small interactive provider | `2b2647b110af00ec52e0d3abb6741fc7978c0b193c787b8c2313b6b99494a9d6` |
+| Small staging library | `f3dde51f7cd2f77430bd2a6162e8a9500e1cd8d222446eff8828a58ad02ea0b1` |
+| Small frame normalized SASS | `cc3bbe4ccd2f2c77d7c25c8059fd943712ad3d1a828f6a97567fba2fd33a91e1` |
+| Small persistent normalized SASS | `146ec1fa53acc0418c13d278e3a5accbc8948b987af92c9052facb4801e09cf7` |
+| Mini CUDA backend normalized SASS | `2a43a78c23c4375c44d876ef764cd248656aa70319d26d2079b1579c5aae18ca` |
+
+The Mini backend and Small frame and persistent libraries changed whole-file
+hashes. Their host `.text` sections compared byte for byte. To compare GPU
+instructions, normalize only NVCC's private namespace hash in disassembly.
+
+```sh
+cuobjdump -sass "$so" | sed -E 's/(_GLOBAL__N__)[a-f0-9]{8}_/\1ID_/g' | sha256sum
+```
+
+The same normalization also yielded matching `.rodata` for all three libraries.
+Mini's exported backend symbols matched. The comparison covers generated
+instructions and static data on this target. It does not imply identical
+whole binaries on other CUDA toolchains.
+
+### Regression coverage
+
+- Clean macOS arm64 archive passed `lint audit-check`, `check install-check
+  install-contract-check small-preflight small-admission-check` and
+  `release-check`. An earlier extracted-package run timed out during
+  `test_equal_deadline_timers_preserve_expiry_cause`. Three focused reruns
+  (100 attempts each) and the clean rerun passed with unchanged assertions.
+- Linux x86-64 passed `make -j3 sanitize`, `make fuzz-smoke amalgamation-fuzz-smoke`,
+  both GCC and Clang Small protocol runs, the supervisor recovery checks
+  and all 12 HTTP evidence tests. Clang 18 used the installed GCC 13
+  C++ headers and runtime via `--gcc-install-dir=$(dirname $(g++ -print-libgcc-file-name))`
+  for clang++ and the fuzz driver. Small preflight built and both admission
+  suites passed. No system libraries were modified.
+- One RTX PRO 6000 Blackwell Max-Q ran both Mini native consumers from
+  [GPU validation](../build.md#gpu-validation) on checkpoint `c9d028302cd0`.
+  Both returned 7, reused 846 prefix tokens and passed cancellation, cache
+  isolation, streaming and replay checks. This was an ABI smoke test.
+- On both RTX cards, run the [Small replay](../performance/small-decode/provider-interleave.md#reproduction)
+  with the same held-out and repository-code fixtures, checkpoint `885d78bfca61`,
+  and `bash test/small_persistent/qualify-provider.sh resident s2 qualification interleave 2`.
+  Both trees passed all 12 replay points across prefill and decode. The
+  installed C11 and C++17 clients verified token IDs, cancellation,
+  session reuse and refills on the throughput profile. The interactive
+  profile was built and compared offline.
+
+The separate macOS sanitizer run remains unverified. Compiler subprocesses
+and formal test drivers timed out. A minimal empty Apple Clang program on
+the same host completed in 0.34 s normally and timed out at 25 s with
+ASan and UBSan enabled. The cause remains open. No timeouts were extended.
+
+### Small timing check
+
+Run the control C and C++ clients, then the candidate C and C++ clients.
+The first four solo observations per tree had medians of 42.421 and
+41.306 tok/s, a 2.6% drop. Background builds overlapped that comparison.
+After the builds, repeat the installed C client on the candidate and then
+the control with the same locks, device order, six OpenMP threads and
+verified fixture hashes. Within the guarded session for each tree, use
+
+```sh
+sha256sum -c qualification/SHA256SUMS
+timeout 15m "$PWD/qualification/client-gcc" "$MODEL" "$PWD/qualification/fixture" \
+    "$PWD/qualification/panel" --interleave 2
+```
+
+| Measurement | Control | Candidate |
+| --- | ---: | ---: |
+| Solo decode, first C run (tok/s) | 41.016, 42.967 | 39.617, 39.126 |
+| Solo decode, C++ run (tok/s) | 42.676, 42.166 | 42.995, 43.122 |
+| Solo decode, reverse C run (tok/s) | 42.701, 43.468 | 43.169, 43.022 |
+| Solo decode median, six observations (tok/s) | 42.689 | 43.009 |
+| Initial pair aggregate median, six observations (tok/s) | 33.635 | 34.137 |
+| TTFT median before cancellation tests, three observations (s) | 5.879 | 5.978 |
+| TTFT median after cancellation tests, three observations (s) | 6.702 | 6.753 |
+
+The solo rate counts 511 intervals between 512 emitted tokens after an
+8,192-token prompt. The pair rate counts 258 tokens over 129 steps after
+admission and before cancellation. The two TTFT groups have different cache
+and request histories. All six client executions passed. Both GPUs returned
+to their starting allocations of 2 and 26 MiB.
+
+The initial solo difference did not persist. Treat these small samples as
+a regression screen. They establish neither a speedup nor tail-latency
+equivalence. No new Mini throughput campaign, GB10 or Ampere qualification,
+hosted CI, endurance run or deployment is included.
