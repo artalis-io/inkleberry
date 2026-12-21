@@ -11,10 +11,30 @@ Build with `make serving-native`; configure and package using the existing
 variables and deployment paths are unchanged. This directory contains no model,
 credential or geographic/customer data. Embedding examples remain in `examples/`.
 
-Optional `INKLEBERRY_SERVE_POLICY=throughput` selects fixed B2 greedy MMA, with
-`INKLEBERRY_SERVE_COHORT_WAIT_MS=1..100` (default 2). It requires `ar` and no prefix
-cache. `latency` preserves existing singleton profiles. See
-[the complete policy and ownership contract](../../docs/fixed-cohort-serving.md).
+## Startup profiles
+
+The CLI and packaged service resolve the profile once through
+[`ifn_serve_profile_find`](serve_options.c). The same descriptor supplies
+artifact requirements, allowed policies, the HTTP alias and the batch profile.
+Each provider still verifies its artifacts and must implement the selected
+extensions before the worker becomes ready.
+
+| Profile | HTTP alias | Serving policy | Requirements |
+| --- | --- | --- | --- |
+| `ar` (default) | `inkling-mini` | Latency or throughput | Vision requires latency with prefix caching off |
+| `fixed`, `adaptive` | `inkling-mini` | Latency | Verified MTP weights |
+| `mtp1` | `inkling-mini` | Fixed throughput | Verified MTP weights |
+| `small` | `inkling-small` | Throughput with refill | [Experimental source build](../../experimental/small/README.md), text only, no host prefill slices, context up to 8,704 |
+
+The packaged service accepts Mini profiles only. Small requires the explicit
+CLI provider path and either a backend key or gateway-managed loopback mode.
+Changing models requires replacing the worker.
+
+## Mini throughput
+
+Set `INKLEBERRY_SERVE_POLICY=throughput` for two lanes. The cohort wait is
+`INKLEBERRY_SERVE_COHORT_WAIT_MS=1..100` (default 2). All throughput profiles
+disable prefix caching. See [the policy and ownership contract](../../docs/fixed-cohort-serving.md).
 
 Throughput requires the optional provider incremental lifecycle. A finished HTTP
 member completes and retires before peers; newly admitted requests remain queued

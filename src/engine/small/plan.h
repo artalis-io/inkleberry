@@ -2,8 +2,9 @@
 #ifndef IFN_SMALL_PLAN_H
 #define IFN_SMALL_PLAN_H
 #include "ifn_core.h"
+#include <stdbool.h>
 
-/* Internal P0 profile: one owner, one FP32 lane, 24 layers per device.
+/* Internal Small profile: one owner, one or two FP32 histories, 24 layers per device.
  * All quantities are bytes unless named otherwise. */
 typedef struct {
     size_t nvfp4_slots, mxfp8_slots;
@@ -20,7 +21,10 @@ typedef struct {
 } ifn_small_limits;
 
 typedef struct {
+    size_t context, lanes, staging_slot;
+    /* Per-device private bytes for one history. Shared pools are charged once. */
     size_t kv, convolution, attention_scratch;
+    size_t slots[2][2], stride[2]; /* GPU, then NVFP4 / MXFP8 */
     size_t expert_bytes[2], full_host_cache;
     ifn_small_limits peak;
 } ifn_small_plan;
@@ -29,8 +33,20 @@ typedef struct {
 ifn_status ifn_small_plan_build(const ifn_small_requirements *, const ifn_small_limits *,
                                 ifn_small_plan *);
 
-ifn_status ifn_small_plan_striped(const ifn_small_requirements *, const ifn_small_limits *,
-                                  ifn_small_plan *);
+ifn_status ifn_small_plan_striped(const ifn_small_requirements *, size_t lanes, size_t staging_slot,
+                                  const ifn_small_limits *, ifn_small_plan *);
+
+/* Only the two compiled persistent layouts have qualified scratch budgets. */
+enum {
+    IFN_SMALL_PILOT_PROMPT_LIMIT = 8192,
+    IFN_SMALL_WIDE_PROMPT_LIMIT = 21800,
+    IFN_SMALL_DECODE_LIMIT = 512
+};
+
+ifn_status ifn_small_plan_persistent(size_t prompt, size_t lanes, bool pinned, ifn_small_plan *);
+
+/* Recheck a previously admitted plan against a fresh capacity snapshot. */
+ifn_status ifn_small_plan_check(const ifn_small_plan *, const ifn_small_limits *);
 
 /* Reservation tickets are accounting only. A successful claim must have an
  * infallible matching release. No CUDA allocation occurs under this contract. */

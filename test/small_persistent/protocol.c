@@ -15,8 +15,8 @@
 
 static const ifn_infer_api_v1 *api;
 static ifn_infer_request *current, *old;
-static size_t steps, retired, emissions;
-static bool fail_drain, interrupt, fail_close;
+static size_t steps, retired, emissions, plans;
+static bool fail_drain, interrupt, fail_close, capacity_lost;
 
 struct ifn_small_worker {
     int stub;
@@ -31,17 +31,19 @@ ifn_status ifn_small_worker_devices(char names[IFN_SMALL_DEVICE_NAMES]) {
 
 ifn_status ifn_small_worker_plan(ifn_small_plan *p) {
     memset(p, 0, sizeof *p);
+    ++plans;
     p->peak.device[0] = 10;
     p->peak.device[1] = 12;
     return IFN_OK;
 }
 
 ifn_status ifn_small_worker_open(ifn_small_worker **p, const ifn_small_mapped *m,
-                                 const ifn_options *a) {
+                                 const ifn_small_plan *plan, const ifn_options *a) {
+    IFN_CHECK(plan && plan->peak.device[0] == 10 && plan->peak.device[1] == 12);
     (void)m;
     (void)a;
     *p = &worker;
-    return IFN_OK;
+    return capacity_lost ? IFN_LIMIT : IFN_OK;
 }
 
 ifn_status ifn_small_worker_close(ifn_small_worker **p) {
@@ -123,7 +125,20 @@ int main(void) {
     IFN_CHECK(api->session_create(m, &sc, &s, NULL) == IFN_LIMIT && !s);
     sc.max_owned_device_bytes = 22;
     IFN_CHECK(!api->session_create(m, &sc, &s, NULL));
-    IFN_CHECK(!api->session_prepare(s, NULL));
+    /* A capacity change after admission fails this session. Closing the
+     * partial worker returns ownership for a fresh admission. */
+    capacity_lost = true;
+    IFN_CHECK(api->session_prepare(s, NULL) == IFN_LIMIT);
+    IFN_CHECK(api->session_prepare(s, NULL) == IFN_INFER_INVALID_STATE);
+    IFN_CHECK(!api->session_close(&s, NULL) && !s);
+    capacity_lost = false;
+    IFN_CHECK(!api->session_create(m, &sc, &s, NULL));
+    size_t admitted = plans;
+    ifn_infer_memory_plan_v1 report;
+    IFN_INFER_INIT(report);
+    IFN_CHECK(!api->session_plan(s, &report, NULL) && report.peak_owned_device_bytes == 22);
+    IFN_CHECK(!api->session_prepare(s, NULL) && plans == admitted);
+    IFN_CHECK(!api->session_plan(s, &report, NULL) && report.peak_owned_device_bytes == 22 && plans == admitted);
     ifn_infer_input_v1 in;
     IFN_INFER_INIT(in);
     int32_t id = 42;

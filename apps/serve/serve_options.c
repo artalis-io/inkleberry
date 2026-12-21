@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "serve_options.h"
 #include "ifn_infer_vision.h"
+#include "ifn_infer_batch.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -17,8 +18,62 @@
 
 extern char **environ;
 
+/* Resolve once at startup. A missing batch profile disables throughput.
+ * A non-null aggregate ID requires provider-side checkpoint verification. */
+static const ifn_serve_model ifn_mini = {
+    .alias = "inkling-mini", .packaged = true, .batch_request = true};
+static const ifn_serve_model ifn_small = {.alias = "inkling-small",
+                                          .aggregate_id = "Inkling-2-Small",
+                                          .cli_gateway = true,
+                                          .require_auth = true};
+
+static const ifn_serve_profile ifn_profiles[] = {
+    {.name = "ar",
+     .model = &ifn_mini,
+     .batch_profile = IFN_INFER_BATCH_PROFILE_MMA_V1,
+     .latency = true,
+     .vision = true,
+     .refill = true,
+     .slices = true,
+     .tools = true,
+     .prefix_cache = true},
+    {.name = "fixed",
+     .model = &ifn_mini,
+     .mtp_weight_profile = "nvfp4-mtp",
+     .draft_tokens = 4,
+     .latency = true,
+     .tools = true,
+     .prefix_cache = true},
+    {.name = "adaptive",
+     .model = &ifn_mini,
+     .mtp_weight_profile = "nvfp4-mtp",
+     .draft_tokens = 7,
+     .adaptive = true,
+     .latency = true,
+     .tools = true,
+     .prefix_cache = true},
+    {.name = "mtp1",
+     .model = &ifn_mini,
+     .batch_profile = IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1,
+     .mtp_weight_profile = "nvfp4-mtp",
+     .tools = true},
+    {.name = "small",
+     .model = &ifn_small,
+     .batch_profile = "small-bf16-nvfp4x4-review-v1",
+     .max_context = 8704,
+     .refill = true,
+     .require_refill = true}};
+
+const ifn_serve_profile *ifn_serve_profile_find(const char *name) {
+    if (name)
+        for (size_t i = 0; i < sizeof ifn_profiles / sizeof ifn_profiles[0]; ++i)
+            if (!strcmp(name, ifn_profiles[i].name))
+                return &ifn_profiles[i];
+    return NULL;
+}
+
 void ifn_serve_options_defaults(ifn_serve_options *o) {
-    *o = (ifn_serve_options){.profile = "ar",
+    *o = (ifn_serve_options){.profile = ifn_serve_profile_find("ar"),
                              .bind_address = "127.0.0.1",
                              .port = 8080,
                              .cohort_wait_ms = 2,
@@ -77,11 +132,10 @@ static int ifn_serve_option_hash(const char *name) {
     return 0;
 }
 
-int ifn_serve_options_hashes(const char *profile) {
+int ifn_serve_options_hashes(const ifn_serve_profile *profile) {
     return ifn_serve_option_hash("INKLEBERRY_TOKENIZER_SHA256") ||
            ifn_serve_option_hash("INKLEBERRY_WEIGHTS_SHA256") ||
-           (strcmp(profile, "ar") && strcmp(profile, "small") &&
-            ifn_serve_option_hash("INKLEBERRY_MTP_SHA256"));
+           (profile->mtp_weight_profile && ifn_serve_option_hash("INKLEBERRY_MTP_SHA256"));
 }
 
 static int ifn_serve_option_regular(const char *path) {
@@ -157,22 +211,22 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
         return ifn_serve_option_error("prefill slices require refill");
     if (o->refill && !o->throughput)
         return ifn_serve_option_error("refill requires throughput policy");
-    if (!strcmp(o->profile, "small")) {
-        if (!o->refill || o->prefill_slices || o->vision || o->prefix_cache || o->tools ||
-            (!o->key && !o->gateway_managed) || o->context_tokens > 8704)
-            return ifn_serve_option_error(
-                "experimental Small requires a key or explicit gateway mode, text "
-                "throughput, refill, no slices and context <= 8704");
-        return 0;
-    }
-    if (o->throughput &&
-        ((strcmp(o->profile, "ar") && strcmp(o->profile, "mtp1")) || o->prefix_cache))
-        return ifn_serve_option_error("throughput requires ar or mtp1 and disabled prefix cache");
-    if (!strcmp(o->profile, "mtp1") && (!o->throughput || o->refill || o->prefill_slices))
-        return ifn_serve_option_error("mtp1 requires fixed throughput without refill or slices");
-    if (o->vision && (strcmp(o->profile, "ar") || o->throughput || o->prefix_cache || o->refill ||
-                      o->prefill_slices))
+    const ifn_serve_profile *p = o->profile;
+    if (!p)
+        return ifn_serve_option_error("INKLEBERRY_SERVE_PROFILE");
+    if (o->throughput ? (!p->batch_profile || o->prefix_cache) : !p->latency)
+        return ifn_serve_option_error("unsupported policy or prefix cache for profile");
+    if ((o->refill && !p->refill) || (!o->refill && p->require_refill) ||
+        (o->prefill_slices && !p->slices))
+        return ifn_serve_option_error("unsupported refill or prefill slicing for profile");
+    if (o->vision && (!p->vision || o->throughput || o->prefix_cache))
         return ifn_serve_option_error("vision requires ar, latency, no prefix/refill");
+    if ((o->tools && !p->tools) || (o->prefix_cache && !p->prefix_cache))
+        return ifn_serve_option_error("unsupported tools or prefix cache for profile");
+    if (p->max_context && o->context_tokens > p->max_context)
+        return ifn_serve_option_error("context exceeds profile limit");
+    if (p->model->require_auth && !o->key && !o->gateway_managed)
+        return ifn_serve_option_error("profile requires a key or explicit gateway mode");
     return 0;
 }
 
@@ -268,9 +322,8 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
     o->provider = provider;
     const char *profile = getenv("INKLEBERRY_SERVE_PROFILE");
     if (profile)
-        o->profile = profile;
-    if (strcmp(o->profile, "ar") && strcmp(o->profile, "fixed") && strcmp(o->profile, "adaptive") &&
-        strcmp(o->profile, "mtp1"))
+        o->profile = ifn_serve_profile_find(profile);
+    if (!o->profile || !o->profile->model->packaged)
         return ifn_serve_option_error("INKLEBERRY_SERVE_PROFILE");
     if (ifn_serve_options_policy(o))
         return -1;
@@ -279,7 +332,7 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
     if (ifn_serve_options_hashes(o->profile) || !o->model || o->model[0] != '/')
         return ifn_serve_option_error("INKLEBERRY_SERVE_MODEL / artifact hashes");
     const char *files[] = {"tokenizer.json", "model-00001-of-00001.safetensors", "mtp.safetensors"};
-    for (unsigned i = 0; i < (strcmp(o->profile, "ar") ? 3u : 2u); i++) {
+    for (unsigned i = 0; i < (o->profile->mtp_weight_profile ? 3u : 2u); i++) {
         char path[4096];
         int n = snprintf(path, sizeof path, "%s/%s", o->model, files[i]);
         if (n < 0 || (size_t)n >= sizeof path || !ifn_serve_option_regular(path))

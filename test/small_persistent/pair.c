@@ -217,7 +217,9 @@ int main(int argc, char **argv) {
     fclose(f);
     ifn_small_mapped *m = calloc(1, sizeof *m);
     ifn_pair *p = calloc(1, sizeof *p);
-    int bad = !m || !p || ifn_small_map(m, argv[1], NULL) || ifn_pair_open(p, m, pinned, NULL);
+    ifn_small_plan plan;
+    int bad = !m || !p || ifn_small_map(m, argv[1], NULL) || ifn_execution_plan(2, pinned, &plan) ||
+              ifn_pair_open(p, m, &plan, NULL);
     puts(bad ? "initialization failed" : "prepared");
     ifn_small_cohort c = {p,
                           IFN_P1_PROMPT,

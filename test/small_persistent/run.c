@@ -202,7 +202,9 @@ int main(int argc, char **argv) {
         options.context = &outstanding;
         options.allocate = ifn_trial_allocate;
         options.release = ifn_trial_release;
-        status = ifn_prepare(w, m, count == -1 ? &options : NULL, count < 0 ? -count : 0);
+        ifn_small_plan plan;
+        status = ifn_execution_plan(1, false, &plan) ||
+                 ifn_prepare(w, m, count == -1 ? &options : NULL, &plan, count < 0 ? -count : 0);
         printf("prepare=%.4f status=%d", ifn_now() - t, status);
         if (count < 0)
             status = !(status && w->injected == -count);

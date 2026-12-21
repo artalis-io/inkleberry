@@ -9,11 +9,11 @@
 #include "internal.h"
 
 #ifdef IFN_SMALL_WIDE_WORKER
-enum { IFN_P1_PROMPT = 21800 };
+enum { IFN_P1_PROMPT = IFN_SMALL_WIDE_PROMPT_LIMIT };
 #else
-enum { IFN_P1_PROMPT = 8192 };
+enum { IFN_P1_PROMPT = IFN_SMALL_PILOT_PROMPT_LIMIT };
 #endif
-enum { IFN_P1_OUTPUT = 512, IFN_P1_CONTEXT = IFN_P1_PROMPT + IFN_P1_OUTPUT };
+enum { IFN_P1_OUTPUT = IFN_SMALL_DECODE_LIMIT, IFN_P1_CONTEXT = IFN_P1_PROMPT + IFN_P1_OUTPUT };
 _Static_assert((int)IFN_P1_PROMPT <= (int)IFN_SMALL_PROMPT_ROWS &&
                    (int)IFN_P1_CONTEXT <= (int)IFN_SMALL_MAX_PROMPT,
                "worker exceeds compiled prompt or sequence bounds");
@@ -212,50 +212,31 @@ static int ifn_worker_close(ifn_executor *w) {
 static ifn_status ifn_evaluate_one(void *, const int *, size_t, int *);
 static ifn_status ifn_reset_one(void *);
 
-static ifn_small_requirements ifn_worker_requirements(void) {
-    const size_t mib = 1u << 20;
-    /* 8K qualification profile. Charge head and dense banks, prefill
-     * scratch and vendor headroom separately. No second host expert copy. */
-    ifn_small_requirements req = {IFN_P1_CONTEXT,
-                                  8192 * mib,
-                                  0,
-                                  16 * mib,
-                                  {{3400, 560, 8192 * mib, 7168 * mib, 1024 * mib},
-                                   {3400, 640, 6144 * mib, 7168 * mib, 1024 * mib}}};
-#ifdef IFN_SMALL_WIDE_WORKER
-    /* Fixed two-history lab profile. The projection tile is already allocated
-     * for 22016 rows. Only the resident frame bank scales with prompt length
-     * here. The planner accounts for both KV histories separately. */
-    const size_t extra = (IFN_P1_PROMPT - 8192u) * IFN_SMALL_WIDTH * sizeof(float);
-    req.device[0].workspace += extra * (1 + IFN_SMALL_HALF / IFN_SMALL_BLOCK);
-    req.device[1].workspace += extra * (1 + IFN_SMALL_BLOCKS);
-    req.device[0].nvfp4_slots = req.device[1].nvfp4_slots = 3100;
-    req.device[0].mxfp8_slots = 504;
-    req.device[1].mxfp8_slots = 552;
-    req.host_fixed = 9 * 1024 * mib;
-#endif
-    return req;
+static ifn_status ifn_execution_plan(size_t lanes, bool pinned, ifn_small_plan *plan) {
+    return ifn_small_plan_persistent(IFN_P1_PROMPT, lanes, pinned, plan);
 }
 
-static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_options *options,
-                       int fail) {
-    const size_t mib = 1u << 20;
+static ifn_status ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_options *options,
+                              const ifn_small_plan *plan, int fail) {
     const int cpu[14] = {4, 12, 28, 36, 44, 52, 60, 5, 13, 29, 37, 45, 53, 61};
-    ifn_small_requirements req = ifn_worker_requirements();
-    ifn_small_limits limits = {10ull << 30, 16 * mib, {0, 0}};
-    if (w->ready || w->model)
-        return -1;
+    if (w->ready || w->model || !plan || plan->context != IFN_P1_CONTEXT)
+        return IFN_INVALID_ARGUMENT;
     if (ifn_options_resolve(options, &w->allocator))
-        return -1;
-    w->model = m;
-    w->inject_layer = -1;
+        return IFN_INVALID_ARGUMENT;
+    /* Admission fixed the layout. Refresh only volatile device availability
+     * before acquiring either stripe, including both histories for a pair. */
+    ifn_small_limits live = plan->peak;
     for (int g = 0; g < 2; g++) {
         size_t total;
-        if (cudaSetDevice(g) || cudaMemGetInfo(&limits.device[g], &total))
-            return -1;
+        if (cudaSetDevice(g) || cudaMemGetInfo(&live.device[g], &total))
+            return IFN_GPU_ERROR;
     }
-    if (ifn_small_plan_striped(&req, &limits, &w->plan))
-        return -1;
+    ifn_status rc = ifn_small_plan_check(plan, &live);
+    if (rc)
+        return rc;
+    w->plan = *plan;
+    w->model = m;
+    w->inject_layer = -1;
     w->sequence.lane = ifn_small_text_create_post(IFN_P1_CONTEXT, "cpu-avx2-fp32-v1", IFN_SMALL_HALF);
     w->scratch =
         w->allocator.allocate(w->allocator.context, 2ull * IFN_P1_PROMPT * sizeof *w->scratch);
@@ -265,9 +246,9 @@ static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_opt
     if (fail == 1 && w->scratch && !w->final)
         w->injected = 1;
     if (!w->sequence.lane || !w->scratch || !w->final)
-        return -1;
+        return IFN_GPU_ERROR;
     if (ifn_small_frames_create(&w->sequence.frames, IFN_P1_PROMPT))
-        return -1;
+        return IFN_GPU_ERROR;
     for (int g = 0; g < 2; g++) {
         ifn_stripe *s = w->stripe + g;
         s->gpu = g;
@@ -278,31 +259,39 @@ static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_opt
             ifn_small_cuda_dense_bind_constants(w->sequence.state[g], &w->dense[g]) ||
             ifn_small_cuda_attention_post(w->sequence.state[g]) ||
             ifn_stage_open(&s->team, cpu + 7 * g) || cudaSetDevice(g))
-            return -1;
+            return IFN_GPU_ERROR;
         if (fail == 2 + g) {
             w->injected = fail;
-            return -1;
+            return IFN_GPU_ERROR;
         }
         for (int i = 0; i < 2; i++) {
             ifn_slot_pool *p = s->pool + i;
-            p->capacity = i ? req.device[g].mxfp8_slots : req.device[g].nvfp4_slots;
             const size_t *b = m->expert[i ? IFN_SMALL_NV_LAYERS : 0][0].bytes;
-            p->stride = b[0] + b[1] + b[2] + b[3];
+            size_t stride = 0, bytes;
+            for (int part = 0; part < 4; ++part)
+                if (!ifn_size_add(stride, b[part], &stride))
+                    return IFN_LIMIT;
+            if (stride != plan->stride[i] || !plan->slots[g][i] ||
+                plan->slots[g][i] > sizeof p->key / sizeof p->key[0] ||
+                !ifn_size_mul(plan->slots[g][i], stride, &bytes))
+                return IFN_LIMIT;
+            p->capacity = (unsigned)plan->slots[g][i];
+            p->stride = stride;
             memset(p->key, -1, sizeof p->key);
-            if (cudaMalloc((void **)&p->base, p->capacity * p->stride))
-                return -1;
+            if (cudaMalloc((void **)&p->base, bytes))
+                return IFN_GPU_ERROR;
         }
         for (int l = IFN_SMALL_HALF * g; l < IFN_SMALL_HALF * (g + 1); l++) {
             size_t bytes = IFN_SMALL_EXPERTS * IFN_SMALL_WIDTH * 2;
             if (cudaMalloc((void **)&w->router[l], bytes) ||
                 cudaMemcpy(w->router[l], m->layer[l][22], bytes, cudaMemcpyHostToDevice))
-                return -1;
+                return IFN_GPU_ERROR;
         }
     }
     for (int i = 0; i < 2; i++) {
         int id = ifn_small_cuda_fixed_algorithm(w->stripe[0].work, i);
         if (id < 0 || id != ifn_small_cuda_fixed_algorithm(w->stripe[1].work, i))
-            return -1;
+            return IFN_GPU_ERROR;
     }
     w->greedy = (ifn_small_greedy){w,
                                    IFN_P1_PROMPT,
@@ -314,7 +303,7 @@ static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_opt
                                    false,
                                    false};
     w->ready = true;
-    return 0;
+    return IFN_OK;
 }
 
 static ifn_status ifn_step(ifn_executor *w, const int *tokens, size_t n) {

@@ -3,6 +3,14 @@
 #include <stdio.h>
 
 int main(int argc, char **argv) {
+    if (argc == 3) {
+        const ifn_serve_profile *p = ifn_serve_profile_find(argv[2]);
+        if (!p)
+            return 2;
+        printf("%s %s %s %u %d\n", p->model->alias, p->batch_profile ? p->batch_profile : "-",
+               p->mtp_weight_profile ? p->mtp_weight_profile : "-", p->draft_tokens, p->adaptive);
+        return 0;
+    }
     if (argc != 2)
         return 2;
     ifn_serve_options options;

@@ -69,7 +69,9 @@ static int ifn_teardown_trial(ifn_small_mapped *m) {
     ifn_options options;
     ifn_small_worker *owner = NULL;
     target = NULL;
-    if (ifn_options_resolve(NULL, &options) || ifn_small_worker_open(&owner, m, &options))
+    ifn_small_plan plan;
+    if (ifn_options_resolve(NULL, &options) || ifn_small_worker_plan(&plan) ||
+        ifn_small_worker_open(&owner, m, &plan, &options))
         return 1;
     if (ifn_small_worker_close(&owner) != IFN_GPU_ERROR || !owner || release_status ||
         ifn_small_worker_close(&owner) != IFN_GPU_ERROR || !owner || closes != 1)
@@ -85,7 +87,8 @@ static int ifn_trial(ifn_executor *w, ifn_small_mapped *m) {
     ifn_small_request r = {ids, operation == IFN_COPY ? 2 : 1, &output, 1};
     injected = 0;
     target = NULL;
-    int bad = ifn_prepare(w, m, NULL, 0);
+    ifn_small_plan plan;
+    int bad = ifn_execution_plan(1, false, &plan) || ifn_prepare(w, m, NULL, &plan, 0);
     if (!bad) {
         target = operation == IFN_RESET ? w->sequence.state[device] : w->stripe[device].work;
         ifn_status st = ifn_small_generate(&w->greedy, &r);

@@ -5,12 +5,16 @@
 #include "small/mapped.h"
 #include "small/plan.h"
 
-enum { IFN_SMALL_INPUT_LIMIT = 8192, IFN_SMALL_OUTPUT_LIMIT = 512, IFN_SMALL_DEVICE_NAMES = 84 };
+enum {
+    IFN_SMALL_INPUT_LIMIT = IFN_SMALL_PILOT_PROMPT_LIMIT,
+    IFN_SMALL_OUTPUT_LIMIT = IFN_SMALL_DECODE_LIMIT,
+    IFN_SMALL_DEVICE_NAMES = 84
+};
 typedef struct ifn_small_worker ifn_small_worker;
 ifn_status ifn_small_worker_devices(char names[IFN_SMALL_DEVICE_NAMES]);
 ifn_status ifn_small_worker_plan(ifn_small_plan *);
 ifn_status ifn_small_worker_open(ifn_small_worker **, const ifn_small_mapped *,
-                                 const ifn_options *);
+                                 const ifn_small_plan *, const ifn_options *);
 ifn_status ifn_small_worker_step(ifn_small_worker *, const int32_t *, size_t, int32_t *,
                                  bool (*)(void *), void *);
 ifn_status ifn_small_worker_retire(ifn_small_worker *);
