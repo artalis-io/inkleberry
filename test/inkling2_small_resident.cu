@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Standalone qualification only. Include the private Small dispatchers in
 // this translation unit so the benchmark needs no new production exports.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>

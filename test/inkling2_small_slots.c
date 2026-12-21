@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Isolated Linux qualification process. Fatal CUDA errors terminate the fixture.
-#include "inkling2_small_decode_stage.c"
+#include "../experimental/small/host/inkling2_small_decode_stage.c"
 #include <math.h>
 #include <stdio.h>
 #include <time.h>

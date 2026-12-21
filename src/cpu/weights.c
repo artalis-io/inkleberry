@@ -2,7 +2,7 @@
 #include "weights.h"
 #include "weight_decode.h"
 #include "inkling.h"
-#include "inkling_geometry.h"
+#include "mini_quant.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -30,7 +30,7 @@ ifn_status ifn_cpu_expert_bind(const ifn_inkling_checkpoint *checkpoint, unsigne
         (bank != IFN_CPU_EXPERT_W13 && bank != IFN_CPU_EXPERT_W2))
         return IFN_INVALID_ARGUMENT;
     ifn_cpu_expert_view view = {0};
-    view.nvfp4 = layer < IFN_INKLING_NVFP4_EXPERT_LAYERS;
+    view.nvfp4 = IFN_MINI_NVFP4_LAYER(layer);
     view.experts = IFN_INKLING_EXPERTS;
     view.rows = bank == IFN_CPU_EXPERT_W13 ? 2 * IFN_INKLING_INTERMEDIATE : IFN_INKLING_HIDDEN;
     view.columns = bank == IFN_CPU_EXPERT_W13 ? IFN_INKLING_HIDDEN : IFN_INKLING_INTERMEDIATE;
@@ -45,7 +45,7 @@ ifn_status ifn_cpu_expert_bind(const ifn_inkling_checkpoint *checkpoint, unsigne
     if (written < 0 || (size_t)written >= sizeof stem)
         return IFN_LIMIT;
 
-    view.weight_bytes = view.nvfp4 ? elements / 2 : elements;
+    view.weight_bytes = view.nvfp4 ? elements / IFN_NVFP4_VALUES_PER_BYTE : elements;
     view.scale_bytes = elements / width;
     const ifn_safetensors *file = ifn_inkling_main_file(checkpoint);
     ifn_status status = ifn_cpu_expert_tensor(file, stem, "", view.weight_bytes, &view.weights);

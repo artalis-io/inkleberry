@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Small qualification only. The peer may own all eight picks on all four rows.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include <vector>
 
 int main() {

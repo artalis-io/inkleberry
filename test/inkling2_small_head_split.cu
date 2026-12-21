@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Qualification only. Time one Small global attention row with 4+4 KV heads.
-#include "inkling2_small_cuda_attention.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_attention.cu"
 #include "inkling2_small_attention_fixture.cuh"
 #include <chrono>
 

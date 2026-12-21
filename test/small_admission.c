@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "small/small_checkpoint.h"
 #include "small/plan.h"
+#include "small/quant.h"
 #include "small/greedy.h"
 #include "small/mapped.h"
 #include "filesystem.h"
@@ -37,6 +38,8 @@ static void ifn_release_charge(void *ctx, unsigned key, size_t n) {
 }
 
 static int ifn_check_plan(void) {
+    IFN_CHECK(IFN_SMALL_NVFP4_LAYER(0) && IFN_SMALL_NVFP4_LAYER(39));
+    IFN_CHECK(!IFN_SMALL_NVFP4_LAYER(40) && !IFN_SMALL_NVFP4_LAYER(47));
     const size_t mib = 1024 * 1024;
     ifn_small_limits max = {SIZE_MAX, SIZE_MAX, {SIZE_MAX, SIZE_MAX}};
     ifn_small_requirements r = {
@@ -48,6 +51,7 @@ static int ifn_check_plan(void) {
     ifn_small_plan p;
     IFN_CHECK(ifn_small_plan_build(&r, &max, &p) == IFN_OK);
     IFN_CHECK(p.kv == 1536 * mib && p.convolution == 6488064);
+    IFN_CHECK(p.attention_scratch == 261783552);
     IFN_CHECK(p.expert_bytes[0] == 32 * 17915904);
     IFN_CHECK(p.expert_bytes[1] == 32 * (17915904 + 32845824));
     IFN_CHECK(p.peak.host == 148 * mib && p.peak.pinned == 16 * mib);

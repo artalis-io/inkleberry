@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Exhaustive finite E4M3 codes at every admitted exponent, both banks. */
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 
 static float ifn_decode_reference(unsigned code, int scale) {
     const int exponent = (code >> 3) & 15;

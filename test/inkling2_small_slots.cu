@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Standalone replay only. One private descriptor packet and prompt workspace per slot.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include <algorithm>
 #include <numeric>
 #include <cstring>

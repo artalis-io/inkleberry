@@ -814,7 +814,7 @@ contributes 19,712 values per layer (Q and gate 6,144 each, K and V
 1,024 each, relative 768, output 4,608). The last eight positions use
 the short path. All eligible dimensions align with the 256-thread grid.
 
-[Our numerical experiment](../../test/inkling2_small_dense_tc.cuh)
+[Our numerical experiment](../../experimental/small/cuda/inkling2_small_dense_tc.cuh)
 forms three BF16 operands and 32 partial dot products per operand.
 Each final scalar therefore has 96 FP32 intermediates. That means
 **7.918 TB written to temporary products and 7.918 TB read back**
@@ -898,10 +898,10 @@ cumulative seconds respectively. None of these durations should
 be added to the wall-time partition above.
 
 Traffic was unchanged at 243.931 GB H2D, 83.703 GB D2H and
-97.690 GB peer. The [frame fixture](../../test/inkling2_small_resident.cuh)
+97.690 GB peer. The [frame fixture](../../experimental/small/cuda/inkling2_small_resident.cuh)
 returns rows through host memory to the
-[attention](../../test/inkling2_small_cuda_attention.cu) and
-[expert](../../test/inkling2_small_cuda_projections.cu) fixtures,
+[attention](../../experimental/small/cuda/inkling2_small_cuda_attention.cu) and
+[expert](../../experimental/small/cuda/inkling2_small_cuda_projections.cu) fixtures,
 which also return outputs through host memory. Counting FP32 rows
 at width 4,608 gives 25.716 GB for 64 attention input branches
 and 19.287 GB each for attention output, expert input and expert
@@ -1449,7 +1449,7 @@ backed windows separately from fully backed repeats.
 
 ## Bounded asynchronous recycled-slot uploads
 
-[Small experiment 52f5610](../../test/inkling2_small_cuda_projections.cu).
+[Small experiment 52f5610](../../experimental/small/cuda/inkling2_small_cuda_projections.cu).
 Maya [queues uploads and waits by group](https://github.com/mw00/project-maya/blob/ef17e5a72d8a4435b59d478e23581a5132f50cf5/src/ik2/ik2_main.cu#L1443-L1518).
 Our hypothesis was that wave-level copy dependencies could hide a
 substantial share of the 3.272 s exposed in the preceding trace.

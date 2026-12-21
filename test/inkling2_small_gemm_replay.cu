@@ -2,7 +2,7 @@
 // Diagnostic only. Replay a histogram of real single-component expert
 // group sizes with synthetic weights, without touching either model.
 #include <cuda_fp16.h>
-#include "inkling2_small_fixed_gemm.cuh"
+#include "../experimental/small/cuda/inkling2_small_fixed_gemm.cuh"
 #include "inkling2_small_gemm_replay.cuh"
 #include <cstring>
 

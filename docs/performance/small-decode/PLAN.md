@@ -2373,7 +2373,7 @@ Revisit dec17MapProfile at 8,192 input and 127 subsequent transitions.
 The library hashes start with 3fbad19eb6ed (device) and e6cab98dece7
 (host). Identify the one-row BF16 path using
 [cuda/kernels_gemv.cu](../../../cuda/kernels_gemv.cu) and the
-[attention launches](../../../test/inkling2_small_cuda_attention.cu).
+[attention launches](../../../experimental/small/cuda/inkling2_small_cuda_attention.cu).
 A 128-thread block produces four outputs. The head has two padded
 lanes on the last block. Charge only actual checkpoint elements.
 

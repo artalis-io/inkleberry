@@ -4,6 +4,11 @@
 #include <math.h>
 #include <string.h>
 
+/* The shared loop assumes these dimensions. Scratch remains per entry point. */
+_Static_assert(IFN_CPU_HEAD == IFN_SMALL_MODEL_HEAD && IFN_CPU_REL == IFN_SMALL_MODEL_REL &&
+                   IFN_CPU_WINDOW == IFN_SMALL_MODEL_WINDOW && IFN_INKLING_KV == IFN_SMALL_MODEL_KV,
+               "shared attention layout mismatch");
+
 static ifn_status ifn_cpu_clip(float *x, const uint8_t *scales, size_t count, float threshold,
                                float multiplier) {
     for (size_t i = 0; scales && i < count; ++i) {

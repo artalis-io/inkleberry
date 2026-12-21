@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Compare all router logits, including odd tails before top-k can hide drift.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include <cstdio>
 #include <cstring>
 

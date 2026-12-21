@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #ifndef IFN_SMALL_PERSISTENT_EXECUTOR_H
 #define IFN_SMALL_PERSISTENT_EXECUTOR_H
-/* Build beside the exact generated P0 host source. Its private forward is
- * called directly so callbacks can borrow the worker without global state. */
+/* The private forward is called directly so callbacks can borrow the worker without global state. */
 #include "text.c"
 #include "cache.h"
 #include "small/plan.h"
@@ -30,7 +29,7 @@ typedef struct {
     ifn_options allocator;
     ifn_stripe stripe[2];
     void *dense[2];
-    uint8_t *router[48];
+    uint8_t *router[IFN_SMALL_LAYERS];
     ifn_sequence sequence;
     ifn_small_route routes[IFN_P1_PROMPT];
     ifn_small_text_weights text[IFN_P1_PROMPT];
@@ -91,14 +90,14 @@ static ifn_status ifn_unused_conv(void *ctx, const uint8_t *t, const float *s, s
 static ifn_status ifn_attend(void *ctx, const uint8_t *const *a, const float *const *b, size_t l,
                              size_t p, float *out) {
     ifn_executor *w = ctx;
-    return ifn_small_cuda_attention_step(w->sequence.state[l >= 24], a, b, l, p, out) ? IFN_FORMAT
+    return ifn_small_cuda_attention_step(w->sequence.state[l >= IFN_SMALL_HALF], a, b, l, p, out) ? IFN_FORMAT
                                                                                       : IFN_OK;
 }
 
 static ifn_status ifn_attend_rows(void *ctx, const uint8_t *const *a, const float *const *b,
                                   size_t l, size_t p, float *out, size_t rows) {
     ifn_executor *w = ctx;
-    return ifn_small_cuda_attention_device_rows(w->sequence.state[l >= 24], a, b, l, p, out, rows)
+    return ifn_small_cuda_attention_device_rows(w->sequence.state[l >= IFN_SMALL_HALF], a, b, l, p, out, rows)
                ? IFN_FORMAT
                : IFN_OK;
 }
@@ -112,7 +111,7 @@ static ifn_status ifn_head(void *ctx, const uint8_t *weights, size_t rows, const
 static ifn_status ifn_prompt_apply(ifn_executor *w, size_t l, const uint8_t *bias,
                                    float *rows, size_t count, const uint8_t *taps, size_t pos,
                                    ifn_small_post *post, void *state) {
-    int g = l >= 24;
+    int g = l >= IFN_SMALL_HALF;
     ifn_stripe *s = w->stripe + g, *peer = w->stripe + 1 - g;
     if (ifn_small_cuda_prompt_device_routes(s->work, l, w->router[l], bias, rows, w->routes,
                                             count) ||
@@ -141,7 +140,7 @@ static ifn_status ifn_prompt_post(void *ctx, size_t l, const uint8_t *weights, c
     (void)weights;
     ifn_executor *w = ctx;
     return ifn_prompt_apply(w, l, bias, rows, count, taps, pos, ifn_small_cuda_mlp_post,
-                            w->sequence.state[l >= 24]);
+                            w->sequence.state[l >= IFN_SMALL_HALF]);
 }
 
 static ifn_status ifn_decode_post(void *ctx, size_t l, const uint8_t *weights, const uint8_t *bias,
@@ -149,7 +148,7 @@ static ifn_status ifn_decode_post(void *ctx, size_t l, const uint8_t *weights, c
                                   int *grouped, const uint8_t *taps, size_t pos) {
     (void)weights;
     ifn_executor *w = ctx;
-    int g = l >= 24;
+    int g = l >= IFN_SMALL_HALF;
     ifn_stripe *s = w->stripe + g, *peer = w->stripe + 1 - g;
     ifn_small_route route;
     if (ifn_small_cuda_solo_stripe(s->work, peer->work, l, w->router[l], bias, source, &route,
@@ -198,7 +197,7 @@ static int ifn_worker_close(ifn_executor *w) {
         for (int i = 0; i < 2; i++)
             if (s->pool[i].base)
                 failed |= cudaFree(s->pool[i].base);
-        for (int i = 24 * g; i < 24 * g + 24; i++)
+        for (int i = IFN_SMALL_HALF * g; i < IFN_SMALL_HALF * (g + 1); i++)
             if (w->router[i])
                 failed |= cudaFree(w->router[i]);
     }
@@ -257,7 +256,7 @@ static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_opt
     }
     if (ifn_small_plan_striped(&req, &limits, &w->plan))
         return -1;
-    w->sequence.lane = ifn_small_text_create_post(IFN_P1_CONTEXT, "cpu-avx2-fp32-v1", 24);
+    w->sequence.lane = ifn_small_text_create_post(IFN_P1_CONTEXT, "cpu-avx2-fp32-v1", IFN_SMALL_HALF);
     w->scratch =
         w->allocator.allocate(w->allocator.context, 2ull * IFN_P1_PROMPT * sizeof *w->scratch);
     if (w->scratch)
@@ -274,7 +273,7 @@ static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_opt
         s->gpu = g;
         if (ifn_small_cuda_expert_create(g, &s->work) || ifn_small_cuda_routes_enable(s->work) ||
             ifn_small_cuda_prompt_reuse(s->work, 4) ||
-            ifn_small_cuda_sequence_create_range(g, IFN_P1_CONTEXT, 24 * g, 24 * g + 24, 0,
+            ifn_small_cuda_sequence_create_range(g, IFN_P1_CONTEXT, IFN_SMALL_HALF * g, IFN_SMALL_HALF * (g + 1), 0,
                                                  &w->sequence.state[g]) ||
             ifn_small_cuda_dense_bind_constants(w->sequence.state[g], &w->dense[g]) ||
             ifn_small_cuda_attention_post(w->sequence.state[g]) ||
@@ -287,14 +286,14 @@ static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_opt
         for (int i = 0; i < 2; i++) {
             ifn_slot_pool *p = s->pool + i;
             p->capacity = i ? req.device[g].mxfp8_slots : req.device[g].nvfp4_slots;
-            const size_t *b = m->expert[i ? 40 : 0][0].bytes;
+            const size_t *b = m->expert[i ? IFN_SMALL_NV_LAYERS : 0][0].bytes;
             p->stride = b[0] + b[1] + b[2] + b[3];
             memset(p->key, -1, sizeof p->key);
             if (cudaMalloc((void **)&p->base, p->capacity * p->stride))
                 return -1;
         }
-        for (int l = 24 * g; l < 24 * g + 24; l++) {
-            size_t bytes = 384 * 4608 * 2;
+        for (int l = IFN_SMALL_HALF * g; l < IFN_SMALL_HALF * (g + 1); l++) {
+            size_t bytes = IFN_SMALL_EXPERTS * IFN_SMALL_WIDTH * 2;
             if (cudaMalloc((void **)&w->router[l], bytes) ||
                 cudaMemcpy(w->router[l], m->layer[l][22], bytes, cudaMemcpyHostToDevice))
                 return -1;

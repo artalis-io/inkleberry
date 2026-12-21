@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "mapped.h"
+#include "quant.h"
 #include "internal.h"
 #include "small_checkpoint.h"
 #include "sha256.h"
@@ -12,7 +13,7 @@ static const uint8_t *ifn_named(ifn_small_mapped *m, int layer, const char *name
                       : snprintf(key, sizeof key, "model.llm.layers.%d.%s", layer, name);
     if (n < 1 || (size_t)n >= sizeof key)
         return NULL;
-    for (int i = 0; i < 24; i++) {
+    for (int i = 0; i < IFN_SMALL_MODEL_SHARDS; i++) {
         const void *address;
         size_t bytes;
         if (!ifn_safetensors_named_data(m->shard[i], key, &address, &bytes))
@@ -22,7 +23,7 @@ static const uint8_t *ifn_named(ifn_small_mapped *m, int layer, const char *name
 }
 
 static bool ifn_layer_map(ifn_small_mapped *m, int l) {
-    bool dyn = l % 6 == 5;
+    bool dyn = l % IFN_SMALL_MODEL_BLOCK == IFN_SMALL_MODEL_BLOCK - 1;
     char query[80], mlp[80];
     snprintf(query, sizeof query, "attn_res.attn_queries.%d", l - 1);
     snprintf(mlp, sizeof mlp, "attn_res.mlp_queries.%d", l);
@@ -50,24 +51,27 @@ static bool ifn_layer_map(ifn_small_mapped *m, int l) {
                            "mlp_sconv.weight",
                            "mlp.gate.weight",
                            "mlp.gate.bias"};
-    for (int i = 0; i < 24; i++) {
+    _Static_assert(sizeof names / sizeof *names == IFN_SMALL_MODEL_LAYER_WEIGHTS, "layer binding");
+    for (int i = 0; i < IFN_SMALL_MODEL_LAYER_WEIGHTS; i++) {
         if (names[i] && !(m->layer[l][i] = ifn_named(m, i == 14 || i == 19 ? -1 : l, names[i], 0)))
             return false;
     }
     for (int bank = 0; bank < 2; bank++) {
         const char *suffix[] = {"", "_scale", "_amax", "_outer_scale_denominator"};
         const uint8_t *data[4];
-        bool nv = l < 40;
-        size_t elements = 4608u * (bank ? 2304u : 4608u);
-        size_t stride[] = {elements / (nv ? 2 : 1), elements / (nv ? 16 : 32), 4, 4};
+        bool nv = IFN_SMALL_NVFP4_LAYER(l);
+        size_t elements = (size_t)IFN_SMALL_MODEL_HIDDEN *
+                          (bank ? IFN_SMALL_MODEL_INTERMEDIATE : 2 * IFN_SMALL_MODEL_INTERMEDIATE);
+        size_t stride[] = {elements / (nv ? IFN_NVFP4_VALUES_PER_BYTE : 1),
+                           elements / (nv ? IFN_NVFP4_BLOCK_VALUES : IFN_MXFP8_BLOCK_VALUES), 4, 4};
         for (int i = 0; i < (nv ? 4 : 2); i++) {
             char key[96];
             snprintf(key, sizeof key, "mlp.experts.%s_weight%s", bank ? "w2" : "w13", suffix[i]);
-            data[i] = ifn_named(m, l, key, stride[i] * (i == 3 ? 1 : 384));
+            data[i] = ifn_named(m, l, key, stride[i] * (i == 3 ? 1 : IFN_SMALL_MODEL_EXPERTS));
             if (!data[i])
                 return false;
         }
-        for (int e = 0; e < 384; e++) {
+        for (int e = 0; e < IFN_SMALL_MODEL_EXPERTS; e++) {
             ifn_small_source *s = &m->expert[l][e];
             for (int i = 0; i < 2; i++) {
                 s->part[2 * bank + i] = data[i] + stride[i] * e;
@@ -87,7 +91,7 @@ static bool ifn_layer_map(ifn_small_mapped *m, int l) {
 }
 
 void ifn_small_unmap(ifn_small_mapped *m) {
-    for (int i = 23; i >= 0; i--)
+    for (int i = IFN_SMALL_MODEL_SHARDS - 1; i >= 0; i--)
         ifn_safetensors_close(m->shard[i]);
     memset(m, 0, sizeof *m);
 }
@@ -115,7 +119,7 @@ ifn_status ifn_small_map(ifn_small_mapped *m, const char *dir, const ifn_options
     memset(m, 0, sizeof *m);
     size_t n;
     const ifn_small_pin *pin = ifn_small_checkpoint_pins(&n);
-    if (n != 28)
+    if (n != IFN_SMALL_MODEL_SHARDS + 4)
         return IFN_FORMAT;
     for (int i = 0; i < 4; i++) {
         ifn_small_inventory inventory;
@@ -123,14 +127,14 @@ ifn_status ifn_small_map(ifn_small_mapped *m, const char *dir, const ifn_options
         if (st)
             return st;
     }
-    ifn_status result[24];
+    ifn_status result[IFN_SMALL_MODEL_SHARDS];
     /* Each shard owns its descriptor. Custom allocators need not be thread-safe. */
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic) num_threads(16) if (!o)
 #endif
-    for (int i = 0; i < 24; i++)
+    for (int i = 0; i < IFN_SMALL_MODEL_SHARDS; i++)
         result[i] = ifn_map_one(dir, pin + 4 + i, o, &m->shard[i]);
-    for (int i = 0; i < 24; i++)
+    for (int i = 0; i < IFN_SMALL_MODEL_SHARDS; i++)
         if (result[i]) {
             ifn_small_unmap(m);
             return result[i];
@@ -141,7 +145,7 @@ ifn_status ifn_small_map(ifn_small_mapped *m, const char *dir, const ifn_options
     m->final = ifn_named(m, -1, "norm.weight", 0);
     m->head = ifn_named(m, -1, "unembed.weight", 0);
     bool ok = m->embed && m->norm && m->query && m->final && m->head;
-    for (int i = 0; i < 48 && ok; i++)
+    for (int i = 0; i < IFN_SMALL_MODEL_LAYERS && ok; i++)
         ok = ifn_layer_map(m, i);
     if (!ok)
         ifn_small_unmap(m);

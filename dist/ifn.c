@@ -201,13 +201,17 @@ ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const ch
 
 
 
-/* src/model/inkling_geometry.h */
+/* src/model/mini_geometry.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_INKLING_GEOMETRY_H
-#define IFN_INKLING_GEOMETRY_H
+#ifndef IFN_MINI_GEOMETRY_H
+#define IFN_MINI_GEOMETRY_H
 /* Fixed Inkling-2-Mini anatomy, not a configurable model registry.
  * CUDA keeps its pinned constants; checked adapters assert agreement. */
 #define IFN_INKLING_HIDDEN 2304
+#define IFN_MINI_HEADS 24
+#define IFN_MINI_HEAD 128
+#define IFN_MINI_REL 16
+#define IFN_MINI_WINDOW 1024
 #define IFN_INKLING_QUERY 3072
 #define IFN_INKLING_KV 1024
 #define IFN_INKLING_RELATIVE 384
@@ -222,7 +226,6 @@ ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const ch
 #define IFN_INKLING_LOOP_START 6
 #define IFN_INKLING_LOOP_END 18
 #define IFN_INKLING_LOOP_PASSES 3
-#define IFN_INKLING_NVFP4_EXPERT_LAYERS 20
 #define IFN_INKLING_MTP_LAYERS 3
 #endif
 
@@ -2249,25 +2252,6 @@ ifn_status ifn_infer_request_complete(ifn_infer_request *, ifn_decode_stats *, i
 #endif
 
 
-/* src/model/inkling_quant.h */
-/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_INKLING_QUANT_H
-#define IFN_INKLING_QUANT_H
-
-
-/* Existing representation IDs are also the CUDA weight-kind IDs.
- * Exact retains the checkpoint's mixed expert formats, not full precision. */
-static inline unsigned ifn_inkling_expert_precision(ifn_weight_mode mode, unsigned layer) {
-    return layer < IFN_INKLING_NVFP4_EXPERT_LAYERS || mode == IFN_WEIGHT_NVFP4 ? IFN_WEIGHT_NVFP4
-                                                                               : IFN_WEIGHT_FP8;
-}
-
-static inline unsigned ifn_inkling_mtp_precision(ifn_weight_mode mode, uint32_t force_bf16) {
-    return mode == IFN_WEIGHT_EXACT || force_bf16 ? IFN_WEIGHT_EXACT : IFN_WEIGHT_NVFP4;
-}
-#endif
-
-
 /* src/core/json.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_JSON_H
@@ -2294,6 +2278,50 @@ bool ifn_json_literal(ifn_json value, const char *text);
 bool ifn_json_text(ifn_json value, const char *text);
 bool ifn_json_done(ifn_json *j);
 bool ifn_json_equal(ifn_json a, ifn_json b, unsigned depth);
+#endif
+
+
+/* src/model/mini_precision.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_MINI_PRECISION_H
+#define IFN_MINI_PRECISION_H
+
+
+/* src/model/mini_quant.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_MINI_QUANT_H
+#define IFN_MINI_QUANT_H
+
+#define IFN_MINI_NV_LAYERS 20
+
+#define IFN_MINI_NVFP4_LAYER(layer) ((layer) < IFN_MINI_NV_LAYERS)
+
+#endif
+
+
+/* Existing representation IDs are also the CUDA weight-kind IDs.
+ * Exact retains the checkpoint's mixed expert formats, not full precision. */
+static inline unsigned ifn_inkling_expert_precision(ifn_weight_mode mode, unsigned layer) {
+    return IFN_MINI_NVFP4_LAYER(layer) || mode == IFN_WEIGHT_NVFP4 ? IFN_WEIGHT_NVFP4
+                                                                   : IFN_WEIGHT_FP8;
+}
+
+static inline unsigned ifn_inkling_mtp_precision(ifn_weight_mode mode, uint32_t force_bf16) {
+    return mode == IFN_WEIGHT_EXACT || force_bf16 ? IFN_WEIGHT_EXACT : IFN_WEIGHT_NVFP4;
+}
+#endif
+
+
+/* src/core/quant_blocks.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_QUANT_BLOCKS_H
+#define IFN_QUANT_BLOCKS_H
+
+/* Stored expert weights only. One scale byte per complete block.
+ * These extents exclude auxiliary per-expert and per-bank scale metadata. */
+#define IFN_NVFP4_VALUES_PER_BYTE 2
+#define IFN_NVFP4_BLOCK_VALUES 16
+#define IFN_MXFP8_BLOCK_VALUES 32
 #endif
 
 
@@ -4398,6 +4426,7 @@ ifn_status ifn_render_user_prompt(const char *text, size_t bytes, ifn_thinking_e
  * No upload, quantization, device allocation or implicit optional-MTP fallback. */
 
 
+
 #include <stdio.h>
 #include <string.h>
 
@@ -4518,14 +4547,14 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
                      cols = j ? IFN_INKLING_INTERMEDIATE : IFN_INKLING_HIDDEN;
             char n[128];
             (void)snprintf(n, sizeof n, "%smlp.experts.%s_weight", p, banks[j]);
-            IFN_INKLING_LOCAL_S(
-                0, n, "", l < IFN_INKLING_NVFP4_EXPERT_LAYERS ? IFN_U8 : IFN_F8_E4M3,
-                IFN_INKLING_EXPERTS, rows, l < IFN_INKLING_NVFP4_EXPERT_LAYERS ? cols / 2 : cols);
-            IFN_INKLING_LOCAL_S(0, n, "_scale",
-                                l < IFN_INKLING_NVFP4_EXPERT_LAYERS ? IFN_F8_E4M3 : IFN_U8,
+            IFN_INKLING_LOCAL_S(0, n, "", IFN_MINI_NVFP4_LAYER(l) ? IFN_U8 : IFN_F8_E4M3,
                                 IFN_INKLING_EXPERTS, rows,
-                                l < IFN_INKLING_NVFP4_EXPERT_LAYERS ? cols / 16 : cols / 32);
-            if (l < IFN_INKLING_NVFP4_EXPERT_LAYERS) {
+                                IFN_MINI_NVFP4_LAYER(l) ? cols / IFN_NVFP4_VALUES_PER_BYTE : cols);
+            IFN_INKLING_LOCAL_S(0, n, "_scale", IFN_MINI_NVFP4_LAYER(l) ? IFN_F8_E4M3 : IFN_U8,
+                                IFN_INKLING_EXPERTS, rows,
+                                IFN_MINI_NVFP4_LAYER(l) ? cols / IFN_NVFP4_BLOCK_VALUES
+                                                        : cols / IFN_MXFP8_BLOCK_VALUES);
+            if (IFN_MINI_NVFP4_LAYER(l)) {
                 IFN_INKLING_LOCAL_S(0, n, "_amax", IFN_F32, IFN_INKLING_EXPERTS, 0, 0);
                 IFN_INKLING_LOCAL_S(0, n, "_outer_scale_denominator", IFN_F32, 1, 0, 0);
             }
@@ -5391,6 +5420,7 @@ ifn_status ifn_weights_read(ifn_gpu_weights *w, size_t index, uint64_t offset, v
 
 #include <math.h>
 
+
 #include <stdio.h>
 #include <string.h>
 
@@ -5568,13 +5598,16 @@ static void ifn_am_weights_recipe_ifn_weights_recipe_local_expert(ifn_gpu_weight
     char wn[160], sn[192], an[192], dn[192];
     (void)snprintf(wn, sizeof wn, "%smlp.experts.%s_weight", prefix, bank);
     (void)snprintf(sn, sizeof sn, "%s_scale", wn);
-    if (layer < IFN_INKLING_NVFP4_EXPERT_LAYERS) {
-        v->data = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", elements / 2);
-        v->scales = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / 16);
+    if (IFN_MINI_NVFP4_LAYER(layer)) {
+        v->data =
+            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", elements / IFN_NVFP4_VALUES_PER_BYTE);
+        v->scales =
+            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_NVFP4_BLOCK_VALUES);
         ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(w, 0, wn, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
-                                             elements / 2, false);
-        ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(
-            w, 0, sn, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales), elements / 16, false);
+                                             elements / IFN_NVFP4_VALUES_PER_BYTE, false);
+        ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(w, 0, sn,
+                                             ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales),
+                                             elements / IFN_NVFP4_BLOCK_VALUES, false);
         v->expert_scale =
             ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".expert_scale", IFN_INKLING_EXPERTS * 4);
         if (w->execute && w->status == IFN_OK) {
@@ -5609,20 +5642,25 @@ static void ifn_am_weights_recipe_ifn_weights_recipe_local_expert(ifn_gpu_weight
                                 sizeof scales, 0, w->stream),
                 "upload expert scales");
         }
-    } else if (w->config.mode != 2) {
+    } else if (w->config.mode != IFN_WEIGHT_NVFP4) {
         v->data = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", elements);
-        v->scales = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / 32);
+        v->scales =
+            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_MXFP8_BLOCK_VALUES);
         ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(w, 0, wn, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
                                              elements, false);
-        ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(
-            w, 0, sn, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales), elements / 32, false);
+        ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(w, 0, sn,
+                                             ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales),
+                                             elements / IFN_MXFP8_BLOCK_VALUES, false);
     } else {
         ifn_am_weights_recipe_ifn_weights_recipe_local_stage(w, 0, wn, 0, elements, false);
-        ifn_am_weights_recipe_ifn_weights_recipe_local_stage(w, 0, sn, elements, elements / 32, false);
+        ifn_am_weights_recipe_ifn_weights_recipe_local_stage(w, 0, sn, elements, elements / IFN_MXFP8_BLOCK_VALUES,
+                                       false);
         v->expert_scale =
             ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".expert_scale", IFN_INKLING_EXPERTS * 4);
-        v->data = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", elements / 2);
-        v->scales = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / 16);
+        v->data =
+            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", elements / IFN_NVFP4_VALUES_PER_BYTE);
+        v->scales =
+            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_NVFP4_BLOCK_VALUES);
         if (w->execute && w->status == IFN_OK)
             ifn_weight_backend_check(
                 w,

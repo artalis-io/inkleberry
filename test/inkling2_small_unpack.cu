@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Check every finite positive E4M3 scale (including zero) and packed
 // E2M1 byte against the scalar-store reference on both matrix shapes.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include <cstdio>
 #include <vector>
 

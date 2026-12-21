@@ -13,6 +13,27 @@ class Boundaries(unittest.TestCase):
         (root/'include/ifn.h').write_text('#include <stdint.h>\n')
         text='\n'.join('int '+name+'(void){return 0;}' for name in sorted(a.CONTROL_ROOTS))
         (root/'src/control.c').write_text(text)
+    def test_model_edges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path, header in [('src/model/mini/a.h', '../small/geometry.h'),
+                                 ('src/model/mini_quant.h', 'small/quant.h'),
+                                 ('src/core/quant_blocks.h', 'mini_precision.h'),
+                                 ('src/engine/small/a.c', 'mini/weights.h'),
+                                 ('src/model/small/b.h', 'mini_geometry.h'),
+                                 ('src/quant/a.h', 'model/geometry.h'),
+                                 ('cuda/a.cuh', '../test/fixture.h'),
+                                 ('experimental/small/a.c', 'docs/patch.h'),
+                                 ('src/cpu/a.c', 'serving/ifn_http.h')]:
+                p = root / path
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(f'#include "{header}"')
+                self.assertEqual(len(list(a.model_edges(root))), 1)
+                p.write_text('#include <stdint.h>')
+            self.assertEqual(list(a.model_edges(root)), [])
+            (root/'experimental/small/build.sh').write_text('patch <docs/old.patch')
+            self.assertEqual(len(list(a.model_edges(root))), 1)
+
     def test_clean_and_transitive_cycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.fixture(root)

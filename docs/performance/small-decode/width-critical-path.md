@@ -95,7 +95,7 @@ to scheduling. Queue time includes dependencies and runtime delay.
 | Long-auto | 4 | 735.0 | 17.12 | 1600 | 997 | 6.06 | 0.22 | 0.65 | 0.76 | 11.29 | 2.09 | 2.81 |
 | Long-plain | 1 | 156.0 | 4.27 | 1320 | 426 | 2.66 | 0.18 | 0.40 | 0.36 | 4.63 | 1.26 | 2.35 |
 
-[Stripe dispatch and join](../../../test/inkling2_small_cuda_ep.cuh)
+[Stripe dispatch and join](../../../experimental/small/cuda/inkling2_small_cuda_ep.cuh)
 publish routes on the owner, copy inputs to the peer, run separate
 expert waves, synchronize the peer before returning remote results,
 and restore slot order on the owner before reduction. Local work

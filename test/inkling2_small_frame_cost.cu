@@ -2,7 +2,7 @@
 // Timing sensitivity only. Frozen probabilities are specific to one input.
 // Include the actual standalone kernels. Compile with --default-stream per-thread --fmad=false.
 #define IFN_SMALL_SHORT_FRAME
-#include "inkling2_small_cuda_frame.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_frame.cu"
 #include <cstdlib>
 #include <random>
 #include <vector>

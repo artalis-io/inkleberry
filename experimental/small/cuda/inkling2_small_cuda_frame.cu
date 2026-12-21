@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Small frame arithmetic for shadow and resident prompt probes. */
-#include "inkling2_small_handoff.h"
+#include "../host/inkling2_small_handoff.h"
 #include <cuda_runtime.h>
 #include <chrono>
 #include <cmath>

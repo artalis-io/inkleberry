@@ -3,6 +3,7 @@
 #define IFN_SMALL_HANDOFF_H
 
 #include <stddef.h>
+#include "../../../src/model/small/geometry.h"
 
 #if defined(IFN_SMALL_DRAFT_2048) + defined(IFN_SMALL_DRAFT_1024) + defined(IFN_SMALL_DRAFT_256) > 1
 #error "Select one verifier capacity"
@@ -63,7 +64,7 @@ enum {
 #else
     IFN_SMALL_PROMPT_ROWS = 128,
 #endif
-    IFN_SMALL_WIDTH = 4608,
+    IFN_SMALL_WIDTH = IFN_SMALL_MODEL_HIDDEN,
 #if defined(IFN_SMALL_EXTENDED_PROMPT) && defined(IFN_SMALL_LONG_PROMPT)
     IFN_SMALL_MAX_DEVICE_CONTEXT = 32768 + 1,
     IFN_SMALL_MAX_PROMPT = 32768,
@@ -74,8 +75,8 @@ enum {
     IFN_SMALL_MAX_DEVICE_CONTEXT = 4096,
     IFN_SMALL_MAX_PROMPT = 1024,
 #endif
-    IFN_SMALL_LAYERS = 48,
-    IFN_SMALL_BLOCK = 6,
+    IFN_SMALL_LAYERS = IFN_SMALL_MODEL_LAYERS,
+    IFN_SMALL_BLOCK = IFN_SMALL_MODEL_BLOCK,
     IFN_SMALL_BLOCKS = IFN_SMALL_LAYERS / IFN_SMALL_BLOCK,
     IFN_SMALL_HALF = IFN_SMALL_LAYERS / 2
 };

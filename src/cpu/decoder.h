@@ -3,15 +3,16 @@
 #define IFN_CPU_DECODER_H
 #include "forward.h"
 #include "weights.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
+#include "small/geometry.h"
 
-#define IFN_CPU_HEADS 24
-#define IFN_CPU_HEAD 128
-#define IFN_CPU_REL 16
-#define IFN_CPU_WINDOW 1024
+#define IFN_CPU_HEADS IFN_MINI_HEADS
+#define IFN_CPU_HEAD IFN_MINI_HEAD
+#define IFN_CPU_REL IFN_MINI_REL
+#define IFN_CPU_WINDOW IFN_MINI_WINDOW
 #define IFN_CPU_H IFN_INKLING_HIDDEN
-#define IFN_CPU_SMALL_HIDDEN 4608
-#define IFN_CPU_SMALL_HEADS 48
+#define IFN_CPU_SMALL_HIDDEN IFN_SMALL_MODEL_HIDDEN
+#define IFN_CPU_SMALL_HEADS IFN_SMALL_MODEL_HEADS
 
 typedef struct {
     const uint8_t *down, *forget, *gain;

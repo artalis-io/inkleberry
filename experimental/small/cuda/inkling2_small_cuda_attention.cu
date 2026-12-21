@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * FP32 attention and per-sequence state for the standalone Small probe. */
-#include "inkling2_small_handoff.h"
+#include "../host/inkling2_small_handoff.h"
 #include "inkling2_small_cuda_post.cuh"
 #include "kernels.hpp"
 #ifdef IFN_SMALL_SHARED_QKV
@@ -89,6 +89,10 @@ constexpr int ifn_small_rel = 16;
 // Three convolution lags plus up to three rejected target inputs.
 constexpr int ifn_small_history_slots = 6;
 constexpr int ifn_small_window = 1024;
+static_assert(ifn_small_heads == IFN_SMALL_MODEL_HEADS &&
+              ifn_small_head == IFN_SMALL_MODEL_HEAD && ifn_small_kv == IFN_SMALL_MODEL_KV &&
+              ifn_small_rel == IFN_SMALL_MODEL_REL && ifn_small_window == IFN_SMALL_MODEL_WINDOW,
+              "Small attention layout mismatch");
 constexpr size_t ifn_small_matrix_bytes = size_t(ifn_small_q) * IFN_SMALL_WIDTH * 2;
 
 #if defined(IFN_SMALL_KEY_FIRST) && !defined(IFN_SMALL_PACK_GATE)

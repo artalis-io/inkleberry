@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "weights_internal.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
 #include "cuda_abi.h"
 #include "checked_cuda.h"
 

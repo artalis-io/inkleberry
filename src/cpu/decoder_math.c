@@ -106,10 +106,32 @@ ifn_status ifn_cpu_depth_normalized(const uint8_t *query, const float *const *st
             return status;
     }
     float max = -INFINITY;
+#ifdef IFN_CPU_DEPTH4
+    /* Independent rows, same channel order. Used only by the dual-GPU host. */
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        float a = 0, b = 0, c = 0, e = 0;
+        for (size_t d = 0; d < width; ++d) {
+            a += q[d] * states[i][d];
+            b += q[d] * states[i + 1][d];
+            c += q[d] * states[i + 2][d];
+            e += q[d] * states[i + 3][d];
+        }
+        scores[i] = a * scale;
+        scores[i + 1] = b * scale;
+        scores[i + 2] = c * scale;
+        scores[i + 3] = e * scale;
+    }
+    for (; i < count; ++i)
+        scores[i] = ifn_cpu_dot(q, states[i], width) * scale;
+    for (i = 0; i < count; ++i)
+        max = fmaxf(max, scores[i]);
+#else
     for (size_t i = 0; i < count; ++i) {
         scores[i] = ifn_cpu_dot(q, states[i], width) * scale;
         max = fmaxf(max, scores[i]);
     }
+#endif
     float total = 0.0f;
     for (size_t i = 0; i < count; ++i) {
         scores[i] = expf(scores[i] - max);

@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_INKLING_GEOMETRY_H
-#define IFN_INKLING_GEOMETRY_H
+#ifndef IFN_MINI_GEOMETRY_H
+#define IFN_MINI_GEOMETRY_H
 /* Fixed Inkling-2-Mini anatomy, not a configurable model registry.
  * CUDA keeps its pinned constants; checked adapters assert agreement. */
 #define IFN_INKLING_HIDDEN 2304
+#define IFN_MINI_HEADS 24
+#define IFN_MINI_HEAD 128
+#define IFN_MINI_REL 16
+#define IFN_MINI_WINDOW 1024
 #define IFN_INKLING_QUERY 3072
 #define IFN_INKLING_KV 1024
 #define IFN_INKLING_RELATIVE 384
@@ -18,6 +22,5 @@
 #define IFN_INKLING_LOOP_START 6
 #define IFN_INKLING_LOOP_END 18
 #define IFN_INKLING_LOOP_PASSES 3
-#define IFN_INKLING_NVFP4_EXPERT_LAYERS 20
 #define IFN_INKLING_MTP_LAYERS 3
 #endif

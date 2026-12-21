@@ -19,7 +19,7 @@ return. The provider does not advertise extension 7 or a wall-clock
 latency guarantee. Caller-controlled slices, bounded cancellation of
 incoming prefill and HTTP backpressure remain separate work.
 
-The [borrowed step](../../../test/small_persistent/borrow.h) is shared
+The [borrowed step](../../../experimental/small/host/borrow.h) is shared
 with the native qualification driver. It checks the peer generation and
 outer failure latch, uses the spare scratch bank and restores history
 ownership and scan state before publishing a token. The provider checks

@@ -4,7 +4,7 @@
 #ifndef IFN_SMALL_EXTENDED_PROMPT
 #define IFN_SMALL_EXTENDED_PROMPT
 #endif
-#include "inkling2_small_cuda_attention.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_attention.cu"
 #include "inkling2_small_attention_fixture.cuh"
 #include <algorithm>
 

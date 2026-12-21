@@ -83,7 +83,8 @@ test both models when shared primitives or serving code change.
 - `src/model/small/` owns the pinned checkpoint and immutable mappings.
   `src/engine/small/` owns planning, greedy selection and cohort state.
   `src/infer/small/` implements the provider. The experimental worker,
-  provider build and qualification harness live in `test/small_persistent/`.
+  CUDA sources and pilot build live in `experimental/small/`. Keep the
+  qualification harness in `test/small_persistent/`.
   Keep test-only failure injection and timing builds out of deployments.
 - The provider ID is `artalis.inkleberry.small.experimental`. Load
   `libinkleberry-small.so` and its three companion libraries together.

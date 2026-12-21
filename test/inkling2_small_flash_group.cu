@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Check the optional 512-row issue against four original 128-row calls.
-#include "inkling2_small_cuda_attention.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_attention.cu"
 #include "inkling2_small_attention_fixture.cuh"
 
 int main() {

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "mock_gpu.h"
-#include "inkling_quant.h"
+#include "mini_precision.h"
 
 typedef struct {
     ifn_gpu_weights *weights;

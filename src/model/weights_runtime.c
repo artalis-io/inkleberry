@@ -2,7 +2,7 @@
  * Owned GPU-image lifecycle. Backend injection is private and used by fault
  * tests; public GPU entrypoints bind only the actual CUDA backend. */
 #include "weights_internal.h"
-#include "inkling_geometry.h"
+#include "mini_geometry.h"
 #include <stdio.h>
 #include <string.h>
 

@@ -2,6 +2,7 @@
 #ifndef IFN_SMALL_MAPPED_H
 #define IFN_SMALL_MAPPED_H
 #include "ifn_core.h"
+#include "geometry.h"
 
 typedef struct {
     const uint8_t *part[4];
@@ -10,10 +11,10 @@ typedef struct {
 } ifn_small_source;
 
 typedef struct {
-    ifn_safetensors *shard[24];
-    const uint8_t *layer[48][24];
+    ifn_safetensors *shard[IFN_SMALL_MODEL_SHARDS];
+    const uint8_t *layer[IFN_SMALL_MODEL_LAYERS][IFN_SMALL_MODEL_LAYER_WEIGHTS];
     const uint8_t *embed, *norm, *query, *final, *head;
-    ifn_small_source expert[48][384];
+    ifn_small_source expert[IFN_SMALL_MODEL_LAYERS][IFN_SMALL_MODEL_EXPERTS];
 } ifn_small_mapped;
 
 /* Exclusive loader. Keep backing files immutable until all workers are joined. */

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Check every pick index when one device owns every expert in a full pass.
-#include "inkling2_small_cuda_projections.cu"
+#include "../experimental/small/cuda/inkling2_small_cuda_projections.cu"
 #include <vector>
 
 namespace {

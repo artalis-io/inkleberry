@@ -9,7 +9,7 @@
 #include <vector>
 #include <cstring>
 #ifdef IFN_SMALL_FIXED_GEMM
-#include "inkling2_small_fixed_gemm.cuh"
+#include "../experimental/small/cuda/inkling2_small_fixed_gemm.cuh"
 #endif
 
 #define IFN_CHECK(expr) do { if ((expr) != 0) { std::fprintf(stderr, "Failed: %s\n", #expr); return 1; } } while (0)

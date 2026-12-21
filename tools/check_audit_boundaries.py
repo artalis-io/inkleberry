@@ -91,8 +91,33 @@ def path_to(graph, root, targets):
     return None
 
 
+def model_edges(root):
+    """Check direct includes, including inactive branches, without a CUDA SDK."""
+    for directory in ('src', 'cuda', 'experimental/small'):
+        for file in sorted((root / directory).rglob('*')):
+            if directory == 'experimental/small' and file.suffix == '.sh':
+                if re.search(r'(?<![\w-])(?:test|docs)/', file.read_text()):
+                    yield f'{file.relative_to(root)}: pilot build depends on qualification inputs'
+            if file.suffix not in ('.h', '.c', '.cu', '.cuh', '.hpp', '.inc'):
+                continue
+            path = file.relative_to(root)
+            forbidden = {'test', 'docs'}
+            if 'quant' in path.parts or path.name == 'quant_blocks.h':
+                forbidden.update(('model', 'mini', 'small', 'serving', 'cuda', 'engine', 'infer'))
+            if 'mini' in path.parts or path.name.startswith('mini_'):
+                forbidden.add('small')
+            if 'small' in path.parts:
+                forbidden.add('mini')
+            if 'serving' not in path.parts:
+                forbidden.add('serving')
+            for name in re.findall(r'^\s*#\s*include\s*[<"]([^>"\n]+)', file.read_text(), re.M):
+                if forbidden.intersection(Path(name).parts) or (
+                        'mini' in forbidden and Path(name).name.startswith('mini_')):
+                    yield f'{path}: forbidden dependency on {name}'
+
+
 def audit(root):
-    graph = {};findings = [];files = sorted(p for p in (root/'src').rglob('*.c') if 'serving' not in p.relative_to(root/'src').parts)
+    graph = {};findings = list(model_edges(root));files = sorted(p for p in (root/'src').rglob('*.c') if 'serving' not in p.relative_to(root/'src').parts)
     if not files:raise ValueError('No canonical C source files')
     for file in files:
         text = strip(file.read_text(encoding='utf-8'))
