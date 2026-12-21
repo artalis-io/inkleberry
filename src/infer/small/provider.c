@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Opt-in Linux qualification provider. Shared ABI handles are first members.
  * Keep CUDA, staging and the research forward out of the request protocol. */
-#include "infer_internal.h"
+#include "infer_lifecycle.h"
 #include "worker.h"
 #include "small/small_checkpoint.h"
 
@@ -71,28 +71,22 @@ static ifn_status ifn_model_new(const ifn_infer_model_config_v1 *c, ifn_infer_mo
         return ifn_reply(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
     if (c->max_owned_host_bytes < sizeof(ifn_small_model))
         return ifn_reply(e, IFN_LIMIT, IFN_STAGE_VALIDATE);
-    ifn_options cfg = IFN_OPTIONS_INIT, a;
-    cfg.context = c->allocator.context;
-    cfg.allocate = c->allocator.allocate;
-    cfg.release = c->allocator.release;
-    rc = ifn_options_resolve(&cfg, &a);
+    ifn_options a;
+    rc = ifn_infer_resolve_allocator(c->allocator, &a);
     if (rc)
         return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
     char devices[IFN_SMALL_DEVICE_NAMES] = {0};
     rc = ifn_small_worker_devices(devices);
     if (rc || (!ifn_infer_equal(c->device_id, "0,1") && !ifn_infer_equal(c->device_id, devices)))
         return ifn_reply(e, rc ? rc : IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
-    ifn_small_model *m = ifn_infer_alloc(&a, sizeof *m);
-    if (!m)
-        return ifn_reply(e, IFN_OUT_OF_MEMORY, IFN_STAGE_LOAD);
-    memset(m, 0, sizeof *m);
+    ifn_infer_model *base;
+    rc = ifn_infer_allocate_model(c, &a, sizeof(ifn_small_model), &base);
+    if (rc)
+        return ifn_reply(e, rc, IFN_STAGE_LOAD);
+    ifn_small_model *m = (ifn_small_model *)base;
     memcpy(m->devices, devices, sizeof devices);
-    m->parallel = !cfg.allocate && c->max_owned_host_bytes == UINT64_MAX;
-    ifn_infer_budget_init(&m->base.budget, &a, c->max_owned_host_bytes - sizeof *m,
-                          &m->base.allocator);
-    atomic_flag_clear(&m->base.busy);
-    m->base.device_budget = c->max_owned_device_bytes;
-    *out = &m->base;
+    m->parallel = !c->allocator.allocate && c->max_owned_host_bytes == UINT64_MAX;
+    *out = base;
     return ifn_reply(e, IFN_OK, 0);
 }
 
@@ -193,22 +187,14 @@ static ifn_status ifn_info_small(ifn_infer_model *m, ifn_infer_model_info_v1 *ou
     return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
 }
 
-static ifn_status ifn_close_small(ifn_infer_model **p, ifn_infer_error_v1 *e) {
-    if (!p || !*p)
-        return ifn_reply(e, p ? IFN_OK : IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE);
-    ifn_infer_model *m = *p;
-    if (!ifn_infer_lock(&m->busy))
-        return ifn_reply(e, IFN_BUSY, IFN_STAGE_CLOSE);
-    if (m->children) {
-        ifn_infer_unlock(&m->busy);
-        return ifn_reply(e, IFN_BUSY, IFN_STAGE_CLOSE);
-    }
+static ifn_status ifn_small_model_cleanup(ifn_infer_model *m) {
     ifn_small_unmap(&((ifn_small_model *)m)->mapping);
     ifn_tokenizer_close(m->tokenizer);
-    ifn_options a = m->budget.upstream;
-    ifn_infer_free(&a, m);
-    *p = NULL;
-    return ifn_reply(e, IFN_OK, 0);
+    return IFN_OK;
+}
+
+static ifn_status ifn_close_small(ifn_infer_model **p, ifn_infer_error_v1 *e) {
+    return ifn_infer_release_model(p, e, ifn_small_model_cleanup);
 }
 
 static ifn_status ifn_new_lane(ifn_infer_model *m, const ifn_infer_session_config_v1 *c,
@@ -243,20 +229,13 @@ static ifn_status ifn_new_lane(ifn_infer_model *m, const ifn_infer_session_confi
     else if (host > m->budget.limit - atomic_load(&m->budget.live))
         rc = IFN_LIMIT;
     else {
-        ifn_small_session *s = ifn_infer_alloc(&m->allocator, sizeof *s);
-        if (!s)
-            rc = IFN_OUT_OF_MEMORY;
-        else {
-            memset(s, 0, sizeof *s);
-            s->plan = plan;
-            s->base.model = m;
-            s->base.config.context_tokens = c->context_tokens;
-            s->base.profile = ifn_profile;
-            atomic_flag_clear(&s->base.busy);
-            ifn_infer_budget_init(&s->base.budget, &m->allocator,
-                                  c->max_owned_host_bytes - sizeof *s, &s->base.allocator);
-            ++m->children;
-            *out = &s->base;
+        ifn_infer_session *base;
+        rc = ifn_infer_attach_session_locked(m, c, sizeof(ifn_small_session), &base);
+        if (!rc) {
+            ((ifn_small_session *)base)->plan = plan;
+            base->config.context_tokens = c->context_tokens;
+            base->profile = ifn_profile;
+            *out = base;
         }
     }
     ifn_infer_unlock(&m->busy);
@@ -328,34 +307,18 @@ static ifn_status ifn_lane_clear(ifn_infer_session *s, ifn_infer_error_v1 *e) {
     return ifn_reply(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
 }
 
-static ifn_status ifn_lane_close(ifn_infer_session **p, ifn_infer_error_v1 *e) {
-    if (!p || !*p)
-        return ifn_reply(e, p ? IFN_OK : IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE);
-    ifn_infer_session *s = *p;
-    ifn_infer_model *m = s->model;
-    if (!ifn_infer_lock(&s->busy))
-        return ifn_reply(e, IFN_BUSY, IFN_STAGE_CLOSE);
-    if (s->batch || s->children || !ifn_infer_lock(&m->busy)) {
-        ifn_infer_unlock(&s->busy);
-        return ifn_reply(e, IFN_BUSY, IFN_STAGE_CLOSE);
-    }
+static ifn_status ifn_small_session_cleanup(ifn_infer_session *s, uint32_t previous) {
     ifn_small_session *lane = (ifn_small_session *)s;
     ifn_status rc = ifn_small_worker_close(&lane->worker);
-    /* Retain the parent mapping and device lease on uncertain teardown.
-     * Even a successful retry may only release the handles, never the GPUs. */
-    if (rc) {
-        s->state = IFN_HANDLE_CLOSING;
-        ifn_infer_unlock(&m->busy);
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_native_error(e, rc, IFN_STAGE_CLOSE);
-    }
-    if (lane->reserved && s->state != IFN_HANDLE_POISONED && s->state != IFN_HANDLE_CLOSING)
+    /* A poisoned worker or uncertain teardown permanently consumes the lease.
+     * Retrying close can release the handles but cannot re-admit the GPUs. */
+    if (!rc && lane->reserved && previous != IFN_HANDLE_POISONED && previous != IFN_HANDLE_CLOSING)
         ifn_infer_unlock(&ifn_owner);
-    --m->children;
-    ifn_infer_free(&m->allocator, s);
-    *p = NULL;
-    ifn_infer_unlock(&m->busy);
-    return ifn_reply(e, rc, IFN_STAGE_CLOSE);
+    return rc;
+}
+
+static ifn_status ifn_lane_close(ifn_infer_session **p, ifn_infer_error_v1 *e) {
+    return ifn_infer_release_session(p, e, ifn_small_session_cleanup);
 }
 
 static ifn_status ifn_new_request(ifn_infer_session *s, const ifn_infer_input_v1 *in,

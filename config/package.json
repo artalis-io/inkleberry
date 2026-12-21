@@ -154,6 +154,8 @@
     "src/infer/infer.def",
     "src/infer/infer.exports",
     "src/infer/infer_internal.h",
+    "src/infer/infer_lifecycle.c",
+    "src/infer/infer_lifecycle.h",
     "src/infer/infer_model.c",
     "src/infer/infer_request.c",
     "src/infer/infer_session.c",

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "infer_internal.h"
+#include "infer_lifecycle.h"
 #include "vision_model.h"
 #include <stdio.h>
 
@@ -111,13 +111,8 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
         ((c->required_features & IFN_INFER_CAP_IMAGE_INPUT) && !vision_tokens))
         return ifn_infer_error(e, rc ? rc : IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
                                "unsupported model features");
-    ifn_options a = IFN_OPTIONS_INIT;
-    a.context = c->allocator.context;
-    a.allocate = c->allocator.allocate;
-    a.release = c->allocator.release;
-    ifn_options resolved;
-    rc = ifn_options_resolve(&a, &resolved);
-    a = resolved;
+    ifn_options a;
+    rc = ifn_infer_resolve_allocator(c->allocator, &a);
     if (rc)
         return ifn_infer_native_error(e, rc, IFN_STAGE_VALIDATE);
     if (c->max_owned_host_bytes < sizeof(ifn_infer_model))
@@ -170,12 +165,10 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
             return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
                                    "unexpected MTP hash for AR model");
     }
-    ifn_infer_model *m = ifn_infer_alloc(&a, sizeof *m);
-    if (!m)
-        return ifn_infer_error(e, IFN_OUT_OF_MEMORY, IFN_STAGE_VALIDATE, "allocate model");
-    memset(m, 0, sizeof *m);
-    ifn_infer_budget_init(&m->budget, &a, c->max_owned_host_bytes - sizeof *m, &m->allocator);
-    atomic_flag_clear(&m->busy);
+    ifn_infer_model *m;
+    rc = ifn_infer_allocate_model(c, &a, sizeof *m, &m);
+    if (rc)
+        return ifn_infer_error(e, rc, IFN_STAGE_VALIDATE, "allocate model");
     (void)snprintf(m->device_id, sizeof m->device_id, "%u", device);
     m->vision_tokens = vision_tokens;
     m->vision_images = vision_images;
@@ -186,7 +179,6 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
     m->weights_config = wc;
     m->profile = profile;
     m->required = c->required_features;
-    m->device_budget = c->max_owned_device_bytes;
     *out = m;
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
@@ -329,30 +321,17 @@ ifn_status ifn_infer_model_info(ifn_infer_model *m, ifn_infer_model_info_v1 *out
     return ifn_infer_model_native_error(m, e, rc, IFN_STAGE_VALIDATE);
 }
 
-ifn_status ifn_infer_model_close(ifn_infer_model **ptr, ifn_infer_error_v1 *e) {
-    if (!ptr)
-        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_CLOSE, "missing handle pointer");
-    ifn_infer_model *m = *ptr;
-    if (!m)
-        return ifn_infer_error(e, IFN_OK, 0, NULL);
-    if (!ifn_infer_lock(&m->busy))
-        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "model busy");
-    if (m->children) {
-        ifn_infer_unlock(&m->busy);
-        return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_CLOSE, "model has sessions");
-    }
-    m->state = IFN_HANDLE_CLOSING;
+static ifn_status ifn_infer_model_local_cleanup(ifn_infer_model *m) {
     ifn_status rc = ifn_vision_session_encoder_destroy(&m->vision);
     if (!rc)
         rc = ifn_gpu_weights_destroy(&m->weights);
-    if (rc) {
-        ifn_infer_unlock(&m->busy);
-        return ifn_infer_model_native_error(m, e, rc, IFN_STAGE_CLOSE);
-    }
+    if (rc)
+        return rc;
     ifn_inkling_checkpoint_close(m->checkpoint);
     ifn_tokenizer_close(m->tokenizer);
-    ifn_options a = m->budget.upstream;
-    ifn_infer_free(&a, m);
-    *ptr = NULL;
-    return ifn_infer_error(e, IFN_OK, 0, NULL);
+    return IFN_OK;
+}
+
+ifn_status ifn_infer_model_close(ifn_infer_model **ptr, ifn_infer_error_v1 *e) {
+    return ifn_infer_release_model(ptr, e, ifn_infer_model_local_cleanup);
 }
