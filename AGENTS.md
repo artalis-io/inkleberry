@@ -1,10 +1,11 @@
 # Inkleberry Finn — agent engineering guide
 
-Inkleberry Finn is a correctness-first C11 library and native GPU inference host
-for Inkling-2-Mini. Follow the small-library engineering approach used in Jev Bush:
-explicit ownership, narrow typed interfaces, modular reviewable code, generated
-amalgamation, installed-consumer checks and evidence before performance claims.
-Do not import Jev Bush's model algorithms or imply its CPU inference applies here.
+Inkleberry Finn is a C11 inference library and native CUDA server.
+Inkling-2-Mini ships in the Linux packages. Inkling-2-Small is an
+experimental text provider built from source for an isolated dual-GPU
+pilot. Both implement the versioned C inference ABI. Preserve explicit
+ownership, small typed interfaces, generated amalgamation and installed
+consumer tests. Keep the two models’ resource budgets independent.
 
 ## Read first
 
@@ -44,7 +45,7 @@ new configuration automatically. Qualification/diagnostic Make rules live in
 
 Public functions/types use `ifn_`, macros/constants `IFN_`, environment controls
 `INKLEBERRY_`. The CLI is `inkleberry`; library names begin with `libinkleberry`.
-The backend identity is `artalis.inkleberry`. There are no pre-release `sq_` API
+The Mini backend identity is `artalis.inkleberry`. There are no pre-release `sq_` API
 aliases. All project-owned native symbols, including internal helpers, CUDA
 namespaces, kernel functions and bridge records, use `ifn_` / `IFN_`. Local
 variables/members and identifiers required by CUDA, the standard library, `main`
@@ -63,12 +64,49 @@ and libFuzzer retain their external conventions.
 - Keep cancellation request-owned, cleanup complete and terminal callbacks unique.
   Callbacks borrow spans and must return promptly. Do not silently change sampling,
   KV precision, graph semantics, speculative acceptance or prefix-cache isolation.
-- Multiple request streams do not imply parallel GPU execution. The current
-  provider permits one prepared GPU session and one GPU execution owner per process.
-  Default serving is singleton; the optional explicit-profile batch extension can
-  attach two requests to one fixed cohort. HTTP scheduling remains separate.
-- Keep CLI policy, scheduling and future HTTP transport out of model mathematics.
+- One process owns one prepared GPU session and one execution owner.
+  Mini defaults to singleton latency serving. A throughput cohort can
+  serve two independent requests. Query capabilities for fixed membership,
+  ticketed refill and caller-driven slices. Keep admission, CLI policy and
+  HTTP transport separate from numerical execution.
   Do not add frameworks or dependencies for routine library changes.
+
+## Inkling-2-Small pilot contract
+
+Read the [runbook](docs/performance/small-decode/small-pilot.md),
+[provider lifecycle](docs/performance/small-decode/provider-refill.md)
+and [gateway evidence](docs/performance/small-decode/provider-gateway.md)
+before changing Small. Scheduling and kernel optimization are frozen
+unless a concrete defect is demonstrated. Preserve Mini defaults and
+test both models when shared primitives or serving code change.
+
+- `src/model/small/` owns the pinned checkpoint and immutable mappings.
+  `src/engine/small/` owns planning, greedy selection and cohort state.
+  `src/infer/small/` implements the provider. The experimental worker,
+  provider build and qualification harness live in `test/small_persistent/`.
+  Keep test-only failure injection and timing builds out of deployments.
+- The provider ID is `artalis.inkleberry.small.experimental`. Load
+  `libinkleberry-small.so` and its three companion libraries together.
+  A prepared worker keeps weights and expert caches across requests.
+  Isolate KV, convolution history and request state. Charge shared storage
+  once, both histories separately and pinned staging against host and pin
+  budgets. Reserve both GPUs before loading.
+- Small exposes batch and ticketed refill (extensions 3 and 6). Validate
+  ticket generation and slot on retirement. An initial peer may emit before
+  begin returns in the opt-in build. Hold callback contexts and attachments
+  through cleanup. A terminal device failure poisons the worker. Stop
+  admission, reap the process and verify both devices before replacement.
+- Keep the original NVFP4/MXFP8 checkpoint, FP32 fallback, goldens and
+  [accelerated contract](docs/performance/small-decode/accelerated-numerical-contract.md).
+  `small-bf16-nvfp4x4-review-v1` requires both independent arithmetic
+  fidelity and FP64 error bounds on the qualified SM120a fixtures.
+  Near ties can change expert selection or greedy output.
+- The [same source-built host](README.md#switch-models-at-startup) selects
+  the provider at startup. Drain and replace the process to switch models.
+  Keep Small on the explicit two-layer throughput pilot default. Initial
+  interleaving is opt-in. Preserve the private namespace for gateway mode.
+  [Fleet registration and recovery](docs/performance/small-decode/hs-integration-handover.md)
+  belong to Herding Sparks.
 
 ## Generated and pinned files
 
@@ -101,6 +139,18 @@ make sanitize
 make fuzz-smoke amalgamation-fuzz-smoke
 ```
 
+For Small, also run the Linux CPU checks used by hosted CI. These build
+the checkpoint preflight tool and exercise resource admission, the mock
+provider protocol and HTTP evidence checks without model weights.
+
+```sh
+make -j2 small-preflight small-admission-check
+CC=gcc bash test/small_persistent/protocol.sh
+CC=clang bash test/small_persistent/protocol.sh
+python3 test/small_persistent/recovery.py --check
+python3 -B -m unittest discover -s test/small_persistent -p 'test_http*.py'
+```
+
 Native Windows host/build changes also require both `CC=cl` and `CC=clang-cl`
 with `check install-check install-contract-check windows-sdk-check`, through
 `scripts/msvc-env.sh` and the same Make/source graph. The explicit
@@ -118,7 +168,9 @@ GPU resource safety, output quality or speed. Report executed and pending checks
 separately, including toolchain/model/device/configuration used.
 
 GPU tests require `INKLEBERRY_TEST_GPU_UUID` identifying an explicitly approved
-idle GPU and `tools/run_cuda_smoke.py`'s guard. Native Windows desktop tests may
+idle GPU and `tools/run_cuda_smoke.py`'s guard. For Small, hold the exclusive
+reservation across the run and check each UUID separately. Verify both
+devices and service state at teardown, including on failure. Native Windows desktop tests may
 use only an operator-reviewed, expiring `INKLEBERRY_TEST_WINDOWS_RESERVATION`
 process snapshot; never auto-admit unknown processes or disable the default guard.
 See `docs/experimental-ampere.md`. Never stop unrelated workloads,

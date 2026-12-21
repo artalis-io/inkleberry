@@ -4,17 +4,23 @@
   <img src="logo.png" alt="Inkleberry Finn" width="520">
 </p>
 
-**A native CUDA inference engine with OpenAI- and Anthropic-compatible serving for Inkling-2-Mini.**
-Run an interactive coding agent on the fast single-stream path, serve two
-concurrent requests with batched decoding, or send a screenshot and ask the
-model what it sees. Use the Linux server or embed the C11 provider in your own
-application.
+**Native CUDA inference for Inkling-2-Mini and Inkling-2-Small, with a C11 API.**
 
-[Download v0.5.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0) ·
-[Quickstart](#quickstart) · [Vision](#ask-about-a-screenshot) ·
-[Benchmarks](#measured-performance) · [Small research](#inkling-2-small--experimental-text-inference) · [C SDK](#embed-in-your-application)
+Run a low-latency coding assistant, ask questions about a 4K screenshot,
+or serve two independent text streams from one loaded model. Choose the
+engine that fits your hardware and application.
 
-## Choose how to serve
+| Model | Where to start | Tested hardware |
+| --- | --- | --- |
+| **Inkling-2-Mini** | [Packaged Linux server](#quickstart) or [embedded C provider](#embed-in-your-application). Text, tools and image input. | RTX PRO 6000 Blackwell Max-Q or DGX Spark GB10 |
+| **Inkling-2-Small** | [Experimental text pilot](#small-text-pilot). A persistent provider built from source, with streaming, cancellation and slot reuse. | Two 96 GB RTX PRO 6000 Blackwell Max-Q GPUs and 512 GB host RAM on Linux x86-64 |
+
+[Download Mini v0.5.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0) ·
+[Switch models](#switch-models-at-startup) · [Vision](#ask-about-a-screenshot) · [Benchmarks](#measured-performance) ·
+[Small pilot runbook](docs/performance/small-decode/small-pilot.md) ·
+[C SDK](#embed-in-your-application)
+
+## Serving Mini
 
 | Workload | Mode |
 | --- | --- |
@@ -23,7 +29,7 @@ application.
 | **Screenshots and visual tool results** | Enable the FP32 vision encoder to send inline PNG or JPEG alongside a prompt and receive text. The 512-cell default suits crops. Opt into 5,184 cells for a full 3840 × 2160 frame. Pi integration supports screenshot tool results, history compaction, and labeled before-and-after comparisons. |
 
 The OpenAI Chat Completions and Anthropic Messages APIs provide streamed and collected responses, tool calls,
-canonical token counting, readiness, and metrics. It supports standalone API-key
+canonical token counting, readiness, and metrics. The packaged Mini server supports standalone API-key
 authentication and an explicit gateway-managed loopback mode for colocated
 Herding Sparks deployments. [HTTP API and limits](docs/serving-transport.md) ·
 [Anthropic Messages](docs/anthropic-messages.md) ·
@@ -32,7 +38,7 @@ Herding Sparks deployments. [HTTP API and limits](docs/serving-transport.md) ·
 
 ## Quickstart
 
-Pick the packaged CUDA server for your hardware from the
+Pick the packaged Mini CUDA server for your hardware from the
 [v0.5.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0).
 
 | Hardware | Linux serving archive |
@@ -92,6 +98,80 @@ which counts image cells and chat framing. For shared interactive servers,
 crop to the region that matters. Run full-frame UHD on a dedicated GPU if
 text users need low latency. [Vision request examples, limits, and Pi setup](docs/serving-vision.md)
 
+## Switch models at startup
+
+One source-built `inkleberry-serve` binary runs either model. Its positional
+arguments are the checkpoint directory, provider library, port and profile.
+Choose **one** of these standalone launches in a clean shell. Export
+`INKLEBERRY_API_KEY` privately for the positional CLI, supply the verified
+digests for that model and export `CUDA_VISIBLE_DEVICES` to the reserved GPU
+for Mini or the ordered pair for Small.
+
+```sh
+# Mini · one GPU · HTTP model "inkling-mini"
+INKLEBERRY_TOKENIZER_SHA256="$MINI_TOKENIZER_SHA256" \
+INKLEBERRY_WEIGHTS_SHA256="$MINI_WEIGHTS_SHA256" \
+.build/inkleberry-serve "$MINI_MODEL" ./libinkleberry_backend.so.1 8080 ar
+```
+
+```sh
+# Small · two GPUs · HTTP model "inkling-small"
+INKLEBERRY_TOKENIZER_SHA256="$SMALL_TOKENIZER_SHA256" \
+INKLEBERRY_WEIGHTS_SHA256="$SMALL_FINGERPRINT" \
+INKLEBERRY_SERVE_POLICY=throughput INKLEBERRY_SERVE_COHORT_WAIT_MS=100 \
+INKLEBERRY_SERVE_REFILL=1 INKLEBERRY_SERVE_PREFILL_SLICES=0 \
+.build/inkleberry-serve "$SMALL_MODEL" ./s2/lib/libinkleberry-small.so 8080 small
+```
+
+Small checks the [aggregate checkpoint fingerprint](docs/performance/small-decode/provider-interleave.md#experimental-http-refill)
+across its pinned files. The examples assume the matching provider builds
+are already installed at the shown paths. The packaged Mini `--serve`
+command uses a credential file for standalone access. Positional Mini
+accepts keyless requests if you omit `INKLEBERRY_API_KEY` and ignores
+gateway mode settings. Follow the [HS isolation requirements](docs/performance/small-decode/hs-integration-handover.md#2-establish-the-trust-boundary-before-listening)
+for gateway deployments.
+
+To switch, drain requests, stop the worker and confirm GPU memory has
+been reclaimed. Start the new configuration and check `/health/ready`
+and a chat request before admitting traffic. Each process serves one
+model. The HTTP `model` field identifies the loaded model and cannot
+trigger a reload. [Managed switching requirements](docs/performance/small-decode/hs-integration-handover.md)
+
+## Small text pilot
+
+Inkling-2-Small runs on a single dual-GPU workstation even though its
+**363 GiB checkpoint** exceeds the combined VRAM. The worker keeps
+frequently used experts on the GPUs and brings in missing experts from
+host RAM. It retains the expert cache across requests while keeping each
+stream’s history private. When one stream finishes, a new request can
+take its slot while the other continues.
+
+Small uses the versioned C provider API through a separate
+`libinkleberry-small.so` build. The [pilot runbook](docs/performance/small-decode/small-pilot.md)
+covers the pinned checkpoint, GPU reservation and private listener.
+Start with the [provider build and replay guide](docs/performance/small-decode/provider-interleave.md#reproduction)
+for the source build. The v0.5.0 downloads contain Mini.
+
+We tested two schedules through an isolated, authenticated Herding Sparks
+gateway on the same workstation. Each ran for eight hours.
+
+| Schedule | Requests retired | Deliberate disconnects | p95 maximum stream gap | Useful output |
+| --- | ---: | ---: | ---: | ---: |
+| Throughput (pilot default) | 6,844 / 6,844 | 1,200 | 495 ms | 22.66 tok/s |
+| Interactive (opt-in) | 6,810 / 6,810 | 1,196 | 277 ms | 22.47 tok/s |
+
+Interactive reduced the p95 pause by **44%**. The second stream can wait
+longer for its first text, and the 250 ms continuity target remains open.
+The gap is the longest pause between text fragments on each surviving
+stream. The rates count completed output across the cancellation and
+replay exercises, including time spent on abandoned work.
+[Gateway measurements and workload definitions](docs/performance/small-decode/provider-gateway.md)
+
+The pilot supports greedy text generation with up to 8,192 input tokens
+and 512 generated tokens per request within the configured context.
+Use Mini for vision, tool calls or packaged serving.
+[HS integration handover](docs/performance/small-decode/hs-integration-handover.md)
+
 ## Measured performance
 
 ### Inkling-2-Mini · text generation
@@ -109,7 +189,7 @@ Exact copying favors prompt lookup. For prose or code generation, use the
 autoregressive column as a reference for this workload and benchmark your actual
 prompts. [Methodology and full results](docs/validation/sustained-phases-2026-12-01.md)
 
-### Vision on RTX and DGX Spark
+### Mini vision on RTX and DGX Spark
 
 | GPU | Exact-answer screenshot suite | Native 4K cases |
 | --- | ---: | ---: |
@@ -124,20 +204,12 @@ separate text GPU reduced median response time during UHD requests from
 
 ### Inkling-2-Small · experimental text inference
 
-The Small research driver runs the original checkpoint on a dual-GPU
-workstation. Its 363 GiB of weights exceed the 192 GB of installed VRAM,
-so the driver keeps frequently used experts on the GPUs and fetches
-missing experts from host memory. The packaged server and public C SDK
-still serve **Inkling-2-Mini**.
-
-The experimental Small provider also runs two independent text streams
-through a private Herding Sparks gateway. In an eight-hour run the
-opt-in interactive profile retired all 6,810 requests, including 1,196
-intentional disconnects. Its p95 maximum stream gap was **277 ms**,
-above the 250 ms target. The two-layer throughput profile remains
-the pilot default. See the [pilot runbook](docs/performance/small-decode/small-pilot.md)
-and [gateway measurements](docs/performance/small-decode/provider-gateway.md)
-for the isolated deployment and its limits.
+These figures measure the **single-request research driver**. The
+[Small pilot](#small-text-pilot) above measures concurrent HTTP serving.
+Both use the original NVFP4/MXFP8 weights. The accelerated path uses
+BF16 and four-component FP4 activation arithmetic, which can change
+close routing and token decisions relative to FP32.
+[Numerical qualification](docs/performance/small-decode/accelerated-numerical-contract.md)
 
 On two RTX PRO 6000 Blackwell Max-Q cards with 512 GB of host RAM,
 we measured one request at a time with 8,192 input tokens and 512
@@ -162,12 +234,12 @@ processed fresh 21,800-token prompts at **2,344 tok/s** with a median
 
 ## What has been qualified
 
-- **RTX text serving.** The pinned fixed-cohort MTP1 run completed eight hours
+- **Mini RTX text serving.** The pinned fixed-cohort MTP1 run completed eight hours
   with 11,007 admitted and retired requests, 579 active cancellations, 579
   deadlines, and zero dropped observations. Separate runs cover AR lane refill
   and bounded prompt slicing. [MTP1 soak](docs/validation/mtp-fixed-soak-2026-12-08.md) ·
   [AR serving qualification](docs/validation/http-prefill-2026-12-06.md)
-- **Release artifacts.** v0.5.0 packages target Linux AMD64 and ARM64. The
+- **Mini release artifacts.** v0.5.0 packages target Linux AMD64 and ARM64. The
   release qualification records native CUDA build, linkage, extracted package,
   and configuration checks. The dated model-backed results identify their own
   builds and profiles.
@@ -184,6 +256,8 @@ The versioned C provider API exposes model and session ownership, capability
 discovery, streaming callbacks, and request cancellation. Link the native
 provider and CUDA dependencies for generation. The host SDK also ships as
 `dist/ifn.h` and `dist/ifn.c` for direct C integration.
+The commands below build the host SDK and Mini provider. For Small, see
+the [provider ABI and lifetime guide](docs/performance/small-decode/provider-refill.md).
 
 ```sh
 git clone https://github.com/artalis-io/inkleberry.git
