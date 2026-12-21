@@ -5,7 +5,7 @@ set -euo pipefail
 source experimental/small/devices.sh
 if [[ ${INKLEBERRY_SMALL_PERSISTENT:-0} == 1 ]]; then exit 0; fi
 "$cc" -std=c11 -O3 -Wall -Wextra -Werror -fPIC -shared test/inkling2_small_suffix.c -o "$out/suffix.so"
-python3 -B docs/performance/small-decode/row-dots.py --quad-host mix \
+python3 -B docs/performance/small-decode/row-dots.py --quad-host mix --current-api \
     <test/inkling2_small_text.c >"$out/text.c"
 "$cc" "${host[@]}" "${cpu[@]/#/-DIFN_SMALL_}" -DIFN_CPU_HAVE_AVX2 -flto -fopenmp \
     -ffunction-sections -fdata-sections -fvisibility=hidden -shared -Wl,--gc-sections -Wl,--no-undefined \

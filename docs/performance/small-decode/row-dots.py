@@ -8,6 +8,8 @@ import sys
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--quad-host", choices=("control", "mix"),
                     help="Reproduce the core-1 AVX-512 four-row host or its channel-vectorized trial")
+parser.add_argument("--current-api", action="store_true",
+                    help="Adapt the pinned comparison driver for the current CPU operators")
 args = parser.parse_args()
 source = sys.stdin.buffer.read()
 quad = "262a382f90d213e34719df4d4e9cb6cf779a3fd8042f9e8aff5f4741d596181d"
@@ -74,4 +76,20 @@ if args.quad_host:
         helper = Path(__file__).with_name("frame-mix.h").read_text()
         start = s.index('static ifn_status ifn_small_depth(')
         s = s[:start] + helper[helper.index('__attribute__'):] + '\n\n' + s[start:]
+if args.current_api:
+    if not args.quad_host or sha256(source).hexdigest() != namespaced:
+        sys.exit("Current operators require the namespaced quad driver")
+    # Keep both published outputs byte-for-byte reproducible in the default mode.
+    s = s.replace("cpu/decoder.h", "cpu/small_attention.h")
+    s = s.replace("IFN_CPU_SMALL_HIDDEN", "IFN_SMALL_MODEL_HIDDEN")
+    s = s.replace("ifn_cpu_visit_state", "ifn_cpu_attention_state")
+    s = s.replace("ifn_cpu_layer layer", "ifn_cpu_attention_weights layer")
+    start = s.index("        .attn_query = w[14]")
+    end = s.index("    const float *inputs[3];", start)
+    s = s[:start] + """    };
+    const uint8_t *attn_taps = w[18], *mlp_taps = w[21], *router_weights = w[22];
+""" + s[end:]
+    s = s.replace("layer.attn_taps", "attn_taps").replace("layer.mlp_taps", "mlp_taps")
+    s = s.replace("layer.router", "router_weights")
+    s = s.replace("inputs, scores, projected)", "inputs, scores, IFN_SMALL_MAX_CONTEXT, projected)")
 sys.stdout.buffer.write(s.encode())

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Native qualification only. Run on AVX-512F/BW hosts with contraction off. */
-#include "cpu/decoder.h"
+#include "cpu/operators.h"
 #include "../experimental/small/host/inkling2_small_handoff.h"
 #include <float.h>
 #include <math.h>

@@ -185,8 +185,20 @@ Choose an implementation by the information it needs.
 | Checkpoint keys, tensor shapes and lifetime | Mini binding in `decoder_weights.c` and `forward.c`, Small mappings in `src/model/small/` |
 | Which operators run and in which order | Model decoder or experimental Small host assembly |
 | Validated operands, extents and caller scratch | `src/cpu/operators.h`, `weights.h` and their implementations |
-| Specialized attention shape and history | `src/cpu/attention.h` and `attention.c` |
+| Attention operands, KV history and projection callback | `src/cpu/attention.h` and `attention.c` |
+| Attention dimensions and scratch | Mini in `decoder.c`, Small in `small_attention.h` |
 | Instruction selection | Existing CPU profile or CUDA adapter |
+
+The shared CPU attention implementation accepts whole groups of eight KV
+heads with 128 channels, 16 relative channels, four convolution taps and a
+1024-position bias table. Each adapter checks compatibility at compile time.
+The caller supplies the cache capacity and score and scratch lengths in floats.
+Residual history stays with the decoder. A failed projection can leave a
+partially updated visit, so discard or reset that visit before reuse.
+
+Both decoders rank sigmoid scores with a correction bias and sum the selected
+scores without that bias. They retain their own normalization order to preserve
+FP32 rounding.
 
 `make cpu-reference-check` links the SIMD test with the operator sources
 without linking the Mini decoder. It exercises a two-row, three-column

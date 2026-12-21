@@ -3,6 +3,25 @@
 #define IFN_CPU_DECODER_H
 #include "forward.h"
 #include "attention.h"
+#include "mini_geometry.h"
+
+#define IFN_CPU_H IFN_INKLING_HIDDEN
+
+typedef struct {
+    const uint8_t *down, *forget, *gain;
+} ifn_cpu_controller;
+
+typedef struct {
+    ifn_cpu_attention_weights attention;
+    const uint8_t *norm[3], *mlp_norm, *attn_taps, *mlp_taps;
+    const uint8_t *attn_query, *mlp_query, *router, *router_bias;
+    ifn_cpu_controller controllers[4];
+    ifn_cpu_expert_view w13, w2;
+} ifn_cpu_layer;
+
+ifn_status ifn_cpu_mini_attention(ifn_cpu_bf16_dot_fn, const ifn_cpu_attention_weights *,
+                                  ifn_cpu_attention_state *, size_t, const float *const[3], float *,
+                                  size_t, float *);
 
 typedef enum { IFN_CPU_EXPERT_W13, IFN_CPU_EXPERT_W2 } ifn_cpu_expert_bank;
 

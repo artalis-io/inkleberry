@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "cpu/operators.h"
+#include "cpu/attention.h"
 #if defined(IFN_INKLING_HIDDEN) || defined(IFN_SMALL_MODEL_HIDDEN)
 #error "Reusable operators must compile without model geometry"
 #endif
@@ -91,7 +92,72 @@ static void ifn_test_operator_composition(ifn_cpu_bf16_dot_fn dot) {
     assert(chosen[0] == 0 && chosen[1] == 1);
 }
 
+static void ifn_test_route_bias(void) {
+    uint8_t bias[12] = {0};
+    bias[10] = 0x80;
+    bias[11] = 0x3f;
+    float logits[3] = {0}, ranks[3], total;
+    size_t chosen[2];
+    assert(ifn_cpu_route_sigmoid(bias, logits, 3, 2, logits, ranks, chosen, &total) == IFN_OK);
+    assert(chosen[0] == 2 && chosen[1] == 0 && total == 1.0f && logits[2] == 0.5f);
+    assert(ifn_cpu_route_sigmoid(bias, logits, 3, 4, logits, ranks, chosen, &total) ==
+           IFN_INVALID_ARGUMENT);
+    bias[11] = 0x7f;
+    assert(ifn_cpu_route_sigmoid(bias, logits, 3, 2, logits, ranks, chosen, &total) == IFN_FORMAT);
+}
+
+static ifn_status ifn_test_projection(void *context, const uint8_t *weights, size_t rows,
+                                      const float *input, size_t columns, float *out) {
+    size_t *calls = context;
+    assert(weights && input && columns);
+    if (++*calls == 8)
+        return IFN_FORMAT;
+    memset(out, 0, rows * sizeof *out);
+    return IFN_OK;
+}
+
+static void ifn_test_attention_extents(void) {
+    enum { IFN_TEST_HEADS = 8, IFN_TEST_FLOATS = IFN_CPU_ATTENTION_FLOATS(IFN_TEST_HEADS) };
+
+    static const uint8_t zero[2 * IFN_CPU_REL * IFN_CPU_WINDOW];
+    const ifn_cpu_attention_weights weights = {.q = zero,
+                                               .k = zero,
+                                               .v = zero,
+                                               .relative = zero,
+                                               .gate = zero,
+                                               .sink = zero,
+                                               .o = zero,
+                                               .q_scale = zero,
+                                               .rel_scale = zero,
+                                               .bias_table = zero,
+                                               .key_taps = zero,
+                                               .value_taps = zero};
+    static float keys[IFN_CPU_KV], values[IFN_CPU_KV];
+    static ifn_cpu_attention_state state = {.keys = keys, .values = values, .capacity = 1};
+    float input = 1, out = 2, score = 3, scratch[IFN_TEST_FLOATS];
+    const float *inputs[] = {&input, &input, &input};
+    size_t calls = 0;
+    keys[0] = 4;
+    assert(ifn_cpu_attention_apply(ifn_test_projection, &calls, &weights, &state, 0, inputs, &out,
+                                   1, 7, &score, 1, scratch,
+                                   IFN_TEST_FLOATS) == IFN_INVALID_ARGUMENT);
+    assert(ifn_cpu_attention_apply(ifn_test_projection, &calls, &weights, &state, 0, inputs, &out,
+                                   1, 8, &score, 0, scratch, IFN_TEST_FLOATS) == IFN_LIMIT);
+    assert(ifn_cpu_attention_apply(ifn_test_projection, &calls, &weights, &state, 0, inputs, &out,
+                                   1, 8, &score, 1, scratch, IFN_TEST_FLOATS - 1) == IFN_LIMIT);
+    assert(ifn_cpu_attention_apply(ifn_test_projection, &calls, &weights, &state, SIZE_MAX, inputs,
+                                   &out, 1, 8, &score, 1, scratch, IFN_TEST_FLOATS) == IFN_LIMIT);
+    assert(calls == 0 && keys[0] == 4 && out == 2 && score == 3);
+    assert(ifn_cpu_attention_apply(ifn_test_projection, &calls, &weights, &state, 0, inputs, &out,
+                                   1, 8, &score, 1, scratch, IFN_TEST_FLOATS) == IFN_OK);
+    assert(out == 0 && keys[0] == 0);
+    assert(ifn_cpu_attention_apply(ifn_test_projection, &calls, &weights, &state, 1, inputs, &out,
+                                   1, 8, &score, 1, scratch, IFN_TEST_FLOATS) == IFN_FORMAT);
+}
+
 int main(void) {
+    ifn_test_route_bias();
+    ifn_test_attention_extents();
 #ifdef IFN_CPU_HAVE_AVX2
     if (ifn_cpu_avx2_available()) {
         ifn_test_bf16_simd(ifn_cpu_bf16_dot_avx2);

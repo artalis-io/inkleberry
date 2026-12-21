@@ -1673,6 +1673,7 @@
     "src/cpu/operators.h",
     "src/cpu/operators.c",
     "src/cpu/attention.h",
+    "src/cpu/small_attention.h",
     "src/cpu/forward.c",
     "src/cpu/forward.h",
     "src/cpu/simd.c",

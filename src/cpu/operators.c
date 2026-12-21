@@ -61,6 +61,29 @@ void ifn_cpu_route_select(float *rank, size_t experts, size_t count, size_t *cho
     }
 }
 
+ifn_status ifn_cpu_route_sigmoid(const uint8_t *bias, const float *logits, size_t experts,
+                                 size_t count, float *scores, float *ranks, size_t *chosen,
+                                 float *sum) {
+    if (!bias || !logits || !scores || !ranks || !chosen || !sum || !count || count > experts)
+        return IFN_INVALID_ARGUMENT;
+    if (experts > SIZE_MAX / 4 || count > SIZE_MAX / sizeof *chosen)
+        return IFN_LIMIT;
+    for (size_t i = 0; i < experts; ++i) {
+        float correction;
+        ifn_status status = ifn_cpu_decode_f32(bias + 4 * i, &correction);
+        if (status)
+            return status;
+        scores[i] = ifn_cpu_sigmoid(logits[i]);
+        ranks[i] = scores[i] + correction;
+    }
+    ifn_cpu_route_select(ranks, experts, count, chosen);
+    float total = 0.0f;
+    for (size_t slot = 0; slot < count; ++slot)
+        total += scores[chosen[slot]];
+    *sum = total;
+    return IFN_OK;
+}
+
 ifn_status ifn_cpu_depth_normalized(const uint8_t *query, const float *const *states, size_t count,
                                     size_t width, float scale, float *scores, float *q,
                                     float *out) {

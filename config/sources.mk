@@ -4,7 +4,7 @@ GPU_HOST = src/engine/engine_vision_provider.c src/engine/engine_vision_session.
 INFER = src/infer/infer_vision.c src/infer/infer.c src/infer/infer_model.c src/infer/infer_session.c src/infer/infer_request.c src/infer/infer_batch.c
 # Private CPU reference sources. Independent of GPU_HOST and the base embedding.
 CPU_REFERENCE = src/cpu/weight_decode.c src/cpu/weights.c src/cpu/operators.c src/cpu/forward.c src/cpu/attention.c src/cpu/decoder.c src/cpu/decoder_math.c src/cpu/decoder_weights.c src/cpu/simd.c
-CPU_REFERENCE_HEADERS = src/model/small/geometry.h src/cpu/weight_decode.h src/cpu/weights.h src/cpu/operators.h src/cpu/attention.h src/cpu/forward.h src/cpu/decoder.h src/cpu/simd.h
+CPU_REFERENCE_HEADERS = src/cpu/weight_decode.h src/cpu/weights.h src/cpu/operators.h src/cpu/attention.h src/cpu/forward.h src/cpu/decoder.h src/cpu/simd.h
 CPU_PROVIDER = src/infer/cpu/provider.c src/infer/cpu/request.c src/infer/cpu/batch.c
 CPU_PROVIDER_HEADERS = src/infer/cpu/provider.h
 PUBLIC_HEADERS = include/ifn_infer_vision.h include/ifn.h include/ifn_core.h include/ifn_version.h include/ifn_chat.h include/ifn_weights.h include/ifn_gpu.h include/ifn_engine.h include/ifn_infer.h include/ifn_infer_inkling.h include/ifn_infer_batch.h

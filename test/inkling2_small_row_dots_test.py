@@ -26,6 +26,14 @@ class RowDots(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(hashlib.sha256(result.stdout).hexdigest(), expected)
 
+    def test_current_operators(self):
+        result = subprocess.run([sys.executable, "-B", GENERATOR, "--quad-host", "mix",
+                                 "--current-api"], input=DRIVER.read_bytes(), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"cpu/decoder.h", result.stdout)
+        self.assertIn(b"cpu/small_attention.h", result.stdout)
+        self.assertEqual(result.stdout.count(b"scores, IFN_SMALL_MAX_CONTEXT, projected)"), 2)
+
     def test_unknown_driver_cannot_claim_archived_profile(self):
         result = self.generate("mix", DRIVER.read_bytes() + b"\n")
         self.assertNotEqual(result.returncode, 0)

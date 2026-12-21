@@ -5,6 +5,26 @@
 #include <math.h>
 #include <string.h>
 
+_Static_assert(IFN_CPU_HEAD == IFN_MINI_HEAD && IFN_CPU_REL == IFN_MINI_REL &&
+                   IFN_CPU_WINDOW == IFN_MINI_WINDOW && IFN_CPU_KV == IFN_INKLING_KV &&
+                   IFN_MINI_HEADS % IFN_CPU_KV_HEADS == 0,
+               "Mini attention layout");
+
+typedef struct {
+    ifn_cpu_attention_state attention;
+    float attn_conv[3 * IFN_CPU_H], mlp_conv[3 * IFN_CPU_H];
+} ifn_cpu_visit_state;
+
+ifn_status ifn_cpu_mini_attention(ifn_cpu_bf16_dot_fn dot, const ifn_cpu_attention_weights *weights,
+                                  ifn_cpu_attention_state *state, size_t position,
+                                  const float *const inputs[3], float *scores, size_t score_count,
+                                  float *out) {
+    float scratch[IFN_CPU_ATTENTION_FLOATS(IFN_MINI_HEADS)];
+    return ifn_cpu_attention_apply(ifn_cpu_attention_reference_linear, &dot, weights, state,
+                                   position, inputs, out, IFN_CPU_H, IFN_MINI_HEADS, scores,
+                                   score_count, scratch, sizeof scratch / sizeof *scratch);
+}
+
 struct ifn_cpu_lane {
     const ifn_cpu_model *model;
     const ifn_cpu_profile *profile;
@@ -63,7 +83,7 @@ ifn_status ifn_cpu_lane_create(const ifn_cpu_model *model, size_t capacity,
     lane->scores = (float *)(lane + 1);
     float *storage = lane->scores + capacity;
     for (unsigned i = 0; i < IFN_INKLING_VISITS; ++i) {
-        ifn_cpu_visit_state *state = &lane->visits[i];
+        ifn_cpu_attention_state *state = &lane->visits[i].attention;
         state->capacity = ifn_cpu_visit_capacity(i, capacity);
         state->keys = storage;
         state->values = storage + state->capacity * IFN_INKLING_KV;
@@ -107,12 +127,13 @@ static ifn_status ifn_cpu_layer_advance(ifn_cpu_lane *lane, unsigned visit,
     const float *previous[] = {state->previous_boundary, state->previous_hidden};
     const float *inputs[3];
     float projected[IFN_CPU_H], residual[IFN_CPU_H], attn[3][IFN_CPU_H];
-    size_t distinct = layer->key_dynamic || messages ? 3 : 1;
+    size_t distinct = layer->attention.key_dynamic || messages ? 3 : 1;
     size_t local = messages ? index - IFN_INKLING_LOOP_START : 0;
     for (size_t i = 0; i < distinct; ++i) {
         ifn_status status = IFN_OK;
         if (layer->attn_query)
-            status = ifn_cpu_depth(layer->attn_query + (layer->key_dynamic ? i * 4 * IFN_CPU_H : 0),
+            status = ifn_cpu_depth(layer->attn_query +
+                                       (layer->attention.key_dynamic ? i * 4 * IFN_CPU_H : 0),
                                    depth, state->block_count + 1, attn[i]);
         else
             memcpy(attn[i], state->hidden, sizeof attn[i]);
@@ -131,8 +152,9 @@ static ifn_status ifn_cpu_layer_advance(ifn_cpu_lane *lane, unsigned visit,
     }
     if (distinct == 1)
         inputs[1] = inputs[2] = inputs[0];
-    ifn_status status = ifn_cpu_attention(lane->profile->bf16, layer, history, lane->position,
-                                          inputs, lane->scores, projected);
+    ifn_status status =
+        ifn_cpu_mini_attention(lane->profile->bf16, &layer->attention, &history->attention,
+                               lane->position, inputs, lane->scores, lane->capacity, projected);
     if (!status)
         status = ifn_cpu_static_conv(layer->attn_taps, 8 * IFN_CPU_H, history->attn_conv,
                                      3 * IFN_CPU_H, projected, IFN_CPU_H, lane->position, residual);

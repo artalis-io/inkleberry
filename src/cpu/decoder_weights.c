@@ -89,23 +89,23 @@ static ifn_status ifn_cpu_layer_bind(const ifn_inkling_checkpoint *checkpoint, u
         const char *name;
         const uint8_t **out;
     } specs[] = {
-        {"attn.wq_du.weight", &layer->q},
-        {"attn.wk_dv.weight", &layer->k},
-        {"attn.wv_dv.weight", &layer->v},
-        {"attn.wr_du.weight", &layer->relative},
-        {"attn.gate_attn.weight", &layer->gate},
-        {"attn.attn_sink_proj.weight", &layer->sink},
-        {"attn.wo_ud.weight", &layer->o},
-        {"attn.q_l2_clip.scale", &layer->q_scale},
-        {"attn.rel_l2_clip.scale", &layer->rel_scale},
-        {"attn.rel_logits_proj.proj", &layer->bias_table},
+        {"attn.wq_du.weight", &layer->attention.q},
+        {"attn.wk_dv.weight", &layer->attention.k},
+        {"attn.wv_dv.weight", &layer->attention.v},
+        {"attn.wr_du.weight", &layer->attention.relative},
+        {"attn.gate_attn.weight", &layer->attention.gate},
+        {"attn.attn_sink_proj.weight", &layer->attention.sink},
+        {"attn.wo_ud.weight", &layer->attention.o},
+        {"attn.q_l2_clip.scale", &layer->attention.q_scale},
+        {"attn.rel_l2_clip.scale", &layer->attention.rel_scale},
+        {"attn.rel_logits_proj.proj", &layer->attention.bias_table},
         {"mlp_norm.weight", &layer->mlp_norm},
         {"attn_sconv.weight", &layer->attn_taps},
         {"mlp_sconv.weight", &layer->mlp_taps},
         {"mlp.gate.weight", &layer->router},
         {"mlp.gate.bias", &layer->router_bias},
-        {global ? "attn.k_sconv.static_w" : "attn.k_sconv.weight", &layer->key_taps},
-        {global ? "attn.v_sconv.static_w" : "attn.v_sconv.weight", &layer->value_taps},
+        {global ? "attn.k_sconv.static_w" : "attn.k_sconv.weight", &layer->attention.key_taps},
+        {global ? "attn.v_sconv.static_w" : "attn.v_sconv.weight", &layer->attention.value_taps},
         {global ? "q_input_norm.weight" : "attn_norm.weight", &layer->norm[0]},
     };
 
@@ -120,9 +120,11 @@ static ifn_status ifn_cpu_layer_bind(const ifn_inkling_checkpoint *checkpoint, u
         if (!status)
             status = ifn_cpu_load(file, prefix, "v_input_norm.weight", &layer->norm[2]);
         if (!status)
-            status = ifn_cpu_load(file, prefix, "attn.k_sconv.weight_proj", &layer->key_dynamic);
+            status = ifn_cpu_load(file, prefix, "attn.k_sconv.weight_proj",
+                                  &layer->attention.key_dynamic);
         if (!status)
-            status = ifn_cpu_load(file, prefix, "attn.v_sconv.weight_proj", &layer->value_dynamic);
+            status = ifn_cpu_load(file, prefix, "attn.v_sconv.weight_proj",
+                                  &layer->attention.value_dynamic);
         if (status)
             return status;
     }
