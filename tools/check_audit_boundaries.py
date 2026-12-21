@@ -102,9 +102,9 @@ def model_edges(root):
                 continue
             path = file.relative_to(root)
             forbidden = {'test', 'docs'}
-            if 'quant' in path.parts:
+            if 'quant' in path.parts or path.name == 'quant_blocks.h':
                 forbidden.update(('model', 'mini', 'small', 'serving', 'cuda', 'engine', 'infer'))
-            if 'mini' in path.parts:
+            if 'mini' in path.parts or path.name.startswith('mini_'):
                 forbidden.add('small')
             if 'small' in path.parts:
                 forbidden.add('mini')

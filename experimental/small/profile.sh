@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# shellcheck disable=SC2034
 # Shared compilation profile for the pilot and standalone comparisons.
 shared=(LONG_PROMPT EXTENDED_PROMPT RESIDENT_FRAMES MACRO_PROMPT PASS_22016)
 cpu=("${shared[@]}" VERIFY_ROWS LOOKUP_TARGET GREEDY_LANES PARALLEL_SOFTCAP DEVICE_ROWS

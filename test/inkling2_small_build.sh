@@ -11,7 +11,7 @@ python3 -B docs/performance/small-decode/row-dots.py --quad-host mix \
     -ffunction-sections -fdata-sections -fvisibility=hidden -shared -Wl,--gc-sections -Wl,--no-undefined \
     "$out/text.c" experimental/small/host/inkling2_small_moe.c src/cpu/attention.c -DIFN_CPU_DEPTH4 src/cpu/decoder_math.c src/cpu/forward.c \
     src/cpu/weights.c src/cpu/weight_decode.c src/cpu/simd.c src/core/foundation.c "$out/small-avx2.o" \
-    -L"$out" -l:frame.so '-Wl,-rpath,$ORIGIN' -lm -o "$out/layerhost.so"
+    -L"$out" -l:frame.so -Wl,-rpath,\$ORIGIN -lm -o "$out/layerhost.so"
 
 exact=(PAIR_VALUES PAIR_TILE DECODE_PRODUCTS DECODE_TILE VALUE_HEADS=2 VALUE_ROWS=4 ATTENTION_TILE=128)
 route=(MACRO_PROMPT MAYA_ROWS=32 PROMPT_WAVES=24)

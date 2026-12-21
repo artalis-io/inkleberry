@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "plan.h"
 #include "internal.h"
-#include "../../model/small/geometry.h"
+#include "../../model/small/quant.h"
 
 /* Match the long-prompt build of inkling2_small_cuda_attention.cu. Compact
  * local rings are a different layout and must not lower this reservation. */
@@ -13,10 +13,15 @@ enum {
     IFN_SMALL_CHANNELS = IFN_SMALL_MODEL_HIDDEN,
     IFN_SMALL_KV_CHANNELS = IFN_SMALL_MODEL_KV,
     IFN_SMALL_COMPONENTS = IFN_SMALL_CHANNELS * (3 * IFN_SMALL_MODEL_INTERMEDIATE),
-    IFN_SMALL_NV_BYTES = IFN_SMALL_COMPONENTS / 2 + IFN_SMALL_COMPONENTS / 16,
-    IFN_SMALL_MX_BYTES = IFN_SMALL_COMPONENTS + IFN_SMALL_COMPONENTS / 32
+    IFN_SMALL_NV_BYTES = IFN_SMALL_COMPONENTS / IFN_NVFP4_VALUES_PER_BYTE +
+                         IFN_SMALL_COMPONENTS / IFN_NVFP4_BLOCK_VALUES,
+    IFN_SMALL_MX_BYTES = IFN_SMALL_COMPONENTS + IFN_SMALL_COMPONENTS / IFN_MXFP8_BLOCK_VALUES
 };
 
+_Static_assert(IFN_SMALL_MX_LAYERS % 2 == 0 && IFN_SMALL_MX_LAYERS <= IFN_SMALL_STAGE_LAYERS &&
+                   IFN_SMALL_MODEL_INTERMEDIATE % IFN_MXFP8_BLOCK_VALUES == 0 &&
+                   IFN_SMALL_MODEL_HIDDEN % IFN_NVFP4_BLOCK_VALUES == 0,
+               "expert block layout or stripe split changed");
 _Static_assert(IFN_SMALL_MODEL_LAYERS % 2 == 0 &&
                    IFN_SMALL_STAGE_LAYERS % IFN_SMALL_MODEL_BLOCK == 0 &&
                    IFN_SMALL_EXPERTS_PER_LAYER % 2 == 0,
@@ -48,9 +53,10 @@ static ifn_status ifn_small_plan_layout(bool striped, const ifn_small_requiremen
         !ifn_small_add(&p.attention_scratch, 512, row * sizeof(float)) ||
         !ifn_small_add(&p.attention_scratch, r->context,
                        IFN_SMALL_MODEL_HEAD * IFN_SMALL_MODEL_HEADS * sizeof(float)) ||
-        !ifn_small_add(&p.full_host_cache, 40 * IFN_SMALL_EXPERTS_PER_LAYER,
+        !ifn_small_add(&p.full_host_cache, IFN_SMALL_NV_LAYERS * IFN_SMALL_EXPERTS_PER_LAYER,
                        IFN_SMALL_NV_BYTES + 2 * sizeof(float)) ||
-        !ifn_small_add(&p.full_host_cache, 8 * IFN_SMALL_EXPERTS_PER_LAYER, IFN_SMALL_MX_BYTES))
+        !ifn_small_add(&p.full_host_cache, IFN_SMALL_MX_LAYERS * IFN_SMALL_EXPERTS_PER_LAYER,
+                       IFN_SMALL_MX_BYTES))
         return IFN_LIMIT;
     /* Host cache includes the two per-expert NVFP4 amax scalars. Staging
      * is distinct owned storage, charged once to host and under a sublimit. */
@@ -62,7 +68,7 @@ static ifn_status ifn_small_plan_layout(bool striped, const ifn_small_requiremen
     for (unsigned i = 0; i < 2; i++) {
         const ifn_small_device_requirements *d = &r->device[i];
         /* Two expert stripes own 192 IDs in each layer. Attention stays 24/24. */
-        const size_t mx_layers = striped ? 4 : (i ? 8 : 0);
+        const size_t mx_layers = striped ? IFN_SMALL_MX_LAYERS / 2 : (i ? IFN_SMALL_MX_LAYERS : 0);
         const size_t minimum = striped ? IFN_SMALL_EXPERTS_PER_LAYER / 2 : IFN_SMALL_TOP_K;
         if (!d->fixed || !d->workspace || !d->vendor_reserve)
             return IFN_INVALID_ARGUMENT;

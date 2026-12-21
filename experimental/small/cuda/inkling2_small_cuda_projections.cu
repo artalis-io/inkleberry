@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Qualification transport for the Small expert projection. */
 #include "kernels.hpp"
+#include "../../../src/model/small/quant.h"
 #include "../host/inkling2_small_handoff.h"
 #include "inkling2_small_cuda_post.cuh"
 #include "kernels_common.cuh"
@@ -85,6 +86,15 @@ constexpr int ifn_small_router_experts = 384;
 constexpr int ifn_small_router_layers = 48;
 constexpr int ifn_small_nvfp4_layers = 40;
 constexpr int ifn_small_router_top = 8;
+static_assert(ifn_small_width == IFN_SMALL_MODEL_HIDDEN &&
+              ifn_small_intermediate == IFN_SMALL_MODEL_INTERMEDIATE &&
+              ifn_small_projection_width == IFN_SMALL_MODEL_HEADS * IFN_SMALL_MODEL_HEAD &&
+              ifn_small_router_experts == IFN_SMALL_MODEL_EXPERTS &&
+              ifn_small_router_layers == IFN_SMALL_MODEL_LAYERS &&
+              ifn_small_router_top == IFN_SMALL_MODEL_TOP &&
+              ifn_small_nvfp4_layers == IFN_SMALL_NV_LAYERS &&
+              IFN_NVFP4_BLOCK_VALUES == 16 && IFN_NVFP4_VALUES_PER_BYTE == 2 &&
+              IFN_MXFP8_BLOCK_VALUES == 32, "Small projection layout mismatch");
 
 // Exact decode in the compact TC build has at most two rows. Its
 // projection grid need not inherit the long prompt's grid Y limit.

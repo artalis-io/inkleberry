@@ -15,4 +15,4 @@ make .build/small_checkpoint_pins.inc
 INKLEBERRY_SMALL_PERSISTENT=1 bash experimental/small/devices.sh "$1"
 worker=experimental/small/host/worker.c
 library=libinkleberry-small.so
-source experimental/small/link.sh
+bash experimental/small/link.sh "$1" "$2" "$worker" "$library" "${flags[@]}"

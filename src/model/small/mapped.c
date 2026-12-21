@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "mapped.h"
+#include "quant.h"
 #include "internal.h"
 #include "small_checkpoint.h"
 #include "sha256.h"
@@ -22,7 +23,7 @@ static const uint8_t *ifn_named(ifn_small_mapped *m, int layer, const char *name
 }
 
 static bool ifn_layer_map(ifn_small_mapped *m, int l) {
-    bool dyn = (l + 1) % IFN_SMALL_MODEL_BLOCK == 0;
+    bool dyn = l % IFN_SMALL_MODEL_BLOCK == IFN_SMALL_MODEL_BLOCK - 1;
     char query[80], mlp[80];
     snprintf(query, sizeof query, "attn_res.attn_queries.%d", l - 1);
     snprintf(mlp, sizeof mlp, "attn_res.mlp_queries.%d", l);
@@ -58,10 +59,11 @@ static bool ifn_layer_map(ifn_small_mapped *m, int l) {
     for (int bank = 0; bank < 2; bank++) {
         const char *suffix[] = {"", "_scale", "_amax", "_outer_scale_denominator"};
         const uint8_t *data[4];
-        bool nv = l < 40;
+        bool nv = IFN_SMALL_NVFP4_LAYER(l);
         size_t elements = (size_t)IFN_SMALL_MODEL_HIDDEN *
                           (bank ? IFN_SMALL_MODEL_INTERMEDIATE : 2 * IFN_SMALL_MODEL_INTERMEDIATE);
-        size_t stride[] = {elements / (nv ? 2 : 1), elements / (nv ? 16 : 32), 4, 4};
+        size_t stride[] = {elements / (nv ? IFN_NVFP4_VALUES_PER_BYTE : 1),
+                           elements / (nv ? IFN_NVFP4_BLOCK_VALUES : IFN_MXFP8_BLOCK_VALUES), 4, 4};
         for (int i = 0; i < (nv ? 4 : 2); i++) {
             char key[96];
             snprintf(key, sizeof key, "mlp.experts.%s_weight%s", bank ? "w2" : "w13", suffix[i]);

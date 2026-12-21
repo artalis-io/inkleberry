@@ -3,7 +3,8 @@
  * Host binding barrier derived from pinned src/weights.zig and constants.zig.
  * No upload, quantization, device allocation or implicit optional-MTP fallback. */
 #include "inkling.h"
-#include "mini_geometry.h"
+#include "mini_quant.h"
+#include "quant_blocks.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -124,14 +125,14 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
                      cols = j ? IFN_INKLING_INTERMEDIATE : IFN_INKLING_HIDDEN;
             char n[128];
             (void)snprintf(n, sizeof n, "%smlp.experts.%s_weight", p, banks[j]);
-            IFN_INKLING_LOCAL_S(
-                0, n, "", l < IFN_INKLING_NVFP4_EXPERT_LAYERS ? IFN_U8 : IFN_F8_E4M3,
-                IFN_INKLING_EXPERTS, rows, l < IFN_INKLING_NVFP4_EXPERT_LAYERS ? cols / 2 : cols);
-            IFN_INKLING_LOCAL_S(0, n, "_scale",
-                                l < IFN_INKLING_NVFP4_EXPERT_LAYERS ? IFN_F8_E4M3 : IFN_U8,
+            IFN_INKLING_LOCAL_S(0, n, "", IFN_MINI_NVFP4_LAYER(l) ? IFN_U8 : IFN_F8_E4M3,
                                 IFN_INKLING_EXPERTS, rows,
-                                l < IFN_INKLING_NVFP4_EXPERT_LAYERS ? cols / 16 : cols / 32);
-            if (l < IFN_INKLING_NVFP4_EXPERT_LAYERS) {
+                                IFN_MINI_NVFP4_LAYER(l) ? cols / IFN_NVFP4_VALUES_PER_BYTE : cols);
+            IFN_INKLING_LOCAL_S(0, n, "_scale", IFN_MINI_NVFP4_LAYER(l) ? IFN_F8_E4M3 : IFN_U8,
+                                IFN_INKLING_EXPERTS, rows,
+                                IFN_MINI_NVFP4_LAYER(l) ? cols / IFN_NVFP4_BLOCK_VALUES
+                                                        : cols / IFN_MXFP8_BLOCK_VALUES);
+            if (IFN_MINI_NVFP4_LAYER(l)) {
                 IFN_INKLING_LOCAL_S(0, n, "_amax", IFN_F32, IFN_INKLING_EXPERTS, 0, 0);
                 IFN_INKLING_LOCAL_S(0, n, "_outer_scale_denominator", IFN_F32, 1, 0, 0);
             }

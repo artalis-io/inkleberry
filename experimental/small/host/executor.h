@@ -286,7 +286,7 @@ static int ifn_prepare(ifn_executor *w, const ifn_small_mapped *m, const ifn_opt
         for (int i = 0; i < 2; i++) {
             ifn_slot_pool *p = s->pool + i;
             p->capacity = i ? req.device[g].mxfp8_slots : req.device[g].nvfp4_slots;
-            const size_t *b = m->expert[i ? 40 : 0][0].bytes;
+            const size_t *b = m->expert[i ? IFN_SMALL_NV_LAYERS : 0][0].bytes;
             p->stride = b[0] + b[1] + b[2] + b[3];
             memset(p->key, -1, sizeof p->key);
             if (cudaMalloc((void **)&p->base, p->capacity * p->stride))

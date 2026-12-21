@@ -28,4 +28,4 @@ case ${3:-singleton} in
     pair-aging) flags+=(PAIR_ROWS PAIR_AGING) ;;
     *) exit 2 ;;
 esac
-source experimental/small/link.sh
+bash experimental/small/link.sh "$1" "$2" "$worker" "$library" "${flags[@]}"

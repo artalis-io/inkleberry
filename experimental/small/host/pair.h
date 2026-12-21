@@ -254,7 +254,7 @@ static int ifn_restore_stripe(ifn_stripe *s, const ifn_small_mapped *model) {
     int err = 0;
     for (int i = 0; i < count; ++i) {
         int l = top[i].layer, e = top[i].expert;
-        size_t bytes = s->pool[l >= 40].stride;
+        size_t bytes = s->pool[l >= IFN_SMALL_NV_LAYERS].stride;
         if (bytes > left)
             continue;
         err = ifn_upload(s, model, l, e, true);

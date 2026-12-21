@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Shared linker for isolated qualification variants and pilot builds.
+set -euo pipefail
+worker=$3
+library=$4
+flags=("${@:5}")
 out=$(realpath "$1")
 cuda=${CUDA_ROOT:-/usr/local/cuda-13.5}
 prefix=$2

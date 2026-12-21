@@ -17,6 +17,8 @@ class Boundaries(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for path, header in [('src/model/mini/a.h', '../small/geometry.h'),
+                                 ('src/model/mini_quant.h', 'small/quant.h'),
+                                 ('src/core/quant_blocks.h', 'mini_precision.h'),
                                  ('src/engine/small/a.c', 'mini/weights.h'),
                                  ('src/model/small/b.h', 'mini_geometry.h'),
                                  ('src/quant/a.h', 'model/geometry.h'),

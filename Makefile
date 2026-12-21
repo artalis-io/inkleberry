@@ -44,7 +44,7 @@ vpath %.c $(PRIVATE_SOURCE_DIRS)
 OBJ = $(addprefix $(BUILD_DIR)/,$(notdir $(HOST:.c=.o)))
 PIC = $(addprefix $(BUILD_DIR)/,$(notdir $(HOST:.c=.pic.o)))
 IFN_HEADER_DEPS = $(wildcard include/*.h src/*.h $(addsuffix *.h,$(PRIVATE_SOURCE_DIRS)))
-CUDA_HEADERS = $(wildcard cuda/*.hpp cuda/*.cuh src/cuda/*.h src/cuda/*.hpp) src/model/mini_geometry.h
+CUDA_HEADERS = $(wildcard cuda/*.hpp cuda/*.cuh src/cuda/*.h src/cuda/*.hpp) src/model/mini_geometry.h src/model/mini_quant.h
 CUDA_MATH = kernels_gemv kernels_inkling kernels_dspark kernels_prefill
 CUDA_OBJECTS = $(addprefix $(BUILD_DIR)/,$(addsuffix .cuda.o,$(CUDA_MATH)))
 ifeq ($(shell uname -s),Darwin)
@@ -554,11 +554,11 @@ $(BUILD_DIR)/cuda-profile.json: tools/cuda_profile.py $(BUILD_DIR)/config
 	$(PYTHON) tools/cuda_profile.py --arch '$(CUDA_ARCH)' $(if $(filter 1,$(EXPERIMENTAL_AMPERE)),--experimental,) --out $@
 $(GPU_STATIC) $(CUDA_STATIC) $(PROVIDER): | $(BUILD_DIR)/cuda-profile.json
 
-$(BUILD_DIR)/cuda-policy-120$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/mini_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
+$(BUILD_DIR)/cuda-policy-120$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/mini_geometry.h src/model/mini_quant.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CXX),$(CXX20_WARNFLAGS) $(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS)) -Itest/cuda-stubs -Icuda -DIFN_CUDA_TARGET_SM=120,$<,$(THREAD_LIBS) $(LDFLAGS),$@)
-$(BUILD_DIR)/cuda-policy-121$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/mini_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
+$(BUILD_DIR)/cuda-policy-121$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/mini_geometry.h src/model/mini_quant.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CXX),$(CXX20_WARNFLAGS) $(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS)) -Itest/cuda-stubs -Icuda -DIFN_CUDA_TARGET_SM=121,$<,$(THREAD_LIBS) $(LDFLAGS),$@)
-$(BUILD_DIR)/cuda-policy-86$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/mini_geometry.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
+$(BUILD_DIR)/cuda-policy-86$(EXE): test/cuda_policy.cpp src/cuda/geometry_contract.hpp src/model/mini_geometry.h src/model/mini_quant.h test/cuda-stubs/cuda_runtime.h src/cuda/launch_policy.hpp src/cuda/resource_policy.hpp src/cuda/prefill_resources.hpp src/cuda/target_profile.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CXX),$(CXX20_WARNFLAGS) $(filter -fsanitize% -fno-sanitize% -fno-omit-frame-pointer -g,$(CFLAGS)) -Itest/cuda-stubs -Icuda -DIFN_CUDA_TARGET_SM=86 -DIFN_CUDA_ENABLE_EXPERIMENTAL_AMPERE=1,$<,$(THREAD_LIBS) $(LDFLAGS),$@)
 .PHONY: cuda-policy-check
 cuda-policy-check: $(BUILD_DIR)/cuda-policy-120$(EXE) $(BUILD_DIR)/cuda-policy-121$(EXE) $(BUILD_DIR)/cuda-policy-86$(EXE)

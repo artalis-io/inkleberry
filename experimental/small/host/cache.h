@@ -3,6 +3,7 @@
 #define IFN_SMALL_PERSISTENT_CACHE_H
 #include "device.h"
 #include "small/mapped.h"
+#include "small/quant.h"
 #include <cuda_runtime_api.h>
 
 /* Slots never migrate between devices or encodings. Each stripe is exclusively
@@ -10,7 +11,7 @@
 typedef struct {
     uint8_t *base;
     unsigned used, capacity;
-    int key[7680];
+    int key[IFN_SMALL_NV_LAYERS * (IFN_SMALL_MODEL_EXPERTS / 2)];
     size_t stride;
 } ifn_slot_pool;
 
@@ -29,7 +30,7 @@ typedef struct {
 } ifn_stripe;
 
 typedef struct {
-    int ids[192];
+    int ids[IFN_SMALL_MODEL_EXPERTS / 2];
     unsigned count;
     unsigned uses[IFN_SMALL_EXPERTS], tail[IFN_SMALL_EXPERTS];
 } ifn_demand;
@@ -65,7 +66,7 @@ static int ifn_upload(ifn_stripe *s, const ifn_small_mapped *m, int l, int e, bo
         s->hits++;
         return 0;
     }
-    ifn_slot_pool *p = &s->pool[l >= 40];
+    ifn_slot_pool *p = &s->pool[l >= IFN_SMALL_NV_LAYERS];
     unsigned slot = ifn_victim(s, p, l);
     if (slot == p->capacity)
         return -1;
@@ -79,7 +80,7 @@ static int ifn_upload(ifn_stripe *s, const ifn_small_mapped *m, int l, int e, bo
     const void *parts[4];
     uint8_t *base = p->base + slot * p->stride;
     void *dst = base;
-    ifn_small_descriptor desc = {.scale = {src->scale[0], src->scale[1]}, .nv = l < 40};
+    ifn_small_descriptor desc = {.scale = {src->scale[0], src->scale[1]}, .nv = IFN_SMALL_NVFP4_LAYER(l)};
     size_t offset = 0;
     for (int i = 0; i < 4; i++) {
         desc.addresses[i] = base + offset;

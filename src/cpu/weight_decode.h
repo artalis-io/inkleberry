@@ -3,11 +3,12 @@
 #define IFN_CPU_WEIGHT_DECODE_H
 
 #include <ifn_core.h>
+#include "../core/quant_blocks.h"
 
 enum {
-    IFN_CPU_NVFP4_BLOCK = 16,
-    IFN_CPU_NVFP4_BYTES = IFN_CPU_NVFP4_BLOCK / 2,
-    IFN_CPU_MXFP8_BLOCK = 32
+    IFN_CPU_NVFP4_BLOCK = IFN_NVFP4_BLOCK_VALUES,
+    IFN_CPU_NVFP4_BYTES = IFN_CPU_NVFP4_BLOCK / IFN_NVFP4_VALUES_PER_BYTE,
+    IFN_CPU_MXFP8_BLOCK = IFN_MXFP8_BLOCK_VALUES
 };
 
 /* Internal CPU primitives. The weight-view caller validates the byte extents
