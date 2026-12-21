@@ -76,11 +76,11 @@ class Handles(unittest.TestCase):
                 proof.MODEL = old
 
     def test_compiled_mutations(self):
-        sources = {k:(ROOT/('src/infer/infer_'+k+'.c')).read_text() for k in ['model','session','request']}
+        sources = {k:(ROOT/('src/infer/infer_'+k+'.c')).read_text() for k in ['lifecycle','request']}
         driver = (ROOT/'test/formal_handles.c').read_text()
-        mutations = [('correct','model',sources['model'],None),
-            ('parent','model',sources['model'].replace('if (m->children)', 'if (false && m->children)'),'ModelClose'),
-            ('count','session',sources['session'].replace('    m->children--;','    /* omitted parent decrement */'),'ChildConservation'),
+        mutations = [('correct','lifecycle',sources['lifecycle'],None),
+            ('parent','lifecycle',sources['lifecycle'].replace('if (m->children)', 'if (false && m->children)'),'ModelClose'),
+            ('count','lifecycle',sources['lifecycle'].replace('    m->children--;','    /* omitted parent decrement */'),'ChildConservation'),
             ('running','request',sources['request'].replace('if (r->batch || atomic_load_explicit(&r->running, memory_order_acquire))',
                 'if (r->batch || (false && atomic_load_explicit(&r->running, memory_order_acquire)))'),'RequestClose')]
         with tempfile.TemporaryDirectory(prefix='ifn-handles-mutants-') as folder:

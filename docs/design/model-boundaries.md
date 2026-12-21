@@ -194,3 +194,30 @@ projection and tied ranking on the available tiers. The Small provider uses
 the same operator sources and its own orchestration. The shared attention
 adapter still requires compatible layout. A model with a different KV or
 history layout needs its own adapter and resource tests.
+
+## GPU provider ownership (C9)
+
+Mini and Small use the private [lifecycle module](../../src/infer/infer_lifecycle.h)
+for model allocation, session attachment and teardown. Each provider passes
+its full object size, including fields after the shared first member. The
+model's upstream allocator owns the model. Its bounded allocator owns the
+session and backs the nested session budget. The provider holds the model
+gate across admission and attachment. Finish fallible planning first, then
+initialize private fields before publishing the session.
+
+Close acquires the session gate before attempting the model gate. Live
+requests or a batch block release. Cleanup runs under both gates and sees
+the prior session state. Only successful cleanup drops the child count and
+frees the handle. Failure retains the handle in CLOSING, its parent and its
+budget charge for a retry. Small permanently withholds its device lease
+after poisoning or an uncertain close, even if a retry frees the handles.
+Mini owns its native destroy sequence and preparation retry rules.
+
+Providers keep their own checkpoint verification, device admission,
+preparation, cache policy and execution. Shared request code still owns
+cancellation, progress and terminal publication. The independent CPU
+reference provider has a separate handle layout. No public ABI changes.
+
+The handle decision tables cover the Mini facade and common close guards.
+The Small mock protocol checks its extended storage, exclusive admission
+and worker failure paths. Native cleanup still requires device evidence.
