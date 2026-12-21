@@ -28,7 +28,12 @@ for each launch. Set `CUDA_VISIBLE_DEVICES`, `INKLEBERRY_TOKENIZER_SHA256`
 and `INKLEBERRY_WEIGHTS_SHA256` for the selected checkpoint and reservation.
 For both recipes set `INKLEBERRY_SERVE_MODE=gateway-managed` and
 `INKLEBERRY_SERVE_BIND_ADDRESS=127.0.0.1` inside the isolated namespace.
-Omit backend API keys and key files. Use the [profile settings](../../../README.md#switch-models-at-startup)
+HS must validate both settings before launch and verify the actual
+listener and namespace before routing. The [positional CLI](../../../apps/serve/serve.c)
+checks gateway mode for Small only. Positional Mini `ar` ignores both
+settings, defaults to loopback and accepts keyless requests.
+
+Omit backend API keys and key files only inside this trusted namespace. Use the [profile settings](../../../README.md#switch-models-at-startup)
 without the standalone credentials. Clear Small's throughput and refill
 settings when returning to Mini.
 

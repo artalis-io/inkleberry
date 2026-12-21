@@ -29,7 +29,7 @@ engine that fits your hardware and application.
 | **Screenshots and visual tool results** | Enable the FP32 vision encoder to send inline PNG or JPEG alongside a prompt and receive text. The 512-cell default suits crops. Opt into 5,184 cells for a full 3840 × 2160 frame. Pi integration supports screenshot tool results, history compaction, and labeled before-and-after comparisons. |
 
 The OpenAI Chat Completions and Anthropic Messages APIs provide streamed and collected responses, tool calls,
-canonical token counting, readiness, and metrics. The Mini server supports standalone API-key
+canonical token counting, readiness, and metrics. The packaged Mini server supports standalone API-key
 authentication and an explicit gateway-managed loopback mode for colocated
 Herding Sparks deployments. [HTTP API and limits](docs/serving-transport.md) ·
 [Anthropic Messages](docs/anthropic-messages.md) ·
@@ -126,7 +126,10 @@ INKLEBERRY_SERVE_REFILL=1 INKLEBERRY_SERVE_PREFILL_SLICES=0 \
 Small checks the [aggregate checkpoint fingerprint](docs/performance/small-decode/provider-interleave.md#experimental-http-refill)
 across its pinned files. The examples assume the matching provider builds
 are already installed at the shown paths. The packaged Mini `--serve`
-command uses a credential file and its own configuration.
+command uses a credential file for standalone access. Positional Mini
+accepts keyless requests if you omit `INKLEBERRY_API_KEY` and ignores
+gateway mode settings. Follow the [HS isolation requirements](docs/performance/small-decode/hs-integration-handover.md#2-establish-the-trust-boundary-before-listening)
+for gateway deployments.
 
 To switch, drain requests, stop the worker and confirm GPU memory has
 been reclaimed. Start the new configuration and check `/health/ready`
