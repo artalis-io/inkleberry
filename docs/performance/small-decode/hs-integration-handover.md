@@ -1,4 +1,4 @@
-# Herding Sparks integration handover — Inkling 2 Small
+# Herding Sparks integration handover — Inkling 2 Mini and Small
 
 **Owner** — HS node runtime, gateway and hsctl maintainers. **Target** —
 internal core-1 pilot only. This is the integration contract for a future
@@ -11,6 +11,38 @@ See the [accepted pilot](small-pilot.md) for hashes and the
 [measured limits](provider-gateway.md#interactive-gateway-endurance-2021-december-2026).
 No scheduler or kernel tuning is part of this handover.
 
+## Deployment profiles
+
+Pin one source-built `inkleberry-serve` executable for the node and launch
+one worker per assignment. HS renders the following positional arguments
+from the chosen recipe, with verified absolute paths and a private port.
+
+| Recipe | Arguments after the executable | HTTP model | GPU reservation | Readiness workload |
+| --- | --- | --- | --- | --- |
+| Mini latency | `MINI_DIR libinkleberry_backend.so.1 PORT ar` | `inkling-mini` | One GPU | One complete text stream |
+| Small throughput | `SMALL_DIR libinkleberry-small.so PORT small` | `inkling-small` | Two ordered GPUs | Two overlapping text streams and refill |
+
+The interactive Small variant pins a different provider build under the
+same alias. Store that digest with the schedule. Render a fresh environment
+for each launch. Set `CUDA_VISIBLE_DEVICES`, `INKLEBERRY_TOKENIZER_SHA256`
+and `INKLEBERRY_WEIGHTS_SHA256` for the selected checkpoint and reservation.
+For both recipes set `INKLEBERRY_SERVE_MODE=gateway-managed` and
+`INKLEBERRY_SERVE_BIND_ADDRESS=127.0.0.1` inside the isolated namespace.
+Omit backend API keys and key files. Use the [profile settings](../../../README.md#switch-models-at-startup)
+without the standalone credentials. Clear Small's throughput and refill
+settings when returning to Mini.
+
+The HTTP model name selects an HS route. Each Inkleberry process loads
+one provider at startup, reports readiness, executes and retires requests,
+and drains on shutdown. HS stops routing new work, coordinates drain,
+reaps the worker, verifies reclamation and publishes the replacement.
+A terminal GPU failure requires process replacement. Never replay a
+partially delivered stream automatically.
+
+The [replacement exercise](../../../test/small_persistent/http_replace.py)
+used a shared executable and an isolated gateway. Actual hsctl switching
+and durable supervisor recovery remain HS acceptance work.
+
 ## 1. Register and provision a native backend
 
 - Add an explicit Inkleberry backend to [hsctl switch preflight](https://github.com/herdingsparks/hsctl/blob/e2fb648917e74cf52e0b104dfc90d92b6651a58c/commands/switch.ts)
@@ -18,7 +50,8 @@ No scheduler or kernel tuning is part of this handover.
   Validate Mini and Small as distinct recipes. Reject missing artifacts,
   unknown profiles and unsupported node classes before drain.
 - Stage a versioned immutable runtime containing the server, selected
-  provider, frame, staging and persistent libraries. Verify every digest
+  provider and its dependencies. Include the frame, staging and persistent
+  libraries for Small. Verify every digest
   and loader path before selection. Keep the last accepted Mini runtime,
   model, policy and route revision available for rollback. Never install
   the fault-injection library or timing build as a serving artifact.
@@ -58,18 +91,19 @@ services or establish client ingress.
 
 ## 3. Admit resources and prove readiness
 
-1. Acquire exclusive ownership of both expected GPU UUIDs and the node
-   transition lock. Record topology, free RAM, storage, pinned-memory
+1. Acquire the node transition lock and reserve the union of GPU UUIDs
+   for the old and new profiles through commit or rollback. Record topology, free RAM, storage, pinned-memory
    allowance and conflicting reservations. Refuse an overlapping owner.
    Do not assume the measured drained VRAM is a peak reservation.
 2. Run the existing resource planner and admit the complete host, pin
-   and per-device budgets together. Keep the session within 8,192 input
-   and 512 generated tokens per request and two active requests. Enforce
+   and per-device budgets together. For Small, enforce 8,192 input and 512 generated tokens per request
+   within the configured total context, with at most two active requests.
+   Mini latency runs one active request. Enforce
    HS admission independently of model limits.
 3. After the old process has exited and memory is reclaimed, start the
    candidate privately. Require readiness, correct model discovery,
-   expected execution profile, a deterministic answer and two overlapping
-   streams. Verify cancellation, replay and clean drain. Obtain real HS
+   expected execution profile, a deterministic answer and the
+   profile-specific streaming probe above. Verify cancellation, replay and clean drain. Obtain real HS
    capacity evidence bound to this exact node and definition before
    publication. The fixture's synthetic capacity record must never enter
    the live policy store.
