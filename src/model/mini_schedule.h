@@ -17,6 +17,8 @@ typedef struct {
     bool loop, global;
 } ifn_mini_visit;
 
+/* The host-only amalgamation contains neither decoder. */
+#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
 /* A physical weight layer can be visited repeatedly. History is indexed
  * by visit, never by the returned layer. Caller bounds visit by VISITS. */
 static inline ifn_mini_visit ifn_mini_visit_at(unsigned visit) {
@@ -32,4 +34,5 @@ static inline ifn_mini_visit ifn_mini_visit_at(unsigned visit) {
     v.global = IFN_MINI_GLOBAL_LAYER(v.layer);
     return v;
 }
+#endif
 #endif

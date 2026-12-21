@@ -7,7 +7,7 @@
     "src/engine/engine_batch_internal.h": "d7028906388c3828ed4a672365a678dc879a26a903d2bd0500818133ca8d9fd7",
     "src/engine/engine_runtime.c": "3d61bf76ae7724bae7b3bec4a9bf41739bbb92a5e45d496ec283662f0c45dacc",
     "src/engine/engine_internal.h": "2629944bd651875424483a8a8a37a14f018ffdbe30980934fb472a524e5f6d9b",
-    "src/model/mini_schedule.h": "383c3a2186e50f140898d7e012484a365692327ae148aba790edb499628ee408",
+    "src/model/mini_schedule.h": "f54c61dda32b0bdc427f3751f3dbe07ddf05d181a5269729408c6ebf89479c26",
     "test/batch_executor.c": "a4e00a2624f1a7ed4c068c46a9ea617dc519c45812c19cbf8e70dae374069d66",
     "test/batch_executor_native.c": "8e6d28b4ed6e1486d91fcfc312da1b9afa6f9a0d404c6f505332223ac11d893c"
   },
