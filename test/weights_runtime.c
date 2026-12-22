@@ -55,7 +55,18 @@ int main(int argc, char **argv) {
     ifn_mock_gpu_local_mock m;
     ifn_mock_gpu_local_reset(&m);
     ifn_weight_backend b = ifn_mock_gpu_local_backend(&m);
-    ifn_gpu_weights *w = NULL;
+    ifn_gpu_weights *w = (ifn_gpu_weights *)&m;
+    ifn_weight_backend bad = b;
+    bad.device.sync = NULL;
+    IFN_MOCK_GPU_LOCAL_CHECK(ifn_weights_create(&config, &a, &bad, &w) == IFN_INVALID_ARGUMENT &&
+                             !w);
+    bad = b;
+    bad.transforms.expert = NULL;
+    IFN_MOCK_GPU_LOCAL_CHECK(ifn_weights_create(&config, &a, &bad, &w) == IFN_INVALID_ARGUMENT &&
+                             !w && !m.calls[IFN_MOCK_GPU_LOCAL_ENTER]);
+    ifn_mock_gpu_local_mock transforms;
+    ifn_mock_gpu_local_reset(&transforms);
+    b.transforms.context = &transforms;
     IFN_MOCK_GPU_LOCAL_CHECK(ifn_weights_create(&config, NULL, &b, &w) == IFN_OK);
     if (argc == 4) {
         IFN_MOCK_GPU_LOCAL_CHECK(ifn_weights_load(w, checkpoint) == IFN_FORMAT && !w->ready &&
@@ -85,7 +96,11 @@ int main(int argc, char **argv) {
                              IFN_INVALID_ARGUMENT);
     IFN_MOCK_GPU_LOCAL_CHECK(ifn_weights_read(w, 0, w->spans[0].bytes, NULL, 0) == IFN_OK &&
                              m.device == 42 && m.context == &m.context_marker);
-    size_t late_copy = m.calls[IFN_MOCK_GPU_LOCAL_COPY], late_pack = m.calls[PACK];
+    size_t late_copy = m.calls[IFN_MOCK_GPU_LOCAL_COPY], late_pack = transforms.calls[PACK];
+    IFN_MOCK_GPU_LOCAL_CHECK(late_pack && !m.calls[PACK] &&
+                             !transforms.calls[IFN_MOCK_GPU_LOCAL_COPY] &&
+                             transforms.calls[IFN_MOCK_GPU_LOCAL_EXPERT] && transforms.calls[RNN] &&
+                             transforms.calls[IFN_MOCK_GPU_LOCAL_FOLD]);
     IFN_MOCK_GPU_LOCAL_CHECK(ifn_weights_destroy(&w) == IFN_OK && !w && !m.live && !m.stream &&
                              m.device == 42 && m.context == &m.context_marker);
     const int ops[] = {IFN_MOCK_GPU_LOCAL_ENTER,

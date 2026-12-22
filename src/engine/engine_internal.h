@@ -4,6 +4,7 @@
 #ifndef IFN_ENGINE_INTERNAL_H
 #define IFN_ENGINE_INTERNAL_H
 #include "weights_internal.h"
+#include "checked_cuda.h"
 #include "mini_schedule.h"
 #include "ifn_engine.h"
 #include "engine_control.h"

@@ -84,6 +84,17 @@ ifn_status ifn_weights_create(const ifn_weight_config *input, const ifn_options 
     if (config.mode > 2 || config.with_mtp > 1 || config.mtp_bf16 > 1 || config.device < 0 ||
         config.reserved)
         return ifn_error(IFN_INVALID_ARGUMENT, "invalid weight configuration");
+    /* A null backend is reserved for host-only measurement. */
+    if (backend) {
+        const ifn_device_backend *d = &backend->device;
+        const ifn_weight_transforms *t = &backend->transforms;
+        if (!d->enter || !d->leave || !d->available || !d->allocate || !d->release ||
+            !d->stream_create || !d->stream_destroy || !d->sync || !d->copy ||
+            (config.mode != IFN_WEIGHT_EXACT && !t->pack) ||
+            (config.mode == IFN_WEIGHT_NVFP4 && !t->expert) ||
+            (config.with_mtp && (!t->rnn || !t->fold)))
+            return ifn_error(IFN_INVALID_ARGUMENT, "incomplete GPU weight backend");
+    }
     ifn_options a;
     ifn_status status = ifn_options_resolve(options, &a);
     if (status != IFN_OK)
@@ -94,8 +105,10 @@ ifn_status ifn_weights_create(const ifn_weight_config *input, const ifn_options 
     memset(w, 0, sizeof *w);
     w->allocator = a;
     w->config = config;
-    if (backend)
-        w->backend = *backend;
+    if (backend) {
+        w->backend = backend->device;
+        w->transforms = backend->transforms;
+    }
     atomic_flag_clear(&w->busy);
     ifn_weights_recipe(w);
     if (w->status != IFN_OK) {
@@ -139,7 +152,7 @@ ifn_status ifn_weights_plan(const ifn_weight_config *config, const ifn_options *
 }
 
 ifn_status ifn_weights_load(ifn_gpu_weights *w, const ifn_inkling_checkpoint *checkpoint) {
-    if (!w || !checkpoint)
+    if (!w || !checkpoint || !w->backend.enter)
         return ifn_error(IFN_INVALID_ARGUMENT, "missing GPU weights/checkpoint");
     if (!ifn_weights_runtime_local_acquire(w))
         return ifn_error(IFN_BUSY, "weight operation already active");

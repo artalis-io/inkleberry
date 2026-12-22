@@ -104,6 +104,14 @@ def model_edges(root):
             forbidden = {'test', 'docs'}
             if path.name in ('expert_storage.h', 'tensor_binding.h', 'safetensors.c'):
                 forbidden.update(('model', 'mini', 'small', 'engine', 'cuda', 'infer', 'inkling.h'))
+            if path.name in ('device_backend.h', 'device_cuda.h', 'device_cuda.c'):
+                forbidden.update(('model', 'mini', 'small', 'infer', 'weights_internal.h',
+                                  'checked_cuda.h', 'engine_internal.h', 'ifn_weights.h',
+                                  'ifn_engine.h', 'inkling.h'))
+            if path.name == 'weights_internal.h':
+                forbidden.update(('checked_cuda.h', 'device_cuda.h'))
+            if path.name == 'engine_vision_patch.h':
+                forbidden.add('weights_internal.h')
             shared_cpu = path.parent == Path('src/cpu') and path.stem in {
                 'attention', 'operators', 'weights', 'weight_decode', 'simd', 'neon', 'avx2'}
             if shared_cpu:

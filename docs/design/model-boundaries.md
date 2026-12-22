@@ -290,3 +290,19 @@ Future models can reserve recurrent state, convolution and index data as
 independent regions without allocating KV for every visit. Their model adapters
 must define reset, snapshot and replay semantics before enabling prefix reuse.
 The byte calculation alone establishes no inference or context guarantees.
+
+## C13 device resources and weight conversion
+
+Session, batch and vision owners borrow a device interface for scope changes,
+memory queries, allocation, streams and copies. The CUDA adapter has no model
+geometry or packing dependency. A captured scope still requires restoration
+after a failed entry. Host uploads complete before success because the source
+may be temporary. Readback and device copies remain stream ordered.
+
+Mini composes this interface with its own weight transforms. Each table carries
+a separate borrowed context that must survive cleanup retries. Host planning
+needs neither table. The loader checks the callbacks required for the selected
+precision and draft configuration before allocating the owner.
+
+This split leaves kernel launches, graph capture, pinned memory, events and
+Small placement with their existing owners. It adds no public backend API.

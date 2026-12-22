@@ -651,6 +651,13 @@ spec-graph-owner-sanitize: $(BUILD_DIR)/config
 	$(BUILD_DIR)/spec-graph-owner-sanitize$(EXE)
 sanitize: spec-graph-owner-sanitize
 
+$(BUILD_DIR)/device-backend-test$(EXE): test/device_backend.c $(BUILD_DIR)/device_cuda.o $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/device_backend.c $(BUILD_DIR)/device_cuda.o,$(LDFLAGS),$@)
+.PHONY: device-backend-check
+device-backend-check: $(BUILD_DIR)/device-backend-test$(EXE)
+	$(BUILD_DIR)/device-backend-test$(EXE)
+check: device-backend-check
+
 # M1 internal executor ownership; a CPU double does not qualify GPU numerics.
 $(BUILD_DIR)/batch-executor$(EXE): test/batch_executor.c test/mock_gpu.h $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/batch_executor.c $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_bind.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)

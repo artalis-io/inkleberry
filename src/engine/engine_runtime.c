@@ -188,7 +188,7 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
         return ifn_error(s->status, "session layout overflow");
     }
     ifn_device_scope scope = ifn_engine_runtime_local_enter(s);
-    const ifn_weight_backend *b = &w->backend;
+    const ifn_device_backend *b = &w->backend;
     size_t available = 0;
     if (s->status == IFN_OK)
         ifn_ar_check(s, b->available(b->context, &available), "query session memory");
@@ -840,7 +840,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
         s->allocator.release(s->allocator.context, s->adaptive_state);
         s->adaptive_state = NULL;
     }
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     s->status = IFN_OK;
     s->backend_error = 0;
     s->failure[0] = 0;

@@ -104,49 +104,26 @@ ifn_status ifn_safetensors_named_data(const ifn_safetensors *, const char *, con
 
 
 
-/* src/engine/checked_cuda.h */
+/* src/engine/device_backend.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_CHECKED_CUDA_H
-#define IFN_CHECKED_CUDA_H
+#ifndef IFN_DEVICE_BACKEND_H
+#define IFN_DEVICE_BACKEND_H
 #include <stddef.h>
-#include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
+
+/* Borrowed context and opaque handles. The owner initializes scope.device
+ * to -1. A captured device requires leave even if entry subsequently fails.
+ * Leave restores both the previous device and the caller's driver context. */
 typedef struct {
     int device;
     void *context;
 } ifn_device_scope;
 
-int ifn_cuda_enter(int, ifn_device_scope *);
-int ifn_cuda_leave(const ifn_device_scope *);
-int ifn_cuda_available(size_t *);
-int ifn_cuda_launch_status(void);
-int ifn_cuda_pack(const void *, void *, void *, void *, int, int, int, float *, void *);
-int ifn_cuda_expert(const void *, const void *, void *, void *, void *, int, int, int, void *);
-int ifn_cuda_rnn(const void *, void *, void *, void *, void *);
-int ifn_cuda_fold(const void *, const void *, const void *, void *, void *, int, void *);
-size_t ifn_adaptive_bytes(void);
-void ifn_adaptive_init(void *);
-int ifn_adaptive_prepare(void *, const int32_t *, const int32_t *, const float *, float, int32_t *,
-                         int32_t *, const int32_t *, int32_t *, const int32_t *, int32_t *,
-                         int32_t *, void *);
-int ifn_adaptive_branch_begin(void *, int, void *);
-int ifn_adaptive_branch_end(void *);
-int ifn_adaptive_instantiate(void *);
-int ifn_adaptive_launch(void *, void *);
-int ifn_adaptive_cleanup(void *);
-int ifn_adaptive_live(const void *);
-#ifdef __cplusplus
-}
-#endif
-#endif
+enum { IFN_COPY_H2D, IFN_COPY_D2H, IFN_COPY_D2D };
 
-
-#include <stdatomic.h>
-#define IFN_WEIGHT_MAX_SPANS 2048
-#define IFN_WEIGHT_MAX_VIEWS 1024
-
+/* Copy this table by value. Its context must outlive the last cleanup retry.
+ * H2D completes before successful return (the host input may be temporary).
+ * D2H and D2D are stream ordered. Owners synchronize before reuse or release.
+ * Operations return zero or the backend error. No implicit device ownership. */
 typedef struct {
     void *context;
     int (*enter)(void *, int, ifn_device_scope *);
@@ -157,19 +134,37 @@ typedef struct {
     int (*stream_create)(void *, void **);
     int (*stream_destroy)(void *, void *);
     int (*sync)(void *, void *);
-    int (*copy)(void *, void *, const void *, size_t, int, void *); /* 0 H2D, 1 D2H, 2 D2D */
+    int (*copy)(void *, void *, const void *, size_t, int, void *);
+} ifn_device_backend;
+#endif
+
+
+#include <stdatomic.h>
+#define IFN_WEIGHT_MAX_SPANS 2048
+#define IFN_WEIGHT_MAX_VIEWS 1024
+
+/* Transformation kernels have a separate borrowed context. The device
+ * backend does not need to understand the model's conversion operations. */
+typedef struct {
+    void *context;
     int (*pack)(void *, const void *, void *, void *, void *, int, int, int, float *, void *);
     int (*expert)(void *, const void *, const void *, void *, void *, void *, int, int, int,
                   void *);
     int (*rnn)(void *, const void *, void *, void *, void *, void *);
     int (*fold)(void *, const void *, const void *, const void *, void *, void *, void *);
+} ifn_weight_transforms;
+
+typedef struct {
+    ifn_device_backend device;
+    ifn_weight_transforms transforms;
 } ifn_weight_backend;
 
 struct ifn_gpu_weights {
     ifn_options allocator;
     ifn_weight_config config;
     ifn_weight_plan plan;
-    ifn_weight_backend backend;
+    ifn_device_backend backend;
+    ifn_weight_transforms transforms;
     atomic_flag busy;
     void *arena, *stage, *amax, *fold_temp, *stream;
     ifn_weight_span spans[IFN_WEIGHT_MAX_SPANS];
@@ -192,11 +187,60 @@ ifn_status ifn_weights_get_plan(ifn_gpu_weights *, ifn_weight_plan *);
 ifn_status ifn_weights_get_span(ifn_gpu_weights *, size_t, ifn_weight_span *);
 ifn_status ifn_weights_get_view(ifn_gpu_weights *, size_t, ifn_weight_view *);
 void ifn_weights_recipe(ifn_gpu_weights *);
-const ifn_weight_backend *ifn_gpu_cuda_backend(void);
 void ifn_weight_fail(ifn_gpu_weights *, ifn_status, const char *);
 void ifn_weight_backend_check(ifn_gpu_weights *, int, const char *);
 ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const char *, const void **,
                               size_t *);
+#endif
+
+
+
+/* src/engine/checked_cuda.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_CHECKED_CUDA_H
+#define IFN_CHECKED_CUDA_H
+
+/* src/engine/device_cuda.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_DEVICE_CUDA_H
+#define IFN_DEVICE_CUDA_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+ifn_device_backend ifn_cuda_device_backend(void);
+int ifn_cuda_enter(int, ifn_device_scope *);
+int ifn_cuda_leave(const ifn_device_scope *);
+int ifn_cuda_available(size_t *);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+int ifn_cuda_launch_status(void);
+int ifn_cuda_pack(const void *, void *, void *, void *, int, int, int, float *, void *);
+int ifn_cuda_expert(const void *, const void *, void *, void *, void *, int, int, int, void *);
+int ifn_cuda_rnn(const void *, void *, void *, void *, void *);
+int ifn_cuda_fold(const void *, const void *, const void *, void *, void *, int, void *);
+size_t ifn_adaptive_bytes(void);
+void ifn_adaptive_init(void *);
+int ifn_adaptive_prepare(void *, const int32_t *, const int32_t *, const float *, float, int32_t *,
+                         int32_t *, const int32_t *, int32_t *, const int32_t *, int32_t *,
+                         int32_t *, void *);
+int ifn_adaptive_branch_begin(void *, int, void *);
+int ifn_adaptive_branch_end(void *);
+int ifn_adaptive_instantiate(void *);
+int ifn_adaptive_launch(void *, void *);
+int ifn_adaptive_cleanup(void *);
+int ifn_adaptive_live(const void *);
+#ifdef __cplusplus
+}
+#endif
 #endif
 
 
@@ -2090,7 +2134,7 @@ typedef struct ifn_vision_patch_owner ifn_vision_patch_owner;
 typedef enum { IFN_VISION_BF16 = 0, IFN_VISION_FP32 = 1 } ifn_vision_profile;
 
 typedef struct {
-    ifn_weight_backend memory;
+    ifn_device_backend memory;
     int (*blas_create)(void **, void *);
     int (*blas_destroy)(void *);
     int32_t (*stage)(int32_t, const ifn_cuda_c_vision_patch *, void *, void *);
@@ -5481,6 +5525,17 @@ ifn_status ifn_weights_create(const ifn_weight_config *input, const ifn_options 
     if (config.mode > 2 || config.with_mtp > 1 || config.mtp_bf16 > 1 || config.device < 0 ||
         config.reserved)
         return ifn_error(IFN_INVALID_ARGUMENT, "invalid weight configuration");
+    /* A null backend is reserved for host-only measurement. */
+    if (backend) {
+        const ifn_device_backend *d = &backend->device;
+        const ifn_weight_transforms *t = &backend->transforms;
+        if (!d->enter || !d->leave || !d->available || !d->allocate || !d->release ||
+            !d->stream_create || !d->stream_destroy || !d->sync || !d->copy ||
+            (config.mode != IFN_WEIGHT_EXACT && !t->pack) ||
+            (config.mode == IFN_WEIGHT_NVFP4 && !t->expert) ||
+            (config.with_mtp && (!t->rnn || !t->fold)))
+            return ifn_error(IFN_INVALID_ARGUMENT, "incomplete GPU weight backend");
+    }
     ifn_options a;
     ifn_status status = ifn_options_resolve(options, &a);
     if (status != IFN_OK)
@@ -5491,8 +5546,10 @@ ifn_status ifn_weights_create(const ifn_weight_config *input, const ifn_options 
     memset(w, 0, sizeof *w);
     w->allocator = a;
     w->config = config;
-    if (backend)
-        w->backend = *backend;
+    if (backend) {
+        w->backend = backend->device;
+        w->transforms = backend->transforms;
+    }
     atomic_flag_clear(&w->busy);
     ifn_weights_recipe(w);
     if (w->status != IFN_OK) {
@@ -5536,7 +5593,7 @@ ifn_status ifn_weights_plan(const ifn_weight_config *config, const ifn_options *
 }
 
 ifn_status ifn_weights_load(ifn_gpu_weights *w, const ifn_inkling_checkpoint *checkpoint) {
-    if (!w || !checkpoint)
+    if (!w || !checkpoint || !w->backend.enter)
         return ifn_error(IFN_INVALID_ARGUMENT, "missing GPU weights/checkpoint");
     if (!ifn_am_weights_runtime_ifn_weights_runtime_local_acquire(w))
         return ifn_error(IFN_BUSY, "weight operation already active");
@@ -5854,8 +5911,8 @@ static ifn_weight_view *ifn_am_weights_recipe_ifn_weights_recipe_local_linear(if
         else
             ifn_weight_backend_check(
                 w,
-                w->backend.pack(
-                    w->backend.context, input, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
+                w->transforms.pack(
+                    w->transforms.context, input, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
                     ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, kind == 1 ? v->row_scales : v->scales),
                     w->amax, (int)rows, (int)cols, (int)kind, &v->global_scale, w->stream),
                 "quantize matrix");
@@ -5979,12 +6036,12 @@ static void ifn_am_weights_recipe_ifn_weights_recipe_local_expert(ifn_gpu_weight
         if (w->execute && w->status == IFN_OK)
             ifn_weight_backend_check(
                 w,
-                w->backend.expert(w->backend.context, w->stage,
-                                  (unsigned char *)w->stage + source.weights.bytes,
-                                  ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
-                                  ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales),
-                                  ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->expert_scale),
-                                  IFN_INKLING_EXPERTS, IFN_INKLING_HIDDEN, (int)cols, w->stream),
+                w->transforms.expert(w->transforms.context, w->stage,
+                                     (unsigned char *)w->stage + source.weights.bytes,
+                                     ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
+                                     ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales),
+                                     ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->expert_scale),
+                                     IFN_INKLING_EXPERTS, IFN_INKLING_HIDDEN, (int)cols, w->stream),
                 "convert MXFP8 experts");
     }
 }
@@ -6230,11 +6287,11 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
     rf->data = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, rf->label, "", 768 * IFN_INKLING_HIDDEN * 2);
     if (w->execute && w->status == IFN_OK)
         ifn_weight_backend_check(w,
-                                 w->backend.rnn(w->backend.context, w->stage,
-                                                ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, sp->data),
-                                                ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, rh->data),
-                                                ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, rf->data),
-                                                w->stream),
+                                 w->transforms.rnn(w->transforms.context, w->stage,
+                                                   ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, sp->data),
+                                                   ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, rh->data),
+                                                   ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, rf->data),
+                                                   w->stream),
                                  "split MTP RNN");
     ifn_am_weights_recipe_ifn_weights_recipe_local_stage(w, 0, "model.llm.unembed.weight", 0,
                                    (size_t)IFN_INKLING_VOCAB * IFN_INKLING_HIDDEN * 2, true);
@@ -6250,8 +6307,8 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
         if (w->status == IFN_OK)
             ifn_weight_backend_check(
                 w,
-                w->backend.fold(
-                    w->backend.context, w->stage, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, hw->data),
+                w->transforms.fold(
+                    w->transforms.context, w->stage, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, hw->data),
                     ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, hb->data),
                     ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, bias->data), w->fold_temp, w->stream),
                 "fold MTP Markov head");
@@ -7148,7 +7205,7 @@ void ifn_vision_session_apply(ifn_session *s, int32_t position, int32_t batch, f
         s->status = IFN_FORMAT;
         return;
     }
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     for (size_t i = 0; i < a->image_count && !s->status; ++i) {
         ifn_vision_span span = a->images[i].span;
         size_t block, image, count;
@@ -7185,7 +7242,7 @@ void ifn_vision_session_retire(ifn_session *s) {
     if (!s->vision)
         return;
     if (s->vision->pending) {
-        const ifn_weight_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->weights->backend;
         int code = b->sync(b->context, s->stream);
         if (code) {
             if (s->status == IFN_CANCELLED)
@@ -8004,9 +8061,10 @@ ifn_status ifn_vision_patch_destroy(ifn_vision_patch_owner **owner) {
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 
+
 ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void) {
     ifn_vision_patch_backend backend = {0};
-    backend.memory = *ifn_gpu_cuda_backend();
+    backend.memory = ifn_cuda_device_backend();
     backend.blas_create = ifn_blas_create;
     backend.blas_destroy = ifn_blas_destroy;
     backend.stage = ifn_vision_patch_stage;
@@ -8063,7 +8121,7 @@ static ifn_status ifn_am_engine_batch_ifn_batch_unlock(ifn_batch_executor *e, if
 static int ifn_am_engine_batch_ifn_batch_leave(ifn_batch_executor *e, const ifn_device_scope *scope) {
     if (scope->device < 0)
         return 0;
-    const ifn_weight_backend *b = &e->session->weights->backend;
+    const ifn_device_backend *b = &e->session->weights->backend;
     int code = b->leave(b->context, scope);
     if (code) {
         e->restore_scope = *scope;
@@ -8176,7 +8234,7 @@ ifn_status ifn_batch_executor_prepare(ifn_batch_executor *e) {
     if (e->prepared || e->poisoned)
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     size_t available = 0;
     int code = b->enter(b->context, s->weights->config.device, &scope);
@@ -8241,7 +8299,7 @@ static void ifn_am_engine_batch_ifn_batch_emit(ifn_batch_executor *e, ifn_batch_
 static int ifn_am_engine_batch_ifn_batch_prefill(ifn_batch_executor *e, const ifn_batch_input *input, size_t count,
                              ifn_status *status) {
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     int code = 0;
     ifn_status rc = IFN_OK;
     for (size_t i = 0; i < count && !code; i++) {
@@ -8293,7 +8351,7 @@ static bool ifn_am_engine_batch_ifn_batch_active(const ifn_batch_executor *e) {
 
 static int ifn_am_engine_batch_ifn_batch_advance(ifn_batch_executor *e, ifn_status *status) {
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     int code = 0;
     ifn_status rc = IFN_OK;
     unsigned active = 0;
@@ -8370,7 +8428,7 @@ static int ifn_am_engine_batch_ifn_batch_advance(ifn_batch_executor *e, ifn_stat
 static ifn_status ifn_am_engine_batch_ifn_batch_boundary(ifn_batch_executor *e, ifn_device_scope *scope, bool entered,
                                      int code, ifn_status rc) {
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     int sync = entered ? b->sync(b->context, s->stream) : 0;
     if (!code)
         code = sync;
@@ -8460,7 +8518,7 @@ static ifn_status ifn_am_engine_batch_ifn_batch_begin_impl(ifn_batch_executor *e
         e->quiescent = true;
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OK);
     }
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -8512,7 +8570,7 @@ ifn_status ifn_batch_executor_admit(ifn_batch_executor *e, const ifn_batch_input
     *ticket = (ifn_batch_ticket){lane->generation, input->slot};
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -8538,7 +8596,7 @@ ifn_status ifn_batch_executor_step(ifn_batch_executor *e) {
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OK);
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -8603,7 +8661,7 @@ ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *e, ifn_batch_t
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -8699,7 +8757,7 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *e, const ifn_batch_input *
         lane->result.generation.last_token = -1;
     }
     ifn_status rc = IFN_OK;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -8741,7 +8799,7 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
     if (!ifn_am_engine_batch_ifn_batch_lock(e))
         return IFN_BUSY;
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     if (e->restore_pending) {
         int restore = b->leave(b->context, &e->restore_scope);
         if (restore)
@@ -9515,7 +9573,7 @@ void ifn_adaptive_step(ifn_session *s, const ifn_decode_options *options, bool l
         return;
     if (lookup) {
         int32_t one = 1;
-        const ifn_weight_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->weights->backend;
         ifn_ar_check(s, b->copy(b->context, s->d_draft_is_delta, &one, 4, 0, s->stream),
                      "set Dirac proposal");
         if (s->status == IFN_OK)
@@ -9591,7 +9649,7 @@ static void ifn_am_engine_prefix_ifn_engine_prefix_local_span(ifn_engine_prefix_
             return;
         }
         void *host = t->host + t->offset;
-        const ifn_weight_backend *b = &t->s->weights->backend;
+        const ifn_device_backend *b = &t->s->weights->backend;
         ifn_ar_check(t->s,
                      b->copy(b->context, t->direction ? host : device, t->direction ? device : host,
                              bytes, t->direction, t->s->stream),
@@ -9767,7 +9825,7 @@ uint32_t ifn_prefix_begin(ifn_session *s, const int32_t *tokens, uint32_t n, uin
             s->prefix_info.checkpoint_restores++;
         }
         s->position = (int32_t)start;
-        const ifn_weight_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->weights->backend;
         if (s->status == IFN_OK)
             ifn_ar_check(s, b->copy(b->context, s->d_pos, &s->position, 4, 0, s->stream),
                          "restore prefix position");
@@ -9870,7 +9928,7 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
     int32_t pos[256];
     for (int32_t i = 0; i < n / 8; i++)
         pos[i] = s->position + i * 8;
-    const ifn_weight_backend *backend = &s->weights->backend;
+    const ifn_device_backend *backend = &s->weights->backend;
     IFN_ENGINE_PREFILL_LOCAL_CHECK(
         backend->copy(backend->context, s->p_pos_vec, pos, (size_t)(n / 8) * 4, 0, s->stream));
     IFN_ENGINE_PREFILL_LOCAL_CHECK(
@@ -10253,7 +10311,7 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
         return ifn_error(s->status, "session layout overflow");
     }
     ifn_device_scope scope = ifn_am_engine_runtime_ifn_engine_runtime_local_enter(s);
-    const ifn_weight_backend *b = &w->backend;
+    const ifn_device_backend *b = &w->backend;
     size_t available = 0;
     if (s->status == IFN_OK)
         ifn_ar_check(s, b->available(b->context, &available), "query session memory");
@@ -10905,7 +10963,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
         s->allocator.release(s->allocator.context, s->adaptive_state);
         s->adaptive_state = NULL;
     }
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     s->status = IFN_OK;
     s->backend_error = 0;
     s->failure[0] = 0;
@@ -11002,63 +11060,85 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
 }
 
 
-/* Module: src/engine/gpu_cuda.c */
+/* Module: src/engine/device_cuda.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 
-
-
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_enter(void *c, int d, ifn_device_scope *old) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_enter(void *c, int d, ifn_device_scope *old) {
     (void)c;
     return ifn_cuda_enter(d, old);
 }
 
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_leave(void *c, const ifn_device_scope *d) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_leave(void *c, const ifn_device_scope *d) {
     (void)c;
     return ifn_cuda_leave(d);
 }
 
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_available(void *c, size_t *n) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_available(void *c, size_t *n) {
     (void)c;
     return ifn_cuda_available(n);
 }
 
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_allocate(void *c, void **p, size_t n) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_allocate(void *c, void **p, size_t n) {
     (void)c;
     return ifn_cuda_malloc(p, n);
 }
 
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_release(void *c, void *p) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_release(void *c, void *p) {
     (void)c;
     return ifn_cuda_free(p);
 }
 
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_stream_create(void *c, void **p) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_stream_create(void *c, void **p) {
     (void)c;
     return ifn_cuda_stream_create(p);
 }
 
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_stream_destroy(void *c, void *p) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_stream_destroy(void *c, void *p) {
     (void)c;
     return ifn_cuda_stream_destroy(p);
 }
 
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_sync_stream(void *c, void *s) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_sync_stream(void *c, void *s) {
     (void)c;
     return ifn_cuda_stream_sync(s);
 }
 
-static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_copy(void *c, void *out, const void *in, size_t n, int kind,
-                                   void *s) {
+static int ifn_am_device_cuda_ifn_device_cuda_local_copy(void *c, void *out, const void *in, size_t n, int kind,
+                                      void *s) {
     (void)c;
     /* H2D can borrow stack-derived scales; completion before return is required. */
-    int rc = kind == 0   ? ifn_cuda_memcpy_h2d_async(out, in, n, s)
-             : kind == 1 ? ifn_cuda_memcpy_d2h_async(out, in, n, s)
-                         : ifn_cuda_memcpy_d2d_async(out, in, n, s);
-    if (!rc && kind == 0)
-        rc = ifn_cuda_stream_sync(s);
-    return rc;
+    switch (kind) {
+    case IFN_COPY_H2D: {
+        int rc = ifn_cuda_memcpy_h2d_async(out, in, n, s);
+        return rc ? rc : ifn_cuda_stream_sync(s);
+    }
+    case IFN_COPY_D2H:
+        return ifn_cuda_memcpy_d2h_async(out, in, n, s);
+    case IFN_COPY_D2D:
+        return ifn_cuda_memcpy_d2d_async(out, in, n, s);
+    default:
+        return -1;
+    }
 }
+
+ifn_device_backend ifn_cuda_device_backend(void) {
+    return (ifn_device_backend){.enter = ifn_am_device_cuda_ifn_device_cuda_local_enter,
+                                .leave = ifn_am_device_cuda_ifn_device_cuda_local_leave,
+                                .available = ifn_am_device_cuda_ifn_device_cuda_local_available,
+                                .allocate = ifn_am_device_cuda_ifn_device_cuda_local_allocate,
+                                .release = ifn_am_device_cuda_ifn_device_cuda_local_release,
+                                .stream_create = ifn_am_device_cuda_ifn_device_cuda_local_stream_create,
+                                .stream_destroy = ifn_am_device_cuda_ifn_device_cuda_local_stream_destroy,
+                                .sync = ifn_am_device_cuda_ifn_device_cuda_local_sync_stream,
+                                .copy = ifn_am_device_cuda_ifn_device_cuda_local_copy};
+}
+
+
+/* Module: src/engine/gpu_cuda.c */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+
+
 
 static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_pack(void *c, const void *a, void *b, void *d, void *e, int r, int k,
                                    int kind, float *scale, void *s) {
@@ -11083,24 +11163,14 @@ static int ifn_am_gpu_cuda_ifn_gpu_cuda_local_fold(void *c, const void *a, const
     return ifn_cuda_fold(a, b, d, e, f, IFN_INKLING_VOCAB, s);
 }
 
-static const ifn_weight_backend ifn_am_gpu_cuda_ifn_gpu_cuda_local_backend = {NULL,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_enter,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_leave,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_available,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_allocate,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_release,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_stream_create,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_stream_destroy,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_sync_stream,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_copy,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_pack,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_expert,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_rnn,
-                                                              ifn_am_gpu_cuda_ifn_gpu_cuda_local_fold};
-
 ifn_status ifn_gpu_weights_create(const ifn_weight_config *c, const ifn_options *a,
                                   ifn_gpu_weights **out) {
-    return ifn_weights_create(c, a, &ifn_am_gpu_cuda_ifn_gpu_cuda_local_backend, out);
+    const ifn_weight_backend backend = {.device = ifn_cuda_device_backend(),
+                                        .transforms = {.pack = ifn_am_gpu_cuda_ifn_gpu_cuda_local_pack,
+                                                       .expert = ifn_am_gpu_cuda_ifn_gpu_cuda_local_expert,
+                                                       .rnn = ifn_am_gpu_cuda_ifn_gpu_cuda_local_rnn,
+                                                       .fold = ifn_am_gpu_cuda_ifn_gpu_cuda_local_fold}};
+    return ifn_weights_create(c, a, &backend, out);
 }
 
 ifn_status ifn_gpu_weights_load(ifn_gpu_weights *w, const ifn_inkling_checkpoint *c) {
@@ -11125,10 +11195,6 @@ ifn_status ifn_gpu_weights_get_view(ifn_gpu_weights *w, size_t i, ifn_weight_vie
 
 ifn_status ifn_gpu_weights_read(ifn_gpu_weights *w, size_t i, uint64_t o, void *p, size_t n) {
     return ifn_weights_read(w, i, o, p, n);
-}
-
-const ifn_weight_backend *ifn_gpu_cuda_backend(void) {
-    return &ifn_am_gpu_cuda_ifn_gpu_cuda_local_backend;
 }
 
 

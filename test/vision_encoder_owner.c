@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
             ifn_mock_gpu_local_mock m;
             ifn_mock_gpu_local_reset(&m);
             ifn_vision_patch_backend backend = {0};
-            backend.memory = ifn_mock_gpu_local_backend(&m);
+            backend.memory = ifn_mock_gpu_local_backend(&m).device;
             backend.memory.copy = ifn_encoder_test_copy;
             backend.profile = profile;
             backend.blas_create = ifn_encoder_test_blas;

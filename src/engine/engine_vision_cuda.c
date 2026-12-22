@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "engine_vision_patch.h"
 #include "checked_prefill.h"
+#include "device_cuda.h"
 
 ifn_vision_patch_backend ifn_vision_patch_cuda_backend(void) {
     ifn_vision_patch_backend backend = {0};
-    backend.memory = *ifn_gpu_cuda_backend();
+    backend.memory = ifn_cuda_device_backend();
     backend.blas_create = ifn_blas_create;
     backend.blas_destroy = ifn_blas_destroy;
     backend.stage = ifn_vision_patch_stage;
