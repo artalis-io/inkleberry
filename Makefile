@@ -213,9 +213,9 @@ clean:
 # GPU backend is opt-in; the host library still builds without CUDA.
 .PHONY: gpu
 gpu: generated-check $(GPU_STATIC)
-$(BUILD_DIR)/checked-weights.cuda.o: src/cuda/checked_weights.cu src/cuda/capability.h src/engine/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
+$(BUILD_DIR)/checked-weights.cuda.o: src/cuda/checked_weights.cu src/cuda/capability.h src/engine/checked_cuda.h src/engine/device_cuda.h src/engine/device_backend.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -c $< -o $@
-$(GPU_STATIC): $(BUILD_DIR)/engine_vision_provider.o $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/vision-fp32.cuda.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_batch_forward.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
+$(GPU_STATIC): $(BUILD_DIR)/engine_vision_provider.o $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/vision-fp32.cuda.o $(BUILD_DIR)/vision-block.cuda.o $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_cuda.o $(BUILD_DIR)/vision-patch.cuda.o $(BUILD_DIR)/engine_batch.o $(BUILD_DIR)/engine_batch_forward.o $(BUILD_DIR)/checked-prefill.cuda.o $(BUILD_DIR)/engine_bind.o $(BUILD_DIR)/engine_layout.o $(BUILD_DIR)/engine_forward.o $(BUILD_DIR)/engine_spec.o $(BUILD_DIR)/engine_adaptive.o $(BUILD_DIR)/engine_prefix.o $(BUILD_DIR)/engine_prefill.o $(BUILD_DIR)/engine_runtime.o $(BUILD_DIR)/device_cuda.o $(BUILD_DIR)/gpu_cuda.o $(BUILD_DIR)/checked-weights.cuda.o $(filter-out $(BUILD_DIR)/kernels_prefill.cuda.o,$(CUDA_OBJECTS))
 	rm -f $@
 	$(call ifn_archive,$@,$^)
 $(BUILD_DIR)/gpu-weight-compare.o: test/gpu_weights_compare.c include/ifn_gpu.h $(BUILD_DIR)/config
@@ -227,7 +227,7 @@ $(WEIGHTS_CLI): $(BUILD_DIR)/gpu-context.o $(BUILD_DIR)/gpu-weight-main.o $(GPU_
 
 $(BUILD_DIR)/gpu-context.o: test/gpu_context.cu include/ifn_gpu.h $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) -Iinclude -c $< -o $@
-$(BUILD_DIR)/packing.o: test/packing.cu src/engine/checked_cuda.h $(BUILD_DIR)/config
+$(BUILD_DIR)/packing.o: test/packing.cu src/engine/checked_cuda.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(PRIVATE_CPPFLAGS) -c $< -o $@
 $(BUILD_DIR)/packing$(EXE): $(BUILD_DIR)/packing.o $(GPU_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS),$@)
@@ -287,7 +287,7 @@ $(BUILD_DIR)/adaptive-compare.o: test/adaptive_compare.c test/decode_compare.c t
 
 $(BUILD_DIR)/lookup-test$(EXE): test/lookup.c $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
-$(BUILD_DIR)/adaptive-graph.o: test/adaptive_graph.cu src/engine/checked_cuda.h $(BUILD_DIR)/config
+$(BUILD_DIR)/adaptive-graph.o: test/adaptive_graph.cu src/engine/checked_cuda.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(PRIVATE_CPPFLAGS) -c $< -o $@
 $(BUILD_DIR)/adaptive-graph$(EXE): $(BUILD_DIR)/adaptive-graph.o $(GPU_STATIC) $(HOST_STATIC)
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS),$@)
@@ -333,7 +333,7 @@ $(BUILD_DIR)/backend-%.o: %.c $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(PIC_FLAGS) $(HIDDEN_FLAGS) $(BACKEND_DEFS) $(DEPFLAGS),$<,$@)
 $(BUILD_DIR)/backend-%.cuda.o: cuda/%.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -c $< -o $@
-$(BUILD_DIR)/backend-checked-weights.cuda.o: src/cuda/checked_weights.cu src/engine/checked_cuda.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
+$(BUILD_DIR)/backend-checked-weights.cuda.o: src/cuda/checked_weights.cu src/engine/checked_cuda.h src/engine/device_cuda.h src/engine/device_backend.h cuda/cuda_abi.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -c $< -o $@
 $(BUILD_DIR)/backend-checked-prefill.cuda.o: src/cuda/checked_prefill.cu src/engine/checked_prefill.h cuda/kernels_prefill.cu $(CUDA_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(CUDAFLAGS) $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -c $< -o $@

@@ -38,7 +38,7 @@ static int32_t ifn_vision_test_block_stage(int32_t stage, const ifn_cuda_c_visio
 
 static ifn_vision_patch_backend ifn_vision_test_backend(ifn_mock_gpu_local_mock *m) {
     ifn_vision_patch_backend b = {0};
-    b.memory = ifn_mock_gpu_local_backend(m);
+    b.memory = ifn_mock_gpu_local_backend(m).device;
     b.blas_create = ifn_vision_test_blas_create;
     b.blas_destroy = ifn_vision_test_blas_destroy;
     b.stage = ifn_vision_test_stage;

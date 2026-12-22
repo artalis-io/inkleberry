@@ -158,7 +158,7 @@ static ifn_gpu_weights *ifn_engine_local_image_with_mtp(ifn_mock_gpu_local_mock 
     ifn_weight_config c = IFN_WEIGHT_CONFIG_INIT;
     c.with_mtp = with_mtp;
     ifn_weight_backend b = ifn_mock_gpu_local_backend(m);
-    b.copy = ifn_engine_local_session_copy;
+    b.device.copy = ifn_engine_local_session_copy;
     if (ifn_weights_create(&c, NULL, &b, &w) != IFN_OK)
         return NULL;
     if (ifn_mock_gpu_local_alloc_device(m, &w->arena, w->plan.arena_bytes)) {

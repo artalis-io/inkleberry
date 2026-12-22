@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_ENGINE_VISION_PATCH_H
 #define IFN_ENGINE_VISION_PATCH_H
-#include "weights_internal.h"
+#include "device_backend.h"
 #include "vision_model.h"
 #include "cuda_abi.h"
 #include "vision_block_layout.h"
@@ -15,7 +15,7 @@ typedef struct ifn_vision_patch_owner ifn_vision_patch_owner;
 typedef enum { IFN_VISION_BF16 = 0, IFN_VISION_FP32 = 1 } ifn_vision_profile;
 
 typedef struct {
-    ifn_weight_backend memory;
+    ifn_device_backend memory;
     int (*blas_create)(void **, void *);
     int (*blas_destroy)(void *);
     int32_t (*stage)(int32_t, const ifn_cuda_c_vision_patch *, void *, void *);

@@ -79,7 +79,7 @@ void ifn_adaptive_step(ifn_session *s, const ifn_decode_options *options, bool l
         return;
     if (lookup) {
         int32_t one = 1;
-        const ifn_weight_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->weights->backend;
         ifn_ar_check(s, b->copy(b->context, s->d_draft_is_delta, &one, 4, 0, s->stream),
                      "set Dirac proposal");
         if (s->status == IFN_OK)

@@ -35,7 +35,7 @@ static ifn_status ifn_batch_unlock(ifn_batch_executor *e, ifn_status status) {
 static int ifn_batch_leave(ifn_batch_executor *e, const ifn_device_scope *scope) {
     if (scope->device < 0)
         return 0;
-    const ifn_weight_backend *b = &e->session->weights->backend;
+    const ifn_device_backend *b = &e->session->weights->backend;
     int code = b->leave(b->context, scope);
     if (code) {
         e->restore_scope = *scope;
@@ -148,7 +148,7 @@ ifn_status ifn_batch_executor_prepare(ifn_batch_executor *e) {
     if (e->prepared || e->poisoned)
         return ifn_batch_unlock(e, IFN_BUSY);
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     size_t available = 0;
     int code = b->enter(b->context, s->weights->config.device, &scope);
@@ -213,7 +213,7 @@ static void ifn_batch_emit(ifn_batch_executor *e, ifn_batch_lane *lane) {
 static int ifn_batch_prefill(ifn_batch_executor *e, const ifn_batch_input *input, size_t count,
                              ifn_status *status) {
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     int code = 0;
     ifn_status rc = IFN_OK;
     for (size_t i = 0; i < count && !code; i++) {
@@ -265,7 +265,7 @@ static bool ifn_batch_active(const ifn_batch_executor *e) {
 
 static int ifn_batch_advance(ifn_batch_executor *e, ifn_status *status) {
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     int code = 0;
     ifn_status rc = IFN_OK;
     unsigned active = 0;
@@ -342,7 +342,7 @@ static int ifn_batch_advance(ifn_batch_executor *e, ifn_status *status) {
 static ifn_status ifn_batch_boundary(ifn_batch_executor *e, ifn_device_scope *scope, bool entered,
                                      int code, ifn_status rc) {
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     int sync = entered ? b->sync(b->context, s->stream) : 0;
     if (!code)
         code = sync;
@@ -432,7 +432,7 @@ static ifn_status ifn_batch_begin_impl(ifn_batch_executor *e, const ifn_batch_in
         e->quiescent = true;
         return ifn_batch_unlock(e, IFN_OK);
     }
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -484,7 +484,7 @@ ifn_status ifn_batch_executor_admit(ifn_batch_executor *e, const ifn_batch_input
     *ticket = (ifn_batch_ticket){lane->generation, input->slot};
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -510,7 +510,7 @@ ifn_status ifn_batch_executor_step(ifn_batch_executor *e) {
         return ifn_batch_unlock(e, IFN_OK);
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -575,7 +575,7 @@ ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *e, ifn_batch_t
         return ifn_batch_unlock(e, IFN_BUSY);
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -671,7 +671,7 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *e, const ifn_batch_input *
         lane->result.generation.last_token = -1;
     }
     ifn_status rc = IFN_OK;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     ifn_device_scope scope = {-1, NULL};
     int code = b->enter(b->context, s->weights->config.device, &scope);
     bool entered = code == 0;
@@ -713,7 +713,7 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
     if (!ifn_batch_lock(e))
         return IFN_BUSY;
     ifn_session *s = e->session;
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     if (e->restore_pending) {
         int restore = b->leave(b->context, &e->restore_scope);
         if (restore)

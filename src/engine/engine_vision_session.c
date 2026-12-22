@@ -124,7 +124,7 @@ void ifn_vision_session_apply(ifn_session *s, int32_t position, int32_t batch, f
         s->status = IFN_FORMAT;
         return;
     }
-    const ifn_weight_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->weights->backend;
     for (size_t i = 0; i < a->image_count && !s->status; ++i) {
         ifn_vision_span span = a->images[i].span;
         size_t block, image, count;
@@ -161,7 +161,7 @@ void ifn_vision_session_retire(ifn_session *s) {
     if (!s->vision)
         return;
     if (s->vision->pending) {
-        const ifn_weight_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->weights->backend;
         int code = b->sync(b->context, s->stream);
         if (code) {
             if (s->status == IFN_CANCELLED)

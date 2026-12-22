@@ -124,7 +124,7 @@ static void ifn_batch_test_fixture_profile(ifn_session *s, ifn_gpu_weights *w,
     memset(s, 0, sizeof *s);
     memset(w, 0, sizeof *w);
     ifn_mock_gpu_local_reset(m);
-    w->backend = ifn_mock_gpu_local_backend(m);
+    w->backend = ifn_mock_gpu_local_backend(m).device;
     w->config.mode = 2;
     w->config.with_mtp = mtp;
     s->model.dspark.loaded = mtp;

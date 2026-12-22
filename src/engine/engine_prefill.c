@@ -45,7 +45,7 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
     int32_t pos[256];
     for (int32_t i = 0; i < n / 8; i++)
         pos[i] = s->position + i * 8;
-    const ifn_weight_backend *backend = &s->weights->backend;
+    const ifn_device_backend *backend = &s->weights->backend;
     IFN_ENGINE_PREFILL_LOCAL_CHECK(
         backend->copy(backend->context, s->p_pos_vec, pos, (size_t)(n / 8) * 4, 0, s->stream));
     IFN_ENGINE_PREFILL_LOCAL_CHECK(

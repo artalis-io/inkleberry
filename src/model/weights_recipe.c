@@ -126,8 +126,8 @@ static ifn_weight_view *ifn_weights_recipe_local_linear(ifn_gpu_weights *w, cons
         else
             ifn_weight_backend_check(
                 w,
-                w->backend.pack(
-                    w->backend.context, input, ifn_weights_recipe_local_pointer(w, v->data),
+                w->transforms.pack(
+                    w->transforms.context, input, ifn_weights_recipe_local_pointer(w, v->data),
                     ifn_weights_recipe_local_pointer(w, kind == 1 ? v->row_scales : v->scales),
                     w->amax, (int)rows, (int)cols, (int)kind, &v->global_scale, w->stream),
                 "quantize matrix");
@@ -251,12 +251,12 @@ static void ifn_weights_recipe_local_expert(ifn_gpu_weights *w, const char *labe
         if (w->execute && w->status == IFN_OK)
             ifn_weight_backend_check(
                 w,
-                w->backend.expert(w->backend.context, w->stage,
-                                  (unsigned char *)w->stage + source.weights.bytes,
-                                  ifn_weights_recipe_local_pointer(w, v->data),
-                                  ifn_weights_recipe_local_pointer(w, v->scales),
-                                  ifn_weights_recipe_local_pointer(w, v->expert_scale),
-                                  IFN_INKLING_EXPERTS, IFN_INKLING_HIDDEN, (int)cols, w->stream),
+                w->transforms.expert(w->transforms.context, w->stage,
+                                     (unsigned char *)w->stage + source.weights.bytes,
+                                     ifn_weights_recipe_local_pointer(w, v->data),
+                                     ifn_weights_recipe_local_pointer(w, v->scales),
+                                     ifn_weights_recipe_local_pointer(w, v->expert_scale),
+                                     IFN_INKLING_EXPERTS, IFN_INKLING_HIDDEN, (int)cols, w->stream),
                 "convert MXFP8 experts");
     }
 }
@@ -502,11 +502,11 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
     rf->data = ifn_weights_recipe_local_block(w, rf->label, "", 768 * IFN_INKLING_HIDDEN * 2);
     if (w->execute && w->status == IFN_OK)
         ifn_weight_backend_check(w,
-                                 w->backend.rnn(w->backend.context, w->stage,
-                                                ifn_weights_recipe_local_pointer(w, sp->data),
-                                                ifn_weights_recipe_local_pointer(w, rh->data),
-                                                ifn_weights_recipe_local_pointer(w, rf->data),
-                                                w->stream),
+                                 w->transforms.rnn(w->transforms.context, w->stage,
+                                                   ifn_weights_recipe_local_pointer(w, sp->data),
+                                                   ifn_weights_recipe_local_pointer(w, rh->data),
+                                                   ifn_weights_recipe_local_pointer(w, rf->data),
+                                                   w->stream),
                                  "split MTP RNN");
     ifn_weights_recipe_local_stage(w, 0, "model.llm.unembed.weight", 0,
                                    (size_t)IFN_INKLING_VOCAB * IFN_INKLING_HIDDEN * 2, true);
@@ -522,8 +522,8 @@ void ifn_weights_recipe(ifn_gpu_weights *w) {
         if (w->status == IFN_OK)
             ifn_weight_backend_check(
                 w,
-                w->backend.fold(
-                    w->backend.context, w->stage, ifn_weights_recipe_local_pointer(w, hw->data),
+                w->transforms.fold(
+                    w->transforms.context, w->stage, ifn_weights_recipe_local_pointer(w, hw->data),
                     ifn_weights_recipe_local_pointer(w, hb->data),
                     ifn_weights_recipe_local_pointer(w, bias->data), w->fold_temp, w->stream),
                 "fold MTP Markov head");

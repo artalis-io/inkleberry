@@ -1,19 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_CHECKED_CUDA_H
 #define IFN_CHECKED_CUDA_H
-#include <stddef.h>
+#include "device_cuda.h"
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef struct {
-    int device;
-    void *context;
-} ifn_device_scope;
-
-int ifn_cuda_enter(int, ifn_device_scope *);
-int ifn_cuda_leave(const ifn_device_scope *);
-int ifn_cuda_available(size_t *);
 int ifn_cuda_launch_status(void);
 int ifn_cuda_pack(const void *, void *, void *, void *, int, int, int, float *, void *);
 int ifn_cuda_expert(const void *, const void *, void *, void *, void *, int, int, int, void *);

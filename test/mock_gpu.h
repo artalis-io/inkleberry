@@ -213,20 +213,14 @@ static int ifn_mock_gpu_local_fold(void *p, const void *a, const void *b, const 
 }
 
 static ifn_weight_backend ifn_mock_gpu_local_backend(ifn_mock_gpu_local_mock *m) {
-    return (ifn_weight_backend){m,
-                                ifn_mock_gpu_local_enter,
-                                ifn_mock_gpu_local_leave,
-                                ifn_mock_gpu_local_available,
-                                ifn_mock_gpu_local_alloc_device,
-                                ifn_mock_gpu_local_release_device,
-                                ifn_mock_gpu_local_create_stream,
-                                ifn_mock_gpu_local_destroy_stream,
-                                ifn_mock_gpu_local_sync_stream,
-                                ifn_mock_gpu_local_copy,
-                                ifn_mock_gpu_local_pack,
-                                ifn_mock_gpu_local_expert,
-                                ifn_mock_gpu_local_rnn,
-                                ifn_mock_gpu_local_fold};
+    return (ifn_weight_backend){
+        .device = {m, ifn_mock_gpu_local_enter, ifn_mock_gpu_local_leave,
+                   ifn_mock_gpu_local_available, ifn_mock_gpu_local_alloc_device,
+                   ifn_mock_gpu_local_release_device, ifn_mock_gpu_local_create_stream,
+                   ifn_mock_gpu_local_destroy_stream, ifn_mock_gpu_local_sync_stream,
+                   ifn_mock_gpu_local_copy},
+        .transforms = {m, ifn_mock_gpu_local_pack, ifn_mock_gpu_local_expert,
+                       ifn_mock_gpu_local_rnn, ifn_mock_gpu_local_fold}};
 }
 
 #endif
