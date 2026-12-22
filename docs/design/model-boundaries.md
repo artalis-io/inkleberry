@@ -233,3 +233,32 @@ reference provider has a separate handle layout. No public ABI changes.
 The handle decision tables cover the Mini facade and common close guards.
 The Small mock protocol checks its extended storage, exclusive admission
 and worker failure paths. Native cleanup still requires device evidence.
+
+## C11 session state and workspace
+
+A model owns its schedule and the storage each visit needs. The shared
+[layout cursor](../../src/core/state_layout.h) checks multiplication, alignment,
+the running offset and the byte limit. It knows neither layer types nor devices.
+Start with zero bytes and regions. Use a fixed power-of-two alignment and
+`SIZE_MAX` for measurement, then the admitted capacity for binding. Advance
+by padded bytes and copy only payload bytes. Build a group on a local cursor
+and publish it only after every region fits.
+
+- [Mini](../../src/model/mini_state.h) uses the existing 48-visit schedule.
+  Repeated visits to one weight layer have independent writable histories.
+  Local visits reserve 1,280 BF16 rows. Global visits use the session context
+  and selected KV format. Prefix transfers use the same row and ring widths.
+  The native draft has three caches and one additional residual ring.
+- [Small](../../src/model/small/state.h) counts full-context FP32 KV and six
+  convolution slots across each 24-layer stage. The planner measures attention
+  scratch separately. The existing executor charges all three per lane and
+  applies host, pinned and device budgets after adding shared resources.
+- The Mini executor binds history first, followed by workspace in the original
+  launch order. Batch lanes duplicate the range before `split_buf`, including
+  draft scratch when enabled. The batch inventory checks schedule identity,
+  capacities and offsets before rebinding. CPU reference storage stays separate.
+
+Future models can reserve recurrent state, convolution and index data as
+independent regions without allocating KV for every visit. Their model adapters
+must define reset, snapshot and replay semantics before enabling prefix reuse.
+The byte calculation alone establishes no inference or context guarantees.

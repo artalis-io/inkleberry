@@ -2,6 +2,7 @@
  * Control-flow/resource simulation only. Numerics require model-backed native qualification. */
 #include "mock_gpu.h"
 #include "engine_internal.h"
+#include "mini_state.h"
 #include <assert.h>
 #include "ifn_infer.h"
 #include "checked_prefill.h"
@@ -280,7 +281,61 @@ static int ifn_engine_local_request_cancel_token(void *context, int32_t token) {
     return 1;
 }
 
+static void ifn_test_state_layout(void) {
+    /* A mixed history can contain fixed recurrent state and an index without
+     * implicitly allocating any KV. Payload and aligned budget differ. */
+    ifn_state_layout state = {16, 48, 0, 0};
+    ifn_state_region recurrent, index;
+    assert(ifn_state_append(&state, 5, sizeof(float), &recurrent));
+    assert(recurrent.offset == 0 && recurrent.bytes == 20);
+    assert(ifn_state_append(&state, 3, sizeof(uint32_t), &index));
+    assert(index.offset == 32 && index.bytes == 12 && state.bytes == 48);
+    assert(!ifn_state_append(&state, 1, 1, &index));
+    state.limit = SIZE_MAX;
+    assert(!ifn_state_append(&state, SIZE_MAX, 2, &index));
+    assert(!ifn_state_append(&state, SIZE_MAX, 1, &index));
+    assert(!ifn_state_append(&state, SIZE_MAX - 15, 1, &index));
+    state.alignment = 3;
+    assert(!ifn_state_append(&state, 1, 1, &index));
+    assert(state.bytes == 48 && state.regions == 2 && index.offset == 32 && index.bytes == 12);
+}
+
+static void ifn_test_mini_history(void) {
+    /* Odd capacity forces separate scale padding. These are native byte
+     * counts including all four rings, independent of the model helpers. */
+    const size_t data[] = {133120, 66560, 33280};
+    const size_t scale[] = {0, 1040, 2080};
+    const size_t totals[] = {692224, 561664, 497152};
+    for (unsigned format = 0; format < 3; ++format) {
+        ifn_state_layout layout = {256, SIZE_MAX, 0, 0};
+        ifn_mini_history h;
+        assert(ifn_mini_plan_visit(&layout, ifn_mini_visit_at(5), 65, format, &h));
+        assert(h.capacity == 65 && h.k_cache.bytes == data[format] &&
+               h.v_cache.offset == data[format] && h.k_scale.bytes == scale[format]);
+        assert(h.mlp_ring.offset + h.mlp_ring.bytes == totals[format]);
+        assert(layout.bytes == totals[format]);
+        layout.bytes = layout.regions = 0;
+        layout.limit = totals[format] - 1;
+        h.capacity = -1;
+        assert(!ifn_mini_plan_visit(&layout, ifn_mini_visit_at(5), 65, format, &h));
+        assert(h.capacity == -1 && layout.bytes == 0 && layout.regions == 0);
+    }
+    ifn_state_layout layout = {256, SIZE_MAX, 0, 0};
+    ifn_mini_history first, repeated;
+    assert(ifn_mini_plan_visit(&layout, ifn_mini_visit_at(6), 65, IFN_KV_Q4, &first));
+    assert(ifn_mini_plan_visit(&layout, ifn_mini_visit_at(18), 65, IFN_KV_Q4, &repeated));
+    assert(first.capacity == 1280 && !first.k_scale.bytes && first.k_cache.bytes == 2621440);
+    assert(repeated.k_cache.offset == first.mlp_ring.offset + first.mlp_ring.bytes);
+    assert(!ifn_mini_plan_cache(&layout, (size_t)INT32_MAX + 1, IFN_KV_FP8, &first));
+    assert(!ifn_mini_plan_cache(&layout, 1, 3, &first));
+    assert(ifn_mini_plan_draft(&layout, 1, 524288, IFN_KV_FP8, &first));
+    assert(ifn_mini_plan_draft(&layout, 1, 524289, IFN_KV_FP8, &repeated));
+    assert(first.capacity == 524288 && repeated.capacity == 65536);
+}
+
 int main(void) {
+    ifn_test_state_layout();
+    ifn_test_mini_history();
     ifn_visit visits[48];
     ifn_ar_schedule(visits);
     for (unsigned i = 0; i < 48; i++) {
