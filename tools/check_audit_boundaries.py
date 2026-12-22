@@ -24,6 +24,7 @@ BLOCKING = {
     'sleep','usleep','nanosleep','pthread_mutex_lock','mtx_lock',
     'ifn_file_map_open','ifn_file_map_close','cudaMalloc','cudaFree',
     'cudaDeviceSynchronize','cudaStreamSynchronize','ifn_cuda_stream_sync',
+    'pinned_allocate','pinned_release','event_create','event_destroy','event_record','event_wait',
     'ifn_cuda_alloc','ifn_cuda_free','ifn_cuda_enter','ifn_cuda_leave',
     'abort','exit','_Exit','quick_exit','longjmp','setjmp','system','popen',
 }
@@ -102,6 +103,12 @@ def model_edges(root):
                 continue
             path = file.relative_to(root)
             forbidden = {'test', 'docs'}
+            if path.parent == Path('src/engine') and path.name != 'device_cuda.c':
+                source = strip(file.read_text())
+                if re.search(r'\bweights\s*->\s*(backend\b|config\s*\.\s*device\b)', source):
+                    yield f'{path}: use the bound session device'
+                if re.search(r'\bifn_cuda_(?:event_\w+|stream_sync|malloc_host_pinned|free_host)\s*\(', source):
+                    yield f'{path}: use device callbacks for completion and pinned memory'
             if path.name in ('expert_storage.h', 'tensor_binding.h', 'safetensors.c'):
                 forbidden.update(('model', 'mini', 'small', 'engine', 'cuda', 'infer', 'inkling.h'))
             if path.name in ('device_backend.h', 'device_cuda.h', 'device_cuda.c'):

@@ -128,7 +128,7 @@ int ifn_batch_spec_propose(ifn_batch_executor *e) {
         ifn_spec_draft(s, 1, NULL);
         if (s->status != IFN_OK || ifn_cuda_launch_status() ||
             ifn_cuda_memcpy_d2h_async(&lane->verify_tokens[1], s->d_drafts, 4, s->stream) ||
-            ifn_cuda_stream_sync(s->stream))
+            s->device.backend.sync(s->device.backend.context, s->stream))
             return 1;
         if (lane->verify_tokens[1] < 0 || lane->verify_tokens[1] >= IFN_INKLING_VOCAB)
             return 1;

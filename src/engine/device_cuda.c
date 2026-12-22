@@ -71,3 +71,42 @@ ifn_device_backend ifn_cuda_device_backend(void) {
                                 .sync = ifn_device_cuda_local_sync_stream,
                                 .copy = ifn_device_cuda_local_copy};
 }
+
+static int ifn_device_cuda_local_pinned_allocate(void *context, void **out, size_t n) {
+    (void)context;
+    return ifn_cuda_malloc_host_pinned(out, n, 0);
+}
+
+static int ifn_device_cuda_local_pinned_release(void *context, void *p) {
+    (void)context;
+    return ifn_cuda_free_host(p);
+}
+
+static int ifn_device_cuda_local_event_create(void *context, void **out) {
+    (void)context;
+    return ifn_cuda_event_create(out, 1);
+}
+
+static int ifn_device_cuda_local_event_destroy(void *context, void *p) {
+    (void)context;
+    return ifn_cuda_event_destroy(p);
+}
+
+static int ifn_device_cuda_local_event_record(void *context, void *event, void *stream) {
+    (void)context;
+    return ifn_cuda_event_record(event, stream);
+}
+
+static int ifn_device_cuda_local_event_wait(void *context, void *event) {
+    (void)context;
+    return ifn_cuda_event_sync(event);
+}
+
+ifn_completion_backend ifn_cuda_completion_backend(void) {
+    return (ifn_completion_backend){.pinned_allocate = ifn_device_cuda_local_pinned_allocate,
+                                    .pinned_release = ifn_device_cuda_local_pinned_release,
+                                    .event_create = ifn_device_cuda_local_event_create,
+                                    .event_destroy = ifn_device_cuda_local_event_destroy,
+                                    .event_record = ifn_device_cuda_local_event_record,
+                                    .event_wait = ifn_device_cuda_local_event_wait};
+}

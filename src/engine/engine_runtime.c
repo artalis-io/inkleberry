@@ -31,7 +31,7 @@ static void ifn_engine_runtime_local_unlock(ifn_session *s) {
 
 static void ifn_engine_runtime_local_sync(ifn_session *s) {
     if (s->status == IFN_OK)
-        ifn_ar_check(s, s->weights->backend.sync(s->weights->backend.context, s->stream),
+        ifn_ar_check(s, s->device.backend.sync(s->device.backend.context, s->stream),
                      "synchronize session");
 }
 
@@ -39,8 +39,7 @@ static void ifn_engine_runtime_local_copy(ifn_session *s, void *dst, const void 
                                           int kind) {
     if (s->status == IFN_OK)
         ifn_ar_check(
-            s,
-            s->weights->backend.copy(s->weights->backend.context, dst, src, bytes, kind, s->stream),
+            s, s->device.backend.copy(s->device.backend.context, dst, src, bytes, kind, s->stream),
             "session copy");
 }
 
@@ -49,16 +48,14 @@ static ifn_device_scope ifn_engine_runtime_local_enter(ifn_session *s) {
     s->status = IFN_OK;
     s->backend_error = 0;
     s->failure[0] = 0;
-    ifn_ar_check(
-        s,
-        s->weights->backend.enter(s->weights->backend.context, s->weights->config.device, &scope),
-        "select session GPU");
+    ifn_ar_check(s, s->device.backend.enter(s->device.backend.context, s->device.ordinal, &scope),
+                 "select session GPU");
     return scope;
 }
 
 static ifn_status ifn_engine_runtime_local_leave(ifn_session *s, const ifn_device_scope *scope) {
     if (scope->device >= 0) {
-        int restore = s->weights->backend.leave(s->weights->backend.context, scope);
+        int restore = s->device.backend.leave(s->device.backend.context, scope);
         /* A normal cancellation must not hide context-restoration failure. */
         if (restore && s->status == IFN_CANCELLED) {
             s->status = IFN_OK;
@@ -152,6 +149,10 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
     s->allocator = allocator;
     s->config = config;
     s->weights = w;
+    s->device.backend = w->backend;
+    s->device.ordinal = w->config.device;
+    if (w->config.with_mtp)
+        s->device.completion = ifn_cuda_completion_backend();
     s->retained = true;
     atomic_flag_clear(&s->busy);
     atomic_init(&s->cancelled, false);
@@ -188,7 +189,7 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
         return ifn_error(s->status, "session layout overflow");
     }
     ifn_device_scope scope = ifn_engine_runtime_local_enter(s);
-    const ifn_device_backend *b = &w->backend;
+    const ifn_device_backend *b = &s->device.backend;
     size_t available = 0;
     if (s->status == IFN_OK)
         ifn_ar_check(s, b->available(b->context, &available), "query session memory");
@@ -201,7 +202,7 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
     if (s->status == IFN_OK)
         ifn_ar_check(s, b->allocate(b->context, &s->arena, s->capacity), "allocate session arena");
     if (s->status == IFN_OK && w->config.with_mtp) {
-        ifn_ar_check(s, ifn_cuda_malloc_host_pinned(&s->pinned, 17 * 4, 0),
+        ifn_ar_check(s, s->device.completion.pinned_allocate(b->context, &s->pinned, 17 * 4),
                      "allocate adaptive pinned outputs");
         if (s->pinned) {
             s->h_accepted = s->pinned;
@@ -209,7 +210,7 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
             s->h_width = (int32_t *)s->pinned + 9;
         }
         if (s->status == IFN_OK)
-            ifn_ar_check(s, ifn_cuda_event_create(&s->done_event, 1),
+            ifn_ar_check(s, s->device.completion.event_create(b->context, &s->done_event),
                          "create adaptive completion event");
     }
     if (s->status == IFN_OK) {
@@ -840,7 +841,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
         s->allocator.release(s->allocator.context, s->adaptive_state);
         s->adaptive_state = NULL;
     }
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     s->status = IFN_OK;
     s->backend_error = 0;
     s->failure[0] = 0;
@@ -894,13 +895,13 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
                 ifn_ar_check(s, e, "free session arena");
             }
             if (s->pinned && !ifn_engine_runtime_local_has_graphs(s)) {
-                int e = ifn_cuda_free_host(s->pinned);
+                int e = s->device.completion.pinned_release(b->context, s->pinned);
                 if (!e)
                     s->pinned = NULL;
                 ifn_ar_check(s, e, "free adaptive pinned outputs");
             }
             if (s->done_event && !ifn_engine_runtime_local_has_graphs(s)) {
-                int e = ifn_cuda_event_destroy(s->done_event);
+                int e = s->device.completion.event_destroy(b->context, s->done_event);
                 if (!e)
                     s->done_event = NULL;
                 ifn_ar_check(s, e, "destroy adaptive completion event");

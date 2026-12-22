@@ -12,6 +12,7 @@ static int ifn_engine_local_zero_fault, ifn_engine_local_graph_fault, ifn_engine
 static int ifn_engine_local_marker;
 static int ifn_engine_local_pinned_fault, ifn_engine_local_event_fault,
     ifn_engine_local_pinned_free_fault, ifn_engine_local_event_free_fault;
+static int ifn_engine_local_record_fault, ifn_engine_local_wait_fault;
 static size_t ifn_engine_local_pinned_live, ifn_engine_local_events_live;
 
 static void *ifn_engine_local_oom(void *c, size_t n) {
@@ -233,7 +234,7 @@ static int ifn_engine_local_late_prefix_sync(void *context, void *stream) {
 static int ifn_engine_local_arm_final_snapshot_cancel(void *context, int32_t token) {
     (void)token;
     ifn_session *session = context;
-    ifn_mock_gpu_local_mock *m = session->weights->backend.context;
+    ifn_mock_gpu_local_mock *m = session->device.backend.context;
     ifn_engine_local_late_cancel_session = session;
     ifn_engine_local_late_cancel_sync = m->calls[SYNC] + 1;
     return 0;
@@ -672,6 +673,11 @@ int main(void) {
     }
     for (int failure = 0; failure < 3; failure++) {
         IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_create(w, &c, NULL, &s) == IFN_OK);
+        /* Retry must use the original session binding even if the image's
+         * dispatch table changes. A second mock exposes any accidental lookup. */
+        ifn_mock_gpu_local_mock other_device;
+        ifn_mock_gpu_local_reset(&other_device);
+        w->backend.context = &other_device;
         if (failure == 0) {
             *(int *)s->adaptive_state = 1;
             ifn_engine_local_graph_fault = 700;
@@ -686,10 +692,27 @@ int main(void) {
             ifn_engine_local_event_free_fault = 0;
         IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_destroy(&s) == IFN_OK && !s &&
                                  !ifn_engine_local_pinned_live && !ifn_engine_local_events_live);
+        IFN_MOCK_GPU_LOCAL_CHECK(!other_device.calls[IFN_MOCK_GPU_LOCAL_ENTER] && m.live == 1 &&
+                                 !m.stream);
+        w->backend.context = &m;
     }
-    IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_create(w, &c, NULL, &s) == IFN_OK);
     options.adaptive = 1;
     ifn_engine_local_mock_accepted_count = 1;
+    for (int failure = 0; failure < 2; failure++) {
+        IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_create(w, &c, NULL, &s) == IFN_OK);
+        ifn_engine_local_record_fault = failure == 0 ? 700 : 0;
+        ifn_engine_local_wait_fault = failure == 1 ? 700 : 0;
+        IFN_MOCK_GPU_LOCAL_CHECK(
+            ifn_session_generate_ex(s, tokens, 4, 8, &options, out, 8, NULL, NULL, &detail) ==
+                IFN_GPU_ERROR &&
+            s->poisoned &&
+            strstr(ifn_last_error(),
+                   failure ? "await verified outputs" : "record verified-output event"));
+        ifn_engine_local_record_fault = ifn_engine_local_wait_fault = 0;
+        IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_destroy(&s) == IFN_OK && !s && !m.stream &&
+                                 !ifn_engine_local_pinned_live && !ifn_engine_local_events_live);
+    }
+    IFN_MOCK_GPU_LOCAL_CHECK(ifn_session_create(w, &c, NULL, &s) == IFN_OK);
     IFN_MOCK_GPU_LOCAL_CHECK(
         ifn_session_generate_ex(s, tokens, 4, 8, &options, out, 8, ifn_engine_local_fail_drain, &m,
                                 &detail) == IFN_GPU_ERROR &&
@@ -758,14 +781,14 @@ int main(void) {
     int32_t prompt[129];
     for (unsigned i = 0; i < 129; i++)
         prompt[i] = 1;
-    w->backend.sync = ifn_engine_local_late_prefix_sync;
+    s->device.backend.sync = ifn_engine_local_late_prefix_sync;
     IFN_MOCK_GPU_LOCAL_CHECK(
         ifn_session_generate(s, prompt, 129, 8, out, 8, ifn_engine_local_arm_final_snapshot_cancel,
                              s, &stats) == IFN_CANCELLED &&
         !ifn_engine_local_late_cancel_session && !s->prefix.length && s->prefix.live == -1);
     for (unsigned i = 0; i < 4; i++)
         IFN_MOCK_GPU_LOCAL_CHECK(!s->prefix.checkpoints[i].valid);
-    w->backend.sync = ifn_mock_gpu_local_sync_stream;
+    s->device.backend.sync = ifn_mock_gpu_local_sync_stream;
 
     for (unsigned i = 0; i < 256; i++)
         s->prefix.tokens[i] = 1;
@@ -887,19 +910,22 @@ int32_t ifn_cuda_memcpy_d2h_async(void *dst, const void *src, size_t n, void *st
     return ifn_engine_local_graph_fault;
 }
 
-int32_t ifn_cuda_event_record(void *event, void *stream) {
+static int ifn_engine_local_event_record(void *context, void *event, void *stream) {
+    (void)context;
     (void)event;
     (void)stream;
-    return ifn_engine_local_graph_fault;
+    return ifn_engine_local_record_fault ? ifn_engine_local_record_fault
+                                         : ifn_engine_local_graph_fault;
 }
 
-int32_t ifn_cuda_event_sync(void *event) {
+static int ifn_engine_local_event_wait(void *context, void *event) {
+    (void)context;
     (void)event;
-    return ifn_engine_local_graph_fault;
+    return ifn_engine_local_wait_fault ? ifn_engine_local_wait_fault : ifn_engine_local_graph_fault;
 }
 
-int32_t ifn_cuda_malloc_host_pinned(void **out, size_t n, uint8_t mapped) {
-    (void)mapped;
+static int ifn_engine_local_pinned_allocate(void *context, void **out, size_t n) {
+    (void)context;
     if (ifn_engine_local_pinned_fault) {
         *out = NULL;
         return 2;
@@ -910,7 +936,8 @@ int32_t ifn_cuda_malloc_host_pinned(void **out, size_t n, uint8_t mapped) {
     return *out ? 0 : 2;
 }
 
-int32_t ifn_cuda_free_host(void *p) {
+static int ifn_engine_local_pinned_release(void *context, void *p) {
+    (void)context;
     if (ifn_engine_local_pinned_free_fault)
         return ifn_engine_local_pinned_free_fault;
     free(p);
@@ -918,8 +945,8 @@ int32_t ifn_cuda_free_host(void *p) {
     return 0;
 }
 
-int32_t ifn_cuda_event_create(void **out, uint8_t disable) {
-    (void)disable;
+static int ifn_engine_local_event_create(void *context, void **out) {
+    (void)context;
     if (ifn_engine_local_event_fault) {
         *out = NULL;
         return 2;
@@ -929,10 +956,20 @@ int32_t ifn_cuda_event_create(void **out, uint8_t disable) {
     return 0;
 }
 
-int32_t ifn_cuda_event_destroy(void *p) {
+static int ifn_engine_local_event_destroy(void *context, void *p) {
+    (void)context;
     (void)p;
     if (ifn_engine_local_event_free_fault)
         return ifn_engine_local_event_free_fault;
     ifn_engine_local_events_live--;
     return 0;
+}
+
+ifn_completion_backend ifn_cuda_completion_backend(void) {
+    return (ifn_completion_backend){.pinned_allocate = ifn_engine_local_pinned_allocate,
+                                    .pinned_release = ifn_engine_local_pinned_release,
+                                    .event_create = ifn_engine_local_event_create,
+                                    .event_destroy = ifn_engine_local_event_destroy,
+                                    .event_record = ifn_engine_local_event_record,
+                                    .event_wait = ifn_engine_local_event_wait};
 }

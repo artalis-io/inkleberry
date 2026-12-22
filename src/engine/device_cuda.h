@@ -6,6 +6,7 @@
 extern "C" {
 #endif
 ifn_device_backend ifn_cuda_device_backend(void);
+ifn_completion_backend ifn_cuda_completion_backend(void);
 int ifn_cuda_enter(int, ifn_device_scope *);
 int ifn_cuda_leave(const ifn_device_scope *);
 int ifn_cuda_available(size_t *);

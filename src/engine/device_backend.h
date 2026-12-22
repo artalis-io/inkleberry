@@ -29,4 +29,24 @@ typedef struct {
     int (*sync)(void *, void *);
     int (*copy)(void *, void *, const void *, size_t, int, void *);
 } ifn_device_backend;
+
+/* Optional session operations for pinned results and completion events.
+ * Use the device backend's borrowed context. Recording is stream ordered.
+ * Waiting covers work through the record, not later submissions. */
+typedef struct {
+    int (*pinned_allocate)(void *, void **, size_t);
+    int (*pinned_release)(void *, void *);
+    int (*event_create)(void *, void **);
+    int (*event_destroy)(void *, void *);
+    int (*event_record)(void *, void *, void *);
+    int (*event_wait)(void *, void *);
+} ifn_completion_backend;
+
+/* Bound once under the image lock. The session owns its handles and retains
+ * the image through the final cleanup retry to keep the context alive. */
+typedef struct {
+    ifn_device_backend backend;
+    ifn_completion_backend completion;
+    int ordinal;
+} ifn_session_device;
 #endif
