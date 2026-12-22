@@ -440,6 +440,7 @@ ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infe
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
 
+#ifndef IFN_INFER_COMMON_ONLY
 static ifn_status ifn_infer_request_local_scope_begin(ifn_infer_request *r) {
     ifn_infer_session *s = r->session;
     bool same = r->scope_bytes && r->scope_bytes == s->cache_scope_bytes &&
@@ -459,6 +460,7 @@ static ifn_status ifn_infer_request_local_scope_begin(ifn_infer_request *r) {
     }
     return IFN_OK;
 }
+#endif
 
 void ifn_infer_request_start(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context) {
     atomic_store_explicit(&r->running, true, memory_order_release);
@@ -610,6 +612,7 @@ ifn_status ifn_infer_request_execute(ifn_infer_request *r, ifn_infer_emit_fn emi
     return rc;
 }
 
+#ifndef IFN_INFER_COMMON_ONLY
 static ifn_status ifn_infer_request_local_reset(ifn_infer_session *s) {
     ifn_status rc = ifn_session_reset(s->native);
     s->cache_scope_bytes = 0;
@@ -648,6 +651,7 @@ ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, v
                                          .reset = ifn_infer_request_local_reset};
     return ifn_infer_request_execute(r, emit, context, e, &executor);
 }
+#endif
 
 ifn_status ifn_infer_request_cancel(ifn_infer_request *r, uint32_t *disposition,
                                     ifn_infer_error_v1 *e) {
