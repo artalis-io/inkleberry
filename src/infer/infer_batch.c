@@ -18,15 +18,6 @@ struct ifn_infer_batch {
     bool incremental, refill, deferred, completed[IFN_BATCH_WIDTH], pending[IFN_BATCH_WIDTH];
 };
 
-uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *s) {
-    if (!s || !s->profile)
-        return 0;
-    return !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ? IFN_BATCH_PROFILE_MMA_V1
-           : !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1)
-               ? IFN_BATCH_PROFILE_MMA_MTP1_V1
-               : 0;
-}
-
 bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
     uint32_t kind = ifn_infer_batch_profile_kind(s);
     return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 && kind &&

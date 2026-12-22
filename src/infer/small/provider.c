@@ -337,24 +337,24 @@ static ifn_status ifn_new_request(ifn_infer_session *s, const ifn_infer_input_v1
     return ifn_infer_request_create_bounded(s, in, c, out, e, IFN_SMALL_INPUT_LIMIT);
 }
 
-static ifn_status ifn_small_request_generate(ifn_infer_request *r, ifn_decode_stats *stats) {
+static ifn_status ifn_small_request_generate(ifn_infer_request *r, ifn_infer_generation *run) {
     ifn_small_worker *w = ((ifn_small_session *)r->session)->worker;
     ifn_status rc = IFN_OK;
     int32_t previous = 0;
     bool advanced = false;
-    for (size_t i = 0; i < r->config.max_output_tokens && !ifn_infer_request_cancelled(r); ++i) {
+    for (size_t i = 0; i < run->max_output_tokens && !ifn_infer_request_cancelled(r); ++i) {
         int32_t id;
-        rc = ifn_small_worker_step(w, i ? &previous : r->tokens, i ? 1 : r->token_count, &id,
+        rc = ifn_small_worker_step(w, i ? &previous : run->tokens, i ? 1 : run->token_count, &id,
                                    ifn_infer_request_cancelled, r);
         if (rc)
             break;
         advanced = true;
         if (!i)
-            ifn_infer_request_prefilled(r, r->token_count);
+            ifn_infer_request_prefilled(r, run->token_count);
         if (ifn_infer_request_cancelled(r))
             break;
         if (id == 200006)
-            stats->generation.finish_reason = IFN_FINISH_EOS;
+            run->eos = true;
         if (!ifn_infer_request_token_event(r, id) || id == 200006)
             break;
         previous = id;

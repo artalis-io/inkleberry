@@ -15,7 +15,7 @@ read -ra host <<<"$(sed -n 's/^HOST = //p' config/sources.mk)"
     -shared -fPIC -ffunction-sections -fdata-sections -Wl,--gc-sections,--no-undefined,--version-script=src/infer/infer.exports \
     -Iinclude -Isrc -Isrc/core -Isrc/engine -Isrc/infer -Isrc/model -Isrc/cpu -Isrc/platform -Iexperimental/small/host -I.build -I"$cuda/include" \
     "${flags[@]/#/-DIFN_SMALL_}" -DIFN_CPU_HAVE_AVX2 -DIFN_INFER_COMMON_ONLY \
-    "$worker" src/infer/small/provider.c src/infer/{infer,infer_lifecycle,infer_request,infer_batch,infer_vision}.c \
+    "$worker" src/infer/small/provider.c src/infer/{infer,infer_lifecycle,infer_request,infer_vision}.c \
     experimental/small/host/inkling2_small_moe.c src/cpu/attention.c -DIFN_CPU_DEPTH4 src/cpu/operators.c \
     src/cpu/weights.c src/cpu/weight_decode.c src/cpu/simd.c "$out/small-avx2.o" \
     src/engine/small/plan.c src/engine/small/greedy.c src/model/small/{small_checkpoint,mapped}.c "${host[@]}" \

@@ -94,6 +94,16 @@ def path_to(graph, root, targets):
 
 def model_edges(root):
     """Check direct includes, including inactive branches, without a CUDA SDK."""
+    # A model adapter must be able to use opaque requests without importing
+    # a native session layout, tokenizer, or model-specific extension.
+    for path, allowed in (('src/infer/infer_executor.h', {'ifn_infer.h', 'stdbool.h'}),
+                          ('test/synthetic_executor.h', {'infer_executor.h'}),
+                          ('test/synthetic_executor.c', {'synthetic_executor.h'})):
+        file = root / path
+        if file.is_file():
+            for name in re.findall(r'^\s*#\s*include\s*[<"]([^>"\n]+)', file.read_text(), re.M):
+                if name not in allowed:
+                    yield f'{path}: forbidden executor dependency on {name}'
     for directory in ('src', 'cuda', 'experimental/small'):
         for file in sorted((root / directory).rglob('*')):
             if directory == 'experimental/small' and file.suffix == '.sh':
