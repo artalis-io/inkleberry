@@ -165,7 +165,8 @@ int main(void) {
     IFN_CHECK(api->session_prepare(s, NULL) == IFN_LIMIT);
     IFN_CHECK(api->session_prepare(s, NULL) == IFN_INFER_INVALID_STATE);
     IFN_CHECK(!api->session_close(&s, NULL) && !s);
-    IFN_CHECK(!api->session_close(&s, NULL) && allocator.live == 1 && !atomic_load(&m->budget.live));
+    IFN_CHECK(!api->session_close(&s, NULL) && allocator.live == 1 &&
+              !atomic_load(&m->budget.live));
     capacity_lost = false;
     IFN_CHECK(!api->session_create(m, &sc, &s, NULL));
     size_t admitted = plans;
@@ -173,7 +174,8 @@ int main(void) {
     IFN_INFER_INIT(report);
     IFN_CHECK(!api->session_plan(s, &report, NULL) && report.peak_owned_device_bytes == 22);
     IFN_CHECK(!api->session_prepare(s, NULL) && plans == admitted);
-    IFN_CHECK(!api->session_plan(s, &report, NULL) && report.peak_owned_device_bytes == 22 && plans == admitted);
+    IFN_CHECK(!api->session_plan(s, &report, NULL) && report.peak_owned_device_bytes == 22 &&
+              plans == admitted);
     ifn_infer_input_v1 in;
     IFN_INFER_INIT(in);
     int32_t id = 42;
@@ -216,6 +218,8 @@ int main(void) {
     uint32_t reply;
     IFN_CHECK(!api->request_cancel(old, &reply, NULL) && reply == IFN_CANCEL_ACCEPTED);
     IFN_CHECK(api->request_run(old, ifn_emit, NULL, NULL) == IFN_CANCELLED && !steps && !retired);
+    IFN_CHECK(api->request_run(old, ifn_emit, NULL, NULL) == IFN_INFER_INVALID_STATE && !steps &&
+              !retired);
     interrupt = true;
     IFN_CHECK(!api->request_create(s, &in, &c, &current, NULL));
     IFN_CHECK(api->request_run(current, ifn_emit, NULL, NULL) == IFN_CANCELLED && steps == 1 &&
@@ -255,6 +259,7 @@ int main(void) {
               !res.generated_tokens);
     IFN_CHECK((error.flags & IFN_INFER_ERR_SESSION_POISONED) &&
               !(error.flags & IFN_INFER_ERR_OUTPUT_STARTED));
+    IFN_CHECK(api->request_run(pending, ifn_emit, NULL, NULL) == IFN_INFER_NOT_READY);
     IFN_CHECK(!api->request_cancel(pending, &reply, NULL) && reply == IFN_CANCEL_TOO_LATE);
     IFN_CHECK(!api->request_result(sealed, &res, NULL) && res.status == IFN_OK &&
               res.generated_tokens == 1);

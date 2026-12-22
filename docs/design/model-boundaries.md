@@ -325,3 +325,29 @@ releases retain their handles and the stream for a later destroy attempt.
 
 Graph capture, asynchronous kernel inputs, cuBLAS and the model-specific
 execution schedule remain private to the executor. The public ABI is unchanged.
+
+## C15 single-request execution
+
+The private `ifn_infer_executor` is borrowed for one synchronous request.
+The shared driver holds the session gate from admission through terminal
+publication. It excludes batch work, starts a prepared request once and
+checks cancellation before setup and again before generation. The existing
+atomic seal decides whether cancellation won. No provider publishes a second
+result or releases the gate from its generation callback.
+
+| Operation | Mini | Small |
+| --- | --- | --- |
+| Begin | Select or invalidate the prefix scope | No setup |
+| Generate | Run text or image generation and report prefix reuse | Step the worker, report prefill, emit tokens and retire the sequence |
+| Reset after cancellation or recoverable failure | Reset the native session and clear the scope even if reset fails | Worker retirement or interruption already invalidated the sequence |
+| Prepared sibling after a fatal fault | Reject dispatch and leave the request prepared | Publish a GPU failure without calling the worker or emitting output |
+
+A generation error other than cancellation poisons the session. A setup
+failure goes through normal cleanup. A cleanup error takes precedence over
+cancellation. Small now uses the shared validation messages for rejected runs.
+Its status codes retain their existing priority.
+
+Each provider controls its prefill and decode schedule within one generation
+call. This preserves Mini graph execution and Small worker retirement without
+adding dispatch to the token loop. Batch scheduling, CPU reference execution
+and the public v1 ABI are unchanged.
