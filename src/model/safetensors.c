@@ -5,6 +5,7 @@
  * injected allocation and memory-input support; no user-input assertions. */
 #define _POSIX_C_SOURCE 200809L
 #include "internal.h"
+#include "tensor_binding.h"
 #include "json.h"
 #include "file_map.h"
 #include <string.h>
@@ -305,6 +306,53 @@ ifn_status ifn_safetensors_data(const ifn_safetensors *file, size_t index, const
     *out = file->data + file->base + (size_t)info->offset;
     *bytes = (size_t)info->bytes;
     return IFN_OK;
+}
+
+ifn_status ifn_tensor_match(const ifn_tensor_info *info, const char *name, ifn_dtype dtype,
+                            uint32_t rank, const uint64_t *shape) {
+    if (!info || !name || (rank && !shape) || rank > IFN_MAX_RANK)
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid tensor role");
+    if (strcmp(info->name, name) || info->dtype != dtype || info->rank != rank)
+        return ifn_error(IFN_FORMAT, "tensor name/dtype/rank mismatch");
+    for (uint32_t i = 0; i < rank; ++i)
+        if (info->shape[i] != shape[i])
+            return ifn_error(IFN_FORMAT, "tensor shape mismatch");
+    return IFN_OK;
+}
+
+ifn_status ifn_tensor_bind(ifn_safetensors *const *shards, size_t count, const char *name,
+                           ifn_dtype dtype, uint32_t rank, const uint64_t *shape,
+                           ifn_tensor_binding *out) {
+    if (!out)
+        return ifn_error(IFN_INVALID_ARGUMENT, "missing tensor binding output");
+    *out = (ifn_tensor_binding){0};
+    if (!shards || !count || !name || !*name || (rank && !shape) || rank > IFN_MAX_RANK)
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid tensor binding");
+    size_t length = strlen(name);
+    if (length > IFN_MAX_NAME)
+        return ifn_error(IFN_LIMIT, "tensor role name limit");
+    size_t owner = SIZE_MAX, index = SIZE_MAX;
+    for (size_t i = 0; i < count; ++i) {
+        if (!shards[i])
+            return ifn_error(IFN_INVALID_ARGUMENT, "missing tensor shard");
+        size_t found = ifn_safetensors_local_lookup(shards[i], name, length);
+        if (found == SIZE_MAX)
+            continue;
+        if (owner != SIZE_MAX)
+            return ifn_error(IFN_FORMAT, "ambiguous tensor across shards");
+        owner = i;
+        index = found;
+    }
+    if (owner == SIZE_MAX)
+        return ifn_error(IFN_NOT_FOUND, "missing tensor role");
+    const ifn_safetensors *file = shards[owner];
+    const ifn_tensor_info *info = &file->tensors[index];
+    ifn_status status = ifn_tensor_match(info, name, dtype, rank, shape);
+    if (status != IFN_OK)
+        return status;
+    /* Parsing already proved the exact byte extent and mapping bounds. */
+    *out = (ifn_tensor_binding){info, file->data + file->base + (size_t)info->offset, owner};
+    return ifn_error(IFN_OK, "");
 }
 
 ifn_status ifn_safetensors_named_data(const ifn_safetensors *file, const char *name,

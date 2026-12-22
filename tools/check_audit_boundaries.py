@@ -102,6 +102,8 @@ def model_edges(root):
                 continue
             path = file.relative_to(root)
             forbidden = {'test', 'docs'}
+            if path.name in ('expert_storage.h', 'tensor_binding.h', 'safetensors.c'):
+                forbidden.update(('model', 'mini', 'small', 'engine', 'cuda', 'infer', 'inkling.h'))
             shared_cpu = path.parent == Path('src/cpu') and path.stem in {
                 'attention', 'operators', 'weights', 'weight_decode', 'simd', 'neon', 'avx2'}
             if shared_cpu:

@@ -2,6 +2,7 @@
 #include "decoder.h"
 #include "inkling.h"
 #include "mini_quant.h"
+#include "expert_storage.h"
 #include <stdio.h>
 
 static ifn_status ifn_cpu_expert_tensor(const ifn_safetensors *file, const char *stem,
@@ -31,29 +32,30 @@ ifn_status ifn_cpu_expert_bind(const ifn_inkling_checkpoint *checkpoint, unsigne
     view.experts = IFN_INKLING_EXPERTS;
     view.rows = bank == IFN_CPU_EXPERT_W13 ? 2 * IFN_INKLING_INTERMEDIATE : IFN_INKLING_HIDDEN;
     view.columns = bank == IFN_CPU_EXPERT_W13 ? IFN_INKLING_HIDDEN : IFN_INKLING_INTERMEDIATE;
-    size_t width = view.nvfp4 ? IFN_CPU_NVFP4_BLOCK : IFN_CPU_MXFP8_BLOCK;
-    size_t elements;
-    if (!ifn_size_mul(view.experts, view.rows, &elements) ||
-        !ifn_size_mul(elements, view.columns, &elements))
-        return IFN_LIMIT;
+    ifn_expert_storage storage;
+    ifn_status status = ifn_expert_storage_plan(view.nvfp4 ? IFN_STORAGE_NVFP4 : IFN_STORAGE_MXFP8,
+                                                view.experts, view.rows, view.columns, &storage);
+    if (status)
+        return status;
     char stem[96];
     int written = snprintf(stem, sizeof stem, "model.llm.layers.%u.mlp.experts.%s_weight", layer,
                            bank == IFN_CPU_EXPERT_W13 ? "w13" : "w2");
     if (written < 0 || (size_t)written >= sizeof stem)
         return IFN_LIMIT;
 
-    view.weight_bytes = view.nvfp4 ? elements / IFN_NVFP4_VALUES_PER_BYTE : elements;
-    view.scale_bytes = elements / width;
+    view.weight_bytes = storage.weights.bytes;
+    view.scale_bytes = storage.scales.bytes;
     const ifn_safetensors *file = ifn_inkling_main_file(checkpoint);
-    ifn_status status = ifn_cpu_expert_tensor(file, stem, "", view.weight_bytes, &view.weights);
+    status = ifn_cpu_expert_tensor(file, stem, "", view.weight_bytes, &view.weights);
     if (!status)
         status = ifn_cpu_expert_tensor(file, stem, "_scale", view.scale_bytes, &view.scales);
     if (!status && view.nvfp4) {
         const uint8_t *denominator = NULL;
-        view.amax_bytes = view.experts * 4;
+        view.amax_bytes = storage.amax_bytes;
         status = ifn_cpu_expert_tensor(file, stem, "_amax", view.amax_bytes, &view.amax);
         if (!status)
-            status = ifn_cpu_expert_tensor(file, stem, "_outer_scale_denominator", 4, &denominator);
+            status = ifn_cpu_expert_tensor(file, stem, "_outer_scale_denominator",
+                                           storage.denominator_bytes, &denominator);
         if (!status)
             status = ifn_cpu_decode_f32(denominator, &view.denominator);
         if (!status && view.denominator <= 0.0f)

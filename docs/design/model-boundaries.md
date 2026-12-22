@@ -60,6 +60,34 @@ fixtures. The check covers model-specific headers, shared block definitions
 and the experimental pilot's build inputs. It does not resolve macro-generated
 includes or prove properties of indirect dependencies.
 
+## C12 checkpoint storage and binding
+
+The [tensor binder](../../src/model/tensor_binding.h) resolves a required
+name in a caller-selected set of parsed, immutable files. Mini passes one
+source at a time so its main and draft namespaces stay independent. Small
+passes all 24 pinned shards. Matching names in two of those shards are
+ambiguous even if their bytes agree. Each successful binding borrows the
+descriptor and payload from one owner. The loader must keep that owner
+open until the final consumer releases it.
+
+The file reader checks physical byte coverage before binding. Model code
+supplies role names, dtype, rank and dimensions. Small checks its dense
+weights, dynamic and static taps, residual queries, expert banks and
+companion tensors before publishing the mapping. Optional operands follow
+the model schedule. File identity checks and handling of extra keys remain
+model policy.
+
+The [expert storage plan](../../src/core/expert_storage.h) takes an explicit
+encoding and logical dimensions. It checks whole blocks per row and returns
+packed column counts, per-expert strides and complete bank extents. A U8
+tensor can hold NVFP4 weights or MXFP8 scales. The dtype alone cannot select
+an encoding. Mini plans a separate destination when converting MXFP8 to
+NVFP4 for execution.
+
+The parser still limits each file to 2,048 tensors and a 16 MiB header.
+Larger shards need a separately bounded parser and resource tests. C12
+adds no new quantization format or public ABI.
+
 ## C0–C3 qualification
 
 Candidate `2e6c3c76d4018f8962feec231bd005540382b12d` against the control
