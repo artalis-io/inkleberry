@@ -3,58 +3,76 @@
  * Two-pass target and optional DSpark workspace layout. B<=8 matches
  * target-forward geometry; prefix checkpoints are separately owned host memory. */
 #include "engine_internal.h"
+#include "mini_state.h"
 
-static void *ifn_engine_layout_local_take(ifn_session *s, size_t count, size_t width) {
-    size_t bytes, aligned, end;
+static void *ifn_engine_layout_local_address(ifn_session *s, ifn_state_region region) {
+    return s->arena && region.bytes ? (unsigned char *)s->arena + region.offset : NULL;
+}
+
+static void *ifn_engine_layout_local_take(ifn_session *s, ifn_state_layout *layout, size_t count,
+                                          size_t width) {
+    ifn_state_region region;
     if (s->status != IFN_OK)
         return NULL;
-    if (!ifn_size_mul(count, width, &bytes) || !ifn_size_align(bytes, 256, &aligned) ||
-        !ifn_size_add(s->offset, aligned, &end) || (s->arena && end > s->capacity)) {
+    if (!ifn_state_append(layout, count, width, &region)) {
         s->status = IFN_LIMIT;
         return NULL;
     }
-    void *p = s->arena ? (unsigned char *)s->arena + s->offset : NULL;
-    s->offset = end;
-    s->allocations++;
-    return p;
+    return ifn_engine_layout_local_address(s, region);
+}
+
+static bool ifn_engine_layout_local_history(ifn_session *s, ifn_state_layout *layout) {
+    ifn_ar_schedule(s->schedule);
+    for (unsigned i = 0; i < IFN_INKLING_VISITS; i++) {
+        ifn_mini_history h;
+        if (!ifn_mini_plan_visit(layout, s->schedule[i], s->config.context_tokens,
+                                 s->config.kv_format, &h))
+            return false;
+        s->kv_cap[i] = h.capacity;
+        s->k_cache[i] = ifn_engine_layout_local_address(s, h.k_cache);
+        s->v_cache[i] = ifn_engine_layout_local_address(s, h.v_cache);
+        s->k_scale[i] = ifn_engine_layout_local_address(s, h.k_scale);
+        s->v_scale[i] = ifn_engine_layout_local_address(s, h.v_scale);
+        s->k_ring[i] = ifn_engine_layout_local_address(s, h.k_ring);
+        s->v_ring[i] = ifn_engine_layout_local_address(s, h.v_ring);
+        s->attn_ring[i] = ifn_engine_layout_local_address(s, h.attn_ring);
+        s->mlp_ring[i] = ifn_engine_layout_local_address(s, h.mlp_ring);
+    }
+    if (s->weights->config.with_mtp) {
+        for (unsigned i = 0; i < IFN_INKLING_MTP_LAYERS; i++) {
+            ifn_mini_history h;
+            if (!ifn_mini_plan_draft(layout, i, s->config.context_tokens, s->config.kv_format, &h))
+                return false;
+            s->ds_cap[i] = h.capacity;
+            s->ds_k[i] = ifn_engine_layout_local_address(s, h.k_cache);
+            s->ds_v[i] = ifn_engine_layout_local_address(s, h.v_cache);
+            s->ds_ks[i] = ifn_engine_layout_local_address(s, h.k_scale);
+            s->ds_vs[i] = ifn_engine_layout_local_address(s, h.v_scale);
+        }
+        ifn_state_region ring;
+        if (!ifn_state_append(layout, 1, IFN_MINI_RESIDUAL_RING_BYTES, &ring))
+            return false;
+        s->ds_f_ring = ifn_engine_layout_local_address(s, ring);
+    }
+    return true;
 }
 
 void ifn_ar_layout(ifn_session *s, size_t groups) {
     s->offset = s->allocations = 0;
-    ifn_ar_schedule(s->schedule);
-    for (unsigned i = 0; i < IFN_INKLING_VISITS; i++) {
-        bool global = s->schedule[i].global;
-        size_t cap = global ? s->config.context_tokens : 1280;
-        unsigned format = global ? s->config.kv_format : 0;
-        s->kv_cap[i] = (int32_t)cap;
-        size_t width = format == 0 ? 2048 : format == 1 ? IFN_INKLING_KV : 512;
-        s->k_cache[i] = ifn_engine_layout_local_take(s, cap, width);
-        s->v_cache[i] = ifn_engine_layout_local_take(s, cap, width);
-        s->k_scale[i] = format ? ifn_engine_layout_local_take(s, cap, format == 1 ? 16 : 32) : NULL;
-        s->v_scale[i] = format ? ifn_engine_layout_local_take(s, cap, format == 1 ? 16 : 32) : NULL;
-        s->k_ring[i] = ifn_engine_layout_local_take(s, 16 * IFN_INKLING_KV, 4);
-        s->v_ring[i] = ifn_engine_layout_local_take(s, 16 * IFN_INKLING_KV, 4);
-        s->attn_ring[i] = ifn_engine_layout_local_take(s, 16 * IFN_INKLING_HIDDEN, 4);
-        s->mlp_ring[i] = ifn_engine_layout_local_take(s, 16 * IFN_INKLING_HIDDEN, 4);
+    if (s->status != IFN_OK)
+        return;
+    ifn_state_layout layout = {IFN_MINI_STATE_ALIGNMENT, s->arena ? s->capacity : SIZE_MAX, 0, 0};
+    if (!ifn_engine_layout_local_history(s, &layout)) {
+        s->status = IFN_LIMIT;
+        return;
     }
-#define IFN_ENGINE_LAYOUT_LOCAL_F(name, n) s->name = ifn_engine_layout_local_take(s, (n), 4)
-#define IFN_ENGINE_LAYOUT_LOCAL_H(name, n) s->name = ifn_engine_layout_local_take(s, (n), 2)
+    /* Preserve the native workspace order. Speculative lanes also own the
+     * draft scratch before split_buf. Ordinary lanes share all workspace. */
+#define IFN_ENGINE_LAYOUT_LOCAL_F(name, n)                                                         \
+    s->name = ifn_engine_layout_local_take(s, &layout, (n), 4)
+#define IFN_ENGINE_LAYOUT_LOCAL_H(name, n)                                                         \
+    s->name = ifn_engine_layout_local_take(s, &layout, (n), 2)
     if (s->weights->config.with_mtp) {
-        for (unsigned i = 0; i < 3; i++) {
-            size_t cap = i != 1                              ? 1032
-                         : s->config.context_tokens > 524288 ? 65536
-                                                             : s->config.context_tokens;
-            unsigned format = i != 1 ? 0 : s->config.kv_format;
-            s->ds_cap[i] = (int32_t)cap;
-            size_t width = format == 0 ? 2048 : format == 1 ? IFN_INKLING_KV : 512;
-            s->ds_k[i] = ifn_engine_layout_local_take(s, cap, width);
-            s->ds_v[i] = ifn_engine_layout_local_take(s, cap, width);
-            s->ds_ks[i] =
-                format ? ifn_engine_layout_local_take(s, cap, format == 1 ? 16 : 32) : NULL;
-            s->ds_vs[i] =
-                format ? ifn_engine_layout_local_take(s, cap, format == 1 ? 16 : 32) : NULL;
-        }
-        IFN_ENGINE_LAYOUT_LOCAL_F(ds_f_ring, 16 * IFN_INKLING_HIDDEN);
         IFN_ENGINE_LAYOUT_LOCAL_F(taps, 4 * 8 * IFN_INKLING_HIDDEN);
         IFN_ENGINE_LAYOUT_LOCAL_F(ds_mix, 3 * 8 * IFN_INKLING_HIDDEN);
         IFN_ENGINE_LAYOUT_LOCAL_F(ds_kv, 8 * 2 * IFN_INKLING_KV);
@@ -80,8 +98,8 @@ void ifn_ar_layout(ifn_session *s, size_t groups) {
     IFN_ENGINE_LAYOUT_LOCAL_F(saved, 8 * IFN_INKLING_HIDDEN);
     IFN_ENGINE_LAYOUT_LOCAL_F(prior_last, 8 * IFN_INKLING_HIDDEN);
     for (unsigned i = 0; i < 3; i++) {
-        s->attn_in[i] = ifn_engine_layout_local_take(s, 8 * IFN_INKLING_HIDDEN, 4);
-        s->attn_in_h[i] = ifn_engine_layout_local_take(s, 8 * IFN_INKLING_HIDDEN, 2);
+        s->attn_in[i] = ifn_engine_layout_local_take(s, &layout, 8 * IFN_INKLING_HIDDEN, 4);
+        s->attn_in_h[i] = ifn_engine_layout_local_take(s, &layout, 8 * IFN_INKLING_HIDDEN, 2);
     }
     IFN_ENGINE_LAYOUT_LOCAL_F(qrgs, 8 * 6552);
     IFN_ENGINE_LAYOUT_LOCAL_F(k_proj, 8 * IFN_INKLING_KV);
@@ -99,14 +117,15 @@ void ifn_ar_layout(ifn_session *s, size_t groups) {
     IFN_ENGINE_LAYOUT_LOCAL_F(router_logits, 8 * 128);
     IFN_ENGINE_LAYOUT_LOCAL_F(route_ids, 8 * 8);
     IFN_ENGINE_LAYOUT_LOCAL_F(route_w, 8 * 8);
-    s->exp_groups = ifn_engine_layout_local_take(s, groups, 1);
+    s->exp_groups = ifn_engine_layout_local_take(s, &layout, groups, 1);
     IFN_ENGINE_LAYOUT_LOCAL_H(moe_act_h, 8 * 8 * IFN_INKLING_INTERMEDIATE);
     IFN_ENGINE_LAYOUT_LOCAL_F(moe_down, 8 * IFN_INKLING_HIDDEN);
     IFN_ENGINE_LAYOUT_LOCAL_F(lm_blk_val, 8 * 1024);
     IFN_ENGINE_LAYOUT_LOCAL_F(lm_blk_idx, 8 * 1024);
     IFN_ENGINE_LAYOUT_LOCAL_F(lm_logits, 8 * IFN_INKLING_VOCAB);
-    s->d_sample_cfg = ifn_engine_layout_local_take(s, 1, sizeof(ifn_cuda_c_sample_config));
-    s->d_loopcd_cfg = ifn_engine_layout_local_take(s, 1, sizeof(ifn_cuda_c_loop_cd_config));
+    s->d_sample_cfg = ifn_engine_layout_local_take(s, &layout, 1, sizeof(ifn_cuda_c_sample_config));
+    s->d_loopcd_cfg =
+        ifn_engine_layout_local_take(s, &layout, 1, sizeof(ifn_cuda_c_loop_cd_config));
     IFN_ENGINE_LAYOUT_LOCAL_F(loopcd_h1, 8 * IFN_INKLING_HIDDEN);
     IFN_ENGINE_LAYOUT_LOCAL_F(loopcd_h2, 8 * IFN_INKLING_HIDDEN);
 
@@ -124,8 +143,8 @@ void ifn_ar_layout(ifn_session *s, size_t groups) {
     IFN_ENGINE_LAYOUT_LOCAL_F(p_saved, P * IFN_INKLING_HIDDEN);
     IFN_ENGINE_LAYOUT_LOCAL_F(p_prior_last, P * IFN_INKLING_HIDDEN);
     for (unsigned i = 0; i < 3; i++) {
-        s->p_attn_in[i] = ifn_engine_layout_local_take(s, P * IFN_INKLING_HIDDEN, 4);
-        s->p_attn_in_h[i] = ifn_engine_layout_local_take(s, P * IFN_INKLING_HIDDEN, 2);
+        s->p_attn_in[i] = ifn_engine_layout_local_take(s, &layout, P * IFN_INKLING_HIDDEN, 4);
+        s->p_attn_in_h[i] = ifn_engine_layout_local_take(s, &layout, P * IFN_INKLING_HIDDEN, 2);
     }
     IFN_ENGINE_LAYOUT_LOCAL_F(p_qrgs, P * 6552);
     IFN_ENGINE_LAYOUT_LOCAL_F(p_k_proj, P * IFN_INKLING_KV);
@@ -152,6 +171,8 @@ void ifn_ar_layout(ifn_session *s, size_t groups) {
     IFN_ENGINE_LAYOUT_LOCAL_H(p_ctrl_d_h, P * 64);
     s->p_ctrl_f = s->p_qrgs;
     s->p_ctrl_g = s->p_qrgs ? s->p_qrgs + P * IFN_INKLING_HIDDEN : NULL;
+    s->offset = layout.bytes;
+    s->allocations = layout.regions;
 #undef IFN_ENGINE_LAYOUT_LOCAL_F
 #undef IFN_ENGINE_LAYOUT_LOCAL_H
 }

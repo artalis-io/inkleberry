@@ -3,6 +3,7 @@
  * Pinned four-checkpoint local/recurrent cache and bounded global-KV shield.
  * Model, arena format and execution identity are session-owned and immutable. */
 #include "engine_internal.h"
+#include "mini_state.h"
 #include <string.h>
 
 static size_t ifn_engine_prefix_local_add(ifn_session *s, size_t a, size_t b) {
@@ -41,47 +42,51 @@ static void ifn_engine_prefix_local_span(ifn_engine_prefix_local_transfer *t, vo
     t->offset = end;
 }
 
-static void ifn_engine_prefix_local_local(ifn_engine_prefix_local_transfer *t) {
-    ifn_session *s = t->s;
-    for (unsigned i = 0; i < 48; i++) {
-        if (!s->schedule[i].global) {
-            ifn_engine_prefix_local_span(t, s->k_cache[i], (size_t)s->kv_cap[i] * 2048);
-            ifn_engine_prefix_local_span(t, s->v_cache[i], (size_t)s->kv_cap[i] * 2048);
-        }
-        ifn_engine_prefix_local_span(t, s->k_ring[i], 16 * 1024 * 4);
-        ifn_engine_prefix_local_span(t, s->v_ring[i], 16 * 1024 * 4);
-        ifn_engine_prefix_local_span(t, s->attn_ring[i], 16 * 2304 * 4);
-        ifn_engine_prefix_local_span(t, s->mlp_ring[i], 16 * 2304 * 4);
+static void ifn_engine_prefix_local_pair(ifn_engine_prefix_local_transfer *t, void *k, void *v,
+                                         void *ks, void *vs, uint32_t n, unsigned format) {
+    size_t data, scale;
+    if (!ifn_mini_cache_rows(format, &data, &scale) || !ifn_size_mul(n, data, &data) ||
+        !ifn_size_mul(n, scale, &scale)) {
+        t->s->status = IFN_LIMIT;
+        return;
     }
-    if (s->ds_f_ring) {
-        for (unsigned i = 0; i < 3; i += 2) {
-            ifn_engine_prefix_local_span(t, s->ds_k[i], (size_t)s->ds_cap[i] * 2048);
-            ifn_engine_prefix_local_span(t, s->ds_v[i], (size_t)s->ds_cap[i] * 2048);
-        }
-        ifn_engine_prefix_local_span(t, s->ds_f_ring, 16 * 2304 * 4);
+    ifn_engine_prefix_local_span(t, k, data);
+    ifn_engine_prefix_local_span(t, v, data);
+    if (format != IFN_KV_BF16) {
+        ifn_engine_prefix_local_span(t, ks, scale);
+        ifn_engine_prefix_local_span(t, vs, scale);
     }
 }
 
-static void ifn_engine_prefix_local_pair(ifn_engine_prefix_local_transfer *t, void *k, void *v,
-                                         void *ks, void *vs, uint32_t n) {
-    unsigned format = t->s->config.kv_format;
-    ifn_engine_prefix_local_span(t, k, (size_t)n * (format == 0 ? 2048 : format == 1 ? 1024 : 512));
-    ifn_engine_prefix_local_span(t, v, (size_t)n * (format == 0 ? 2048 : format == 1 ? 1024 : 512));
-    if (format) {
-        ifn_engine_prefix_local_span(t, ks, (size_t)n * (format == 1 ? 16 : 32));
-        ifn_engine_prefix_local_span(t, vs, (size_t)n * (format == 1 ? 16 : 32));
+static void ifn_engine_prefix_local_local(ifn_engine_prefix_local_transfer *t) {
+    ifn_session *s = t->s;
+    for (unsigned i = 0; i < IFN_INKLING_VISITS; i++) {
+        if (!s->schedule[i].global)
+            ifn_engine_prefix_local_pair(t, s->k_cache[i], s->v_cache[i], NULL, NULL,
+                                         (uint32_t)s->kv_cap[i], IFN_KV_BF16);
+        ifn_engine_prefix_local_span(t, s->k_ring[i], IFN_MINI_KV_RING_BYTES);
+        ifn_engine_prefix_local_span(t, s->v_ring[i], IFN_MINI_KV_RING_BYTES);
+        ifn_engine_prefix_local_span(t, s->attn_ring[i], IFN_MINI_RESIDUAL_RING_BYTES);
+        ifn_engine_prefix_local_span(t, s->mlp_ring[i], IFN_MINI_RESIDUAL_RING_BYTES);
+    }
+    if (s->ds_f_ring) {
+        for (unsigned i = 0; i < IFN_INKLING_MTP_LAYERS; i += 2)
+            ifn_engine_prefix_local_pair(t, s->ds_k[i], s->ds_v[i], NULL, NULL,
+                                         (uint32_t)s->ds_cap[i], IFN_KV_BF16);
+        ifn_engine_prefix_local_span(t, s->ds_f_ring, IFN_MINI_RESIDUAL_RING_BYTES);
     }
 }
 
 static void ifn_engine_prefix_local_global(ifn_engine_prefix_local_transfer *t, uint32_t n) {
     ifn_session *s = t->s;
-    for (unsigned i = 0; i < 48; i++)
+    for (unsigned i = 0; i < IFN_INKLING_VISITS; i++)
         if (s->schedule[i].global)
             ifn_engine_prefix_local_pair(t, s->k_cache[i], s->v_cache[i], s->k_scale[i],
-                                         s->v_scale[i], n);
+                                         s->v_scale[i], n, s->config.kv_format);
     if (s->ds_f_ring)
         ifn_engine_prefix_local_pair(t, s->ds_k[1], s->ds_v[1], s->ds_ks[1], s->ds_vs[1],
-                                     n < (uint32_t)s->ds_cap[1] ? n : (uint32_t)s->ds_cap[1]);
+                                     n < (uint32_t)s->ds_cap[1] ? n : (uint32_t)s->ds_cap[1],
+                                     s->config.kv_format);
 }
 
 static void ifn_engine_prefix_local_sync_transfer(ifn_session *s) {

@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "small/small_checkpoint.h"
 #include "small/plan.h"
+#include "small/state.h"
 #include "small/quant.h"
 #include "small/greedy.h"
 #include "small/mapped.h"
@@ -41,6 +42,12 @@ static int ifn_check_plan(void) {
     IFN_CHECK(IFN_SMALL_NVFP4_LAYER(0) && IFN_SMALL_NVFP4_LAYER(39));
     IFN_CHECK(!IFN_SMALL_NVFP4_LAYER(40) && !IFN_SMALL_NVFP4_LAYER(47));
     const size_t mib = 1024 * 1024;
+    ifn_small_state_bytes state = {1, 2, 3};
+    IFN_CHECK(!ifn_small_plan_state(SIZE_MAX, &state));
+    IFN_CHECK(state.kv == 1 && state.convolution == 2 && state.scratch == 3);
+    IFN_CHECK(ifn_small_plan_state(8193, &state));
+    IFN_CHECK(state.kv == 1536 * mib + 196608 && state.convolution == 6488064 &&
+              state.scratch == 261783552 + 24576);
     ifn_small_limits max = {SIZE_MAX, SIZE_MAX, {SIZE_MAX, SIZE_MAX}};
     ifn_small_requirements r = {
         8192,

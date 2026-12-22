@@ -113,7 +113,7 @@ def model_edges(root):
                 forbidden.update(('small', 'small_attention.h'))
             if path == Path('src/cpu/small_attention.h'):
                 forbidden.update(('mini', 'decoder.h', 'forward.h'))
-            if 'quant' in path.parts or path.name == 'quant_blocks.h':
+            if 'quant' in path.parts or path.name in ('quant_blocks.h', 'state_layout.h'):
                 forbidden.update(('model', 'mini', 'small', 'serving', 'cuda', 'engine', 'infer'))
             if 'mini' in path.parts or path.name.startswith('mini_'):
                 forbidden.add('small')

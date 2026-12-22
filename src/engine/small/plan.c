@@ -2,16 +2,13 @@
 #include "plan.h"
 #include "internal.h"
 #include "../../model/small/quant.h"
+#include "../../model/small/state.h"
 
-/* Match the long-prompt build of inkling2_small_cuda_attention.cu. Compact
- * local rings are a different layout and must not lower this reservation. */
 enum {
-    IFN_SMALL_STAGE_LAYERS = IFN_SMALL_MODEL_LAYERS / 2,
     IFN_SMALL_EXPERTS_PER_LAYER = IFN_SMALL_MODEL_EXPERTS,
     IFN_SMALL_TOP_K = IFN_SMALL_MODEL_TOP,
     IFN_SMALL_CONTEXT_LIMIT = 32768,
     IFN_SMALL_CHANNELS = IFN_SMALL_MODEL_HIDDEN,
-    IFN_SMALL_KV_CHANNELS = IFN_SMALL_MODEL_KV,
     IFN_SMALL_COMPONENTS = IFN_SMALL_CHANNELS * (3 * IFN_SMALL_MODEL_INTERMEDIATE),
     IFN_SMALL_NV_BYTES = IFN_SMALL_COMPONENTS / IFN_NVFP4_VALUES_PER_BYTE +
                          IFN_SMALL_COMPONENTS / IFN_NVFP4_BLOCK_VALUES,
@@ -49,21 +46,16 @@ static ifn_status ifn_small_plan_layout(bool striped, size_t lanes, size_t stagi
                         .staging_slot = staging_slot,
                         .stride = {IFN_SMALL_NV_BYTES, IFN_SMALL_MX_BYTES}};
     const size_t layers = IFN_SMALL_STAGE_LAYERS;
-    const size_t row =
-        2 * IFN_SMALL_CHANNELS +
-        IFN_SMALL_MODEL_HEADS * (3 * IFN_SMALL_MODEL_HEAD + IFN_SMALL_MODEL_REL + 1) +
-        IFN_SMALL_KV_CHANNELS + 32;
-    /* Six history slots include the three possible rejected target inputs. */
-    p.convolution = 2 * 6 * layers * (IFN_SMALL_KV_CHANNELS + IFN_SMALL_CHANNELS) * sizeof(float);
-    if (!ifn_small_add(&p.kv, r->context, 2 * layers * IFN_SMALL_KV_CHANNELS * sizeof(float)) ||
-        !ifn_small_add(&p.attention_scratch, 512, row * sizeof(float)) ||
-        !ifn_small_add(&p.attention_scratch, r->context,
-                       IFN_SMALL_MODEL_HEAD * IFN_SMALL_MODEL_HEADS * sizeof(float)) ||
+    ifn_small_state_bytes state;
+    if (!ifn_small_plan_state(r->context, &state) ||
         !ifn_small_add(&p.full_host_cache, IFN_SMALL_NV_LAYERS * IFN_SMALL_EXPERTS_PER_LAYER,
                        IFN_SMALL_NV_BYTES + 2 * sizeof(float)) ||
         !ifn_small_add(&p.full_host_cache, IFN_SMALL_MX_LAYERS * IFN_SMALL_EXPERTS_PER_LAYER,
                        IFN_SMALL_MX_BYTES))
         return IFN_LIMIT;
+    p.kv = state.kv;
+    p.convolution = state.convolution;
+    p.attention_scratch = state.scratch;
     /* Host cache includes the two per-expert NVFP4 amax scalars. Staging
      * is distinct owned storage, charged once to host and under a sublimit. */
     p.peak.pinned = r->pinned_staging;
