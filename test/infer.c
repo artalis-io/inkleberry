@@ -590,6 +590,36 @@ static uint32_t ifn_infer_local_text_event(void *ctx, const ifn_infer_event_v1 *
     return IFN_CALLBACK_CONTINUE;
 }
 
+/* Cancellation accepted during provider setup must skip generation but
+ * still run reset under the session gate and seal exactly one result. */
+static unsigned ifn_infer_local_entered, ifn_infer_local_generated, ifn_infer_local_reset_count;
+
+static ifn_status ifn_infer_local_cancel_begin(ifn_infer_request *r) {
+    uint32_t disposition = 0;
+    ++ifn_infer_local_entered;
+    if (ifn_infer_local_api->request_cancel(r, &disposition, NULL) ||
+        disposition != IFN_CANCEL_ACCEPTED)
+        return IFN_GPU_ERROR;
+    return IFN_OK;
+}
+
+static ifn_status ifn_infer_local_unexpected_generate(ifn_infer_request *r,
+                                                      ifn_decode_stats *stats) {
+    (void)r;
+    (void)stats;
+    ++ifn_infer_local_generated;
+    return IFN_GPU_ERROR;
+}
+
+static ifn_status ifn_infer_local_reset_locked(ifn_infer_session *s) {
+    ++ifn_infer_local_reset_count;
+    if (ifn_infer_lock(&s->busy)) {
+        ifn_infer_unlock(&s->busy);
+        return IFN_GPU_ERROR;
+    }
+    return IFN_OK;
+}
+
 static int ifn_infer_local_text_and_recovery(const char *fixture) {
     ifn_infer_model *m = NULL;
     ifn_infer_session *s = NULL;
@@ -619,6 +649,23 @@ static int ifn_infer_local_text_and_recovery(const char *fixture) {
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_result(r, &result, NULL) == IFN_OK &&
                           result.finish_reason == IFN_FINISH_STOP_STRING_V1 &&
                           result.generated_tokens == 3);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&r, NULL) == IFN_OK);
+    const ifn_infer_executor executor = {.begin = ifn_infer_local_cancel_begin,
+                                         .generate = ifn_infer_local_unexpected_generate,
+                                         .reset = ifn_infer_local_reset_locked};
+    c = ifn_infer_local_rc;
+    c.output_kind = IFN_OUTPUT_DISCARD;
+    IFN_INFER_LOCAL_CHECK(
+        ifn_infer_local_api->request_create(s, &ifn_infer_local_input, &c, &r, NULL) == IFN_OK);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_request_execute(r, NULL, NULL, NULL, &executor) ==
+                          IFN_CANCELLED);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_request_execute(r, NULL, NULL, NULL, &executor) ==
+                          IFN_INFER_INVALID_STATE);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_entered == 1 && !ifn_infer_local_generated &&
+                          ifn_infer_local_reset_count == 1);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_result(r, &result, NULL) == IFN_OK &&
+                          result.cancel_requested && result.status == IFN_CANCELLED &&
+                          !result.generated_tokens);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&r, NULL) == IFN_OK);
     unsigned enables = atomic_load(&ifn_infer_mock_enables);
     c = ifn_infer_local_rc;
@@ -655,6 +702,10 @@ static int ifn_infer_local_text_and_recovery(const char *fixture) {
      * successful cancellation or allow the poisoned session to run again. */
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(
                               s, &ifn_infer_local_input, &ifn_infer_local_rc, &r, NULL) == IFN_OK);
+    ifn_infer_request *pending = NULL;
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &ifn_infer_local_input,
+                                                              &ifn_infer_local_rc, &pending,
+                                                              NULL) == IFN_OK);
     atomic_store(&ifn_infer_mock_fail, 2);
     ifn_infer_error_v1 error;
     IFN_INFER_INIT(error);
@@ -664,6 +715,13 @@ static int ifn_infer_local_text_and_recovery(const char *fixture) {
     IFN_INFER_LOCAL_CHECK(error.cleanup_status == IFN_GPU_ERROR);
     IFN_INFER_LOCAL_CHECK(error.provider == IFN_PROVIDER_CUDA && error.provider_code == 700 &&
                           error.cleanup_provider_code == 700);
+    size_t events = 0;
+    unsigned calls = atomic_load(&ifn_infer_mock_calls);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_run(pending, ifn_infer_local_count_event,
+                                                           &events, NULL) == IFN_INFER_NOT_READY);
+    IFN_INFER_LOCAL_CHECK(!events && atomic_load(&ifn_infer_mock_calls) == calls &&
+                          atomic_load(&pending->phase) == IFN_REQUEST_PREPARED);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&pending, NULL) == IFN_OK);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_close(&r, NULL) == IFN_OK);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &ifn_infer_local_input,
                                                               &ifn_infer_local_rc, &r,

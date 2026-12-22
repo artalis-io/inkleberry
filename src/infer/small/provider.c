@@ -337,35 +337,8 @@ static ifn_status ifn_new_request(ifn_infer_session *s, const ifn_infer_input_v1
     return ifn_infer_request_create_bounded(s, in, c, out, e, IFN_SMALL_INPUT_LIMIT);
 }
 
-static ifn_status ifn_run_small(ifn_infer_request *r, ifn_infer_emit_fn emit, void *ctx,
-                                ifn_infer_error_v1 *e) {
-    if (!r || (!emit && r->config.output_kind != IFN_OUTPUT_DISCARD))
-        return ifn_reply(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
-    ifn_infer_session *s = r->session;
-    if (!ifn_infer_lock(&s->busy))
-        return ifn_reply(e, IFN_BUSY, IFN_STAGE_VALIDATE);
-    if (s->batch) {
-        ifn_infer_unlock(&s->busy);
-        return ifn_reply(e, IFN_BUSY, IFN_STAGE_VALIDATE);
-    }
-    /* Siblings created before a fatal run still own their input. Seal
-     * each on dispatch without touching the poisoned worker or emitting. */
-    if (s->state == IFN_HANDLE_POISONED && atomic_load(&r->phase) == IFN_REQUEST_PREPARED) {
-        ifn_decode_stats empty = {0};
-        ifn_infer_request_start(r, emit, ctx);
-        ifn_status error = ifn_infer_request_publish(r, &empty, IFN_GPU_ERROR, e, NULL);
-        ifn_infer_unlock(&s->busy);
-        return error;
-    }
-    if (s->state != IFN_HANDLE_READY || atomic_load(&r->phase) != IFN_REQUEST_PREPARED) {
-        ifn_status rc =
-            s->state != IFN_HANDLE_READY ? IFN_INFER_NOT_READY : IFN_INFER_INVALID_STATE;
-        ifn_infer_unlock(&s->busy);
-        return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
-    }
-    ifn_small_worker *w = ((ifn_small_session *)s)->worker;
-    ifn_decode_stats stats = {0};
-    ifn_infer_request_start(r, emit, ctx);
+static ifn_status ifn_small_request_generate(ifn_infer_request *r, ifn_decode_stats *stats) {
+    ifn_small_worker *w = ((ifn_small_session *)r->session)->worker;
     ifn_status rc = IFN_OK;
     int32_t previous = 0;
     bool advanced = false;
@@ -381,7 +354,7 @@ static ifn_status ifn_run_small(ifn_infer_request *r, ifn_infer_emit_fn emit, vo
         if (ifn_infer_request_cancelled(r))
             break;
         if (id == 200006)
-            stats.generation.finish_reason = IFN_FINISH_EOS;
+            stats->generation.finish_reason = IFN_FINISH_EOS;
         if (!ifn_infer_request_token_event(r, id) || id == 200006)
             break;
         previous = id;
@@ -390,11 +363,14 @@ static ifn_status ifn_run_small(ifn_infer_request *r, ifn_infer_emit_fn emit, vo
      * A fault wins over a racing cancellation, even on the last token. */
     if (!rc && advanced)
         rc = ifn_small_worker_retire(w);
-    if (rc && rc != IFN_CANCELLED)
-        s->state = IFN_HANDLE_POISONED;
-    rc = ifn_infer_request_publish(r, &stats, rc, e, NULL);
-    ifn_infer_unlock(&s->busy);
     return rc;
+}
+
+static ifn_status ifn_run_small(ifn_infer_request *r, ifn_infer_emit_fn emit, void *ctx,
+                                ifn_infer_error_v1 *e) {
+    const ifn_infer_executor executor = {.generate = ifn_small_request_generate,
+                                         .seal_poisoned = true};
+    return ifn_infer_request_execute(r, emit, ctx, e, &executor);
 }
 
 #ifdef IFN_SMALL_PAIR_ROWS

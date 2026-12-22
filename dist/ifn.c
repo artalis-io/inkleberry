@@ -2536,9 +2536,24 @@ void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
 bool ifn_infer_request_cancelled(void *);
 void ifn_infer_request_prefilled(void *, uint64_t);
 int ifn_infer_request_token_event(void *, int32_t);
-/* A NULL reset requires a provider that already retired its sequence. */
+/* Single-request execution, borrowed for the synchronous call. The session
+ * gate covers begin, generation, cleanup and terminal publication. Begin is
+ * optional and recoverable. Generate owns prefill, decode and retirement.
+ * A non-cancellation generation failure poisons the session. A NULL reset
+ * requires the provider to retire or invalidate its sequence before return. */
+typedef ifn_status (*ifn_infer_reset_fn)(ifn_infer_session *);
+
+typedef struct {
+    ifn_status (*begin)(ifn_infer_request *);
+    ifn_status (*generate)(ifn_infer_request *, ifn_decode_stats *);
+    ifn_infer_reset_fn reset;
+    bool seal_poisoned;
+} ifn_infer_executor;
+
+ifn_status ifn_infer_request_execute(ifn_infer_request *, ifn_infer_emit_fn, void *,
+                                     ifn_infer_error_v1 *, const ifn_infer_executor *);
 ifn_status ifn_infer_request_publish(ifn_infer_request *, ifn_decode_stats *, ifn_status,
-                                     ifn_infer_error_v1 *, ifn_status (*)(ifn_session *));
+                                     ifn_infer_error_v1 *, ifn_infer_reset_fn);
 ifn_status ifn_infer_request_complete(ifn_infer_request *, ifn_decode_stats *, ifn_status,
                                       ifn_infer_error_v1 *);
 #endif
@@ -12903,6 +12918,7 @@ ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infe
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
 
+#ifndef IFN_INFER_COMMON_ONLY
 static ifn_status ifn_am_infer_request_ifn_infer_request_local_scope_begin(ifn_infer_request *r) {
     ifn_infer_session *s = r->session;
     bool same = r->scope_bytes && r->scope_bytes == s->cache_scope_bytes &&
@@ -12922,6 +12938,7 @@ static ifn_status ifn_am_infer_request_ifn_infer_request_local_scope_begin(ifn_i
     }
     return IFN_OK;
 }
+#endif
 
 void ifn_infer_request_start(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context) {
     atomic_store_explicit(&r->running, true, memory_order_release);
@@ -12932,7 +12949,7 @@ void ifn_infer_request_start(ifn_infer_request *r, ifn_infer_emit_fn emit, void 
 }
 
 ifn_status ifn_infer_request_publish(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
-                                     ifn_infer_error_v1 *e, ifn_status (*reset)(ifn_session *)) {
+                                     ifn_infer_error_v1 *e, ifn_infer_reset_fn reset) {
     ifn_infer_session *s = r->session;
     ifn_infer_error_v1 native_error, cleanup_error;
     IFN_INFER_INIT(native_error);
@@ -12952,12 +12969,11 @@ ifn_status ifn_infer_request_publish(ifn_infer_request *r, ifn_decode_stats *sta
     bool was_cancelled = (sealed & IFN_INFER_CANCEL) != 0 || rc == IFN_CANCELLED;
     ifn_status cleanup = IFN_OK;
     if (reset && !r->batch && (was_cancelled || rc) && s->state == IFN_HANDLE_READY) {
-        cleanup = reset(s->native);
+        cleanup = reset(s);
         if (cleanup)
             (void)ifn_infer_native_error(&cleanup_error, cleanup, IFN_STAGE_DRAIN);
         if (cleanup)
             s->state = IFN_HANDLE_POISONED;
-        s->cache_scope_bytes = 0;
     }
     ifn_status primary = rc;
     if (cleanup && (!rc || rc == IFN_CANCELLED))
@@ -13028,62 +13044,92 @@ ifn_status ifn_infer_request_publish(ifn_infer_request *r, ifn_decode_stats *sta
     return rc;
 }
 
-ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
-                                      ifn_infer_error_v1 *e) {
-    return ifn_infer_request_publish(r, stats, rc, e, ifn_session_reset);
-}
-
-ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context,
-                                 ifn_infer_error_v1 *e) {
-    if (!r || (!emit && r->config.output_kind != IFN_OUTPUT_DISCARD))
+ifn_status ifn_infer_request_execute(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context,
+                                     ifn_infer_error_v1 *e, const ifn_infer_executor *executor) {
+    if (!r || !executor || !executor->generate ||
+        (!emit && r->config.output_kind != IFN_OUTPUT_DISCARD))
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
                                "missing request or output callback");
     ifn_infer_session *s = r->session;
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session already executing");
-    if (s->batch || r->batch || r->batch_profile) {
-        ifn_status denied = s->batch || r->batch ? IFN_BUSY : IFN_UNSUPPORTED;
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_error(e, denied, IFN_STAGE_VALIDATE,
-                               "MMA requests require the batch extension");
-    }
-    if (atomic_load_explicit(&r->phase, memory_order_acquire) != IFN_REQUEST_PREPARED) {
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_error(e, IFN_INFER_INVALID_STATE, IFN_STAGE_VALIDATE,
-                               "request is one-shot");
-    }
-    if (s->state != IFN_HANDLE_READY) {
-        ifn_infer_unlock(&s->busy);
-        return ifn_infer_error(e, IFN_INFER_NOT_READY, IFN_STAGE_VALIDATE, "session not ready");
-    }
-    ifn_infer_request_start(r, emit, context);
+    bool prepared = atomic_load_explicit(&r->phase, memory_order_acquire) == IFN_REQUEST_PREPARED;
+    /* A provider with an unrecoverable worker seals prepared siblings on
+     * dispatch. Never emit or touch that worker, even if cancellation raced. */
+    bool seal = executor->seal_poisoned && prepared && s->state == IFN_HANDLE_POISONED;
     ifn_status rc = IFN_OK;
+    const char *reason = NULL;
+    if (s->batch || r->batch || r->batch_profile) {
+        rc = s->batch || r->batch ? IFN_BUSY : IFN_UNSUPPORTED;
+        reason = "MMA requests require the batch extension";
+    } else if (!prepared && (!executor->seal_poisoned || s->state == IFN_HANDLE_READY)) {
+        rc = IFN_INFER_INVALID_STATE;
+        reason = "request is one-shot";
+    } else if (s->state != IFN_HANDLE_READY && !seal) {
+        rc = IFN_INFER_NOT_READY;
+        reason = "session not ready";
+    }
+    if (rc) {
+        ifn_infer_unlock(&s->busy);
+        return ifn_infer_error(e, rc, IFN_STAGE_VALIDATE, reason);
+    }
+
+    ifn_infer_request_start(r, emit, context);
     ifn_decode_stats stats = {0};
-    if (!ifn_infer_request_cancelled(r))
-        rc = ifn_am_infer_request_ifn_infer_request_local_scope_begin(r);
+    if (seal)
+        rc = IFN_GPU_ERROR;
+    else if (executor->begin && !ifn_infer_request_cancelled(r))
+        rc = executor->begin(r);
     if (!rc && !ifn_infer_request_cancelled(r)) {
-        ifn_run_control control = {ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
-        if (r->has_image)
-            rc = ifn_session_generate_image(s->native, r->tokens, r->token_count,
-                                            (size_t)r->config.max_output_tokens, &r->decode,
-                                            &r->vision, NULL, 0, ifn_infer_request_token_event, r,
-                                            &stats, &control);
-        else
-            rc = ifn_session_generate_controlled(
-                s->native, r->tokens, r->token_count, (size_t)r->config.max_output_tokens,
-                &r->decode, ifn_infer_request_token_event, r, &stats, &control);
+        rc = executor->generate(r, &stats);
         if (rc && rc != IFN_CANCELLED)
             s->state = IFN_HANDLE_POISONED;
-        if (!rc || rc == IFN_CANCELLED) {
-            ifn_prefix_info p = IFN_PREFIX_INFO_INIT;
-            if (ifn_session_prefix_info(s->native, &p) == IFN_OK)
-                r->result.prefix_reused_tokens = p.reused_tokens;
-        }
     }
-    rc = ifn_infer_request_complete(r, &stats, rc, e);
+    rc = ifn_infer_request_publish(r, &stats, rc, e, executor->reset);
     ifn_infer_unlock(&s->busy);
     return rc;
 }
+
+#ifndef IFN_INFER_COMMON_ONLY
+static ifn_status ifn_am_infer_request_ifn_infer_request_local_reset(ifn_infer_session *s) {
+    ifn_status rc = ifn_session_reset(s->native);
+    s->cache_scope_bytes = 0;
+    return rc;
+}
+
+ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
+                                      ifn_infer_error_v1 *e) {
+    return ifn_infer_request_publish(r, stats, rc, e, ifn_am_infer_request_ifn_infer_request_local_reset);
+}
+
+static ifn_status ifn_am_infer_request_ifn_infer_request_local_generate(ifn_infer_request *r, ifn_decode_stats *stats) {
+    ifn_session *native = r->session->native;
+    ifn_run_control control = {ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
+    ifn_status rc;
+    if (r->has_image)
+        rc = ifn_session_generate_image(native, r->tokens, r->token_count,
+                                        (size_t)r->config.max_output_tokens, &r->decode, &r->vision,
+                                        NULL, 0, ifn_infer_request_token_event, r, stats, &control);
+    else
+        rc = ifn_session_generate_controlled(native, r->tokens, r->token_count,
+                                             (size_t)r->config.max_output_tokens, &r->decode,
+                                             ifn_infer_request_token_event, r, stats, &control);
+    if (!rc || rc == IFN_CANCELLED) {
+        ifn_prefix_info p = IFN_PREFIX_INFO_INIT;
+        if (ifn_session_prefix_info(native, &p) == IFN_OK)
+            r->result.prefix_reused_tokens = p.reused_tokens;
+    }
+    return rc;
+}
+
+ifn_status ifn_infer_request_run(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context,
+                                 ifn_infer_error_v1 *e) {
+    const ifn_infer_executor executor = {.begin = ifn_am_infer_request_ifn_infer_request_local_scope_begin,
+                                         .generate = ifn_am_infer_request_ifn_infer_request_local_generate,
+                                         .reset = ifn_am_infer_request_ifn_infer_request_local_reset};
+    return ifn_infer_request_execute(r, emit, context, e, &executor);
+}
+#endif
 
 ifn_status ifn_infer_request_cancel(ifn_infer_request *r, uint32_t *disposition,
                                     ifn_infer_error_v1 *e) {
