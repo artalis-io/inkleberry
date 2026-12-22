@@ -4,7 +4,8 @@
  * No upload, quantization, device allocation or implicit optional-MTP fallback. */
 #include "inkling.h"
 #include "mini_quant.h"
-#include "quant_blocks.h"
+#include "expert_storage.h"
+#include "tensor_binding.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -125,14 +126,17 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
                      cols = j ? IFN_INKLING_INTERMEDIATE : IFN_INKLING_HIDDEN;
             char n[128];
             (void)snprintf(n, sizeof n, "%smlp.experts.%s_weight", p, banks[j]);
-            IFN_INKLING_LOCAL_S(0, n, "", IFN_MINI_NVFP4_LAYER(l) ? IFN_U8 : IFN_F8_E4M3,
-                                IFN_INKLING_EXPERTS, rows,
-                                IFN_MINI_NVFP4_LAYER(l) ? cols / IFN_NVFP4_VALUES_PER_BYTE : cols);
-            IFN_INKLING_LOCAL_S(0, n, "_scale", IFN_MINI_NVFP4_LAYER(l) ? IFN_F8_E4M3 : IFN_U8,
-                                IFN_INKLING_EXPERTS, rows,
-                                IFN_MINI_NVFP4_LAYER(l) ? cols / IFN_NVFP4_BLOCK_VALUES
-                                                        : cols / IFN_MXFP8_BLOCK_VALUES);
-            if (IFN_MINI_NVFP4_LAYER(l)) {
+            ifn_expert_storage storage;
+            ifn_status status = ifn_expert_storage_plan(IFN_MINI_NVFP4_LAYER(l) ? IFN_STORAGE_NVFP4
+                                                                                : IFN_STORAGE_MXFP8,
+                                                        IFN_INKLING_EXPERTS, rows, cols, &storage);
+            if (status)
+                return status;
+            IFN_INKLING_LOCAL_S(0, n, "", storage.weights.dtype, IFN_INKLING_EXPERTS, rows,
+                                storage.weights.columns);
+            IFN_INKLING_LOCAL_S(0, n, "_scale", storage.scales.dtype, IFN_INKLING_EXPERTS, rows,
+                                storage.scales.columns);
+            if (storage.amax_bytes) {
                 IFN_INKLING_LOCAL_S(0, n, "_amax", IFN_F32, IFN_INKLING_EXPERTS, 0, 0);
                 IFN_INKLING_LOCAL_S(0, n, "_outer_scale_denominator", IFN_F32, 1, 0, 0);
             }
@@ -188,20 +192,16 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
 ifn_status ifn_inkling_check_descriptor(const ifn_tensor_info *t, const ifn_inkling_spec *s) {
     if (!t || !s || !s->rank || s->rank > 3)
         return ifn_error(IFN_INVALID_ARGUMENT, "missing descriptor/schema");
-    if (strcmp(t->name, s->name) || t->dtype != s->dtype || t->rank != s->rank)
-        return ifn_error(IFN_FORMAT, "Inkling tensor name/dtype/rank mismatch");
-    for (uint32_t i = 0; i < s->rank; i++)
-        if (t->shape[i] != s->shape[i])
-            return ifn_error(IFN_FORMAT, "Inkling tensor shape mismatch");
-    return IFN_OK;
+    return ifn_tensor_match(t, s->name, s->dtype, s->rank, s->shape);
 }
 
 static ifn_status ifn_inkling_local_bind(void *context, const ifn_inkling_spec *s) {
     ifn_inkling_checkpoint *c = context;
-    const ifn_tensor_info *t = NULL;
-    ifn_status status = ifn_safetensors_find(c->files[s->source], s->name, strlen(s->name), &t);
-    if (status == IFN_OK)
-        status = ifn_inkling_check_descriptor(t, s);
+    if (s->source > 1 || s->rank > 3)
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid Inkling role");
+    ifn_tensor_binding binding;
+    ifn_status status =
+        ifn_tensor_bind(&c->files[s->source], 1, s->name, s->dtype, s->rank, s->shape, &binding);
     if (status != IFN_OK) {
         char message[256];
         (void)snprintf(message, sizeof message, "invalid/missing required tensor: %s", s->name);
@@ -209,7 +209,7 @@ static ifn_status ifn_inkling_local_bind(void *context, const ifn_inkling_spec *
     }
     if (c->count == 2048)
         return ifn_error(IFN_LIMIT, "bound tensor limit");
-    c->bound[c->count] = t;
+    c->bound[c->count] = binding.info;
     c->sources[c->count++] = s->source;
     return IFN_OK;
 }

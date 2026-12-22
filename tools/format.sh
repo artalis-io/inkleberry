@@ -16,3 +16,4 @@ if [ -d eval ]; then
     find eval -type f -name '*.c' ! -path '*/build/*' ! -path '*/__pycache__/*' \
         -exec "$fmt" "$@" {} +
 fi
+"$fmt" "$@" src/model/tensor_binding.h src/core/expert_storage.h

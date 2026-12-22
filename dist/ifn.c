@@ -2084,6 +2084,70 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *, size_t, size_t, 
 #endif
 
 
+/* src/core/expert_storage.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_EXPERT_STORAGE_H
+#define IFN_EXPERT_STORAGE_H
+
+
+/* src/core/quant_blocks.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_QUANT_BLOCKS_H
+#define IFN_QUANT_BLOCKS_H
+
+/* Stored expert weights only. One scale byte per complete block.
+ * These extents exclude auxiliary per-expert and per-bank scale metadata. */
+#define IFN_NVFP4_VALUES_PER_BYTE 2
+#define IFN_NVFP4_BLOCK_VALUES 16
+#define IFN_MXFP8_BLOCK_VALUES 32
+#endif
+
+
+/* Physical checkpoint representation only. The model selects the encoding,
+ * logical dimensions and role names. Conversion for execution is separate. */
+typedef enum { IFN_STORAGE_NVFP4, IFN_STORAGE_MXFP8 } ifn_expert_encoding;
+
+typedef struct {
+    ifn_dtype dtype;
+    size_t columns, stride, bytes;
+} ifn_expert_plane;
+
+typedef struct {
+    ifn_expert_plane weights, scales;
+    size_t amax_bytes, denominator_bytes;
+} ifn_expert_storage;
+
+static inline ifn_status ifn_expert_storage_plan(ifn_expert_encoding format, size_t experts,
+                                                 size_t rows, size_t columns,
+                                                 ifn_expert_storage *out) {
+    if (!out)
+        return IFN_INVALID_ARGUMENT;
+    *out = (ifn_expert_storage){0};
+    if (!experts || !rows || !columns ||
+        (format != IFN_STORAGE_NVFP4 && format != IFN_STORAGE_MXFP8))
+        return IFN_INVALID_ARGUMENT;
+    bool nv = format == IFN_STORAGE_NVFP4;
+    size_t block = nv ? IFN_NVFP4_BLOCK_VALUES : IFN_MXFP8_BLOCK_VALUES;
+    if (columns % block)
+        return IFN_FORMAT;
+    ifn_expert_storage p = {0};
+    p.weights.dtype = nv ? IFN_U8 : IFN_F8_E4M3;
+    p.weights.columns = nv ? columns / IFN_NVFP4_VALUES_PER_BYTE : columns;
+    p.scales.dtype = nv ? IFN_F8_E4M3 : IFN_U8;
+    p.scales.columns = columns / block;
+    if (!ifn_size_mul(rows, p.weights.columns, &p.weights.stride) ||
+        !ifn_size_mul(rows, p.scales.columns, &p.scales.stride) ||
+        !ifn_size_mul(experts, p.weights.stride, &p.weights.bytes) ||
+        !ifn_size_mul(experts, p.scales.stride, &p.scales.bytes) ||
+        (nv && !ifn_size_mul(experts, 4, &p.amax_bytes)))
+        return IFN_LIMIT;
+    p.denominator_bytes = nv ? 4 : 0;
+    *out = p;
+    return IFN_OK;
+}
+#endif
+
+
 /* src/platform/file_map.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_FILE_MAP_H
@@ -2382,16 +2446,28 @@ static inline unsigned ifn_inkling_mtp_precision(ifn_weight_mode mode, uint32_t 
 #endif
 
 
-/* src/core/quant_blocks.h */
+/* src/model/tensor_binding.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_QUANT_BLOCKS_H
-#define IFN_QUANT_BLOCKS_H
+#ifndef IFN_TENSOR_BINDING_H
+#define IFN_TENSOR_BINDING_H
 
-/* Stored expert weights only. One scale byte per complete block.
- * These extents exclude auxiliary per-expert and per-bank scale metadata. */
-#define IFN_NVFP4_VALUES_PER_BYTE 2
-#define IFN_NVFP4_BLOCK_VALUES 16
-#define IFN_MXFP8_BLOCK_VALUES 32
+/* A binding borrows its descriptor and payload from shards[shard]. Keep the
+ * mapping immutable and open through the last consumer. The caller selects
+ * the namespace (one file for a fixed source, all shards for a split file).
+ * A required role must have exactly one owner in that namespace. Names are
+ * terminated strings. Shape supplies rank dimensions, or NULL for a scalar.
+ * Failure clears the binding. No storage is allocated or retained. */
+typedef struct {
+    const ifn_tensor_info *info;
+    const uint8_t *data;
+    size_t shard;
+} ifn_tensor_binding;
+
+ifn_status ifn_tensor_match(const ifn_tensor_info *, const char *name, ifn_dtype, uint32_t rank,
+                            const uint64_t *shape);
+ifn_status ifn_tensor_bind(ifn_safetensors *const *shards, size_t count, const char *name,
+                           ifn_dtype, uint32_t rank, const uint64_t *shape,
+                           ifn_tensor_binding *out);
 #endif
 
 
@@ -3272,6 +3348,7 @@ bool ifn_json_equal(ifn_json a, ifn_json b, unsigned depth) {
 
 
 
+
 #include <string.h>
 
 struct ifn_safetensors {
@@ -3570,6 +3647,53 @@ ifn_status ifn_safetensors_data(const ifn_safetensors *file, size_t index, const
     *out = file->data + file->base + (size_t)info->offset;
     *bytes = (size_t)info->bytes;
     return IFN_OK;
+}
+
+ifn_status ifn_tensor_match(const ifn_tensor_info *info, const char *name, ifn_dtype dtype,
+                            uint32_t rank, const uint64_t *shape) {
+    if (!info || !name || (rank && !shape) || rank > IFN_MAX_RANK)
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid tensor role");
+    if (strcmp(info->name, name) || info->dtype != dtype || info->rank != rank)
+        return ifn_error(IFN_FORMAT, "tensor name/dtype/rank mismatch");
+    for (uint32_t i = 0; i < rank; ++i)
+        if (info->shape[i] != shape[i])
+            return ifn_error(IFN_FORMAT, "tensor shape mismatch");
+    return IFN_OK;
+}
+
+ifn_status ifn_tensor_bind(ifn_safetensors *const *shards, size_t count, const char *name,
+                           ifn_dtype dtype, uint32_t rank, const uint64_t *shape,
+                           ifn_tensor_binding *out) {
+    if (!out)
+        return ifn_error(IFN_INVALID_ARGUMENT, "missing tensor binding output");
+    *out = (ifn_tensor_binding){0};
+    if (!shards || !count || !name || !*name || (rank && !shape) || rank > IFN_MAX_RANK)
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid tensor binding");
+    size_t length = strlen(name);
+    if (length > IFN_MAX_NAME)
+        return ifn_error(IFN_LIMIT, "tensor role name limit");
+    size_t owner = SIZE_MAX, index = SIZE_MAX;
+    for (size_t i = 0; i < count; ++i) {
+        if (!shards[i])
+            return ifn_error(IFN_INVALID_ARGUMENT, "missing tensor shard");
+        size_t found = ifn_am_safetensors_ifn_safetensors_local_lookup(shards[i], name, length);
+        if (found == SIZE_MAX)
+            continue;
+        if (owner != SIZE_MAX)
+            return ifn_error(IFN_FORMAT, "ambiguous tensor across shards");
+        owner = i;
+        index = found;
+    }
+    if (owner == SIZE_MAX)
+        return ifn_error(IFN_NOT_FOUND, "missing tensor role");
+    const ifn_safetensors *file = shards[owner];
+    const ifn_tensor_info *info = &file->tensors[index];
+    ifn_status status = ifn_tensor_match(info, name, dtype, rank, shape);
+    if (status != IFN_OK)
+        return status;
+    /* Parsing already proved the exact byte extent and mapping bounds. */
+    *out = (ifn_tensor_binding){info, file->data + file->base + (size_t)info->offset, owner};
+    return ifn_error(IFN_OK, "");
 }
 
 ifn_status ifn_safetensors_named_data(const ifn_safetensors *file, const char *name,
@@ -4497,6 +4621,7 @@ ifn_status ifn_render_user_prompt(const char *text, size_t bytes, ifn_thinking_e
 
 
 
+
 #include <stdio.h>
 #include <string.h>
 
@@ -4617,14 +4742,17 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
                      cols = j ? IFN_INKLING_INTERMEDIATE : IFN_INKLING_HIDDEN;
             char n[128];
             (void)snprintf(n, sizeof n, "%smlp.experts.%s_weight", p, banks[j]);
-            IFN_INKLING_LOCAL_S(0, n, "", IFN_MINI_NVFP4_LAYER(l) ? IFN_U8 : IFN_F8_E4M3,
-                                IFN_INKLING_EXPERTS, rows,
-                                IFN_MINI_NVFP4_LAYER(l) ? cols / IFN_NVFP4_VALUES_PER_BYTE : cols);
-            IFN_INKLING_LOCAL_S(0, n, "_scale", IFN_MINI_NVFP4_LAYER(l) ? IFN_F8_E4M3 : IFN_U8,
-                                IFN_INKLING_EXPERTS, rows,
-                                IFN_MINI_NVFP4_LAYER(l) ? cols / IFN_NVFP4_BLOCK_VALUES
-                                                        : cols / IFN_MXFP8_BLOCK_VALUES);
-            if (IFN_MINI_NVFP4_LAYER(l)) {
+            ifn_expert_storage storage;
+            ifn_status status = ifn_expert_storage_plan(IFN_MINI_NVFP4_LAYER(l) ? IFN_STORAGE_NVFP4
+                                                                                : IFN_STORAGE_MXFP8,
+                                                        IFN_INKLING_EXPERTS, rows, cols, &storage);
+            if (status)
+                return status;
+            IFN_INKLING_LOCAL_S(0, n, "", storage.weights.dtype, IFN_INKLING_EXPERTS, rows,
+                                storage.weights.columns);
+            IFN_INKLING_LOCAL_S(0, n, "_scale", storage.scales.dtype, IFN_INKLING_EXPERTS, rows,
+                                storage.scales.columns);
+            if (storage.amax_bytes) {
                 IFN_INKLING_LOCAL_S(0, n, "_amax", IFN_F32, IFN_INKLING_EXPERTS, 0, 0);
                 IFN_INKLING_LOCAL_S(0, n, "_outer_scale_denominator", IFN_F32, 1, 0, 0);
             }
@@ -4680,20 +4808,16 @@ ifn_status ifn_inkling_visit_specs(uint32_t include_mtp, ifn_spec_fn visit, void
 ifn_status ifn_inkling_check_descriptor(const ifn_tensor_info *t, const ifn_inkling_spec *s) {
     if (!t || !s || !s->rank || s->rank > 3)
         return ifn_error(IFN_INVALID_ARGUMENT, "missing descriptor/schema");
-    if (strcmp(t->name, s->name) || t->dtype != s->dtype || t->rank != s->rank)
-        return ifn_error(IFN_FORMAT, "Inkling tensor name/dtype/rank mismatch");
-    for (uint32_t i = 0; i < s->rank; i++)
-        if (t->shape[i] != s->shape[i])
-            return ifn_error(IFN_FORMAT, "Inkling tensor shape mismatch");
-    return IFN_OK;
+    return ifn_tensor_match(t, s->name, s->dtype, s->rank, s->shape);
 }
 
 static ifn_status ifn_am_inkling_ifn_inkling_local_bind(void *context, const ifn_inkling_spec *s) {
     ifn_inkling_checkpoint *c = context;
-    const ifn_tensor_info *t = NULL;
-    ifn_status status = ifn_safetensors_find(c->files[s->source], s->name, strlen(s->name), &t);
-    if (status == IFN_OK)
-        status = ifn_inkling_check_descriptor(t, s);
+    if (s->source > 1 || s->rank > 3)
+        return ifn_error(IFN_INVALID_ARGUMENT, "invalid Inkling role");
+    ifn_tensor_binding binding;
+    ifn_status status =
+        ifn_tensor_bind(&c->files[s->source], 1, s->name, s->dtype, s->rank, s->shape, &binding);
     if (status != IFN_OK) {
         char message[256];
         (void)snprintf(message, sizeof message, "invalid/missing required tensor: %s", s->name);
@@ -4701,7 +4825,7 @@ static ifn_status ifn_am_inkling_ifn_inkling_local_bind(void *context, const ifn
     }
     if (c->count == 2048)
         return ifn_error(IFN_LIMIT, "bound tensor limit");
-    c->bound[c->count] = t;
+    c->bound[c->count] = binding.info;
     c->sources[c->count++] = s->source;
     return IFN_OK;
 }
@@ -5664,22 +5788,28 @@ static void ifn_am_weights_recipe_ifn_weights_recipe_local_expert(ifn_gpu_weight
     v->cols = cols;
     v->experts = IFN_INKLING_EXPERTS;
     v->precision = ifn_inkling_expert_precision(w->config.mode, layer);
-    size_t elements = (size_t)IFN_INKLING_EXPERTS * IFN_INKLING_HIDDEN * cols;
+    const bool nv = IFN_MINI_NVFP4_LAYER(layer);
+    ifn_expert_storage source;
+    ifn_status status = ifn_expert_storage_plan(nv ? IFN_STORAGE_NVFP4 : IFN_STORAGE_MXFP8,
+                                                v->experts, v->rows, v->cols, &source);
+    if (status) {
+        ifn_weight_fail(w, status, "invalid expert storage");
+        return;
+    }
     char wn[160], sn[192], an[192], dn[192];
     (void)snprintf(wn, sizeof wn, "%smlp.experts.%s_weight", prefix, bank);
     (void)snprintf(sn, sizeof sn, "%s_scale", wn);
-    if (IFN_MINI_NVFP4_LAYER(layer)) {
-        v->data =
-            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", elements / IFN_NVFP4_VALUES_PER_BYTE);
-        v->scales =
-            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_NVFP4_BLOCK_VALUES);
+    if (nv || w->config.mode != IFN_WEIGHT_NVFP4) {
+        v->data = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", source.weights.bytes);
+        v->scales = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", source.scales.bytes);
         ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(w, 0, wn, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
-                                             elements / IFN_NVFP4_VALUES_PER_BYTE, false);
-        ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(w, 0, sn,
-                                             ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales),
-                                             elements / IFN_NVFP4_BLOCK_VALUES, false);
+                                             source.weights.bytes, false);
+        ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(
+            w, 0, sn, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales), source.scales.bytes, false);
+        if (!nv)
+            return;
         v->expert_scale =
-            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".expert_scale", IFN_INKLING_EXPERTS * 4);
+            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".expert_scale", source.amax_bytes);
         if (w->execute && w->status == IFN_OK) {
             (void)snprintf(an, sizeof an, "%s_amax", wn);
             (void)snprintf(dn, sizeof dn, "%s_outer_scale_denominator", wn);
@@ -5687,7 +5817,7 @@ static void ifn_am_weights_recipe_ifn_weights_recipe_local_expert(ifn_gpu_weight
             size_t as = 0, ds = 0;
             if (ifn_inkling_lookup(w->checkpoint, 0, an, &ap, &as) != IFN_OK ||
                 ifn_inkling_lookup(w->checkpoint, 0, dn, &dp, &ds) != IFN_OK ||
-                as != IFN_INKLING_EXPERTS * 4 || ds != 4) {
+                as != source.amax_bytes || ds != source.denominator_bytes) {
                 ifn_weight_fail(w, IFN_FORMAT, "invalid expert scale metadata");
                 return;
             }
@@ -5712,30 +5842,25 @@ static void ifn_am_weights_recipe_ifn_weights_recipe_local_expert(ifn_gpu_weight
                                 sizeof scales, 0, w->stream),
                 "upload expert scales");
         }
-    } else if (w->config.mode != IFN_WEIGHT_NVFP4) {
-        v->data = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", elements);
-        v->scales =
-            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_MXFP8_BLOCK_VALUES);
-        ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(w, 0, wn, ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
-                                             elements, false);
-        ifn_am_weights_recipe_ifn_weights_recipe_local_copy_tensor(w, 0, sn,
-                                             ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales),
-                                             elements / IFN_MXFP8_BLOCK_VALUES, false);
     } else {
-        ifn_am_weights_recipe_ifn_weights_recipe_local_stage(w, 0, wn, 0, elements, false);
-        ifn_am_weights_recipe_ifn_weights_recipe_local_stage(w, 0, sn, elements, elements / IFN_MXFP8_BLOCK_VALUES,
-                                       false);
+        /* MXFP8 stays the source layout even when the device requests NVFP4. */
+        ifn_expert_storage target;
+        status = ifn_expert_storage_plan(IFN_STORAGE_NVFP4, v->experts, v->rows, v->cols, &target);
+        if (status) {
+            ifn_weight_fail(w, status, "invalid converted expert storage");
+            return;
+        }
+        ifn_am_weights_recipe_ifn_weights_recipe_local_stage(w, 0, wn, 0, source.weights.bytes, false);
+        ifn_am_weights_recipe_ifn_weights_recipe_local_stage(w, 0, sn, source.weights.bytes, source.scales.bytes, false);
         v->expert_scale =
-            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".expert_scale", IFN_INKLING_EXPERTS * 4);
-        v->data =
-            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", elements / IFN_NVFP4_VALUES_PER_BYTE);
-        v->scales =
-            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_NVFP4_BLOCK_VALUES);
+            ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".expert_scale", target.amax_bytes);
+        v->data = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".data", target.weights.bytes);
+        v->scales = ifn_am_weights_recipe_ifn_weights_recipe_local_block(w, label, ".scales", target.scales.bytes);
         if (w->execute && w->status == IFN_OK)
             ifn_weight_backend_check(
                 w,
                 w->backend.expert(w->backend.context, w->stage,
-                                  (unsigned char *)w->stage + elements,
+                                  (unsigned char *)w->stage + source.weights.bytes,
                                   ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->data),
                                   ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->scales),
                                   ifn_am_weights_recipe_ifn_weights_recipe_local_pointer(w, v->expert_scale),

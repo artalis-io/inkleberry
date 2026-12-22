@@ -6,7 +6,7 @@
 #include "weights_internal.h"
 #include <math.h>
 #include "mini_precision.h"
-#include "quant_blocks.h"
+#include "expert_storage.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -180,22 +180,28 @@ static void ifn_weights_recipe_local_expert(ifn_gpu_weights *w, const char *labe
     v->cols = cols;
     v->experts = IFN_INKLING_EXPERTS;
     v->precision = ifn_inkling_expert_precision(w->config.mode, layer);
-    size_t elements = (size_t)IFN_INKLING_EXPERTS * IFN_INKLING_HIDDEN * cols;
+    const bool nv = IFN_MINI_NVFP4_LAYER(layer);
+    ifn_expert_storage source;
+    ifn_status status = ifn_expert_storage_plan(nv ? IFN_STORAGE_NVFP4 : IFN_STORAGE_MXFP8,
+                                                v->experts, v->rows, v->cols, &source);
+    if (status) {
+        ifn_weight_fail(w, status, "invalid expert storage");
+        return;
+    }
     char wn[160], sn[192], an[192], dn[192];
     (void)snprintf(wn, sizeof wn, "%smlp.experts.%s_weight", prefix, bank);
     (void)snprintf(sn, sizeof sn, "%s_scale", wn);
-    if (IFN_MINI_NVFP4_LAYER(layer)) {
-        v->data =
-            ifn_weights_recipe_local_block(w, label, ".data", elements / IFN_NVFP4_VALUES_PER_BYTE);
-        v->scales =
-            ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_NVFP4_BLOCK_VALUES);
+    if (nv || w->config.mode != IFN_WEIGHT_NVFP4) {
+        v->data = ifn_weights_recipe_local_block(w, label, ".data", source.weights.bytes);
+        v->scales = ifn_weights_recipe_local_block(w, label, ".scales", source.scales.bytes);
         ifn_weights_recipe_local_copy_tensor(w, 0, wn, ifn_weights_recipe_local_pointer(w, v->data),
-                                             elements / IFN_NVFP4_VALUES_PER_BYTE, false);
-        ifn_weights_recipe_local_copy_tensor(w, 0, sn,
-                                             ifn_weights_recipe_local_pointer(w, v->scales),
-                                             elements / IFN_NVFP4_BLOCK_VALUES, false);
+                                             source.weights.bytes, false);
+        ifn_weights_recipe_local_copy_tensor(
+            w, 0, sn, ifn_weights_recipe_local_pointer(w, v->scales), source.scales.bytes, false);
+        if (!nv)
+            return;
         v->expert_scale =
-            ifn_weights_recipe_local_block(w, label, ".expert_scale", IFN_INKLING_EXPERTS * 4);
+            ifn_weights_recipe_local_block(w, label, ".expert_scale", source.amax_bytes);
         if (w->execute && w->status == IFN_OK) {
             (void)snprintf(an, sizeof an, "%s_amax", wn);
             (void)snprintf(dn, sizeof dn, "%s_outer_scale_denominator", wn);
@@ -203,7 +209,7 @@ static void ifn_weights_recipe_local_expert(ifn_gpu_weights *w, const char *labe
             size_t as = 0, ds = 0;
             if (ifn_inkling_lookup(w->checkpoint, 0, an, &ap, &as) != IFN_OK ||
                 ifn_inkling_lookup(w->checkpoint, 0, dn, &dp, &ds) != IFN_OK ||
-                as != IFN_INKLING_EXPERTS * 4 || ds != 4) {
+                as != source.amax_bytes || ds != source.denominator_bytes) {
                 ifn_weight_fail(w, IFN_FORMAT, "invalid expert scale metadata");
                 return;
             }
@@ -228,30 +234,25 @@ static void ifn_weights_recipe_local_expert(ifn_gpu_weights *w, const char *labe
                                 sizeof scales, 0, w->stream),
                 "upload expert scales");
         }
-    } else if (w->config.mode != IFN_WEIGHT_NVFP4) {
-        v->data = ifn_weights_recipe_local_block(w, label, ".data", elements);
-        v->scales =
-            ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_MXFP8_BLOCK_VALUES);
-        ifn_weights_recipe_local_copy_tensor(w, 0, wn, ifn_weights_recipe_local_pointer(w, v->data),
-                                             elements, false);
-        ifn_weights_recipe_local_copy_tensor(w, 0, sn,
-                                             ifn_weights_recipe_local_pointer(w, v->scales),
-                                             elements / IFN_MXFP8_BLOCK_VALUES, false);
     } else {
-        ifn_weights_recipe_local_stage(w, 0, wn, 0, elements, false);
-        ifn_weights_recipe_local_stage(w, 0, sn, elements, elements / IFN_MXFP8_BLOCK_VALUES,
-                                       false);
+        /* MXFP8 stays the source layout even when the device requests NVFP4. */
+        ifn_expert_storage target;
+        status = ifn_expert_storage_plan(IFN_STORAGE_NVFP4, v->experts, v->rows, v->cols, &target);
+        if (status) {
+            ifn_weight_fail(w, status, "invalid converted expert storage");
+            return;
+        }
+        ifn_weights_recipe_local_stage(w, 0, wn, 0, source.weights.bytes, false);
+        ifn_weights_recipe_local_stage(w, 0, sn, source.weights.bytes, source.scales.bytes, false);
         v->expert_scale =
-            ifn_weights_recipe_local_block(w, label, ".expert_scale", IFN_INKLING_EXPERTS * 4);
-        v->data =
-            ifn_weights_recipe_local_block(w, label, ".data", elements / IFN_NVFP4_VALUES_PER_BYTE);
-        v->scales =
-            ifn_weights_recipe_local_block(w, label, ".scales", elements / IFN_NVFP4_BLOCK_VALUES);
+            ifn_weights_recipe_local_block(w, label, ".expert_scale", target.amax_bytes);
+        v->data = ifn_weights_recipe_local_block(w, label, ".data", target.weights.bytes);
+        v->scales = ifn_weights_recipe_local_block(w, label, ".scales", target.scales.bytes);
         if (w->execute && w->status == IFN_OK)
             ifn_weight_backend_check(
                 w,
                 w->backend.expert(w->backend.context, w->stage,
-                                  (unsigned char *)w->stage + elements,
+                                  (unsigned char *)w->stage + source.weights.bytes,
                                   ifn_weights_recipe_local_pointer(w, v->data),
                                   ifn_weights_recipe_local_pointer(w, v->scales),
                                   ifn_weights_recipe_local_pointer(w, v->expert_scale),
