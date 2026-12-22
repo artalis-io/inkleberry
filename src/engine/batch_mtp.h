@@ -51,6 +51,8 @@ static inline bool ifn_batch_mtp_inventory_init(const ifn_session *s, ifn_batch2
             return false;                                                                          \
     } while (0)
     for (unsigned i = 0; i < IFN_INKLING_VISITS; i++) {
+        if (!ifn_batch2_visit_matches(s, i, plan.schedule[i], plan.kv_cap[i]))
+            return false;
 #define IFN_MTP_TARGET(name) IFN_MTP_CHECK_FIELD(s->name[i], plan.name[i], target->name[i])
         IFN_MTP_TARGET(k_cache);
         IFN_MTP_TARGET(v_cache);

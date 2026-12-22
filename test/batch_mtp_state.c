@@ -34,6 +34,12 @@ int main(void) {
     ifn_batch2_bind(s, &target, s->arena);
     ifn_batch_mtp_bind(s, &draft, s->arena);
     assert(ifn_batch_mtp_inventory_init(s, &target, &draft, 1024));
+    s->kv_cap[5]--;
+    assert(!ifn_batch_mtp_inventory_init(s, &target, &draft, 1024));
+    s->kv_cap[5]++;
+    s->schedule[18].pass--;
+    assert(!ifn_batch_mtp_inventory_init(s, &target, &draft, 1024));
+    s->schedule[18].pass++;
     void *saved = s->ds_k[1];
     s->ds_k[1] = (unsigned char *)s->ds_k[1] + 4;
     assert(!ifn_batch_mtp_inventory_init(s, &target, &draft, 1024));

@@ -136,6 +136,13 @@ int main(void) {
     s->k_cache[0] = (unsigned char *)s->arena + s->capacity;
     assert(!ifn_batch2_inventory_init(s, &v)); /* outside history extent */
     ifn_ar_layout(s, groups);
+    /* Reject a stale plan even when the supplied arena is still accessible. */
+    s->config.context_tokens++;
+    assert(!ifn_batch2_inventory_init(s, &v));
+    s->config.context_tokens--;
+    s->schedule[18] = s->schedule[6];
+    assert(!ifn_batch2_inventory_init(s, &v));
+    ifn_ar_layout(s, groups);
     s->kv_cap[0] = 0;
     assert(!ifn_batch2_inventory_init(s, &v));
     ifn_ar_layout(s, groups);
@@ -151,6 +158,9 @@ int main(void) {
     s->config.use_graphs = 1;
     assert(!ifn_batch2_inventory_init(s, &v));
     s->config.use_graphs = 0;
+    s->capacity--;
+    ifn_ar_layout(s, groups);
+    assert(s->status == IFN_LIMIT);
     w->config.with_mtp = 1;
     assert(!ifn_batch2_inventory_init(s, &v));
     free(other);
