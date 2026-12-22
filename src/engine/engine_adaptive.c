@@ -79,7 +79,7 @@ void ifn_adaptive_step(ifn_session *s, const ifn_decode_options *options, bool l
         return;
     if (lookup) {
         int32_t one = 1;
-        const ifn_device_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->device.backend;
         ifn_ar_check(s, b->copy(b->context, s->d_draft_is_delta, &one, 4, 0, s->stream),
                      "set Dirac proposal");
         if (s->status == IFN_OK)
@@ -101,18 +101,21 @@ void ifn_adaptive_step(ifn_session *s, const ifn_decode_options *options, bool l
         ifn_ar_check(s, ifn_adaptive_launch(s->adaptive_state, s->stream),
                      "launch adaptive verification");
     if (s->status == IFN_OK)
-        ifn_ar_check(s, ifn_cuda_event_record(s->done_event, s->stream),
-                     "record verified-output event");
+        ifn_ar_check(
+            s,
+            s->device.completion.event_record(s->device.backend.context, s->done_event, s->stream),
+            "record verified-output event");
     if (s->status == IFN_OK)
         ifn_engine_adaptive_local_draft(s);
     if (s->status == IFN_OK)
-        ifn_ar_check(s, ifn_cuda_event_sync(s->done_event), "await verified outputs");
+        ifn_ar_check(s, s->device.completion.event_wait(s->device.backend.context, s->done_event),
+                     "await verified outputs");
 }
 
 void ifn_adaptive_drain(ifn_session *s) {
     if (!s->draft_in_flight)
         return;
-    int e = s->weights->backend.sync(s->weights->backend.context, s->stream);
+    int e = s->device.backend.sync(s->device.backend.context, s->stream);
     ifn_ar_check(s, e, "drain overlapped draft");
     if (!e)
         s->draft_in_flight = false;

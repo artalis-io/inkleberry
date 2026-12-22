@@ -58,6 +58,7 @@ struct ifn_session {
     ifn_options allocator;
     ifn_session_config config;
     ifn_gpu_weights *weights;
+    ifn_session_device device;
     ifn_ar_model model;
     ifn_visit schedule[IFN_INKLING_VISITS];
     atomic_flag busy;

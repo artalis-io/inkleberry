@@ -54,6 +54,19 @@ class Boundaries(unittest.TestCase):
             (root/'experimental/small/build.sh').write_text('patch <docs/old.patch')
             self.assertEqual(len(list(a.model_edges(root))), 1)
 
+    def test_session_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = root/'src/engine/engine_batch.c'
+            p.parent.mkdir(parents=True)
+            for call in ('s->weights->backend.sync()', 's->weights -> config.device',
+                         'ifn_cuda_event_sync(e)', 'ifn_cuda_stream_sync(stream)',
+                         'ifn_cuda_malloc_host_pinned(p,n,0)', 'ifn_cuda_free_host(p)'):
+                p.write_text(call)
+                self.assertEqual(len(list(a.model_edges(root))), 1)
+            p.write_text('s->device.completion.event_wait(c, e)')
+            self.assertEqual(list(a.model_edges(root)), [])
+
     def test_clean_and_transitive_cycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.fixture(root)

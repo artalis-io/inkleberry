@@ -201,7 +201,7 @@ static inline int ifn_batch2_cohort_clear(ifn_session *s, const ifn_batch2_cohor
 
 static inline int ifn_batch2_cohort_guards(ifn_session *s, const ifn_batch2_cohort *c, void *base) {
     unsigned char bytes[256];
-    if (ifn_cuda_stream_sync(s->stream))
+    if (s->device.backend.sync(s->device.backend.context, s->stream))
         return 1;
     for (size_t i = 0; i < c->guard_count; i++) {
         if (ifn_cuda_memcpy_d2h(bytes, (unsigned char *)base + c->guards[i], sizeof bytes))

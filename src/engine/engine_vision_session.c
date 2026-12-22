@@ -41,7 +41,7 @@ ifn_status ifn_vision_session_validate(ifn_session *s, const ifn_vision_request 
                                        const int32_t *tokens, size_t count,
                                        const ifn_decode_options *options) {
     if (!s || !r || !r->encoder || !r->image_count || r->image_count > IFN_VISION_REQUEST_IMAGES ||
-        r->encoder->profile != IFN_VISION_FP32 || r->encoder->device != s->weights->config.device)
+        r->encoder->profile != IFN_VISION_FP32 || r->encoder->device != s->device.ordinal)
         return IFN_INVALID_ARGUMENT;
     if (s->config.use_graphs || s->prefix.enabled || options->draft_tokens || options->adaptive)
         return IFN_UNSUPPORTED;
@@ -124,7 +124,7 @@ void ifn_vision_session_apply(ifn_session *s, int32_t position, int32_t batch, f
         s->status = IFN_FORMAT;
         return;
     }
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     for (size_t i = 0; i < a->image_count && !s->status; ++i) {
         ifn_vision_span span = a->images[i].span;
         size_t block, image, count;
@@ -161,7 +161,7 @@ void ifn_vision_session_retire(ifn_session *s) {
     if (!s->vision)
         return;
     if (s->vision->pending) {
-        const ifn_device_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->device.backend;
         int code = b->sync(b->context, s->stream);
         if (code) {
             if (s->status == IFN_CANCELLED)

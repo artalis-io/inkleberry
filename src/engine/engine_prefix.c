@@ -33,7 +33,7 @@ static void ifn_engine_prefix_local_span(ifn_engine_prefix_local_transfer *t, vo
             return;
         }
         void *host = t->host + t->offset;
-        const ifn_device_backend *b = &t->s->weights->backend;
+        const ifn_device_backend *b = &t->s->device.backend;
         ifn_ar_check(t->s,
                      b->copy(b->context, t->direction ? host : device, t->direction ? device : host,
                              bytes, t->direction, t->s->stream),
@@ -91,7 +91,7 @@ static void ifn_engine_prefix_local_global(ifn_engine_prefix_local_transfer *t, 
 
 static void ifn_engine_prefix_local_sync_transfer(ifn_session *s) {
     if (s->status == IFN_OK)
-        ifn_ar_check(s, s->weights->backend.sync(s->weights->backend.context, s->stream),
+        ifn_ar_check(s, s->device.backend.sync(s->device.backend.context, s->stream),
                      "complete prefix state transfer");
 }
 
@@ -209,7 +209,7 @@ uint32_t ifn_prefix_begin(ifn_session *s, const int32_t *tokens, uint32_t n, uin
             s->prefix_info.checkpoint_restores++;
         }
         s->position = (int32_t)start;
-        const ifn_device_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->device.backend;
         if (s->status == IFN_OK)
             ifn_ar_check(s, b->copy(b->context, s->d_pos, &s->position, 4, 0, s->stream),
                          "restore prefix position");

@@ -136,6 +136,26 @@ typedef struct {
     int (*sync)(void *, void *);
     int (*copy)(void *, void *, const void *, size_t, int, void *);
 } ifn_device_backend;
+
+/* Optional session operations for pinned results and completion events.
+ * Use the device backend's borrowed context. Recording is stream ordered.
+ * Waiting covers work through the record, not later submissions. */
+typedef struct {
+    int (*pinned_allocate)(void *, void **, size_t);
+    int (*pinned_release)(void *, void *);
+    int (*event_create)(void *, void **);
+    int (*event_destroy)(void *, void *);
+    int (*event_record)(void *, void *, void *);
+    int (*event_wait)(void *, void *);
+} ifn_completion_backend;
+
+/* Bound once under the image lock. The session owns its handles and retains
+ * the image through the final cleanup retry to keep the context alive. */
+typedef struct {
+    ifn_device_backend backend;
+    ifn_completion_backend completion;
+    int ordinal;
+} ifn_session_device;
 #endif
 
 
@@ -209,6 +229,7 @@ ifn_status ifn_inkling_lookup(const ifn_inkling_checkpoint *, uint32_t, const ch
 extern "C" {
 #endif
 ifn_device_backend ifn_cuda_device_backend(void);
+ifn_completion_backend ifn_cuda_completion_backend(void);
 int ifn_cuda_enter(int, ifn_device_scope *);
 int ifn_cuda_leave(const ifn_device_scope *);
 int ifn_cuda_available(size_t *);
@@ -771,6 +792,7 @@ struct ifn_session {
     ifn_options allocator;
     ifn_session_config config;
     ifn_gpu_weights *weights;
+    ifn_session_device device;
     ifn_ar_model model;
     ifn_visit schedule[IFN_INKLING_VISITS];
     atomic_flag busy;
@@ -1295,7 +1317,7 @@ static inline int ifn_batch2_cohort_clear(ifn_session *s, const ifn_batch2_cohor
 
 static inline int ifn_batch2_cohort_guards(ifn_session *s, const ifn_batch2_cohort *c, void *base) {
     unsigned char bytes[256];
-    if (ifn_cuda_stream_sync(s->stream))
+    if (s->device.backend.sync(s->device.backend.context, s->stream))
         return 1;
     for (size_t i = 0; i < c->guard_count; i++) {
         if (ifn_cuda_memcpy_d2h(bytes, (unsigned char *)base + c->guards[i], sizeof bytes))
@@ -7122,7 +7144,7 @@ ifn_status ifn_vision_session_validate(ifn_session *s, const ifn_vision_request 
                                        const int32_t *tokens, size_t count,
                                        const ifn_decode_options *options) {
     if (!s || !r || !r->encoder || !r->image_count || r->image_count > IFN_VISION_REQUEST_IMAGES ||
-        r->encoder->profile != IFN_VISION_FP32 || r->encoder->device != s->weights->config.device)
+        r->encoder->profile != IFN_VISION_FP32 || r->encoder->device != s->device.ordinal)
         return IFN_INVALID_ARGUMENT;
     if (s->config.use_graphs || s->prefix.enabled || options->draft_tokens || options->adaptive)
         return IFN_UNSUPPORTED;
@@ -7205,7 +7227,7 @@ void ifn_vision_session_apply(ifn_session *s, int32_t position, int32_t batch, f
         s->status = IFN_FORMAT;
         return;
     }
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     for (size_t i = 0; i < a->image_count && !s->status; ++i) {
         ifn_vision_span span = a->images[i].span;
         size_t block, image, count;
@@ -7242,7 +7264,7 @@ void ifn_vision_session_retire(ifn_session *s) {
     if (!s->vision)
         return;
     if (s->vision->pending) {
-        const ifn_device_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->device.backend;
         int code = b->sync(b->context, s->stream);
         if (code) {
             if (s->status == IFN_CANCELLED)
@@ -8121,7 +8143,7 @@ static ifn_status ifn_am_engine_batch_ifn_batch_unlock(ifn_batch_executor *e, if
 static int ifn_am_engine_batch_ifn_batch_leave(ifn_batch_executor *e, const ifn_device_scope *scope) {
     if (scope->device < 0)
         return 0;
-    const ifn_device_backend *b = &e->session->weights->backend;
+    const ifn_device_backend *b = &e->session->device.backend;
     int code = b->leave(b->context, scope);
     if (code) {
         e->restore_scope = *scope;
@@ -8234,10 +8256,10 @@ ifn_status ifn_batch_executor_prepare(ifn_batch_executor *e) {
     if (e->prepared || e->poisoned)
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
     ifn_session *s = e->session;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     ifn_device_scope scope = {-1, NULL};
     size_t available = 0;
-    int code = b->enter(b->context, s->weights->config.device, &scope);
+    int code = b->enter(b->context, s->device.ordinal, &scope);
     if (!code)
         code = b->available(b->context, &available);
     if (!code && (available < e->plan.additional_device_bytes ||
@@ -8299,7 +8321,7 @@ static void ifn_am_engine_batch_ifn_batch_emit(ifn_batch_executor *e, ifn_batch_
 static int ifn_am_engine_batch_ifn_batch_prefill(ifn_batch_executor *e, const ifn_batch_input *input, size_t count,
                              ifn_status *status) {
     ifn_session *s = e->session;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     int code = 0;
     ifn_status rc = IFN_OK;
     for (size_t i = 0; i < count && !code; i++) {
@@ -8351,7 +8373,7 @@ static bool ifn_am_engine_batch_ifn_batch_active(const ifn_batch_executor *e) {
 
 static int ifn_am_engine_batch_ifn_batch_advance(ifn_batch_executor *e, ifn_status *status) {
     ifn_session *s = e->session;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     int code = 0;
     ifn_status rc = IFN_OK;
     unsigned active = 0;
@@ -8428,7 +8450,7 @@ static int ifn_am_engine_batch_ifn_batch_advance(ifn_batch_executor *e, ifn_stat
 static ifn_status ifn_am_engine_batch_ifn_batch_boundary(ifn_batch_executor *e, ifn_device_scope *scope, bool entered,
                                      int code, ifn_status rc) {
     ifn_session *s = e->session;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     int sync = entered ? b->sync(b->context, s->stream) : 0;
     if (!code)
         code = sync;
@@ -8518,9 +8540,9 @@ static ifn_status ifn_am_engine_batch_ifn_batch_begin_impl(ifn_batch_executor *e
         e->quiescent = true;
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OK);
     }
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     ifn_device_scope scope = {-1, NULL};
-    int code = b->enter(b->context, s->weights->config.device, &scope);
+    int code = b->enter(b->context, s->device.ordinal, &scope);
     bool entered = code == 0;
     if (!code)
         code = ifn_cuda_memset_async(e->arena, 0, e->cohort.bytes, s->stream);
@@ -8570,9 +8592,9 @@ ifn_status ifn_batch_executor_admit(ifn_batch_executor *e, const ifn_batch_input
     *ticket = (ifn_batch_ticket){lane->generation, input->slot};
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     ifn_device_scope scope = {-1, NULL};
-    int code = b->enter(b->context, s->weights->config.device, &scope);
+    int code = b->enter(b->context, s->device.ordinal, &scope);
     bool entered = code == 0;
     if (!code)
         code = ifn_batch2_cohort_clear(s, &e->cohort, e->arena, input->slot);
@@ -8596,9 +8618,9 @@ ifn_status ifn_batch_executor_step(ifn_batch_executor *e) {
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_OK);
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     ifn_device_scope scope = {-1, NULL};
-    int code = b->enter(b->context, s->weights->config.device, &scope);
+    int code = b->enter(b->context, s->device.ordinal, &scope);
     bool entered = code == 0;
     ifn_status rc = IFN_OK;
     if (!code)
@@ -8661,9 +8683,9 @@ ifn_status ifn_batch_executor_prefill_advance(ifn_batch_executor *e, ifn_batch_t
         return ifn_am_engine_batch_ifn_batch_unlock(e, IFN_BUSY);
     e->quiescent = false;
     ifn_session *s = e->session;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     ifn_device_scope scope = {-1, NULL};
-    int code = b->enter(b->context, s->weights->config.device, &scope);
+    int code = b->enter(b->context, s->device.ordinal, &scope);
     bool entered = code == 0;
     ifn_status rc = IFN_OK;
     if (!code) {
@@ -8757,9 +8779,9 @@ ifn_status ifn_batch_executor_run(ifn_batch_executor *e, const ifn_batch_input *
         lane->result.generation.last_token = -1;
     }
     ifn_status rc = IFN_OK;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     ifn_device_scope scope = {-1, NULL};
-    int code = b->enter(b->context, s->weights->config.device, &scope);
+    int code = b->enter(b->context, s->device.ordinal, &scope);
     bool entered = code == 0;
     if (!code)
         code = ifn_am_engine_batch_ifn_batch_prefill(e, input, count, &rc);
@@ -8799,7 +8821,7 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
     if (!ifn_am_engine_batch_ifn_batch_lock(e))
         return IFN_BUSY;
     ifn_session *s = e->session;
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     if (e->restore_pending) {
         int restore = b->leave(b->context, &e->restore_scope);
         if (restore)
@@ -8807,7 +8829,7 @@ ifn_status ifn_batch_executor_close(ifn_batch_executor **handle) {
         e->restore_pending = false;
     }
     ifn_device_scope scope = {-1, NULL};
-    int code = b->enter(b->context, s->weights->config.device, &scope);
+    int code = b->enter(b->context, s->device.ordinal, &scope);
     if (!code)
         code = b->sync(b->context, s->stream);
     if (!code) {
@@ -8970,7 +8992,7 @@ int ifn_batch_spec_propose(ifn_batch_executor *e) {
         ifn_spec_draft(s, 1, NULL);
         if (s->status != IFN_OK || ifn_cuda_launch_status() ||
             ifn_cuda_memcpy_d2h_async(&lane->verify_tokens[1], s->d_drafts, 4, s->stream) ||
-            ifn_cuda_stream_sync(s->stream))
+            s->device.backend.sync(s->device.backend.context, s->stream))
             return 1;
         if (lane->verify_tokens[1] < 0 || lane->verify_tokens[1] >= IFN_INKLING_VOCAB)
             return 1;
@@ -9573,7 +9595,7 @@ void ifn_adaptive_step(ifn_session *s, const ifn_decode_options *options, bool l
         return;
     if (lookup) {
         int32_t one = 1;
-        const ifn_device_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->device.backend;
         ifn_ar_check(s, b->copy(b->context, s->d_draft_is_delta, &one, 4, 0, s->stream),
                      "set Dirac proposal");
         if (s->status == IFN_OK)
@@ -9595,18 +9617,21 @@ void ifn_adaptive_step(ifn_session *s, const ifn_decode_options *options, bool l
         ifn_ar_check(s, ifn_adaptive_launch(s->adaptive_state, s->stream),
                      "launch adaptive verification");
     if (s->status == IFN_OK)
-        ifn_ar_check(s, ifn_cuda_event_record(s->done_event, s->stream),
-                     "record verified-output event");
+        ifn_ar_check(
+            s,
+            s->device.completion.event_record(s->device.backend.context, s->done_event, s->stream),
+            "record verified-output event");
     if (s->status == IFN_OK)
         ifn_am_engine_adaptive_ifn_engine_adaptive_local_draft(s);
     if (s->status == IFN_OK)
-        ifn_ar_check(s, ifn_cuda_event_sync(s->done_event), "await verified outputs");
+        ifn_ar_check(s, s->device.completion.event_wait(s->device.backend.context, s->done_event),
+                     "await verified outputs");
 }
 
 void ifn_adaptive_drain(ifn_session *s) {
     if (!s->draft_in_flight)
         return;
-    int e = s->weights->backend.sync(s->weights->backend.context, s->stream);
+    int e = s->device.backend.sync(s->device.backend.context, s->stream);
     ifn_ar_check(s, e, "drain overlapped draft");
     if (!e)
         s->draft_in_flight = false;
@@ -9649,7 +9674,7 @@ static void ifn_am_engine_prefix_ifn_engine_prefix_local_span(ifn_engine_prefix_
             return;
         }
         void *host = t->host + t->offset;
-        const ifn_device_backend *b = &t->s->weights->backend;
+        const ifn_device_backend *b = &t->s->device.backend;
         ifn_ar_check(t->s,
                      b->copy(b->context, t->direction ? host : device, t->direction ? device : host,
                              bytes, t->direction, t->s->stream),
@@ -9707,7 +9732,7 @@ static void ifn_am_engine_prefix_ifn_engine_prefix_local_global(ifn_engine_prefi
 
 static void ifn_am_engine_prefix_ifn_engine_prefix_local_sync_transfer(ifn_session *s) {
     if (s->status == IFN_OK)
-        ifn_ar_check(s, s->weights->backend.sync(s->weights->backend.context, s->stream),
+        ifn_ar_check(s, s->device.backend.sync(s->device.backend.context, s->stream),
                      "complete prefix state transfer");
 }
 
@@ -9825,7 +9850,7 @@ uint32_t ifn_prefix_begin(ifn_session *s, const int32_t *tokens, uint32_t n, uin
             s->prefix_info.checkpoint_restores++;
         }
         s->position = (int32_t)start;
-        const ifn_device_backend *b = &s->weights->backend;
+        const ifn_device_backend *b = &s->device.backend;
         if (s->status == IFN_OK)
             ifn_ar_check(s, b->copy(b->context, s->d_pos, &s->position, 4, 0, s->stream),
                          "restore prefix position");
@@ -9928,7 +9953,7 @@ void ifn_ar_prefill(ifn_session *s, const int32_t *tokens, int32_t n) {
     int32_t pos[256];
     for (int32_t i = 0; i < n / 8; i++)
         pos[i] = s->position + i * 8;
-    const ifn_device_backend *backend = &s->weights->backend;
+    const ifn_device_backend *backend = &s->device.backend;
     IFN_ENGINE_PREFILL_LOCAL_CHECK(
         backend->copy(backend->context, s->p_pos_vec, pos, (size_t)(n / 8) * 4, 0, s->stream));
     IFN_ENGINE_PREFILL_LOCAL_CHECK(
@@ -10154,7 +10179,7 @@ static void ifn_am_engine_runtime_ifn_engine_runtime_local_unlock(ifn_session *s
 
 static void ifn_am_engine_runtime_ifn_engine_runtime_local_sync(ifn_session *s) {
     if (s->status == IFN_OK)
-        ifn_ar_check(s, s->weights->backend.sync(s->weights->backend.context, s->stream),
+        ifn_ar_check(s, s->device.backend.sync(s->device.backend.context, s->stream),
                      "synchronize session");
 }
 
@@ -10162,8 +10187,7 @@ static void ifn_am_engine_runtime_ifn_engine_runtime_local_copy(ifn_session *s, 
                                           int kind) {
     if (s->status == IFN_OK)
         ifn_ar_check(
-            s,
-            s->weights->backend.copy(s->weights->backend.context, dst, src, bytes, kind, s->stream),
+            s, s->device.backend.copy(s->device.backend.context, dst, src, bytes, kind, s->stream),
             "session copy");
 }
 
@@ -10172,16 +10196,14 @@ static ifn_device_scope ifn_am_engine_runtime_ifn_engine_runtime_local_enter(ifn
     s->status = IFN_OK;
     s->backend_error = 0;
     s->failure[0] = 0;
-    ifn_ar_check(
-        s,
-        s->weights->backend.enter(s->weights->backend.context, s->weights->config.device, &scope),
-        "select session GPU");
+    ifn_ar_check(s, s->device.backend.enter(s->device.backend.context, s->device.ordinal, &scope),
+                 "select session GPU");
     return scope;
 }
 
 static ifn_status ifn_am_engine_runtime_ifn_engine_runtime_local_leave(ifn_session *s, const ifn_device_scope *scope) {
     if (scope->device >= 0) {
-        int restore = s->weights->backend.leave(s->weights->backend.context, scope);
+        int restore = s->device.backend.leave(s->device.backend.context, scope);
         /* A normal cancellation must not hide context-restoration failure. */
         if (restore && s->status == IFN_CANCELLED) {
             s->status = IFN_OK;
@@ -10275,6 +10297,10 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
     s->allocator = allocator;
     s->config = config;
     s->weights = w;
+    s->device.backend = w->backend;
+    s->device.ordinal = w->config.device;
+    if (w->config.with_mtp)
+        s->device.completion = ifn_cuda_completion_backend();
     s->retained = true;
     atomic_flag_clear(&s->busy);
     atomic_init(&s->cancelled, false);
@@ -10311,7 +10337,7 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
         return ifn_error(s->status, "session layout overflow");
     }
     ifn_device_scope scope = ifn_am_engine_runtime_ifn_engine_runtime_local_enter(s);
-    const ifn_device_backend *b = &w->backend;
+    const ifn_device_backend *b = &s->device.backend;
     size_t available = 0;
     if (s->status == IFN_OK)
         ifn_ar_check(s, b->available(b->context, &available), "query session memory");
@@ -10324,7 +10350,7 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
     if (s->status == IFN_OK)
         ifn_ar_check(s, b->allocate(b->context, &s->arena, s->capacity), "allocate session arena");
     if (s->status == IFN_OK && w->config.with_mtp) {
-        ifn_ar_check(s, ifn_cuda_malloc_host_pinned(&s->pinned, 17 * 4, 0),
+        ifn_ar_check(s, s->device.completion.pinned_allocate(b->context, &s->pinned, 17 * 4),
                      "allocate adaptive pinned outputs");
         if (s->pinned) {
             s->h_accepted = s->pinned;
@@ -10332,7 +10358,7 @@ ifn_status ifn_session_create(ifn_gpu_weights *w, const ifn_session_config *inpu
             s->h_width = (int32_t *)s->pinned + 9;
         }
         if (s->status == IFN_OK)
-            ifn_ar_check(s, ifn_cuda_event_create(&s->done_event, 1),
+            ifn_ar_check(s, s->device.completion.event_create(b->context, &s->done_event),
                          "create adaptive completion event");
     }
     if (s->status == IFN_OK) {
@@ -10963,7 +10989,7 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
         s->allocator.release(s->allocator.context, s->adaptive_state);
         s->adaptive_state = NULL;
     }
-    const ifn_device_backend *b = &s->weights->backend;
+    const ifn_device_backend *b = &s->device.backend;
     s->status = IFN_OK;
     s->backend_error = 0;
     s->failure[0] = 0;
@@ -11017,13 +11043,13 @@ ifn_status ifn_session_destroy(ifn_session **handle) {
                 ifn_ar_check(s, e, "free session arena");
             }
             if (s->pinned && !ifn_am_engine_runtime_ifn_engine_runtime_local_has_graphs(s)) {
-                int e = ifn_cuda_free_host(s->pinned);
+                int e = s->device.completion.pinned_release(b->context, s->pinned);
                 if (!e)
                     s->pinned = NULL;
                 ifn_ar_check(s, e, "free adaptive pinned outputs");
             }
             if (s->done_event && !ifn_am_engine_runtime_ifn_engine_runtime_local_has_graphs(s)) {
-                int e = ifn_cuda_event_destroy(s->done_event);
+                int e = s->device.completion.event_destroy(b->context, s->done_event);
                 if (!e)
                     s->done_event = NULL;
                 ifn_ar_check(s, e, "destroy adaptive completion event");
@@ -11132,6 +11158,45 @@ ifn_device_backend ifn_cuda_device_backend(void) {
                                 .stream_destroy = ifn_am_device_cuda_ifn_device_cuda_local_stream_destroy,
                                 .sync = ifn_am_device_cuda_ifn_device_cuda_local_sync_stream,
                                 .copy = ifn_am_device_cuda_ifn_device_cuda_local_copy};
+}
+
+static int ifn_am_device_cuda_ifn_device_cuda_local_pinned_allocate(void *context, void **out, size_t n) {
+    (void)context;
+    return ifn_cuda_malloc_host_pinned(out, n, 0);
+}
+
+static int ifn_am_device_cuda_ifn_device_cuda_local_pinned_release(void *context, void *p) {
+    (void)context;
+    return ifn_cuda_free_host(p);
+}
+
+static int ifn_am_device_cuda_ifn_device_cuda_local_event_create(void *context, void **out) {
+    (void)context;
+    return ifn_cuda_event_create(out, 1);
+}
+
+static int ifn_am_device_cuda_ifn_device_cuda_local_event_destroy(void *context, void *p) {
+    (void)context;
+    return ifn_cuda_event_destroy(p);
+}
+
+static int ifn_am_device_cuda_ifn_device_cuda_local_event_record(void *context, void *event, void *stream) {
+    (void)context;
+    return ifn_cuda_event_record(event, stream);
+}
+
+static int ifn_am_device_cuda_ifn_device_cuda_local_event_wait(void *context, void *event) {
+    (void)context;
+    return ifn_cuda_event_sync(event);
+}
+
+ifn_completion_backend ifn_cuda_completion_backend(void) {
+    return (ifn_completion_backend){.pinned_allocate = ifn_am_device_cuda_ifn_device_cuda_local_pinned_allocate,
+                                    .pinned_release = ifn_am_device_cuda_ifn_device_cuda_local_pinned_release,
+                                    .event_create = ifn_am_device_cuda_ifn_device_cuda_local_event_create,
+                                    .event_destroy = ifn_am_device_cuda_ifn_device_cuda_local_event_destroy,
+                                    .event_record = ifn_am_device_cuda_ifn_device_cuda_local_event_record,
+                                    .event_wait = ifn_am_device_cuda_ifn_device_cuda_local_event_wait};
 }
 
 

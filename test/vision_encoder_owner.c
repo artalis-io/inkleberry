@@ -218,10 +218,8 @@ int main(int argc, char **argv) {
                 IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) ==
                           IFN_INVALID_ARGUMENT);
                 if (profile == IFN_VISION_FP32) {
-                    ifn_gpu_weights weights = {0};
-                    weights.backend = backend.memory;
                     ifn_session session = {0};
-                    session.weights = &weights;
+                    session.device.backend = backend.memory;
                     session.allocator = owner->allocator;
                     session.stream = owner->stream;
                     atomic_init(&session.cancelled, false);
@@ -230,6 +228,10 @@ int main(int argc, char **argv) {
                     ifn_decode_options options = IFN_DECODE_OPTIONS_INIT;
                     IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
                                                           &options) == IFN_OK);
+                    session.device.ordinal = 1;
+                    IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
+                                                          &options) == IFN_INVALID_ARGUMENT);
+                    session.device.ordinal = 0;
                     session.config.use_graphs = 1;
                     IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
                                                           &options) == IFN_UNSUPPORTED);

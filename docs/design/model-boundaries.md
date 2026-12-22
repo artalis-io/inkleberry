@@ -306,3 +306,22 @@ precision and draft configuration before allocating the owner.
 
 This split leaves kernel launches, graph capture, pinned memory, events and
 Small placement with their existing owners. It adds no public backend API.
+
+## C14 session device ownership
+
+Mini copies its device callbacks and ordinal into the session while holding
+the weight image lock. The session retains that image until final teardown,
+including cleanup retries, so the borrowed callback context remains valid.
+Host-only layout planning needs no device binding. The session owns its stream,
+arena, pinned results and completion event. Batch lanes and the vision handoff
+use the session binding. The vision encoder keeps its own allocation owner.
+
+Only sessions with draft support bind completion callbacks. CUDA allocates
+unmapped pinned memory and disables event timing. Adaptive decoding records
+completion after verification, launches the next draft, then waits for the
+recorded event. A stream synchronization here would also wait for the next
+draft. Draining outstanding work still synchronizes the stream. Failed
+releases retain their handles and the stream for a later destroy attempt.
+
+Graph capture, asynchronous kernel inputs, cuBLAS and the model-specific
+execution schedule remain private to the executor. The public ABI is unchanged.
