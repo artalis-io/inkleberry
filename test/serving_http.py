@@ -115,6 +115,21 @@ class Http(unittest.TestCase):
             time.sleep(.005)
         self.fail('Jobs did not retire: ' + repr(values))
 
+    def test_model_sampling_ceiling(self):
+        headers = {'x-api-key': 'test-key', 'anthropic-version': '2023-06-01'}
+        for mode, limit in [(None, 200058), ('IFN_HTTP_TEST_LARGE_VOCAB', 262148),
+                            ('IFN_HTTP_TEST_LEGACY_SIZE', 200058)]:
+            if mode:
+                self.stop()
+                self.start(**{mode: '1'})
+            for k, expected in [(0, 200), (limit, 200), (limit + 1, 400),
+                                (2**32, 400), (-1, 400)]:
+                status, _, body = self.request(chat(max_tokens=32, top_k=k),
+                                               '/v1/messages', headers=headers)
+                self.assertEqual(status, expected, (mode, k, body))
+            self.assertEqual(self.metrics()['ifn_serving_jobs_admitted_total'], 2)
+            self.assertEqual(self.request(chat(top_k=1))[0], 400)
+
     def test_anthropic_messages_and_stream(self):
         headers = {'x-api-key': 'test-key', 'anthropic-version': '2023-06-01'}
         body = chat([dict(type='text', text='hel'), dict(type='text', text='lo')])

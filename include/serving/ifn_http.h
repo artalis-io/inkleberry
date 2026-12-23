@@ -10,6 +10,9 @@ extern "C" {
 #endif
 typedef struct ifn_http_server ifn_http_server;
 
+/* Compatibility default for hosts predating the sampling ceiling field. */
+#define IFN_HTTP_LEGACY_MAX_TOP_K 200058u
+
 /* Payload-free records. No principal, request header/body, generated content,
  * tool arguments or provider diagnostic strings are exposed to this sink. */
 enum { IFN_HTTP_ADMITTED, IFN_HTTP_REJECTED, IFN_HTTP_FINISHED };
@@ -104,7 +107,9 @@ typedef struct {
     const ifn_tool_image_api *images; /* optional; base must equal tools */
     uint64_t image_tokens;            /* 1..5184 cells when enabled; packaged default 512 */
     uint64_t context_tokens;          /* actual prepared worker capacity, not model marketing */
-
+    /* Messages sampling ceiling supplied by the model adapter. Zero and
+     * the previous record extent preserve the original 200058 limit. */
+    uint32_t max_top_k;
 } ifn_http_config;
 
 ifn_serving_status ifn_http_create(const ifn_http_config *, ifn_http_server **);

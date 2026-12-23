@@ -59,6 +59,82 @@ static uint32_t IFN_INFER_CALL ifn_conformance_emit(void *context, const ifn_inf
     return out->action;
 }
 
+typedef struct {
+    char text[8];
+    size_t used;
+    uint32_t action;
+} ifn_conformance_text;
+
+static uint32_t IFN_INFER_CALL ifn_conformance_render(void *ctx, const ifn_infer_event_v1 *event) {
+    ifn_conformance_text *out = ctx;
+    if (event->kind != IFN_EVENT_CONTENT || event->text.bytes != 1 || !event->text.data ||
+        event->sequence != out->used || out->used >= sizeof out->text - 1)
+        return IFN_CALLBACK_CANCEL;
+    out->text[out->used++] = *(const char *)event->text.data;
+    return out->action;
+}
+
+static int ifn_conformance_codec(ifn_infer_session *s, ifn_conformance_allocator *a,
+                                 int32_t vocabulary, const char *expected) {
+    ifn_infer_input_v1 in;
+    ifn_infer_request_config_v1 c;
+    IFN_INFER_INIT(in);
+    IFN_INFER_INIT(c);
+    IFN_CHECK(!ifn_api->defaults(IFN_DEFAULT_REQUEST, &c, NULL));
+    ifn_infer_request *r = NULL;
+    int32_t token = vocabulary;
+    in.kind = IFN_INPUT_TOKENS;
+    in.tokens = &token;
+    in.token_count = 1;
+    IFN_CHECK(ifn_api->request_create(s, &in, &c, &r, NULL) == IFN_INVALID_ARGUMENT && !r);
+    --token;
+    IFN_CHECK(!ifn_api->request_create(s, &in, &c, &r, NULL));
+    IFN_CHECK(!ifn_api->request_close(&r, NULL));
+    char prompt = 'c', stop = 'B';
+    ifn_infer_bytes span = {&stop, 1};
+    IFN_INFER_INIT(in);
+    in.kind = IFN_INPUT_RAW_TEXT;
+    in.text = (ifn_infer_bytes){&prompt, 1};
+    c.output_kind = IFN_OUTPUT_TEXT;
+    c.required_features = IFN_INFER_CAP_RAW_TEXT;
+    c.max_output_tokens = 7;
+    c.top_k = vocabulary + 1;
+    IFN_CHECK(ifn_api->request_create(s, &in, &c, &r, NULL) == IFN_INVALID_ARGUMENT && !r);
+    c.top_k = vocabulary;
+    const size_t live = a->live;
+    for (size_t i = 1; i <= 3; i++) {
+        a->fail = a->calls + i;
+        IFN_CHECK(ifn_api->request_create(s, &in, &c, &r, NULL) == IFN_OUT_OF_MEMORY && !r &&
+                  a->live == live);
+    }
+    a->fail = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        prompt = 'c';
+        stop = 'B';
+        if (i)
+            c.stops = (ifn_infer_array){&span, 1, sizeof span, 0};
+        IFN_CHECK(!ifn_api->request_create(s, &in, &c, &r, NULL));
+        prompt = 'z';
+        stop = 'Z';
+        ifn_conformance_text out = {.action = i == 2 ? IFN_CALLBACK_CANCEL : IFN_CALLBACK_CONTINUE};
+        ifn_status status = i == 2 ? IFN_CANCELLED : IFN_OK;
+        IFN_CHECK(ifn_api->request_run(r, ifn_conformance_render, &out, NULL) == status);
+        ifn_infer_result_v1 result;
+        IFN_INFER_INIT(result);
+        uint32_t finish = i == 2 ? IFN_FINISH_CANCELLED_V1
+                          : i    ? IFN_FINISH_STOP_STRING_V1
+                                 : IFN_FINISH_EOS_V1;
+        IFN_CHECK(!ifn_api->request_result(r, &result, NULL) && result.status == status &&
+                  result.finish_reason == finish);
+        size_t count = i == 2 ? 1 : strlen(expected) - (i ? 2 : 0);
+        IFN_CHECK(out.used == count && !memcmp(out.text, expected, count) &&
+                  result.content_bytes == count && result.generated_tokens == count + (i != 2) &&
+                  result.input_tokens == 1);
+        IFN_CHECK(!ifn_api->request_close(&r, NULL) && a->live == live);
+    }
+    return 0;
+}
+
 int main(void) {
     ifn_conformance_allocator a = {0};
     ifn_conformance_allocator b = {0};
@@ -215,6 +291,7 @@ int main(void) {
     stats = ifn_synthetic_observe(s);
     IFN_CHECK(stats.runs == 5 && stats.resets == 3 && stats.owned == prepared);
 
+    IFN_CHECK(!ifn_conformance_codec(s, &a, 262147, "CBA"));
     /* Failed reset poisons the owner. Its prepared sibling must seal without
      * touching the generator even when cancellation is already pending. */
     ifn_infer_request *sibling = NULL;
@@ -238,7 +315,7 @@ int main(void) {
     IFN_CHECK(!ifn_api->request_result(sibling, &discarded, NULL) &&
               discarded.status == IFN_GPU_ERROR && discarded.generated_tokens == 0 &&
               discarded.cancel_requested);
-    IFN_CHECK(!ifn_api->request_close(&sibling, NULL) && ifn_synthetic_observe(s).runs == 6);
+    IFN_CHECK(!ifn_api->request_close(&sibling, NULL) && ifn_synthetic_observe(s).runs == 9);
 
     ifn_synthetic_fail_close(s);
     ifn_infer_session *retained = s;
@@ -250,15 +327,17 @@ int main(void) {
     IFN_CHECK(!ifn_api->model_close(&m, NULL) && !m && !a.live);
     IFN_CHECK(!ifn_api->session_prepare(peer, NULL));
     IFN_CHECK(!ifn_api->request_create(peer, &in, &c, &r, NULL));
-    /* Seed one changes this same prompt's first output from 3 to 12. */
-    ifn_conformance_output next = {r, IFN_CALLBACK_CONTINUE, 0, false, 12};
+    /* Seed one changes this same prompt's first output from 3 to 9. */
+    ifn_conformance_output next = {r, IFN_CALLBACK_CONTINUE, 0, false, 9};
     IFN_CHECK(!ifn_api->request_run(r, ifn_conformance_emit, &next, NULL));
     IFN_CHECK(!next.invalid && next.seen == 6 && out.seen == 1);
     IFN_CHECK(!ifn_api->request_close(&r, NULL));
     IFN_CHECK(ifn_synthetic_observe(peer).runs == 1 && !ifn_synthetic_observe(peer).resets);
+    IFN_CHECK(!ifn_conformance_codec(peer, &b, 262148, "FEDCBA"));
     IFN_CHECK(!ifn_api->session_close(&peer, NULL) && !peer);
     IFN_CHECK(!ifn_api->model_close(&other, NULL) && !other && !b.live);
-    puts("Synthetic provider: ownership, progress, cancellation, EOS, reset, poisoning and close "
-         "retry passed");
+    puts(
+        "Synthetic provider: two vocabularies, text, stops, ownership, cancellation, EOS and close "
+        "retry passed");
     return 0;
 }

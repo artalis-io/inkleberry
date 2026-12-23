@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "infer_internal.h"
 #include "file_map.h"
+#include "mini_geometry.h"
 #include "sha256.h"
 #include <stdio.h>
 
@@ -155,7 +156,7 @@ static ifn_status ifn_infer_vision_validate(ifn_infer_session *s, const ifn_infe
         c->max_output_tokens > s->config.context_tokens - in->token_count)
         return IFN_INFER_CONTEXT_LIMIT;
     for (size_t i = 0; i < in->token_count; ++i)
-        if (in->tokens[i] < 0 || in->tokens[i] >= 200058)
+        if (in->tokens[i] < 0 || in->tokens[i] >= IFN_INKLING_VOCAB)
             return IFN_INVALID_ARGUMENT;
     return ifn_vision_validate_spans(in->tokens, (size_t)in->token_count, layout->spans,
                                      layout->count, cells, layout->count);

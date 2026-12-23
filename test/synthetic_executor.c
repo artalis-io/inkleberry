@@ -13,7 +13,7 @@ ifn_status ifn_synthetic_generate(ifn_infer_request *r, ifn_infer_generation *ru
         if (ifn_infer_request_cancelled(r))
             return IFN_CANCELLED;
         prepared->scratch =
-            (3u * prepared->scratch + (uint32_t)run->tokens[i]) % IFN_SYNTHETIC_VOCAB;
+            (3u * prepared->scratch + (uint32_t)run->tokens[i]) % prepared->vocabulary;
         ifn_infer_request_prefilled(r, i + 1);
     }
     for (size_t i = 0; i < run->max_output_tokens; ++i) {

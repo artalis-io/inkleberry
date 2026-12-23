@@ -6,7 +6,7 @@
 
 /* Borrowed under the session gate for one call. No prompt or callback storage. */
 typedef struct {
-    uint32_t seed, scratch;
+    uint32_t seed, vocabulary, scratch;
     unsigned runs, resets;
 } ifn_synthetic_state;
 

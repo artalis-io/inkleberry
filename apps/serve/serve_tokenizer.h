@@ -20,6 +20,7 @@ typedef struct {
 
 typedef struct ifn_serve_adapter {
     const char *format_id;
+    uint32_t max_top_k;
     /* On failure the output is empty. No GPU work or provider calls. */
     ifn_status (*open)(const ifn_serve_options *, const char *tokenizer_sha256, ifn_serve_io *);
 } ifn_serve_adapter;
