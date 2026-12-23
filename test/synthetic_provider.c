@@ -4,8 +4,8 @@
 #include "infer_lifecycle.h"
 
 #define IFN_SYNTHETIC_CAPS                                                                         \
-    (IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS |        \
-     IFN_INFER_CAP_MEMORY_PLAN)
+    (IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_RAW_TOKEN_IO |               \
+     IFN_INFER_CAP_PREFILL_PROGRESS | IFN_INFER_CAP_MEMORY_PLAN)
 static const char ifn_synthetic_profile[] = "synthetic-countdown";
 static atomic_flag ifn_synthetic_owner = ATOMIC_FLAG_INIT;
 
@@ -185,7 +185,8 @@ static ifn_status ifn_synthetic_model_info(ifn_infer_model *m, ifn_infer_model_i
                                  .supported_features = IFN_SYNTHETIC_CAPS,
                                  .enabled_features =
                                      m->state == IFN_HANDLE_READY ? IFN_SYNTHETIC_CAPS : 0,
-                                 .max_context_tokens = 8,
+                                 .max_context_tokens = 64,
+                                 .max_messages = 1,
                                  .max_input_bytes = 1,
                                  .max_stops = 1,
                                  .max_stop_bytes = 1,
@@ -193,6 +194,17 @@ static ifn_status ifn_synthetic_model_info(ifn_infer_model *m, ifn_infer_model_i
                                  .model_id = ifn_infer_text("countdown"),
                                  .resolved_device_id = ifn_infer_text("host"),
                                  .resolved_weight_profile = ifn_infer_text("seed")};
+    /* Fixed test identities for two validated built-in inventories. */
+    const ifn_synthetic_weights *weights = &((ifn_synthetic_model *)m)->weights;
+    if (m->state == IFN_HANDLE_READY && !weights->initial[0]) {
+        v.fingerprint_verified = 1;
+        v.tokenizer_id =
+            ifn_infer_text("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        v.artifact_fingerprint = ifn_infer_text(
+            weights->coefficients[1] == 1
+                ? "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                : "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
+    }
     ifn_infer_unlock(&m->busy);
     return ifn_synthetic_reply(e, ifn_infer_output(out, &v, sizeof v));
 }
@@ -216,7 +228,8 @@ static ifn_status ifn_synthetic_session_create(ifn_infer_model *m,
     ifn_status rc = ifn_infer_input(c, sizeof *c);
     if (rc)
         return ifn_synthetic_reply(e, rc);
-    if (c->context_tokens != 8 || !ifn_infer_equal(c->execution_profile, ifn_synthetic_profile) ||
+    if ((c->context_tokens != 8 && c->context_tokens != 64) ||
+        !ifn_infer_equal(c->execution_profile, ifn_synthetic_profile) ||
         ifn_infer_no_extensions(c->extensions))
         return ifn_synthetic_reply(e, IFN_UNSUPPORTED);
     if (!ifn_infer_lock(&m->busy))
@@ -224,7 +237,7 @@ static ifn_status ifn_synthetic_session_create(ifn_infer_model *m,
     rc = ifn_infer_attach_session_locked(m, c, sizeof(ifn_synthetic_session), out);
     if (!rc) {
         (*out)->profile = ifn_synthetic_profile;
-        (*out)->config.context_tokens = 8;
+        (*out)->config.context_tokens = c->context_tokens;
     }
     ifn_infer_unlock(&m->busy);
     return ifn_synthetic_reply(e, rc);
@@ -411,17 +424,32 @@ static ifn_status ifn_synthetic_encode(ifn_infer_request *r, const ifn_infer_inp
         rc = ifn_infer_input(c, sizeof *c);
     if (rc)
         return rc;
-    if (in->reserved || in->tokens || in->token_count || ifn_infer_no_extensions(in->messages) ||
-        !in->text.data || in->text.bytes != limits.max_input || c->reserved ||
-        !c->max_output_tokens || c->max_event_bytes < 4 || c->max_event_bytes > 65536 ||
-        !(c->top_p > 0 && c->top_p <= 1) || c->top_k < 0 || (uint32_t)c->top_k > limits.vocabulary)
+    ifn_infer_bytes prompt = in->text;
+    if (in->kind == IFN_INPUT_CHAT) {
+        if (prompt.data || prompt.bytes || in->messages.count != 1 || !in->messages.data ||
+            in->messages.stride != sizeof(ifn_infer_message_v1) || in->messages.reserved)
+            return IFN_INVALID_ARGUMENT;
+        ifn_infer_message_v1 m;
+        memcpy(&m, in->messages.data, sizeof m);
+        if (m.hdr.struct_size != sizeof m || m.hdr.flags || m.role != IFN_ROLE_USER ||
+            m.content_present != 1 || m.name.data || m.name.bytes || m.reasoning.data ||
+            m.reasoning.bytes)
+            return IFN_UNSUPPORTED;
+        prompt = m.content;
+    } else if (ifn_infer_no_extensions(in->messages))
+        return IFN_INVALID_ARGUMENT;
+    if (in->reserved || in->tokens || in->token_count || !prompt.data ||
+        prompt.bytes != limits.max_input || c->reserved || !c->max_output_tokens ||
+        c->max_event_bytes < 4 || c->max_event_bytes > 65536 || !(c->top_p > 0 && c->top_p <= 1) ||
+        c->top_k < 0 || (uint32_t)c->top_k > limits.vocabulary)
         return IFN_INVALID_ARGUMENT;
     if (c->output_kind != IFN_OUTPUT_TEXT || c->temperature != 0 || c->output_flags ||
         c->history_policy || c->cache_scope.data || c->cache_scope.bytes ||
         ifn_infer_no_extensions(c->extensions) ||
-        (c->required_features & ~(IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_PREFILL_PROGRESS)))
+        (c->required_features &
+         ~(IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_PREFILL_PROGRESS)))
         return IFN_UNSUPPORTED;
-    char letter = *(const char *)in->text.data;
+    char letter = *(const char *)prompt.data;
     if (letter < 'a' || letter > 'z')
         return IFN_INVALID_ARGUMENT;
     char stop = 0;
@@ -459,17 +487,19 @@ static ifn_status ifn_synthetic_create(ifn_infer_session *s, const ifn_infer_inp
                                        const ifn_infer_request_config_v1 *c, ifn_infer_request **r,
                                        ifn_infer_error_v1 *e) {
     uint32_t vocabulary = s ? ((ifn_synthetic_model *)s->model)->weights.initial[1] : 0;
-    if (in && in->hdr.struct_size >= sizeof *in && in->kind == IFN_INPUT_RAW_TEXT)
+    if (in && in->hdr.struct_size >= sizeof *in &&
+        (in->kind == IFN_INPUT_RAW_TEXT || in->kind == IFN_INPUT_CHAT))
         return ifn_infer_request_build(s, in, c, r, e, (ifn_infer_input_limits){1, vocabulary},
                                        ifn_synthetic_encode);
     return ifn_infer_request_create_tokens(s, in, c, vocabulary, r, e);
 }
 
+const ifn_infer_executor ifn_synthetic_executor = {
+    .generate = ifn_synthetic_generate, .reset = ifn_synthetic_reset, .seal_poisoned = true};
+
 static ifn_status ifn_synthetic_run(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context,
                                     ifn_infer_error_v1 *e) {
-    const ifn_infer_executor executor = {
-        .generate = ifn_synthetic_generate, .reset = ifn_synthetic_reset, .seal_poisoned = true};
-    return ifn_infer_request_execute(r, emit, context, e, &executor);
+    return ifn_infer_request_execute(r, emit, context, e, &ifn_synthetic_executor);
 }
 
 static ifn_status ifn_synthetic_query(uint64_t id, uint32_t version, const void **out,

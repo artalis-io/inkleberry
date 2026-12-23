@@ -220,8 +220,8 @@ endif
 
 # Sixth lifecycle: actual composition-root startup and fail-closed ownership.
 ifneq ($(IFN_WINDOWS),1)
-$(BUILD_DIR)/formal-startup$(EXE): apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h test/formal_startup.c test/formal_http_flow.c test/serving_provider.h apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_startup.c apps/serve/serve_options.c apps/serve/serve_log.c apps/serve/serve_tokenizer.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+$(BUILD_DIR)/formal-startup$(EXE): apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h test/formal_startup.c test/formal_http_flow.c test/serving_provider.h apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_profiles.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,test/formal_startup.c apps/serve/serve_options.c apps/serve/serve_profiles.c apps/serve/serve_log.c apps/serve/serve_tokenizer.c $(BUILD_DIR)/serving-yyjson.o $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
 .PHONY: formal-startup-data-check formal-startup-check
 formal-startup-data-check: $(BUILD_DIR)/formal-startup$(EXE)
 	$(PYTHON) tools/formal/startup.py --driver $(BUILD_DIR)/formal-startup$(EXE)
@@ -665,6 +665,24 @@ $(BUILD_DIR)/architecture-conformance$(EXE): $(IFN_CONFORMANCE_SOURCES) $(BUILD_
 architecture-conformance-check: $(BUILD_DIR)/architecture-conformance$(EXE)
 	$(BUILD_DIR)/architecture-conformance$(EXE)
 check: architecture-conformance-check
+
+ifneq ($(IFN_WINDOWS),1)
+# Same CLI, worker and HTTP stack. Only the linked profile table and loaded provider differ.
+IFN_COMPOSITION_HOST = apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_log.c test/synthetic_profiles.c
+IFN_COMPOSITION_LIBS = $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
+IFN_COMPOSITION_PROVIDER = $(IFN_CONFORMANCE_SOURCES) test/synthetic_executor.c test/synthetic_module.c
+$(BUILD_DIR)/composition-host: $(IFN_COMPOSITION_HOST) apps/serve/serve_options.h apps/serve/serve_log.h apps/serve/serve_tokenizer.h include/ifn_version.h $(IFN_COMPOSITION_LIBS)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,$(IFN_COMPOSITION_HOST) $(IFN_COMPOSITION_LIBS),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+$(BUILD_DIR)/composition-provider.so: $(IFN_COMPOSITION_PROVIDER) test/synthetic_provider.h test/synthetic_executor.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(CC) $(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) -fPIC -fvisibility=hidden $(PLAIN_SHARED_FLAGS) $(IFN_COMPOSITION_PROVIDER) $(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) -o $@
+$(BUILD_DIR)/synthetic-backpressure: $(IFN_CONFORMANCE_SOURCES) test/synthetic_executor.c test/synthetic_backpressure.c test/synthetic_provider.h test/synthetic_executor.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/libinkleberry-serving.a
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) test/synthetic_executor.c test/synthetic_backpressure.c $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: provider-composition-check
+provider-composition-check: $(BUILD_DIR)/synthetic-backpressure $(BUILD_DIR)/composition-host $(BUILD_DIR)/composition-provider.so serving-native
+	$(BUILD_DIR)/synthetic-backpressure
+	$(PYTHON) test/provider_composition.py $(BUILD_DIR)/composition-host $(BUILD_DIR)/composition-provider.so $(BUILD_DIR)/inkleberry-serve$(EXE)
+service-package-check: provider-composition-check
+endif
 
 $(BUILD_DIR)/device-backend-test$(EXE): test/device_backend.c $(BUILD_DIR)/device_cuda.o $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),test/device_backend.c $(BUILD_DIR)/device_cuda.o,$(LDFLAGS),$@)

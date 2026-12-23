@@ -458,3 +458,33 @@ on the same session with the exact planned budgets.
 The fixture stays in the source test suite and outside runtime libraries
 and the generated distribution. Its host copies exercise ownership and
 rollback without device transfers or a production checkpoint format.
+
+## C20 serving composition rehearsal
+
+The POSIX server resolves a profile once through the table linked into
+the executable. [Production profiles](../../apps/serve/serve_profiles.c)
+retain the Mini and Small adapters, aliases and policy limits. The
+[test host](../../test/synthetic_profiles.c) links the same entry point,
+options, worker, lifecycle, HTTP and Keel transport with a single
+`countdown` profile. The production CLI rejects that name. Neither the
+profile nor the [test module](../../test/synthetic_module.c) ships in
+runtime archives.
+
+Run `make provider-composition-check` on POSIX. The
+[process test](../../test/provider_composition.py) passes a one-letter
+user message through a dynamically loaded provider. Fixed test identities
+exercise aggregate matching. They provide no checkpoint integrity evidence.
+A missing tensor and a mismatched identity must both fail before a port
+is announced. As in the [startup contract](../formal-startup.md), process
+exit fences partial startup. The test makes no cleanup claim for those exits.
+
+A pipe pauses the test worker after request creation and before generation.
+One termination signal closes admission while the admitted request finishes.
+A second signal exercises accepted cancellation. After a clean exit,
+a new process selects the other inventory. For prompt `c` its changed
+input coefficient yields `FEDCBA` in place of `CBA`.
+The [slow reader test](../../test/synthetic_backpressure.c) stops consumption
+at the serving ring, verifies the two retained bytes and cancellation of
+the third, then checks successful reuse and exactly one release per request.
+This is CPU lifecycle coverage. It does not measure TCP throughput, device
+lifetime or another checkpoint's numerical behavior.
