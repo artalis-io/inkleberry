@@ -4,13 +4,14 @@
 #include "infer_lifecycle.h"
 
 #define IFN_SYNTHETIC_CAPS                                                                         \
-    (IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS | IFN_INFER_CAP_MEMORY_PLAN)
+    (IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS |        \
+     IFN_INFER_CAP_MEMORY_PLAN)
 static const char ifn_synthetic_profile[] = "synthetic-countdown";
 static atomic_flag ifn_synthetic_owner = ATOMIC_FLAG_INIT;
 
 typedef struct {
     ifn_infer_model base;
-    uint32_t seed;
+    uint32_t seed, vocabulary;
 } ifn_synthetic_model;
 
 typedef struct {
@@ -105,8 +106,11 @@ static ifn_status ifn_synthetic_load(ifn_infer_model *m, const ifn_infer_source_
     ifn_status rc = m->state == IFN_HANDLE_CREATED
                         ? ifn_synthetic_source(src, &((ifn_synthetic_model *)m)->seed)
                         : IFN_INFER_INVALID_STATE;
-    if (!rc)
+    if (!rc) {
+        ifn_synthetic_model *model = (ifn_synthetic_model *)m;
+        model->vocabulary = IFN_SYNTHETIC_VOCAB + model->seed;
         m->state = IFN_HANDLE_READY;
+    }
     ifn_infer_unlock(&m->busy);
     return ifn_infer_error(e, rc, IFN_STAGE_LOAD, rc ? "load failed" : NULL);
 }
@@ -123,6 +127,10 @@ static ifn_status ifn_synthetic_model_info(ifn_infer_model *m, ifn_infer_model_i
                                  .enabled_features =
                                      m->state == IFN_HANDLE_READY ? IFN_SYNTHETIC_CAPS : 0,
                                  .max_context_tokens = 8,
+                                 .max_input_bytes = 1,
+                                 .max_stops = 1,
+                                 .max_stop_bytes = 1,
+                                 .max_event_bytes = 65536,
                                  .model_id = ifn_infer_text("countdown"),
                                  .resolved_device_id = ifn_infer_text("host"),
                                  .resolved_weight_profile = ifn_infer_text("seed")};
@@ -194,7 +202,8 @@ static ifn_status ifn_synthetic_prepare(ifn_infer_session *s, ifn_infer_error_v1
             rc = IFN_OUT_OF_MEMORY;
         } else {
             *owner->prepared =
-                (ifn_synthetic_state){.seed = ((ifn_synthetic_model *)s->model)->seed};
+                (ifn_synthetic_state){.seed = ((ifn_synthetic_model *)s->model)->seed,
+                                      .vocabulary = ((ifn_synthetic_model *)s->model)->vocabulary};
             s->state = IFN_HANDLE_READY;
         }
     }
@@ -259,10 +268,102 @@ static ifn_status ifn_synthetic_close(ifn_infer_session **s, ifn_infer_error_v1 
     return ifn_infer_release_session(s, e, ifn_synthetic_cleanup);
 }
 
+/* A one-letter test codec. Lowercase input selects the countdown start.
+ * Render uppercase letters and suppress a matching optional stop. */
+typedef struct {
+    char stop;
+    bool stopped;
+} ifn_synthetic_text;
+
+static int ifn_synthetic_push(ifn_infer_request *r, int32_t token) {
+    if (!token)
+        return 0;
+    ifn_synthetic_text *text = r->render_state;
+    char c = (char)('A' + (token - 1) % 26);
+    if (c == text->stop) {
+        text->stopped = true;
+        return 0;
+    }
+    return ifn_infer_request_text_event(r, IFN_EVENT_CONTENT, &c, 1);
+}
+
+static ifn_status ifn_synthetic_finish(ifn_infer_request *r) {
+    (void)r;
+    return IFN_OK;
+}
+
+static void ifn_synthetic_describe(ifn_infer_request *r) {
+    const ifn_synthetic_text *text = r->render_state;
+    if (!r->result.status && text->stopped)
+        r->result.finish_reason = IFN_FINISH_STOP_STRING_V1;
+}
+
+static void ifn_synthetic_release(ifn_infer_request *r) {
+    ifn_infer_free(&r->allocator, r->render_state);
+}
+
+static ifn_status ifn_synthetic_encode(ifn_infer_request *r, const ifn_infer_input_v1 *in,
+                                       const ifn_infer_request_config_v1 *c,
+                                       ifn_infer_input_limits limits) {
+    static const ifn_infer_renderer renderer = {ifn_synthetic_push, ifn_synthetic_finish,
+                                                ifn_synthetic_describe, ifn_synthetic_release};
+    ifn_status rc = ifn_infer_input(in, sizeof *in);
+    if (!rc)
+        rc = ifn_infer_input(c, sizeof *c);
+    if (rc)
+        return rc;
+    if (in->reserved || in->tokens || in->token_count || ifn_infer_no_extensions(in->messages) ||
+        !in->text.data || in->text.bytes != limits.max_input || c->reserved ||
+        !c->max_output_tokens || c->max_event_bytes < 4 || c->max_event_bytes > 65536 ||
+        !(c->top_p > 0 && c->top_p <= 1) || c->top_k < 0 || (uint32_t)c->top_k > limits.vocabulary)
+        return IFN_INVALID_ARGUMENT;
+    if (c->output_kind != IFN_OUTPUT_TEXT || c->temperature != 0 || c->output_flags ||
+        c->history_policy || c->cache_scope.data || c->cache_scope.bytes ||
+        ifn_infer_no_extensions(c->extensions) ||
+        (c->required_features & ~(IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_PREFILL_PROGRESS)))
+        return IFN_UNSUPPORTED;
+    char letter = *(const char *)in->text.data;
+    if (letter < 'a' || letter > 'z')
+        return IFN_INVALID_ARGUMENT;
+    char stop = 0;
+    if (c->stops.count) {
+        if (c->stops.count != 1 || !c->stops.data || c->stops.reserved ||
+            c->stops.stride < sizeof(ifn_infer_bytes))
+            return IFN_INVALID_ARGUMENT;
+        ifn_infer_bytes span;
+        memcpy(&span, c->stops.data, sizeof span);
+        if (span.bytes != 1 || !span.data)
+            return IFN_INVALID_ARGUMENT;
+        stop = *(const char *)span.data;
+        if (stop < 'A' || stop > 'Z')
+            return IFN_INVALID_ARGUMENT;
+    } else if (ifn_infer_no_extensions(c->stops))
+        return IFN_INVALID_ARGUMENT;
+    r->config = *c;
+    r->config.stops = (ifn_infer_array){0};
+    size_t capacity;
+    rc = ifn_infer_request_reserve_tokens(r, &capacity);
+    if (rc)
+        return rc;
+    r->tokens[0] = letter - 'a' + 1;
+    r->token_count = 1;
+    ifn_synthetic_text *text = ifn_infer_alloc(&r->allocator, sizeof *text);
+    if (!text)
+        return IFN_OUT_OF_MEMORY;
+    *text = (ifn_synthetic_text){.stop = stop};
+    r->render_state = text;
+    r->renderer = &renderer;
+    return IFN_OK;
+}
+
 static ifn_status ifn_synthetic_create(ifn_infer_session *s, const ifn_infer_input_v1 *in,
                                        const ifn_infer_request_config_v1 *c, ifn_infer_request **r,
                                        ifn_infer_error_v1 *e) {
-    return ifn_infer_request_create_tokens(s, in, c, IFN_SYNTHETIC_VOCAB, r, e);
+    uint32_t vocabulary = s ? ((ifn_synthetic_model *)s->model)->vocabulary : 0;
+    if (in && in->hdr.struct_size >= sizeof *in && in->kind == IFN_INPUT_RAW_TEXT)
+        return ifn_infer_request_build(s, in, c, r, e, (ifn_infer_input_limits){1, vocabulary},
+                                       ifn_synthetic_encode);
+    return ifn_infer_request_create_tokens(s, in, c, vocabulary, r, e);
 }
 
 static ifn_status ifn_synthetic_run(ifn_infer_request *r, ifn_infer_emit_fn emit, void *context,
@@ -318,12 +419,11 @@ void ifn_synthetic_fail_close(ifn_infer_session *s) {
     ((ifn_synthetic_session *)s)->fail_close = true;
 }
 
-/* C16 controls for the ordinary Inkling path and invalid vocabulary sizes. */
+/* C16 controls for invalid vocabulary sizes. */
 int ifn_synthetic_check_admission(ifn_infer_session *s, const ifn_infer_input_v1 *in,
                                   const ifn_infer_request_config_v1 *c) {
     ifn_infer_request *r = NULL;
-    return ifn_infer_request_create(s, in, c, &r, NULL) == IFN_INVALID_ARGUMENT && !r &&
-           ifn_infer_request_create_tokens(s, in, c, 0, &r, NULL) == IFN_INVALID_ARGUMENT && !r &&
+    return ifn_infer_request_create_tokens(s, in, c, 0, &r, NULL) == IFN_INVALID_ARGUMENT && !r &&
            ifn_infer_request_create_tokens(s, in, c, UINT32_MAX, &r, NULL) ==
                IFN_INVALID_ARGUMENT &&
            !r;

@@ -190,6 +190,16 @@ int main(void) {
     IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_INFER_CONTEXT_LIMIT &&
               !current);
     c.max_output_tokens = 2;
+    c.top_k = 200059;
+    IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_INVALID_ARGUMENT && !current);
+    c.top_k = 200058;
+    id = 200058;
+    IFN_CHECK(api->request_create(s, &in, &c, &current, NULL) == IFN_INVALID_ARGUMENT && !current);
+    id = 200057;
+    IFN_CHECK(!api->request_create(s, &in, &c, &current, NULL));
+    IFN_CHECK(!api->request_close(&current, NULL) && !s->children);
+    id = 42;
+    c.top_k = 0;
     static int32_t long_prompt[8193];
     in.tokens = long_prompt;
     in.token_count = 8193;

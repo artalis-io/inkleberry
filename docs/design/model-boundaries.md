@@ -405,3 +405,34 @@ share its storage contract. Common handles still carry Inkling tokenizer,
 weight configuration and vision fields. The provider implementation still
 links shared input and vision code. A standalone tokenizer and minimal link
 closure are separate work.
+
+## C18 provider input and output policy
+
+[Request construction](../../src/infer/infer_request.c) holds the session
+gate while a provider prepares owned input. The shared code checks token
+storage and copies raw IDs against the supplied vocabulary. It also owns
+event ordering, cancellation, terminal results and cleanup. Raw token and
+discard output bypass text rendering. A text provider installs a static
+renderer and request-owned state. Rendering finishes before the cancellation
+seal. The renderer can report stop or EOS on success and releases its state
+on rollback or close.
+
+[Inkling I/O](../../src/infer/infer_inkling_io.c) owns text and chat encoding,
+profile and extension selection, vision admission and stream rendering.
+Mini and Small continue to share that codec. Small retains its separate
+input bounds and greedy policy. The public inference v1 table is unchanged.
+
+The conformance executable links foundation and platform support directly
+with common inference code. Its link omits the host archive, Inkling codec,
+vision implementation, CPU decoder and native engine. The client uses two
+test vocabularies of 262147 and 262148 IDs. A one-letter test codec maps
+lowercase input to an uppercase countdown with zero as EOS. The tests
+mutate the caller's prompt and stop byte after creation and check emitted
+bytes, usage, stop suppression, cancellation and allocation rollback.
+The internal handle declarations still refer to Inkling data types.
+
+The HTTP Messages parser uses the serving adapter's top-k ceiling.
+Both Inkling profiles set 200058. A zero ceiling or the previous HTTP
+configuration extent preserves this default. The ceiling applies only
+where the wire protocol already allows top-k. Providers independently
+validate request options.

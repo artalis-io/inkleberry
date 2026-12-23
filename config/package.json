@@ -166,6 +166,7 @@
     "src/infer/infer_lifecycle.h",
     "src/infer/infer_model.c",
     "src/infer/infer_request.c",
+    "src/infer/infer_inkling_io.c",
     "src/infer/infer_session.c",
     "src/model/inkling.c",
     "src/model/inkling.h",

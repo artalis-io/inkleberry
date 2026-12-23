@@ -33,7 +33,8 @@ int main(int argc, char **argv) {
     ifn_serve_options_defaults(&opts);
     opts.model = argv[1];
     const ifn_serve_adapter *adapter = opts.profile->model->adapter;
-    assert(adapter && !strcmp(adapter->format_id, "inkling-safetensors"));
+    assert(adapter && adapter->max_top_k == 200058 &&
+           !strcmp(adapter->format_id, "inkling-safetensors"));
     ifn_serve_io io;
     opts.tools = 1;
     assert(adapter->open(&opts, argv[3], &io) == IFN_OK);

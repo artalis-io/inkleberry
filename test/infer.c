@@ -415,6 +415,26 @@ static int ifn_infer_local_invalid_inputs(void) {
                           ifn_infer_local_api->session_prepare(s, NULL) == IFN_OK);
     ifn_infer_request *r = (void *)1;
     ifn_infer_request_config_v1 bad = ifn_infer_local_rc;
+    /* The synthetic provider accepts these two IDs. Inkling still rejects
+     * an out-of-domain token and its image placeholder without image input. */
+    const int32_t rejected[] = {262146, 200054, 200058};
+    for (size_t i = 0; i < sizeof rejected / sizeof rejected[0]; ++i) {
+        ifn_infer_input_v1 raw = ifn_infer_local_input;
+        raw.tokens = &rejected[i];
+        raw.token_count = 1;
+        IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &raw, &bad, &r, NULL) ==
+                                  IFN_INVALID_ARGUMENT &&
+                              !r);
+    }
+    bad.top_k = 200059;
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &ifn_infer_local_input, &bad, &r,
+                                                              NULL) == IFN_INVALID_ARGUMENT &&
+                          !r);
+    bad.top_k = 200058;
+    IFN_INFER_LOCAL_CHECK(
+        !ifn_infer_local_api->request_create(s, &ifn_infer_local_input, &bad, &r, NULL));
+    IFN_INFER_LOCAL_CHECK(!ifn_infer_local_api->request_close(&r, NULL));
+    bad = ifn_infer_local_rc;
     bad.max_output_tokens = UINT64_MAX;
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->request_create(s, &ifn_infer_local_input, &bad, &r,
                                                               NULL) == IFN_INFER_CONTEXT_LIMIT &&

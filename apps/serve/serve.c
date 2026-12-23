@@ -482,6 +482,7 @@ int main(int argc, char **argv) {
     config.transport.tick_ms = 5;
     config.network = ifn_transport_keel_api(); /* The only concrete-backend selection. */
     config.model_alias = options.profile->model->alias;
+    config.max_top_k = options.profile->model->adapter->max_top_k;
     config.request_namespace = request_namespace;
     config.build_id = options.build_id;
     if (!config.build_id)

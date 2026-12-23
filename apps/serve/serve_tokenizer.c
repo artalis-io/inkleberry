@@ -198,4 +198,5 @@ static ifn_status ifn_serve_inkling_open(const ifn_serve_options *options, const
     return IFN_OK;
 }
 
-const ifn_serve_adapter ifn_serve_inkling = {"inkling-safetensors", ifn_serve_inkling_open};
+const ifn_serve_adapter ifn_serve_inkling = {
+    .format_id = "inkling-safetensors", .max_top_k = 200058u, .open = ifn_serve_inkling_open};
