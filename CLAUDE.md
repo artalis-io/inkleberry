@@ -65,7 +65,7 @@ profile. An HTTP request cannot switch weights.
   executor own numerical execution and GPU retirement. Keep model geometry,
   quantization, CUDA kernels, and transport orthogonal.
 - Use the generic transport v-table. The supplied Keel backend is pinned at
-  3.6.4 and concrete network types belong in its adapter. Model-specific tool
+  3.6.9 and concrete network types belong in its adapter. Model-specific tool
   framing stays in its own adapter. OpenAI and Anthropic wire formatting share
   the same serving lifecycle. [Project map](docs/project-structure.md)
 - Use the `ifn_` / `IFN_` namespace for project-owned native symbols. Use

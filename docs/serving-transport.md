@@ -41,19 +41,19 @@ operation. A reserved core terminal is independent of network buffering.
 
 The initial adapter binds loopback only and uses HTTP/1.1 readiness backends. No
 TLS/authentication deployment or HTTP/2 support is implied. Sequential keep-alive
-is supported; Keel 3.6.4 deliberately does not support HTTP/1.1 pipelining and
+is supported; Keel 3.6.9 deliberately does not support HTTP/1.1 pipelining and
 closes safely after the first response when pipelined input is detected. External listening
 requires a separately reviewed authentication/deployment policy.
 
 ## Keel pin
 
-Keel **3.6.4**, tag `v3.6.4`, commit
-`ecc943fae1c05c120c5cab9b00c3a0b28e1b9f2a`, MIT.
+Keel **3.6.9**, tag `v3.6.9`, commit
+`f3dc96c5f37b6d4151e4b79368e0dd5ee95adf9b`, MIT.
 The unmodified vendored build subset includes upstream tests because upstream
 Make validates its curated test inventory while parsing even a library-only build.
 Build through upstream Make; do not copy its source/build graph into this project.
 The dependency can be updated without changing the generic transport contract or
-inference build. Atomic stream admission and writable callbacks are public 3.6.4
+inference build. Atomic stream admission and writable callbacks are public 3.6.9
 APIs; do not rely on later local-main additions such as HTTP/2 close hooks.
 
 ## Build and run

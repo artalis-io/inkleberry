@@ -6,8 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <limits.h>
-#if KL_VERSION_NUMBER != 30604
-#error "This adapter is qualified against pinned Keel 3.6.4"
+#if KL_VERSION_NUMBER != 30609
+#error "This adapter requires pinned Keel 3.6.9"
 #endif
 #include <string.h>
 
@@ -337,7 +337,7 @@ static void ifn_keel_destroy(ifn_transport **pointer) {
 static ifn_transport_status ifn_keel_create(const ifn_transport_config *c, ifn_transport **out) {
     if (out)
         *out = NULL;
-    if (strcmp(kl_version(), "3.6.4"))
+    if (strcmp(kl_version(), "3.6.9"))
         return IFN_TRANSPORT_ERROR;
     if (!c || !out || c->struct_size != sizeof *c || !c->bind_address ||
         (strcmp(c->bind_address, "127.0.0.1") && strcmp(c->bind_address, "::1")) || !c->now_ns ||
@@ -521,7 +521,7 @@ const ifn_transport_api_v1 *ifn_transport_keel_api(void) {
                                              .major = 1,
                                              .minor = 1,
                                              .backend = "artalis.keel",
-                                             .version = "3.6.4",
+                                             .version = "3.6.9",
                                              .create = ifn_keel_create,
                                              .run = ifn_keel_run,
                                              .port = ifn_keel_port,

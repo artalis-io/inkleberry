@@ -21,8 +21,8 @@ do not link `eval/` into a server or automatically execute client-requested tool
 
 ## Dependency and capability baseline
 
-Implemented with [Keel v3.6.4](https://github.com/artalis-io/keel/releases/tag/v3.6.4),
-commit `ecc943fae1c05c120c5cab9b00c3a0b28e1b9f2a`, MIT, pinned with per-file
+Implemented with [Keel v3.6.9](https://github.com/artalis-io/keel/releases/tag/v3.6.9),
+commit `f3dc96c5f37b6d4151e4b79368e0dd5ee95adf9b`, MIT, pinned with per-file
 checksums. The network adapter exclusively owns Keel objects and includes.
 The protocol/coordinator uses an injected `ifn_transport_api_v1` table; neither
 it nor the lifecycle core depends on Keel types or operations. Independent

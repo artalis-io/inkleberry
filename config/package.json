@@ -653,6 +653,7 @@
     "vendor/keel/tests/protocols/http/test_http_client_stream.c",
     "vendor/keel/tests/protocols/http/test_http_connection.c",
     "vendor/keel/tests/protocols/http/test_http_cors.c",
+    "vendor/keel/tests/protocols/http/test_http_file_tail.c",
     "vendor/keel/tests/protocols/http/test_http_integration.c",
     "vendor/keel/tests/protocols/http/test_http_multipart_stream.c",
     "vendor/keel/tests/protocols/http/test_http_overflow.c",
