@@ -655,9 +655,12 @@ sanitize: spec-graph-owner-sanitize
 $(BUILD_DIR)/synthetic-executor.o: test/synthetic_executor.c test/synthetic_executor.h src/infer/infer_executor.h $(PUBLIC_HEADERS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(filter-out $(PRIVATE_CPPFLAGS),$(CPPFLAGS)) -Isrc/infer $(CFLAGS) $(WARNFLAGS),$<,$@)
 
-IFN_CONFORMANCE_SOURCES = test/architecture_conformance.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c src/infer/infer_vision.c
-$(BUILD_DIR)/architecture-conformance$(EXE): $(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/synthetic-executor.o $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/synthetic-executor.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+$(BUILD_DIR)/architecture-client.o: test/architecture_conformance.c test/synthetic_provider.h $(PUBLIC_HEADERS) $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(filter-out $(PRIVATE_CPPFLAGS),$(CPPFLAGS)) $(CFLAGS) $(WARNFLAGS),$<,$@)
+
+IFN_CONFORMANCE_SOURCES = test/synthetic_provider.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c src/infer/infer_vision.c
+$(BUILD_DIR)/architecture-conformance$(EXE): $(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/architecture-client.o $(BUILD_DIR)/synthetic-executor.o $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/architecture-client.o $(BUILD_DIR)/synthetic-executor.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: architecture-conformance-check
 architecture-conformance-check: $(BUILD_DIR)/architecture-conformance$(EXE)
 	$(BUILD_DIR)/architecture-conformance$(EXE)

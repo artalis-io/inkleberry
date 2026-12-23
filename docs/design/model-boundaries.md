@@ -379,3 +379,29 @@ terminal classification. Mini keeps its native decode statistics internally.
 This checks request ownership, admission, execution and result publication.
 It does not exercise a checkpoint reader, tokenizer, GPU kernels or device
 state for a third model. The adapter is a test fixture with no public ABI.
+
+## C17 stateful provider lifecycle
+
+The [conformance client](../../test/architecture_conformance.c) now compiles
+with public include paths and exercises a test-only [v1 table](../../test/synthetic_provider.c).
+It obtains opaque models and sessions through create, load and prepare.
+Two built-in sources have distinct seeds and independent allocator ledgers.
+Only one prepared session can hold the fixture's execution slot. Preparation
+failure releases the slot. Failed close retains the owner and blocks the
+other session until successful retry.
+
+The generator borrows prepared scratch under the shared request gate.
+Cancellation invokes reset before reuse. A failed reset poisons the session
+and the driver seals a prepared sibling without invoking the generator.
+The test checks output, copied prompts, child ownership, allocation failures,
+callback lifetime, recovery counters and the second model's independent output.
+Only the fixture has failure switches. It has no installed entry point.
+
+Mini now keeps its checkpoint, expected source hashes, weight profile and
+device ID in a [private model owner](../../src/infer/infer_mini.h). Its
+base is the first member, as in Small. Model admission and planning account
+for the full owner. Both providers publish a fingerprint and continue to
+share its storage contract. Common handles still carry Inkling tokenizer,
+weight configuration and vision fields. The provider implementation still
+links shared input and vision code. A standalone tokenizer and minimal link
+closure are separate work.

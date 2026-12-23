@@ -59,7 +59,9 @@ class Boundaries(unittest.TestCase):
             root = Path(tmp)
             for path, header in [('src/infer/infer_executor.h', 'ifn_engine.h'),
                                  ('test/synthetic_executor.h', 'infer_internal.h'),
-                                 ('test/synthetic_executor.c', 'ifn_infer_inkling.h')]:
+                                 ('test/synthetic_executor.c', 'ifn_infer_inkling.h'),
+                                 ('test/synthetic_provider.h', 'infer_internal.h'),
+                                 ('test/architecture_conformance.c', 'infer_lifecycle.h')]:
                 p = root / path
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(f'#if 0\n#include "{header}"\n#endif')
