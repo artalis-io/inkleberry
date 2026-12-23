@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "infer_internal.h"
+#include "infer_mini.h"
 #include "platform.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -772,11 +772,11 @@ static int ifn_infer_local_load_fixture(const char *directory) {
                           IFN_OK);
     atomic_store(&ifn_infer_mock_upload_fail, 1);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_load(m, &source, NULL) == IFN_GPU_ERROR &&
-                          m->checkpoint && m->state == IFN_HANDLE_FAILED);
+                          ifn_infer_mini_owner(m)->checkpoint && m->state == IFN_HANDLE_FAILED);
     atomic_store(&ifn_infer_mock_close_fail, 1);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_close(&m, NULL) == IFN_GPU_ERROR && m &&
-                          m->checkpoint);
-    IFN_INFER_LOCAL_CHECK(ifn_inkling_checkpoint_count(m->checkpoint) == 822);
+                          ifn_infer_mini_owner(m)->checkpoint);
+    IFN_INFER_LOCAL_CHECK(ifn_inkling_checkpoint_count(ifn_infer_mini_owner(m)->checkpoint) == 822);
     atomic_store(&ifn_infer_mock_close_fail, 0);
     atomic_store(&ifn_infer_mock_upload_fail, 0);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_close(&m, NULL) == IFN_OK && !m);
@@ -784,7 +784,7 @@ static int ifn_infer_local_load_fixture(const char *directory) {
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_create(&ifn_infer_local_mc, &m, NULL) ==
                               IFN_OK &&
                           ifn_infer_local_api->model_load(m, &source, NULL) == IFN_OK);
-    IFN_INFER_LOCAL_CHECK(!m->checkpoint && m->state == IFN_HANDLE_READY);
+    IFN_INFER_LOCAL_CHECK(!ifn_infer_mini_owner(m)->checkpoint && m->state == IFN_HANDLE_READY);
     size_t count = ifn_infer_local_allocations - calls;
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_close(&m, NULL) == IFN_OK);
     for (size_t i = 1; i <= count; i++) {
@@ -812,10 +812,13 @@ static int ifn_infer_local_profiles(void) {
         ifn_infer_model_config_v1 c = ifn_infer_local_mc;
         c.weight_profile = ifn_infer_text(weights[i]);
         ifn_infer_model *m = NULL;
+        c.max_owned_host_bytes = sizeof(ifn_infer_mini_model) - 1;
+        IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_create(&c, &m, NULL) == IFN_LIMIT && !m);
+        c.max_owned_host_bytes = sizeof(ifn_infer_mini_model);
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_create(&c, &m, NULL) == IFN_OK);
         IFN_INFER_LOCAL_CHECK(m->weights_config.mode == i % 3 &&
                               m->weights_config.with_mtp == i / 3 &&
-                              !strcmp(m->profile, weights[i]));
+                              !strcmp(ifn_infer_mini_owner(m)->profile, weights[i]));
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_close(&m, NULL) == IFN_OK);
     }
     ifn_infer_model *m = NULL;

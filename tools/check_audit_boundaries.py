@@ -98,7 +98,10 @@ def model_edges(root):
     # a native session layout, tokenizer, or model-specific extension.
     for path, allowed in (('src/infer/infer_executor.h', {'ifn_infer.h', 'stdbool.h'}),
                           ('test/synthetic_executor.h', {'infer_executor.h'}),
-                          ('test/synthetic_executor.c', {'synthetic_executor.h'})):
+                          ('test/synthetic_executor.c', {'synthetic_executor.h'}),
+                          ('test/synthetic_provider.h', {'ifn_infer.h'}),
+                          ('test/architecture_conformance.c', {'synthetic_provider.h', 'stdio.h',
+                                                               'stdlib.h', 'stdbool.h'})):
         file = root / path
         if file.is_file():
             for name in re.findall(r'^\s*#\s*include\s*[<"]([^>"\n]+)', file.read_text(), re.M):

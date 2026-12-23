@@ -35,17 +35,13 @@ struct ifn_infer_model {
     ifn_infer_log_fn log;
     void *log_context;
     bool verify_artifacts;
-    unsigned char expected_sha256[3][32];
     char artifact_fingerprint[65];
     atomic_flag busy;
     uint32_t state, children;
     ifn_weight_config weights_config;
-    const char *profile;
-    char device_id[11];
     ifn_gpu_weights *weights;
     ifn_tokenizer *tokenizer;
-    ifn_inkling_checkpoint *checkpoint;
-    uint64_t required, device_budget;
+    uint64_t device_budget;
     size_t vision_tokens, vision_images;
     struct ifn_vision_patch_owner *vision;
 };
