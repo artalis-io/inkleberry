@@ -660,7 +660,7 @@ $(BUILD_DIR)/architecture-client.o: test/architecture_conformance.c test/synthet
 
 IFN_CONFORMANCE_SOURCES = test/synthetic_provider.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c src/core/foundation.c src/platform/host_clock.c src/platform/host_posix.c src/platform/host_win.c
 $(BUILD_DIR)/architecture-conformance$(EXE): $(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/architecture-client.o $(BUILD_DIR)/synthetic-executor.o $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/architecture-client.o $(BUILD_DIR)/synthetic-executor.o $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/architecture-client.o $(BUILD_DIR)/synthetic-executor.o,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: architecture-conformance-check
 architecture-conformance-check: $(BUILD_DIR)/architecture-conformance$(EXE)
 	$(BUILD_DIR)/architecture-conformance$(EXE)
