@@ -121,10 +121,11 @@ static int ifn_conformance_codec(ifn_infer_session *s, ifn_conformance_allocator
         IFN_CHECK(ifn_api->request_run(r, ifn_conformance_render, &out, NULL) == status);
         ifn_infer_result_v1 result;
         IFN_INFER_INIT(result);
+        uint32_t finish = i == 2 ? IFN_FINISH_CANCELLED_V1
+                          : i    ? IFN_FINISH_STOP_STRING_V1
+                                 : IFN_FINISH_EOS_V1;
         IFN_CHECK(!ifn_api->request_result(r, &result, NULL) && result.status == status &&
-                  result.finish_reason == (i == 2 ? IFN_FINISH_CANCELLED_V1
-                                           : i    ? IFN_FINISH_STOP_STRING_V1
-                                                  : IFN_FINISH_EOS_V1));
+                  result.finish_reason == finish);
         size_t count = i == 2 ? 1 : strlen(expected) - (i ? 2 : 0);
         IFN_CHECK(out.used == count && !memcmp(out.text, expected, count) &&
                   result.content_bytes == count && result.generated_tokens == count + (i != 2) &&
