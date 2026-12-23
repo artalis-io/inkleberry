@@ -49,6 +49,9 @@ campaigns for documentation-only audit migration or present old runs as new ones
 See [maturity comparison](maturity-comparison.md) for remaining quality, coverage
 and architecture priorities after the audit findings are resolved.
 
+After C16, 23 December 2026 — [architecture assessment](2026-12-23-architecture.md),
+[C audit](2026-12-23-c-audit.md) and [axis audit with Keel comparison](2026-12-23-axis-audit.md).
+
 Model boundaries (C4–C5) — [21 December C audit](2026-12-21-c-audit.md) and [axis audit](2026-12-21-axis-audit.md).
 
 Earlier review: [12 December C audit](2026-12-12-c-audit.md)
