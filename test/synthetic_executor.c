@@ -8,12 +8,13 @@ ifn_status ifn_synthetic_generate(ifn_infer_request *r, ifn_infer_generation *ru
     if (prepared->scratch)
         return IFN_INFER_INVALID_STATE;
     ++prepared->runs;
-    prepared->scratch = prepared->seed;
+    prepared->scratch = prepared->initial[0];
     for (size_t i = 0; i < run->token_count; ++i) {
         if (ifn_infer_request_cancelled(r))
             return IFN_CANCELLED;
-        prepared->scratch =
-            (3u * prepared->scratch + (uint32_t)run->tokens[i]) % prepared->vocabulary;
+        prepared->scratch = (prepared->coefficients[0] * prepared->scratch +
+                             prepared->coefficients[1] * (uint32_t)run->tokens[i]) %
+                            prepared->initial[1];
         ifn_infer_request_prefilled(r, i + 1);
     }
     for (size_t i = 0; i < run->max_output_tokens; ++i) {
