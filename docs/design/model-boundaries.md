@@ -351,3 +351,31 @@ Each provider controls its prefill and decode schedule within one generation
 call. This preserves Mini graph execution and Small worker retirement without
 adding dispatch to the token loop. Batch scheduling, CPU reference execution
 and the public v1 ABI are unchanged.
+
+## C16 synthetic executor conformance
+
+Run `make architecture-conformance-check` to exercise a third token policy
+through the real request driver. This target also runs under `make check`.
+The [adapter](../../test/synthetic_executor.c) depends on the private
+[executor contract](../../src/infer/infer_executor.h) and opaque handles.
+It compiles without model or engine include directories. Its test harness
+uses the shared allocator and lifecycle functions to construct a ready
+session. The executable links common host support without the Mini native
+executor, Small worker, batch executor, CUDA libraries or mock GPU symbols.
+
+The adapter accepts 262,147 token IDs. It folds the prompt into an integer
+checksum, then counts down to its own end token, zero. Tests cover a token
+outside the Inkling vocabulary and an ID reserved for Inkling images. The
+token-only entry validates the supplied vocabulary, copies input and accepts
+greedy raw-token output or discard. It rejects text, image extensions,
+sampling requests, batch extensions and prefix scopes. Existing providers
+retain their original input paths.
+
+The driver lends the adapter prompt tokens and an output limit for one
+synchronous call. The adapter reports progress, observes cancellation and
+honors the token callback. Only the end-of-sequence flag crosses back into
+terminal classification. Mini keeps its native decode statistics internally.
+
+This checks request ownership, admission, execution and result publication.
+It does not exercise a checkpoint reader, tokenizer, GPU kernels or device
+state for a third model. The adapter is a test fixture with no public ABI.

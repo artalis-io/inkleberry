@@ -604,9 +604,9 @@ static ifn_status ifn_infer_local_cancel_begin(ifn_infer_request *r) {
 }
 
 static ifn_status ifn_infer_local_unexpected_generate(ifn_infer_request *r,
-                                                      ifn_decode_stats *stats) {
+                                                      ifn_infer_generation *run) {
     (void)r;
-    (void)stats;
+    (void)run;
     ++ifn_infer_local_generated;
     return IFN_GPU_ERROR;
 }

@@ -54,6 +54,18 @@ class Boundaries(unittest.TestCase):
             (root/'experimental/small/build.sh').write_text('patch <docs/old.patch')
             self.assertEqual(len(list(a.model_edges(root))), 1)
 
+    def test_executor_includes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path, header in [('src/infer/infer_executor.h', 'ifn_engine.h'),
+                                 ('test/synthetic_executor.h', 'infer_internal.h'),
+                                 ('test/synthetic_executor.c', 'ifn_infer_inkling.h')]:
+                p = root / path
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(f'#if 0\n#include "{header}"\n#endif')
+                self.assertEqual(len(list(a.model_edges(root))), 1)
+                p.write_text('')
+
     def test_session_device(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

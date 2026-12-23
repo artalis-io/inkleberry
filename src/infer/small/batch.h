@@ -145,10 +145,7 @@ static void ifn_seal(ifn_small_slot *slot, ifn_status rc, bool eos) {
         return;
     if (!slot->started)
         ifn_infer_request_start(m->request, m->emit, m->context);
-    ifn_decode_stats stats = {0};
-    if (eos)
-        stats.generation.finish_reason = IFN_FINISH_EOS;
-    ifn_infer_request_publish(m->request, &stats, rc, NULL, NULL);
+    ifn_infer_request_publish(m->request, eos, rc, NULL, NULL);
     slot->done = true;
 }
 

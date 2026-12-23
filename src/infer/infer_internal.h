@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_INFER_INTERNAL_H
 #define IFN_INFER_INTERNAL_H
-#include "ifn_infer.h"
+#include "infer_executor.h"
 #include "ifn_infer_inkling.h"
 #include "ifn_infer_batch.h"
 #include "ifn_infer_vision.h"
@@ -166,27 +166,8 @@ uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *);
 bool ifn_infer_batch_compatible(const ifn_infer_session *);
 ifn_status ifn_infer_nested_charge(size_t, uint64_t *);
 void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
-bool ifn_infer_request_cancelled(void *);
-void ifn_infer_request_prefilled(void *, uint64_t);
-int ifn_infer_request_token_event(void *, int32_t);
-/* Single-request execution, borrowed for the synchronous call. The session
- * gate covers begin, generation, cleanup and terminal publication. Begin is
- * optional and recoverable. Generate owns prefill, decode and retirement.
- * A non-cancellation generation failure poisons the session. A NULL reset
- * requires the provider to retire or invalidate its sequence before return. */
-typedef ifn_status (*ifn_infer_reset_fn)(ifn_infer_session *);
-
-typedef struct {
-    ifn_status (*begin)(ifn_infer_request *);
-    ifn_status (*generate)(ifn_infer_request *, ifn_decode_stats *);
-    ifn_infer_reset_fn reset;
-    bool seal_poisoned;
-} ifn_infer_executor;
-
-ifn_status ifn_infer_request_execute(ifn_infer_request *, ifn_infer_emit_fn, void *,
-                                     ifn_infer_error_v1 *, const ifn_infer_executor *);
-ifn_status ifn_infer_request_publish(ifn_infer_request *, ifn_decode_stats *, ifn_status,
-                                     ifn_infer_error_v1 *, ifn_infer_reset_fn);
+ifn_status ifn_infer_request_publish(ifn_infer_request *, bool, ifn_status, ifn_infer_error_v1 *,
+                                     ifn_infer_reset_fn);
 ifn_status ifn_infer_request_complete(ifn_infer_request *, ifn_decode_stats *, ifn_status,
                                       ifn_infer_error_v1 *);
 #endif

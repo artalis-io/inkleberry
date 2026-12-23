@@ -18,3 +18,4 @@ if [ -d eval ]; then
 fi
 "$fmt" "$@" src/model/tensor_binding.h src/core/expert_storage.h
 "$fmt" "$@" src/engine/device_backend.h src/engine/device_cuda.h src/engine/device_cuda.c test/device_backend.c
+"$fmt" "$@" src/infer/infer_executor.h test/architecture_conformance.c test/synthetic_executor.c test/synthetic_executor.h

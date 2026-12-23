@@ -2,6 +2,15 @@
 #include "infer_internal.h"
 #include <math.h>
 
+uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *s) {
+    if (!s || !s->profile)
+        return 0;
+    return !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ? IFN_BATCH_PROFILE_MMA_V1
+           : !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1)
+               ? IFN_BATCH_PROFILE_MMA_MTP1_V1
+               : 0;
+}
+
 bool ifn_infer_request_cancelled(void *context) {
     ifn_infer_request *r = context;
     return (atomic_load_explicit(&r->control, memory_order_acquire) & IFN_INFER_CANCEL) != 0;
@@ -147,7 +156,8 @@ ifn_status ifn_infer_request_options(ifn_infer_request *r, const ifn_infer_reque
 }
 
 static ifn_status ifn_infer_request_local_encode(ifn_infer_request *r, const ifn_infer_input_v1 *in,
-                                                 const ifn_chat_options *chat) {
+                                                 const ifn_chat_options *chat,
+                                                 uint32_t vocabulary) {
     ifn_status rc = ifn_infer_input(in, sizeof *in);
     if (rc)
         return rc;
@@ -172,7 +182,7 @@ static ifn_status ifn_infer_request_local_encode(ifn_infer_request *r, const ifn
         if (in->token_count > capacity)
             return IFN_INFER_CONTEXT_LIMIT;
         for (size_t i = 0; i < in->token_count; i++) {
-            if (in->tokens[i] < 0 || in->tokens[i] >= 200058)
+            if (in->tokens[i] < 0 || (uint32_t)in->tokens[i] >= vocabulary)
                 return IFN_INVALID_ARGUMENT;
             r->tokens[i] = in->tokens[i];
         }
@@ -358,10 +368,40 @@ ifn_status ifn_infer_request_create(ifn_infer_session *s, const ifn_infer_input_
     return ifn_infer_request_create_bounded(s, input, config, out, e, SIZE_MAX);
 }
 
-ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infer_input_v1 *input,
-                                            const ifn_infer_request_config_v1 *config,
-                                            ifn_infer_request **out, ifn_infer_error_v1 *e,
-                                            size_t max_input) {
+/* Token-only providers have no tokenizer, prefix scope or extension policy.
+ * Reject unsupported inputs before reading or copying their payloads. */
+static ifn_status ifn_infer_request_local_token_options(ifn_infer_request *r,
+                                                        const ifn_infer_input_v1 *in,
+                                                        const ifn_infer_request_config_v1 *c) {
+    ifn_status rc = ifn_infer_input(c, sizeof *c);
+    if (!rc)
+        rc = ifn_infer_input(in, sizeof *in);
+    if (!rc)
+        rc = ifn_infer_no_extensions(c->extensions);
+    if (!rc)
+        rc = ifn_infer_no_extensions(c->stops);
+    if (rc)
+        return rc;
+    if (c->reserved || !c->max_output_tokens || !isfinite(c->top_p) || c->top_p <= 0 ||
+        c->top_p > 1 || c->max_event_bytes < 4 || c->max_event_bytes > 65536)
+        return IFN_INVALID_ARGUMENT;
+    if (in->kind != IFN_INPUT_TOKENS ||
+        (c->output_kind != IFN_OUTPUT_RAW_TOKENS && c->output_kind != IFN_OUTPUT_DISCARD) ||
+        c->temperature != 0 || c->top_k || c->cache_scope.data || c->cache_scope.bytes ||
+        c->history_policy || c->output_flags ||
+        (c->required_features & ~(IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS)))
+        return IFN_UNSUPPORTED;
+    if (c->max_output_tokens >= r->session->config.context_tokens)
+        return IFN_INFER_CONTEXT_LIMIT;
+    r->config = *c;
+    return IFN_OK;
+}
+
+static ifn_status ifn_infer_request_local_create(ifn_infer_session *s,
+                                                 const ifn_infer_input_v1 *input,
+                                                 const ifn_infer_request_config_v1 *config,
+                                                 ifn_infer_request **out, ifn_infer_error_v1 *e,
+                                                 size_t max_input, uint32_t raw_vocabulary) {
     if (out)
         *out = NULL;
     if (!s || !out)
@@ -388,13 +428,15 @@ ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infe
     atomic_init(&r->generated, 0);
     atomic_init(&r->processed, 0);
     IFN_INFER_INIT(r->terminal_error);
-    ifn_chat_options chat;
-    ifn_status rc = ifn_infer_request_options(r, config, &chat);
+    ifn_chat_options chat = {0};
+    ifn_status rc = raw_vocabulary ? ifn_infer_request_local_token_options(r, input, config)
+                                   : ifn_infer_request_options(r, config, &chat);
     if (!rc)
-        rc = ifn_infer_request_local_encode(r, input, &chat);
+        rc = ifn_infer_request_local_encode(r, input, &chat,
+                                            raw_vocabulary ? raw_vocabulary : 200058u);
     if (!rc && r->token_count > max_input)
         rc = IFN_INFER_CONTEXT_LIMIT;
-    if (!rc)
+    if (!rc && !raw_vocabulary)
         rc = ifn_infer_vision_create(r, input, config);
     ifn_text_span stops[8];
     if (!rc)
@@ -440,6 +482,25 @@ ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infe
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
 
+ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infer_input_v1 *input,
+                                            const ifn_infer_request_config_v1 *config,
+                                            ifn_infer_request **out, ifn_infer_error_v1 *e,
+                                            size_t max_input) {
+    return ifn_infer_request_local_create(s, input, config, out, e, max_input, 0);
+}
+
+ifn_status ifn_infer_request_create_tokens(ifn_infer_session *s, const ifn_infer_input_v1 *input,
+                                           const ifn_infer_request_config_v1 *config,
+                                           uint32_t vocabulary, ifn_infer_request **out,
+                                           ifn_infer_error_v1 *e) {
+    if (!vocabulary || vocabulary > (uint32_t)INT32_MAX + 1u) {
+        if (out)
+            *out = NULL;
+        return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "invalid vocabulary");
+    }
+    return ifn_infer_request_local_create(s, input, config, out, e, SIZE_MAX, vocabulary);
+}
+
 #ifndef IFN_INFER_COMMON_ONLY
 static ifn_status ifn_infer_request_local_scope_begin(ifn_infer_request *r) {
     ifn_infer_session *s = r->session;
@@ -470,7 +531,7 @@ void ifn_infer_request_start(ifn_infer_request *r, ifn_infer_emit_fn emit, void 
     r->started = ifn_infer_now();
 }
 
-ifn_status ifn_infer_request_publish(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
+ifn_status ifn_infer_request_publish(ifn_infer_request *r, bool eos, ifn_status rc,
                                      ifn_infer_error_v1 *e, ifn_infer_reset_fn reset) {
     ifn_infer_session *s = r->session;
     ifn_infer_error_v1 native_error, cleanup_error;
@@ -505,12 +566,12 @@ ifn_status ifn_infer_request_publish(ifn_infer_request *r, ifn_decode_stats *sta
     r->result.status = rc;
     r->result.cancel_requested = (sealed & IFN_INFER_CANCEL) != 0;
     r->result.generated_tokens = atomic_load_explicit(&r->generated, memory_order_relaxed);
-    r->result.finish_reason =
-        rc == IFN_CANCELLED                                 ? IFN_FINISH_CANCELLED_V1
-        : rc                                                ? IFN_FINISH_ERROR_V1
-        : stats->generation.finish_reason == IFN_FINISH_EOS ? IFN_FINISH_EOS_V1
-        : r->callback_action == IFN_CALLBACK_STOP           ? IFN_FINISH_CALLBACK_V1
-                                                            : IFN_FINISH_OUTPUT_LIMIT_V1;
+    r->result.finish_reason = rc == IFN_CANCELLED ? IFN_FINISH_CANCELLED_V1
+                              : rc                ? IFN_FINISH_ERROR_V1
+                              : eos               ? IFN_FINISH_EOS_V1
+                              : r->callback_action == IFN_CALLBACK_STOP
+                                  ? IFN_FINISH_CALLBACK_V1
+                                  : IFN_FINISH_OUTPUT_LIMIT_V1;
     if (r->stream) {
         ifn_stream_info info = IFN_STREAM_INFO_INIT;
         if (ifn_stream_get_info(r->stream, &info) == IFN_OK) {
@@ -597,17 +658,18 @@ ifn_status ifn_infer_request_execute(ifn_infer_request *r, ifn_infer_emit_fn emi
     }
 
     ifn_infer_request_start(r, emit, context);
-    ifn_decode_stats stats = {0};
+    ifn_infer_generation run = {r->tokens, r->token_count, (size_t)r->config.max_output_tokens,
+                                false};
     if (seal)
         rc = IFN_GPU_ERROR;
     else if (executor->begin && !ifn_infer_request_cancelled(r))
         rc = executor->begin(r);
     if (!rc && !ifn_infer_request_cancelled(r)) {
-        rc = executor->generate(r, &stats);
+        rc = executor->generate(r, &run);
         if (rc && rc != IFN_CANCELLED)
             s->state = IFN_HANDLE_POISONED;
     }
-    rc = ifn_infer_request_publish(r, &stats, rc, e, executor->reset);
+    rc = ifn_infer_request_publish(r, run.eos, rc, e, executor->reset);
     ifn_infer_unlock(&s->busy);
     return rc;
 }
@@ -621,26 +683,30 @@ static ifn_status ifn_infer_request_local_reset(ifn_infer_session *s) {
 
 ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *stats, ifn_status rc,
                                       ifn_infer_error_v1 *e) {
-    return ifn_infer_request_publish(r, stats, rc, e, ifn_infer_request_local_reset);
+    return ifn_infer_request_publish(r, stats->generation.finish_reason == IFN_FINISH_EOS, rc, e,
+                                     ifn_infer_request_local_reset);
 }
 
-static ifn_status ifn_infer_request_local_generate(ifn_infer_request *r, ifn_decode_stats *stats) {
+static ifn_status ifn_infer_request_local_generate(ifn_infer_request *r,
+                                                   ifn_infer_generation *run) {
+    ifn_decode_stats stats = {0};
     ifn_session *native = r->session->native;
     ifn_run_control control = {ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
     ifn_status rc;
     if (r->has_image)
-        rc = ifn_session_generate_image(native, r->tokens, r->token_count,
-                                        (size_t)r->config.max_output_tokens, &r->decode, &r->vision,
-                                        NULL, 0, ifn_infer_request_token_event, r, stats, &control);
+        rc = ifn_session_generate_image(native, run->tokens, run->token_count,
+                                        run->max_output_tokens, &r->decode, &r->vision, NULL, 0,
+                                        ifn_infer_request_token_event, r, &stats, &control);
     else
-        rc = ifn_session_generate_controlled(native, r->tokens, r->token_count,
-                                             (size_t)r->config.max_output_tokens, &r->decode,
-                                             ifn_infer_request_token_event, r, stats, &control);
+        rc = ifn_session_generate_controlled(native, run->tokens, run->token_count,
+                                             run->max_output_tokens, &r->decode,
+                                             ifn_infer_request_token_event, r, &stats, &control);
     if (!rc || rc == IFN_CANCELLED) {
         ifn_prefix_info p = IFN_PREFIX_INFO_INIT;
         if (ifn_session_prefix_info(native, &p) == IFN_OK)
             r->result.prefix_reused_tokens = p.reused_tokens;
     }
+    run->eos = stats.generation.finish_reason == IFN_FINISH_EOS;
     return rc;
 }
 
