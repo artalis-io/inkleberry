@@ -12,7 +12,7 @@ covers ownership, parsing, arithmetic and execution.
 | ID and impact | Evidence and concrete scenario | Smallest follow-up |
 | --- | --- | --- |
 | AX1 medium, build identity | `Makefile:72–75,740–741` omits Keel BACKEND from the configuration stamp. On both pins, after building pollcomp, requesting poll for the same archive with otherwise identical flags returned success, left the digest unchanged and retained `event_pollcomp.o` and `event_pollcomp_builtin.o`. The inner forced Make runs only when the outer target fires. | Use distinct build directories now. Track effective backend in a Keel-specific prerequisite, recreate the archive on change and test both directions. Check archive membership, since updating an archive can retain old members. |
-| AX2 high for macOS completion adoption | `test/serving_http.py` failed with identical test names on both Keel versions. Disconnect while unwinding produced 504 instead of 200, poison handling saw 504 instead of 503, and FIN behind unread bytes missed cancellation. Allocation-fault teardown also failed, see C1. | Keep Darwin on kqueue. Separate hangup-capability expectations from unconditional cleanup guarantees. Investigate teardown independently. Require clean retirement on both loops before expanding support. |
+| AX2 high for completion adoption | `test/serving_http.py` failed with identical test names on both Keel versions. Disconnect while unwinding produced 504 instead of 200, poison handling saw 504 instead of 503, and FIN behind unread bytes missed cancellation. Allocation-fault teardown also failed, see C1. | Keep Darwin on kqueue and Linux on epoll. Separate hangup-capability expectations from unconditional cleanup guarantees. Investigate teardown independently. Require clean retirement on both loops before expanding support. |
 | AX3 medium for model portability | `src/serving/http/server.c:1100–1104` rejects top-k above 200058 before admission. `src/infer/infer_request.c:49,436` uses that same limit on the regular path. A hypothetical larger vocabulary could support 200059 while HTTP rejects it. Reasoned from guards. | Separate representability from model policy. Preserve the current model limits with direct and HTTP boundary tests. |
 | AX4 medium for reuse | `src/infer/infer_request.c:5–12,133–138` recognizes two MMA profiles in common code. `mk/qualification.mk:658–660` links vision code and the host archive into conformance. The synthetic adapter alone demonstrates a narrower include boundary. | Move profile decoding behind provider-specific admission. Add a minimal link target after stateful conformance. Archive presence alone does not establish that every object is linked. |
 
@@ -75,7 +75,7 @@ covers ownership, parsing, arithmetic and execution.
 | --- | --- |
 | Darwin arm64 kqueue × HTTP/1.1 × ABI doubles | Default host suite passed. Verified `event_kqueue.o` in the archive. |
 | Darwin arm64 pollcomp × HTTP/1.1 × ABI doubles | Built in an isolated tree with Clang ASan/UBSan. Partial pass, AX2 blocks qualification. |
-| Linux epoll and Linux pollcomp | Separate Linux execution required. Darwin hangup results cannot be extrapolated. |
+| Linux epoll and Linux pollcomp | Epoll passed the default, installed and sanitizer socket suites. Pollcomp failed the same allocation-fault tests on both releases. |
 | io_uring, Windows IOCP, TLS, HTTP/2 | Outside this release's tested serving surface. Windows host library checks do not qualify POSIX serving. |
 | CPU scalar and arm64 SIMD × FP32 reference | CPU operator, SIMD and ABI tests in host check. AVX2 and real-model parity unmeasured here. |
 | Mini CUDA eager, graph, adaptive, batched and vision | Host contracts and doubles only in this review. No equivalence assumption across weight or KV formats. |
@@ -119,9 +119,8 @@ No inference, HTTP policy, deadline or retirement transition was edited.
   The three protocol configurations passed locally under Clang ASan/UBSan
   with Darwin dead stripping in place of GNU section GC and without the
   Linux leak option. The repository script was unchanged. HTTP evidence
-  tests ran 12 with one Linux procfs skip. Linux GCC and Clang
-  protocol scripts, Windows, model-backed CUDA, throughput and quality
-  qualification remain separate.
+  tests ran 12 with one Linux procfs skip on macOS. Windows, model-backed
+  CUDA, throughput and quality qualification remain separate.
 * Passed `make release-check` including an isolated rerun with the three
   reports on the source allowlist. Passed `make -j4 sanitize`, both fuzz
   smoke targets, `serving-sanitize`, `serving-http-sanitize`,
@@ -132,3 +131,12 @@ No inference, HTTP policy, deadline or retirement transition was edited.
   errors limited to the two allocation-fault tests, including the same
   worker-unbind assertion at line 603. The Darwin cancellation timing
   failures did not occur on Linux.
+* Linux x86-64 candidate `d9f097f` on the same host and flags. Epoll
+  passed all 55 HTTP tests with GCC ASan/UBSan and both normal and installed
+  hosts. Serving core, HTTP, installation and architecture conformance passed.
+  Pollcomp produced the same two failures, ten errors and unbind assertion.
+  The ordered failure and error names matched the control. This comparison
+  narrows the observed difference to the tested backend configurations.
+* Small preflight, admission, cohort and all three protocol configurations
+  passed with both GCC 13.3 and Clang 18.1.3 on Linux. Recovery and all 12
+  HTTP evidence tests passed. These use CPU doubles without model weights.
