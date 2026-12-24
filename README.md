@@ -169,7 +169,9 @@ replay exercises, including time spent on abandoned work.
 
 The pilot supports greedy text generation with up to 8,192 input tokens
 and 512 generated tokens per request within the configured context.
-Use Mini for vision, tool calls or packaged serving.
+Use Mini for HTTP vision, tool calls or packaged serving. Small also has a
+separate [singleton image provider](docs/design/small-vision-contract.md#s-v3-singleton-provider)
+for direct C ABI callers.
 [HS integration handover](docs/performance/small-decode/hs-integration-handover.md)
 
 ## Measured performance

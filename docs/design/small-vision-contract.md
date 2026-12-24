@@ -1,6 +1,9 @@
-# Inkling 2 Small vision reference and standalone encoder (S-V0 through S-V2)
+# Inkling 2 Small vision reference and standalone encoder (S-V0 through S-V3)
 
-Small remains a text-only provider. This CPU qualification tool reads the
+The Small throughput and interactive profiles remain text-only. The
+[vision profile](#s-v3-singleton-provider) enables the singleton C ABI.
+
+The S-V0 CPU qualification tool reads the
 original checkpoint and writes evidence outside the checkout. It never loads
 a text model, creates a GPU session or changes serving capabilities.
 
@@ -220,3 +223,81 @@ External evidence is under `/data/scratch/ifn-sv2.rXUsjEB9/work` on rtx-85b4.
 | Input manifest | `ad619e583bad9cd46b158c6c95d8de22d9959255f2e8a9268a6661c8d2db2c71` |
 | Run log | `33a613b7a20574c6f7dc43097f82609d494c44bb8de0f3db99289a16db125354` |
 | Sensitivity and answers | `7a85a4f7c426268e54817e8518a46ac18f9078cc943230a8a73c4632fcefc124` |
+
+## S-V3 singleton provider
+
+Build the source-only Linux SM120a profile in fresh external directories.
+Use the same CUDA toolchain and checkpoint as S-V2. Keep the four shared
+libraries together and use the headers from that installation.
+
+```sh
+bash experimental/small/build.sh "$BIN" "$PREFIX" vision
+```
+
+The [installed client](../../test/small_persistent/vision_provider.c)
+illustrates the complete lifecycle. The public ABI layout and backend ID
+remain unchanged. The singleton profile exposes extension 8 version 1 and
+omits the paired batch and refill extensions. Leave the model extension
+empty for text-only execution. The throughput and interactive builds
+continue to expose their existing batch and refill APIs without vision.
+
+1. Query `IFN_INFER_EXT_VISION_API` and initialize the model options with
+   its defaults. Use the returned `small-vision-native-fp32-v1` profile and
+   the pinned config, processor and template digests. Supply extension
+   `IFN_INFER_EXT_VISION_MODEL` version 1 at model creation. Choose one
+   image and a maximum of 1–512 cells. The loader verifies all 24 shards,
+   tokenizer, metadata and visual tensor roles. Image-enabled model
+   fingerprints incorporate the processor digest and numerical profile.
+2. Check the session plan and prepare under exclusive reservation of both
+   devices. The plan adds FP32 encoder weights and workspace to device 0
+   and host staging to the Small pilot budget. The encoder reads the
+   existing shard 24 mapping. Session close drains both devices and
+   releases the encoder and worker. Retain the session on cleanup failure.
+3. Check session capabilities after preparation. Send raw token IDs with
+   one exact span of token 200054 and extension `IFN_INFER_EXT_IMAGE_INPUT`
+   version 1 on the request. Supply oriented RGB8 or RGBA8 bytes. Select
+   raw token output or discard and greedy decoding. The 8192 prompt limit
+   includes image cells. Generation is bounded to 512 tokens and the
+   configured context. Chat formatting and output decoding belong to
+   the caller. Cache reuse, speculation and batching are unavailable.
+4. Image planning reads descriptors without accessing pixels. The
+   incremental request charge is 19,200 bytes of canonical pixels and
+   18,432 bytes of projected features per cell, plus 256 bytes for the
+   attachment. Creation reserves both regions together. The caller can
+   release all source buffers immediately. The worker borrows these
+   regions synchronously, with request cancellation polled in encoding
+   and at decoder layer boundaries. Request close frees the allocation.
+
+### Native S-V3 evidence from 25 December 2026
+
+On rtx-85b4 the installed provider from `b49f0a7` used the same two
+RTX PRO 6000 Blackwell Max-Q devices and S-V2 checkpoint. GCC 13.3 and
+CUDA 13.5.37 built the DSO. Only `ifn_infer_get_api` was exported as
+a function. The 512-cell session reported 9,960,952,376 host bytes and
+199,015,564,032 aggregate device bytes. These are admission quantities.
+Vendor and device unknowns remain flagged. Reducing the device budget by
+one byte rejected the session.
+
+The client freed its padded RGB8 input before execution. Name, hat and
+water responses matched all 8, 8 and 10 S-V2 tokens respectively, including
+EOS. Cancellation before execution emitted zero tokens and callback
+cancellation emitted one. A four-token text control matched before and
+after on the same worker. Both devices returned to their initial 2 and
+26 MiB with no compute processes. All four service states matched.
+GCC and Clang mock protocol tests also covered RGBA8 ownership, allocation
+failure, invalid spans, metadata options and partial preparation cleanup.
+
+External evidence is in `/data/scratch/ifn-sv3.iYcQhmrj/run` on rtx-85b4.
+The provider SHA-256 is `e7326751c959885d5f6f20a6d71e7222f8d8ad8eef4ce652949599178f09aa3e`.
+The run log SHA-256 is `eebd8f33dfc7b507f04ff172c54ea79e6f514c767162ba00d0bcf48a7b15ed7c`.
+
+To reproduce, use the S-V2 reservation variables, completed S-V2 work
+directory and S-V0 CPU capture. Choose a fresh external RUN directory.
+
+```sh
+bash test/small_persistent/qualify-vision.sh "$PREFIX" "$RUN" --provider "$WORK" "$OUT"
+```
+
+This qualifies the direct singleton path on these fixtures only. HTTP
+integration, multiple images, wider quality coverage and matched speed
+comparisons remain open. The S-V2 CPU-feature sensitivity still applies.

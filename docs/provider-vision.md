@@ -6,6 +6,9 @@ HTTP types, network stack or scheduler. Core ABI 1.x layouts remain unchanged.
 Image support requires explicit model configuration; existing text defaults and
 numerical profiles retain their behavior.
 
+The following configuration and qualification details describe Mini.
+For the source-built Small singleton, see the [S-V3 provider contract](design/small-vision-contract.md#s-v3-singleton-provider).
+
 ## Discovery and model configuration
 
 Query `IFN_INFER_EXT_VISION_API` (backend query ID8), version 1. Check the returned
@@ -124,6 +127,6 @@ until the common request cleanup runs.
 
 The independent CPU test links without native engine headers or a Mini
 provider. It uses the Inkling processor and placeholder contract with a
-different vocabulary and projection width. Small remains text-only. Enabling
-image input requires a separately validated checkpoint, native projection,
-decoder integration, resource budgets and model-backed qualification.
+different vocabulary and projection width. Small's separate vision build uses
+the same input checks with its own pins, 4608-wide rows and session budgets.
+The throughput and interactive Small builds remain text-only.

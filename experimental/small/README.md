@@ -8,7 +8,13 @@ Use fresh work and installation directories for every build.
 bash experimental/small/build.sh resident s2 throughput
 # Optional independent build
 bash experimental/small/build.sh resident-i s2-i interactive
+# Direct C ABI only, one execution lane
+bash experimental/small/build.sh resident-v s2-v vision
 ```
+
+The [vision profile](../../docs/design/small-vision-contract.md#s-v3-singleton-provider)
+requires an explicit model extension for image input. It has no paired
+batch or refill API. Install each profile in a separate prefix.
 
 The two-layer throughput control and opt-in initial interleaving build
 use the same [server](../../README.md#switch-models-at-startup). Keep
