@@ -1080,7 +1080,10 @@ $(BUILD_DIR)/small-preflight: test/small_preflight.c src/model/small/small_check
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_SMALL_OMP) -I$(BUILD_DIR) test/small_preflight.c src/model/small/small_checkpoint.c $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
 
 .PHONY: small-admission-check
-small-admission-check: $(BUILD_DIR)/small-admission $(BUILD_DIR)/small-cohort
+$(BUILD_DIR)/small-vision-host: test/small_persistent/vision_host.c experimental/small/host/vision.h experimental/small/host/inkling2_small_handoff.h $(BUILD_DIR)/vision_features.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -Iexperimental/small/host $< $(BUILD_DIR)/vision_features.o $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
+small-admission-check: $(BUILD_DIR)/small-admission $(BUILD_DIR)/small-cohort $(BUILD_DIR)/small-vision-host
+	$(BUILD_DIR)/small-vision-host
 	$<
 	$(BUILD_DIR)/small-cohort
 $(BUILD_DIR)/small-cohort: test/small_cohort.c src/engine/small/cohort.h include/ifn_core.h $(BUILD_DIR)/config

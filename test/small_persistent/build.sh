@@ -11,7 +11,14 @@ fi
 source experimental/small/profile.sh
 flags=("${cpu[@]}")
 source_name=${2:-run}
+vision_libs=()
 case $source_name in
+    vision)
+        target=vision
+        flags+=(VISION_PROBE)
+        make -j4 CUDA_ROOT="$cuda" CUDA_ARCH=120a gpu
+        vision_libs=(libinkleberry-gpu.a -lcublas -L"$cuda/lib64/stubs" -lcuda -lstdc++ -lpthread)
+        ;;
     pair) target=pair; flags+=(PAIR_ROWS) ;;
     wide) target=wide; source_name=pair; flags+=(PAIR_ROWS WIDE_WORKER) ;;
     wide-capture) target=wide-capture; source_name=pair; flags+=(PAIR_ROWS WIDE_WORKER CACHE_CAPTURE) ;;
@@ -24,6 +31,6 @@ esac
     "${flags[@]/#/-DIFN_SMALL_}" -DIFN_CPU_HAVE_AVX2 "test/small_persistent/${source_name}.c" \
     experimental/small/host/inkling2_small_moe.c src/cpu/attention.c -DIFN_CPU_DEPTH4 src/cpu/operators.c \
     src/cpu/weights.c src/cpu/weight_decode.c src/cpu/simd.c "$out/small-avx2.o" \
-    src/engine/small/plan.c src/engine/small/greedy.c src/model/small/{small_checkpoint,mapped}.c libinkleberry.a \
+    src/engine/small/plan.c src/engine/small/greedy.c src/model/small/{small_checkpoint,mapped}.c "${vision_libs[@]}" libinkleberry.a \
     -L"$out" -L"$cuda/lib64" -Wl,-rpath,\$ORIGIN -Wl,-rpath,"$cuda/lib64" \
     -l:persistent.so -l:frame.so -l:stage.so -lcudart -lm -o "$out/$target"

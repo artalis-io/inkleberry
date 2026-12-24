@@ -4,6 +4,10 @@
 #include "vision_geometry.h"
 #include "vision_input.h"
 
+/* Explicit RNE BF16 handoff represented as FP32 for the existing decoder.
+ * In-place, finite inputs/outputs required; not another embedding normalization. */
+ifn_status ifn_vision_bf16_features(float *, size_t);
+
 /* One owner under the caller's execution lease. Encode synchronously fills
  * exactly the supplied FP32 rows, including any model-specific rounding.
  * The sink may retain a source until its stream drains, even on failure. */

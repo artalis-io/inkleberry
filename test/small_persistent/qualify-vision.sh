@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Run only under an exclusive lab reservation. No service control here.
+set -euo pipefail
+umask 077
+ulimit -c 0
+: "${GPU0:?}" "${GPU1:?}" "${GPU_LOCK:?}" "${MODEL:?}"
+[[ "$GPU0" != "$GPU1" && "$GPU0" == GPU-* && "$GPU1" == GPU-* ]]
+bin=$(realpath "$1")
+out=$(realpath "$2")
+[[ -f $out/inputs.json && ! -e $out/before && ! -e $out/complete ]]
+(cd "$bin" && sha256sum -c SHA256SUMS)
+sha256sum "$bin/vision" "$out/inputs.json" >"$out/build.sha256"
+exec 9<>"$GPU_LOCK"
+flock -n 9
+export CUDA_DEVICE_ORDER=PCI_BUS_ID OMP_NUM_THREADS=6
+guard() {
+    local gpu
+    for gpu in "$GPU0" "$GPU1"; do
+        INKLEBERRY_TEST_GPU_UUID=$gpu python3 -B tools/run_cuda_smoke.py \
+            "${CUDA_ROOT:-/usr/local/cuda-13.5}/lib64" /bin/true || return 1
+    done
+}
+snapshot() {
+    nvidia-smi --query-gpu=index,uuid,memory.used,utilization.gpu --format=csv || return 1
+    nvidia-smi --query-compute-apps=gpu_uuid,pid,used_memory --format=csv || return 1
+}
+services() {
+    local unit
+    for unit in hs-infer-ds41-1017-exl3-sm120-tp2 hs-metrics ollama hs-gateway; do
+        echo "$unit"
+        systemctl show "$unit.service" -p ActiveState -p SubState || return 1
+    done
+}
+finish() {
+    local rc=$?
+    set +e
+    snapshot >"$out/after" || rc=1
+    services >"$out/services.after" || rc=1
+    diff -u "$out/services.before" "$out/services.after" || rc=1
+    guard || rc=1
+    cat "$out/after" "$out/services.after"
+    echo "$rc" >"$out/exit-status"
+    exit "$rc"
+}
+services >"$out/services.before"
+trap finish EXIT
+snapshot >"$out/before"
+[[ $(systemctl show hs-gateway.service -p ActiveState --value) == inactive ]]
+guard
+CUDA_VISIBLE_DEVICES="$GPU0,$GPU1" "$bin/vision" "$MODEL" "$out" | tee "$out/run.log"

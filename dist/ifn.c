@@ -742,9 +742,6 @@ ifn_status ifn_session_generate_image(ifn_session *, const int32_t *, size_t, si
                                       const ifn_decode_options *, const ifn_vision_request *,
                                       int32_t *, size_t, ifn_token_callback, void *,
                                       ifn_decode_stats *, const ifn_run_control *);
-/* Explicit RNE BF16 handoff represented as FP32 for the existing decoder.
- * In-place, finite inputs/outputs required; not another embedding normalization. */
-ifn_status ifn_vision_bf16_features(float *, size_t);
 #endif
 
 
@@ -2962,6 +2959,10 @@ bool ifn_utf8_next(const unsigned char *text, size_t bytes, size_t *pos, uint32_
 #ifndef IFN_VISION_FEATURES_H
 #define IFN_VISION_FEATURES_H
 
+
+/* Explicit RNE BF16 handoff represented as FP32 for the existing decoder.
+ * In-place, finite inputs/outputs required; not another embedding normalization. */
+ifn_status ifn_vision_bf16_features(float *, size_t);
 
 /* One owner under the caller's execution lease. Encode synchronously fills
  * exactly the supplied FP32 rows, including any model-specific rounding.
@@ -7369,6 +7370,22 @@ ifn_status ifn_vision_session_encoder_destroy(ifn_vision_patch_owner **owner) {
 
 #include <string.h>
 
+ifn_status ifn_vision_bf16_features(float *data, size_t count) {
+    if (!data || !count)
+        return IFN_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t bits;
+        memcpy(&bits, data + i, sizeof bits);
+        if ((bits & 0x7f800000u) == 0x7f800000u)
+            return IFN_FORMAT;
+        bits = (bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u;
+        if ((bits & 0x7f800000u) == 0x7f800000u)
+            return IFN_FORMAT;
+        memcpy(data + i, &bits, sizeof bits);
+    }
+    return IFN_OK;
+}
+
 struct ifn_vision_attachment {
     size_t image_count, width;
 
@@ -7485,22 +7502,6 @@ bool ifn_vision_features_pending(const struct ifn_vision_attachment *a) {
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
-
-ifn_status ifn_vision_bf16_features(float *data, size_t count) {
-    if (!data || !count)
-        return IFN_INVALID_ARGUMENT;
-    for (size_t i = 0; i < count; ++i) {
-        uint32_t bits;
-        memcpy(&bits, data + i, sizeof bits);
-        if ((bits & 0x7f800000u) == 0x7f800000u)
-            return IFN_FORMAT;
-        bits = (bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u;
-        if ((bits & 0x7f800000u) == 0x7f800000u)
-            return IFN_FORMAT;
-        memcpy(data + i, &bits, sizeof bits);
-    }
-    return IFN_OK;
-}
 
 ifn_status ifn_vision_session_validate(ifn_session *s, const ifn_vision_request *r,
                                        const int32_t *tokens, size_t count,

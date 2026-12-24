@@ -8,22 +8,6 @@
 #include <stddef.h>
 #include <string.h>
 
-ifn_status ifn_vision_bf16_features(float *data, size_t count) {
-    if (!data || !count)
-        return IFN_INVALID_ARGUMENT;
-    for (size_t i = 0; i < count; ++i) {
-        uint32_t bits;
-        memcpy(&bits, data + i, sizeof bits);
-        if ((bits & 0x7f800000u) == 0x7f800000u)
-            return IFN_FORMAT;
-        bits = (bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u;
-        if ((bits & 0x7f800000u) == 0x7f800000u)
-            return IFN_FORMAT;
-        memcpy(data + i, &bits, sizeof bits);
-    }
-    return IFN_OK;
-}
-
 ifn_status ifn_vision_session_validate(ifn_session *s, const ifn_vision_request *r,
                                        const int32_t *tokens, size_t count,
                                        const ifn_decode_options *options) {

@@ -82,6 +82,11 @@ typedef struct {
 #endif
     float *attention_rows;
     size_t attention_capacity;
+#ifdef IFN_SMALL_VISION_PROBE
+    /* Borrowed only for one singleton prefill in the qualification build. */
+    ifn_status (*image_rows)(void *, ifn_small_frame *, size_t);
+    void *image_context;
+#endif
 } ifn_small_text_lane;
 
 typedef struct {
@@ -795,6 +800,15 @@ static ifn_status ifn_small_text_forward(ifn_small_text_lane *lane, const ifn_sm
         if (status)
             return status;
     }
+#ifdef IFN_SMALL_VISION_PROBE
+    if (lane->image_rows) {
+        if (peer || lane->position)
+            return IFN_INVALID_ARGUMENT;
+        status = lane->image_rows(lane->image_context, first, count);
+        if (status)
+            return status;
+    }
+#endif
     if (embedding)
         memcpy(embedding, first->hidden, sizeof first->hidden);
     status = ifn_small_stage_forward(lane, &lane->stages[0], first, count, load_layer, load_expert,

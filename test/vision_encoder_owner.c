@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "mini_vision.h"
 #include "engine_vision_internal.h"
+#include "vision_features.h"
 #include "engine_internal.h"
 #include <math.h>
 #include "mock_gpu.h"

@@ -1,4 +1,4 @@
-# Inkling 2 Small vision reference and standalone encoder (S-V0 and S-V1)
+# Inkling 2 Small vision reference and standalone encoder (S-V0 through S-V2)
 
 Small remains a text-only provider. This CPU qualification tool reads the
 original checkpoint and writes evidence outside the checkout. It never loads
@@ -122,6 +122,57 @@ stages are reported individually without a pass threshold.
 | Comparison | `97ed218d9ae9acec613d512ad035bccbdcbec1f08b963b65e33b9521f96b1942` |
 
 This screen establishes standalone agreement on the recorded inputs only.
-S-V2 still needs to validate placement into Small decoder embeddings and
-model-backed logits. End-to-end quality, speed, serving and larger images
-remain unqualified.
+## Private singleton decoder handoff (S-V2)
+
+The source-only `vision` qualification build enables `IFN_SMALL_VISION_PROBE`.
+It prepares the S-V1 encoder on GPU 0 from the Small worker's immutable
+shard 24 mapping. The worker checks its existing two-device memory plan
+against free space **after** the encoder loads. This standalone test
+requires extra encoder and fixture memory outside the text pilot budget.
+Provider capabilities, batch scheduling, HTTP and the installed ABI stay
+unchanged.
+
+The caller holds the execution lease and supplies a fresh singleton lane,
+one canonical image of at most 512 cells and an exact span of token 200054.
+The adapter validates the full prompt before encoding. It stages projected
+FP32 rows in one allocator-owned attachment and rounds once to BF16 with
+ties to even. After text embedding normalization it copies each row to the
+corresponding 4608-wide host frame before layer zero. It preserves text rows
+and depth history. The synchronous copy leaves no DMA reference to the
+attachment. The prefill clears the hook on return, including cancellation.
+Ordinary decode uses the resulting history. Poisoned owners require teardown.
+
+Run `make small-admission-check` for the CPU placement and rejection tests.
+The native procedure below requires the same S-V0 Python environment with
+the pinned Transformers source on PYTHONPATH, full S-V0 and S-V1 captures,
+an immutable Small checkpoint, CUDA 13.5 and a reserved pair of idle SM120a
+devices on the pilot host. Use fresh external directories for BIN and WORK.
+Set MODEL, GPU0, GPU1 and GPU_LOCK to the checkpoint directory, the two
+approved UUIDs and the shared lab lock path. The guarded launcher checks
+each UUID separately and records both devices and services at teardown.
+
+```sh
+export CUDA_VISIBLE_DEVICES="" CUDA_ROOT=/usr/local/cuda-13.5
+export GPU0 GPU1 GPU_LOCK MODEL
+bash test/small_persistent/build.sh "$BIN" vision
+make .build/vision-model
+python3 -B test/small_persistent/vision.py prepare --checkpoint "$MODEL" \
+  --model-program .build/vision-model --reference "$OUT" --native "$NATIVE" --work "$WORK"
+bash test/small_persistent/qualify-vision.sh "$BIN" "$WORK"
+python3 -B test/small_persistent/vision.py score --checkpoint "$MODEL" --work "$WORK"
+```
+
+The same-input gate requires exact hashes of all embedding and first-layer
+rows, exact final norm hashes and bitwise equality of all 200,058 logits at
+prefill and four teacher-forced steps. Compare live encoding with independent
+PyTorch rounding and direct replay of the S-V1 rows for a four-cell interior
+span, a span crossing position 2048 at the prompt tail and a 512-cell logo.
+Check cancellation during encoding, prefill and decode, then require exact
+text replay on the same worker. CPU-reference features have a separate
+logit sensitivity report. The three template-based logo questions use the
+existing name, hat and water keyword probes with EOS within 96 tokens.
+Inspect the actual answers. Timings include diagnostic work and cannot
+establish a throughput or latency regression bound.
+
+Native S-V2 results, end-to-end quality, matched speed, serving and larger
+images remain unqualified.

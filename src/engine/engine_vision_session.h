@@ -23,7 +23,4 @@ ifn_status ifn_session_generate_image(ifn_session *, const int32_t *, size_t, si
                                       const ifn_decode_options *, const ifn_vision_request *,
                                       int32_t *, size_t, ifn_token_callback, void *,
                                       ifn_decode_stats *, const ifn_run_control *);
-/* Explicit RNE BF16 handoff represented as FP32 for the existing decoder.
- * In-place, finite inputs/outputs required; not another embedding normalization. */
-ifn_status ifn_vision_bf16_features(float *, size_t);
 #endif

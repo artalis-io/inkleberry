@@ -2,6 +2,7 @@
  * Native FP32 encoder -> released decoder qualification. No HTTP/provider. */
 #include "engine_internal.h"
 #include "engine_vision_internal.h"
+#include "vision_features.h"
 #include "vision_override.h"
 #include "sha256.h"
 #include "host_clock.h"
