@@ -2,7 +2,7 @@
  * CPU-only public provider fixture; native weights are mocked, never loaded. */
 #ifndef IFN_TEST_FORMAL_INFER_FIXTURE_H
 #define IFN_TEST_FORMAL_INFER_FIXTURE_H
-#include "infer_internal.h"
+#include "infer_mini.h"
 #include "platform.h"
 #include <assert.h>
 #include <stdio.h>
@@ -20,7 +20,8 @@ static inline ifn_infer_model *ifn_handle_model(void) {
     assert(!ifn_handle_api->defaults(IFN_DEFAULT_MODEL, &c, NULL));
     ifn_infer_model *m = NULL;
     assert(!ifn_handle_api->model_create(&c, &m, NULL));
-    assert(!ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights));
+    assert(!ifn_gpu_weights_create(&ifn_infer_mini_owner(m)->weights_config, &m->allocator,
+                                   &ifn_infer_mini_owner(m)->weights));
     m->state = IFN_HANDLE_READY;
     return m;
 }

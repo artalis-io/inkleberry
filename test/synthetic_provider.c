@@ -237,7 +237,6 @@ static ifn_status ifn_synthetic_session_create(ifn_infer_model *m,
     rc = ifn_infer_attach_session_locked(m, c, sizeof(ifn_synthetic_session), out);
     if (!rc) {
         (*out)->profile = ifn_synthetic_profile;
-        (*out)->config.context_tokens = (uint32_t)c->context_tokens;
     }
     ifn_infer_unlock(&m->busy);
     return ifn_synthetic_reply(e, rc);
@@ -331,7 +330,7 @@ static ifn_status ifn_synthetic_session_info(ifn_infer_session *s, ifn_infer_ses
         return ifn_synthetic_reply(e, IFN_BUSY);
     ifn_infer_session_info_v1 v = {.state = s->state,
                                    .max_active_runs = 1,
-                                   .context_tokens = s->config.context_tokens,
+                                   .context_tokens = s->context_tokens,
                                    .enabled_features =
                                        s->state == IFN_HANDLE_READY ? IFN_SYNTHETIC_CAPS : 0,
                                    .resolved_execution_profile = ifn_infer_text(s->profile)};
@@ -490,7 +489,7 @@ static ifn_status ifn_synthetic_create(ifn_infer_session *s, const ifn_infer_inp
     if (in && in->hdr.struct_size >= sizeof *in &&
         (in->kind == IFN_INPUT_RAW_TEXT || in->kind == IFN_INPUT_CHAT))
         return ifn_infer_request_build(s, in, c, r, e, (ifn_infer_input_limits){1, vocabulary},
-                                       ifn_synthetic_encode);
+                                       sizeof(ifn_infer_request), ifn_synthetic_encode);
     return ifn_infer_request_create_tokens(s, in, c, vocabulary, r, e);
 }
 
@@ -552,7 +551,11 @@ void ifn_synthetic_fail_close(ifn_infer_session *s) {
 int ifn_synthetic_check_admission(ifn_infer_session *s, const ifn_infer_input_v1 *in,
                                   const ifn_infer_request_config_v1 *c) {
     ifn_infer_request *r = NULL;
-    return ifn_infer_request_create_tokens(s, in, c, 0, &r, NULL) == IFN_INVALID_ARGUMENT && !r &&
+    return ifn_infer_request_build(s, in, c, &r, NULL, (ifn_infer_input_limits){1, 256},
+                                   sizeof(ifn_infer_request) - 1,
+                                   ifn_synthetic_encode) == IFN_INVALID_ARGUMENT &&
+           !r && ifn_infer_request_create_tokens(s, in, c, 0, &r, NULL) == IFN_INVALID_ARGUMENT &&
+           !r &&
            ifn_infer_request_create_tokens(s, in, c, UINT32_MAX, &r, NULL) ==
                IFN_INVALID_ARGUMENT &&
            !r;

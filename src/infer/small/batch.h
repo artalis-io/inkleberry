@@ -30,7 +30,7 @@ static ifn_status ifn_caps(ifn_infer_session *s, ifn_infer_batch_capabilities_v1
                                          .max_members = 2,
                                          .physical_width = 2,
                                          .max_active_runs = 1,
-                                         .context_tokens = s->config.context_tokens,
+                                         .context_tokens = s->context_tokens,
                                          .execution_profile = ifn_infer_text(ifn_profile)};
     return ifn_leave(
         s, s->state == IFN_HANDLE_READY ? ifn_infer_output(out, &v, sizeof v) : IFN_INFER_NOT_READY,

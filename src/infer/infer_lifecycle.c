@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "infer_lifecycle.h"
+#include "internal.h"
 
 ifn_status ifn_infer_resolve_allocator(ifn_infer_allocator allocator, ifn_options *out) {
     ifn_options options = IFN_OPTIONS_INIT;
@@ -30,13 +31,15 @@ ifn_status ifn_infer_attach_session_locked(ifn_infer_model *m, const ifn_infer_s
     *out = NULL;
     if (m->state != IFN_HANDLE_READY || m->children == UINT32_MAX)
         return IFN_INFER_NOT_READY;
-    if (bytes < sizeof(ifn_infer_session) || bytes > c->max_owned_host_bytes)
+    if (c->context_tokens > UINT32_MAX || bytes < sizeof(ifn_infer_session) ||
+        bytes > c->max_owned_host_bytes)
         return IFN_LIMIT;
     ifn_infer_session *s = ifn_infer_alloc(&m->allocator, bytes);
     if (!s)
         return IFN_OUT_OF_MEMORY;
     memset(s, 0, bytes);
     s->model = m;
+    s->context_tokens = (uint32_t)c->context_tokens;
     s->device_budget = c->max_owned_device_bytes;
     ifn_infer_budget_init(&s->budget, &m->allocator, c->max_owned_host_bytes - bytes,
                           &s->allocator);

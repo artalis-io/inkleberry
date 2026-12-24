@@ -97,7 +97,7 @@ static void ifn_handle_export(void) {
         atomic_store(&ifn_infer_mock_create_fail, fault);
         unsigned code = ifn_handle_code(ifn_handle_api->session_prepare(s, NULL));
         printf("%s[%u,%u,%u,%u,%u]", mask ? "," : "", mask, code, ifn_handle_state(s->state),
-               s->native != NULL, m->children);
+               ifn_infer_mini_lane(s)->native != NULL, m->children);
         atomic_store(&ifn_infer_mock_create_fail, 0);
         atomic_flag_clear(&s->busy);
         assert(!ifn_handle_api->session_close(&s, NULL));
@@ -167,7 +167,7 @@ static void ifn_handle_saturation(void) {
     uint64_t budget = s->device_budget;
     s->device_budget = 0;
     assert(ifn_handle_api->session_prepare(s, NULL) == IFN_LIMIT &&
-           s->state == IFN_HANDLE_CREATED && !s->native);
+           s->state == IFN_HANDLE_CREATED && !ifn_infer_mini_lane(s)->native);
     s->device_budget = budget;
     assert(!ifn_handle_api->session_prepare(s, NULL));
     s->children = UINT32_MAX;
@@ -191,7 +191,7 @@ static void ifn_handle_prepare_retry(void) {
         ifn_infer_session *s = ifn_handle_session(m, false);
         atomic_store(&ifn_infer_mock_create_fail, fault);
         assert(ifn_handle_api->session_prepare(s, NULL) == (fault == 1 ? IFN_BUSY : IFN_GPU_ERROR));
-        assert(m->children == 1 && (s->native != NULL) == (fault == 3));
+        assert(m->children == 1 && (ifn_infer_mini_lane(s)->native != NULL) == (fault == 3));
         atomic_store(&ifn_infer_mock_create_fail, 0);
         if (fault == 1) {
             assert(s->state == IFN_HANDLE_CREATED);

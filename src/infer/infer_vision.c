@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "infer_internal.h"
+#include "infer_mini.h"
 #include "file_map.h"
 #include "mini_geometry.h"
 #include "sha256.h"
@@ -110,15 +110,16 @@ static ifn_status ifn_infer_vision_validate(ifn_infer_session *s, const ifn_infe
     ifn_infer_image_input_v1 owned_view;
     memcpy(&owned_view, v, sizeof owned_view);
     v = &owned_view;
-    if (!s->model->vision_tokens || !s->model->vision || s->config.use_graphs ||
-        ifn_infer_batch_profile_kind(s) || c->cache_scope.bytes ||
+    if (!ifn_infer_mini_owner(s->model)->vision_tokens || !ifn_infer_mini_owner(s->model)->vision ||
+        ifn_infer_mini_lane(s)->config.use_graphs || ifn_infer_batch_profile_kind(s) ||
+        c->cache_scope.bytes ||
         (c->required_features & (IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION)))
         return IFN_UNSUPPORTED;
     if (in->kind != IFN_INPUT_TOKENS || in->text.bytes || in->text.data ||
         ifn_infer_no_extensions(in->messages) || !in->tokens || !in->token_count ||
         c->output_kind == IFN_OUTPUT_TEXT)
         return IFN_INVALID_ARGUMENT;
-    if (!v->images.count || v->images.count > s->model->vision_images ||
+    if (!v->images.count || v->images.count > ifn_infer_mini_owner(s->model)->vision_images ||
         v->images.count != v->spans.count)
         return IFN_INVALID_ARGUMENT;
     layout->count = (size_t)v->images.count;
@@ -139,9 +140,10 @@ static ifn_status ifn_infer_vision_validate(ifn_infer_session *s, const ifn_infe
             (ifn_vision_pixels){image.pixels.data, (size_t)image.pixels.bytes, image.width,
                                 image.height,      (size_t)image.row_stride,   image.pixel_format};
         ifn_vision_plan *plan = &layout->plans[i];
-        if (layout->tokens == s->model->vision_tokens)
+        if (layout->tokens == ifn_infer_mini_owner(s->model)->vision_tokens)
             return IFN_LIMIT;
-        rc = ifn_vision_plan_pixels(&layout->pixels[i], s->model->vision_tokens - layout->tokens,
+        rc = ifn_vision_plan_pixels(&layout->pixels[i],
+                                    ifn_infer_mini_owner(s->model)->vision_tokens - layout->tokens,
                                     plan);
         if (rc)
             return rc;
@@ -152,8 +154,8 @@ static ifn_status ifn_infer_vision_validate(ifn_infer_session *s, const ifn_infe
         layout->spans[i] = (ifn_vision_span){(size_t)place.first_token, (size_t)place.token_count,
                                              place.image_index};
     }
-    if (in->token_count > s->config.context_tokens ||
-        c->max_output_tokens > s->config.context_tokens - in->token_count)
+    if (in->token_count > ifn_infer_mini_lane(s)->config.context_tokens ||
+        c->max_output_tokens > ifn_infer_mini_lane(s)->config.context_tokens - in->token_count)
         return IFN_INFER_CONTEXT_LIMIT;
     for (size_t i = 0; i < in->token_count; ++i)
         if (in->tokens[i] < 0 || in->tokens[i] >= IFN_INKLING_VOCAB)
@@ -204,18 +206,20 @@ ifn_status ifn_infer_vision_create(ifn_infer_request *r, const ifn_infer_input_v
         size_t zero = 0;
         return ifn_vision_validate_spans(r->tokens, r->token_count, NULL, 0, &zero, 0);
     }
-    if (r->decode.draft_tokens || r->decode.adaptive || r->decode.prompt_lookup || r->batch_profile)
+    ifn_infer_mini_request *request = (ifn_infer_mini_request *)r;
+    if (request->input.decode.draft_tokens || request->input.decode.adaptive ||
+        request->input.decode.prompt_lookup || r->batch_profile)
         return IFN_UNSUPPORTED;
     ifn_infer_vision_layout layout = {0};
     rc = ifn_infer_vision_validate(r->session, in, c, v, &layout);
     if (rc)
         return rc;
-    r->vision_pixels = ifn_infer_alloc(&r->allocator, layout.bytes);
-    if (!r->vision_pixels)
+    r->input_storage = ifn_infer_alloc(&r->allocator, layout.bytes);
+    if (!r->input_storage)
         return IFN_OUT_OF_MEMORY;
-    r->vision.encoder = r->session->model->vision;
-    r->vision.image_count = layout.count;
-    float *pixels = r->vision_pixels;
+    request->vision.encoder = ifn_infer_mini_owner(r->session->model)->vision;
+    request->vision.image_count = layout.count;
+    float *pixels = r->input_storage;
     for (size_t i = 0; i < layout.count; ++i) {
         ifn_vision_span span = layout.spans[i];
         const ifn_vision_plan *plan = &layout.plans[span.image];
@@ -223,11 +227,11 @@ ifn_status ifn_infer_vision_create(ifn_infer_request *r, const ifn_infer_input_v
         if (rc)
             return rc;
         span.image = i;
-        r->vision.images[i] =
+        request->vision.images[i] =
             (ifn_vision_request_image){pixels, plan->rows, plan->cols, plan->floats, span};
         pixels += plan->floats;
     }
-    r->has_image = true;
+    request->has_image = true;
     return IFN_OK;
 }
 
@@ -239,12 +243,12 @@ static ifn_status ifn_infer_vision_capabilities(ifn_infer_session *s,
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
     ifn_infer_vision_capabilities_v1 v = {0};
-    v.enabled = s->state == IFN_HANDLE_READY && s->model->vision && !s->config.use_graphs &&
-                !ifn_infer_batch_profile_kind(s);
-    v.max_images = v.enabled ? (uint32_t)s->model->vision_images : 0;
-    v.max_image_tokens = v.enabled ? s->model->vision_tokens : 0;
+    v.enabled = s->state == IFN_HANDLE_READY && ifn_infer_mini_owner(s->model)->vision &&
+                !ifn_infer_mini_lane(s)->config.use_graphs && !ifn_infer_batch_profile_kind(s);
+    v.max_images = v.enabled ? (uint32_t)ifn_infer_mini_owner(s->model)->vision_images : 0;
+    v.max_image_tokens = v.enabled ? ifn_infer_mini_owner(s->model)->vision_tokens : 0;
     v.pixel_formats = (1u << IFN_INFER_IMAGE_RGB8) | (1u << IFN_INFER_IMAGE_RGBA8);
-    v.context_tokens = s->config.context_tokens;
+    v.context_tokens = ifn_infer_mini_lane(s)->config.context_tokens;
     v.numerical_profile = ifn_infer_text(IFN_INFER_VISION_FP32_V1);
     v.processor_profile = ifn_infer_text(IFN_INFER_VISION_PROCESSOR_V1);
     ifn_status rc = ifn_infer_output(out, &v, sizeof v);
@@ -262,13 +266,15 @@ static ifn_status ifn_infer_vision_plan(ifn_infer_session *s, const ifn_infer_in
     ifn_status rc = ifn_infer_input(in, sizeof *in);
     if (!rc)
         rc = ifn_infer_input(c, sizeof *c);
-    ifn_infer_request temporary = {0};
-    temporary.session = s;
+    ifn_infer_inkling_request temporary = {0};
+    temporary.base.session = s;
     /* The authoritative request validator is shared: it also checks all options,
      * unknown extensions, incompatible arithmetic and output bounds, without allocation. */
     ifn_chat_options chat;
-    if (!rc)
-        rc = ifn_infer_request_options(&temporary, c, &chat);
+    if (!rc) {
+        ifn_infer_inkling_policy io = ifn_infer_mini_policy(s);
+        rc = ifn_infer_request_options(&temporary.base, c, &chat, &io);
+    }
     const ifn_infer_image_input_v1 *v = NULL;
     if (!rc)
         rc = ifn_infer_vision_find(c, &v);

@@ -80,9 +80,11 @@ static ifn_status ifn_infer_local_ready_model(ifn_infer_model **m, const char *f
     ifn_status status = ifn_infer_local_api->model_create(&ifn_infer_local_mc, m, NULL);
     if (status)
         return status;
-    status = ifn_gpu_weights_create(&(*m)->weights_config, &(*m)->allocator, &(*m)->weights);
+    status = ifn_gpu_weights_create(&ifn_infer_mini_owner((*m))->weights_config, &(*m)->allocator,
+                                    &ifn_infer_mini_owner((*m))->weights);
     if (!status && fixture)
-        status = ifn_tokenizer_open(fixture, &(*m)->allocator, &(*m)->tokenizer);
+        status =
+            ifn_tokenizer_open(fixture, &(*m)->allocator, &ifn_infer_mini_owner((*m))->tokenizer);
     if (!status)
         (*m)->state = IFN_HANDLE_READY;
     return status;
@@ -408,7 +410,8 @@ static int ifn_infer_local_invalid_inputs(void) {
     ifn_infer_session_config_v1 limited = ifn_infer_local_sc;
     limited.max_owned_device_bytes = 0;
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_create(m, &limited, &s, NULL) == IFN_OK);
-    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_prepare(s, NULL) == IFN_LIMIT && !s->native);
+    IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_prepare(s, NULL) == IFN_LIMIT &&
+                          !ifn_infer_mini_lane(s)->native);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_close(&s, NULL) == IFN_OK);
     IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_create(m, &ifn_infer_local_sc, &s, NULL) ==
                               IFN_OK &&
@@ -474,7 +477,7 @@ static int ifn_infer_local_required_verification(const char *fixture) {
                                      IFN_INFER_CAP_ARTIFACT_VERIFY | IFN_INFER_CAP_SPECULATION,
                                      IFN_INFER_CAP_ARTIFACT_VERIFY | (UINT64_C(1) << 63)};
     for (unsigned verified = 0; verified < 2; verified++) {
-        m->verify_artifacts = verified != 0;
+        ifn_infer_mini_owner(m)->verify_artifacts = verified != 0;
         ifn_infer_session_info_v1 info;
         IFN_INFER_INIT(info);
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_info(s, &info, NULL) == IFN_OK);
@@ -536,8 +539,8 @@ static int ifn_infer_local_context_budget(const char *fixture) {
         ifn_tokenizer_scratch *scratch = NULL;
         IFN_INFER_LOCAL_CHECK(ifn_tokenizer_scratch_create(NULL, &scratch) == IFN_OK);
         uint32_t prefix = 0;
-        ifn_status counted =
-            ifn_chat_encode(m->tokenizer, &message, 1, &chat, scratch, NULL, 0, &count, &prefix);
+        ifn_status counted = ifn_chat_encode(ifn_infer_mini_owner(m)->tokenizer, &message, 1, &chat,
+                                             scratch, NULL, 0, &count, &prefix);
         IFN_INFER_LOCAL_CHECK((counted == IFN_OK || counted == IFN_BUFFER_TOO_SMALL) && count &&
                               count < 256);
         ifn_tokenizer_scratch_destroy(scratch);
@@ -836,8 +839,8 @@ static int ifn_infer_local_profiles(void) {
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_create(&c, &m, NULL) == IFN_LIMIT && !m);
         c.max_owned_host_bytes = sizeof(ifn_infer_mini_model);
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_create(&c, &m, NULL) == IFN_OK);
-        IFN_INFER_LOCAL_CHECK(m->weights_config.mode == i % 3 &&
-                              m->weights_config.with_mtp == i / 3 &&
+        IFN_INFER_LOCAL_CHECK(ifn_infer_mini_owner(m)->weights_config.mode == i % 3 &&
+                              ifn_infer_mini_owner(m)->weights_config.with_mtp == i / 3 &&
                               !strcmp(ifn_infer_mini_owner(m)->profile, weights[i]));
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->model_close(&m, NULL) == IFN_OK);
     }
@@ -848,7 +851,8 @@ static int ifn_infer_local_profiles(void) {
         c.execution_profile = ifn_infer_text(execution[i]);
         ifn_infer_session *s = NULL;
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_create(m, &c, &s, NULL) == IFN_OK);
-        IFN_INFER_LOCAL_CHECK(s->config.kv_format == i % 3 && s->config.use_graphs == i / 3 &&
+        IFN_INFER_LOCAL_CHECK(ifn_infer_mini_lane(s)->config.kv_format == i % 3 &&
+                              ifn_infer_mini_lane(s)->config.use_graphs == i / 3 &&
                               !strcmp(s->profile, execution[i]));
         IFN_INFER_LOCAL_CHECK(ifn_infer_local_api->session_close(&s, NULL) == IFN_OK);
     }

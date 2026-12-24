@@ -2,7 +2,7 @@
 #ifndef IFN_INFER_LIFECYCLE_H
 #define IFN_INFER_LIFECYCLE_H
 
-#include "infer_internal.h"
+#include "infer_handles.h"
 
 /* Provider storage starts with the shared handle. Charge the complete object,
  * including private fields, before exposing its nested allocator. */

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Optional provider child, not a scheduler or transport adapter. */
-#include "infer_internal.h"
+#include "infer_mini.h"
 
 struct ifn_infer_batch {
     ifn_infer_session *session;
@@ -20,9 +20,13 @@ struct ifn_infer_batch {
 
 bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
     uint32_t kind = ifn_infer_batch_profile_kind(s);
-    return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 && kind &&
-           ((s->model->weights_config.with_mtp != 0) == (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1)) &&
-           !s->config.use_graphs && s->config.kv_format == IFN_KV_FP8 && !s->cache_scope_bytes;
+    const ifn_infer_mini_session *lane = (const ifn_infer_mini_session *)s;
+    return s->state == IFN_HANDLE_READY &&
+           ifn_infer_mini_owner(s->model)->weights_config.mode == 2 && kind &&
+           ((ifn_infer_mini_owner(s->model)->weights_config.with_mtp != 0) ==
+            (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1)) &&
+           !lane->config.use_graphs && lane->config.kv_format == IFN_KV_FP8 &&
+           !lane->cache_scope_bytes;
 }
 
 static ifn_status ifn_infer_batch_return(ifn_infer_session *s, ifn_status rc, uint32_t stage,
@@ -45,7 +49,7 @@ static ifn_status ifn_infer_batch_capabilities(ifn_infer_session *s,
         v.min_members = 1;
         v.max_members = v.physical_width = IFN_BATCH_WIDTH;
         v.max_active_runs = 1;
-        v.context_tokens = s->config.context_tokens;
+        v.context_tokens = s->context_tokens;
         v.execution_profile = ifn_infer_text(s->profile);
         rc = ifn_infer_output(out, &v, sizeof v);
     }
@@ -75,9 +79,11 @@ static ifn_status ifn_infer_batch_member_check(ifn_infer_session *s,
         atomic_load_explicit(&r->running, memory_order_acquire))
         return IFN_BUSY;
     uint32_t kind = ifn_infer_batch_profile_kind(s);
-    if (!kind || r->batch_profile != kind || r->decode.temperature != 0 ||
-        r->decode.draft_tokens != (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1 ? 1u : 0u) ||
-        r->decode.adaptive || r->decode.prompt_lookup || r->scope_bytes)
+    if (!kind || r->batch_profile != kind || ifn_infer_inkling_input(r)->decode.temperature != 0 ||
+        ifn_infer_inkling_input(r)->decode.draft_tokens !=
+            (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1 ? 1u : 0u) ||
+        ifn_infer_inkling_input(r)->decode.adaptive ||
+        ifn_infer_inkling_input(r)->decode.prompt_lookup || ifn_infer_inkling_input(r)->scope_bytes)
         return IFN_UNSUPPORTED;
     return IFN_OK;
 }
@@ -121,9 +127,9 @@ static ifn_status ifn_infer_batch_create(ifn_infer_session *s,
     }
     ifn_batch_plan plan;
     rc = ifn_infer_batch_profile_kind(s) == IFN_BATCH_PROFILE_MMA_V1
-             ? ifn_batch_executor_describe(s->native, &plan)
-             : ifn_batch_executor_describe_profile(s->native, ifn_infer_batch_profile_kind(s),
-                                                   &plan);
+             ? ifn_batch_executor_describe(ifn_infer_mini_lane(s)->native, &plan)
+             : ifn_batch_executor_describe_profile(ifn_infer_mini_lane(s)->native,
+                                                   ifn_infer_batch_profile_kind(s), &plan);
     uint64_t owner_charge = 0, native_charge = 0;
     if (!rc)
         rc = ifn_infer_nested_charge(sizeof(ifn_infer_batch), &owner_charge);
@@ -171,10 +177,11 @@ static ifn_status ifn_infer_batch_plan(ifn_infer_batch *b, ifn_infer_batch_memor
     uint64_t live = atomic_load_explicit(&s->model->budget.live, memory_order_relaxed);
     uint64_t future = b->native ? 0 : b->native_host_charge;
     ifn_status rc = IFN_OK;
-    if (live > UINT64_MAX - sizeof *s->model || live + sizeof *s->model > UINT64_MAX - future)
+    if (live > UINT64_MAX - sizeof(ifn_infer_mini_model) ||
+        live + sizeof(ifn_infer_mini_model) > UINT64_MAX - future)
         rc = IFN_LIMIT;
     else {
-        v.combined_owned_host_bytes = sizeof *s->model + live + future;
+        v.combined_owned_host_bytes = sizeof(ifn_infer_mini_model) + live + future;
         v.unknown_fields = IFN_INFER_MEMORY_UNKNOWN_VENDOR;
         rc = ifn_infer_output(out, &v, sizeof v);
     }
@@ -210,11 +217,11 @@ static ifn_status ifn_infer_batch_prepare(ifn_infer_batch *b, ifn_infer_error_v1
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_PREPARE, "batch busy");
     if (b->state != IFN_BATCH_CREATED || s->state != IFN_HANDLE_READY)
         return ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_PREPARE, e);
-    s->cache_scope_bytes = 0;
+    ifn_infer_mini_lane(s)->cache_scope_bytes = 0;
     ifn_batch_config config = {ifn_infer_batch_profile_kind(s),
                                (size_t)b->config.max_additional_owned_device_bytes,
                                (size_t)b->config.free_device_headroom};
-    ifn_status rc = ifn_batch_executor_create(s->native, &config, &b->native);
+    ifn_status rc = ifn_batch_executor_create(ifn_infer_mini_lane(s)->native, &config, &b->native);
     if (!rc) {
         rc = ifn_batch_executor_prepare(b->native);
         if (rc)

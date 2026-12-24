@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Real facade with fake native execution. No GPU/quality claims. */
-#include "infer_internal.h"
+#include "infer_mini.h"
 #include <stdio.h>
 #include <stdlib.h>
 #define IFN_CHECK(x)                                                                               \
@@ -73,8 +73,10 @@ int main(void) {
     IFN_CHECK(vision->defaults(&options, NULL) == IFN_OK);
     IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_OK);
     /* Existing host tests use the same explicit fake-ready adapter. */
-    IFN_CHECK(ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights) == IFN_OK);
-    IFN_CHECK(ifn_vision_session_encoder_create(NULL, 512, 0, &m->allocator, &m->vision) == IFN_OK);
+    IFN_CHECK(ifn_gpu_weights_create(&ifn_infer_mini_owner(m)->weights_config, &m->allocator,
+                                     &ifn_infer_mini_owner(m)->weights) == IFN_OK);
+    IFN_CHECK(ifn_vision_session_encoder_create(NULL, 512, 0, &m->allocator,
+                                                &ifn_infer_mini_owner(m)->vision) == IFN_OK);
     m->state = IFN_HANDLE_READY;
     ifn_infer_session_config_v1 sc;
     IFN_INFER_INIT(sc);
@@ -149,9 +151,9 @@ int main(void) {
     c.cache_scope = ifn_infer_text("tenant");
     IFN_CHECK(api->request_create(s, &in, &c, &r, NULL) == IFN_UNSUPPORTED && !r);
     c.cache_scope = (ifn_infer_bytes){0};
-    s->config.use_graphs = 1;
+    ifn_infer_mini_lane(s)->config.use_graphs = 1;
     IFN_CHECK(api->request_create(s, &in, &c, &r, NULL) == IFN_UNSUPPORTED && !r);
-    s->config.use_graphs = 0;
+    ifn_infer_mini_lane(s)->config.use_graphs = 0;
     /* Unaligned future-sized records: zero tails work, nonzero tails fail. */
     {
         unsigned char row[sizeof image + 9];
@@ -210,7 +212,7 @@ int main(void) {
     IFN_CHECK(api->request_close(&r, NULL) == IFN_OK);
     IFN_CHECK(api->session_close(&s, NULL) == IFN_OK);
     atomic_store(&ifn_infer_mock_close_fail, 1);
-    IFN_CHECK(api->model_close(&m, NULL) == IFN_GPU_ERROR && m && m->vision);
+    IFN_CHECK(api->model_close(&m, NULL) == IFN_GPU_ERROR && m && ifn_infer_mini_owner(m)->vision);
     atomic_store(&ifn_infer_mock_close_fail, 0);
     IFN_CHECK(api->model_close(&m, NULL) == IFN_OK && !m);
     ext.id = IFN_INFER_EXT_VISION_MODEL;
@@ -219,8 +221,10 @@ int main(void) {
     options.max_images = 2;
     options.max_image_tokens = 2;
     IFN_CHECK(api->model_create(&mc, &m, NULL) == IFN_OK);
-    IFN_CHECK(ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights) == IFN_OK);
-    IFN_CHECK(ifn_vision_session_encoder_create(NULL, 2, 0, &m->allocator, &m->vision) == IFN_OK);
+    IFN_CHECK(ifn_gpu_weights_create(&ifn_infer_mini_owner(m)->weights_config, &m->allocator,
+                                     &ifn_infer_mini_owner(m)->weights) == IFN_OK);
+    IFN_CHECK(ifn_vision_session_encoder_create(NULL, 2, 0, &m->allocator,
+                                                &ifn_infer_mini_owner(m)->vision) == IFN_OK);
     m->state = IFN_HANDLE_READY;
     IFN_CHECK(api->session_create(m, &sc, &s, NULL) == IFN_OK);
     IFN_CHECK(api->session_prepare(s, NULL) == IFN_OK);
