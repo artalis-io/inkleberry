@@ -9,7 +9,12 @@ ulimit -c 0
 bin=$(realpath "$1")
 out=$(realpath "$2")
 [[ ! -e $out/before && ! -e $out/complete ]]
-if [[ $# == 5 && $3 == --provider ]]; then
+if [[ $# == 4 && $3 == --http ]]; then
+    server=$(realpath "$4")
+    mkdir "$out"
+    sha256sum "$server" "$bin"/lib/*.so logo-small.png >"$out/build.sha256"
+    command=(python3 -B test/small_persistent/http_vision.py "$server" "$bin/lib/libinkleberry-small.so" "$MODEL" "$out")
+elif [[ $# == 5 && $3 == --provider ]]; then
     # Compile solely against the installed headers and the versioned export.
     oracle=$(realpath "$4")
     pixels=$(realpath "$5")
