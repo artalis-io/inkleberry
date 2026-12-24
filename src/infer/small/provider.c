@@ -440,6 +440,11 @@ static ifn_status ifn_small_image_plan(ifn_infer_session *s, const ifn_infer_inp
     ifn_status rc = ifn_infer_input(in, sizeof *in);
     if (!rc)
         rc = ifn_small_config(c);
+    if (!rc && (in->reserved || c->stops.reserved ||
+                (!c->stops.count && (c->stops.data || c->stops.stride))))
+        rc = IFN_INVALID_ARGUMENT;
+    if (!rc && (c->history_policy || c->stops.count))
+        rc = IFN_UNSUPPORTED;
     if (!rc && in->token_count > IFN_SMALL_INPUT_LIMIT)
         rc = IFN_INFER_CONTEXT_LIMIT;
     if (!rc) {
@@ -487,10 +492,14 @@ static ifn_status ifn_small_request_generate(ifn_infer_request *r, ifn_infer_gen
         int32_t id;
 #ifdef IFN_SMALL_VISION
         ifn_small_request_owner *owner = (ifn_small_request_owner *)r;
-        if (!i && owner->count)
-            rc = ifn_small_worker_image(w, run->tokens, run->token_count, owner->images, &id,
-                                        ifn_infer_request_cancelled, r);
-        else
+        if (!i && owner->count) {
+            ifn_options staging = IFN_OPTIONS_INIT;
+            staging.context = owner;
+            staging.allocate = ifn_small_image_allocate;
+            staging.release = ifn_small_image_release;
+            rc = ifn_small_worker_image(w, run->tokens, run->token_count, owner->images, &staging,
+                                        &id, ifn_infer_request_cancelled, r);
+        } else
 #endif
             rc = ifn_small_worker_step(w, i ? &previous : run->tokens, i ? 1 : run->token_count,
                                        &id, ifn_infer_request_cancelled, r);

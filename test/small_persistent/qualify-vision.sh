@@ -8,9 +8,24 @@ ulimit -c 0
 [[ "$GPU0" != "$GPU1" && "$GPU0" == GPU-* && "$GPU1" == GPU-* ]]
 bin=$(realpath "$1")
 out=$(realpath "$2")
-[[ -f $out/inputs.json && ! -e $out/before && ! -e $out/complete ]]
-(cd "$bin" && sha256sum -c SHA256SUMS)
-sha256sum "$bin/vision" "$out/inputs.json" >"$out/build.sha256"
+[[ ! -e $out/before && ! -e $out/complete ]]
+if [[ $# == 5 && $3 == --provider ]]; then
+    # Compile solely against the installed headers and the versioned export.
+    oracle=$(realpath "$4")
+    pixels=$(realpath "$5")
+    [[ $(cat "$oracle/exit-status") == 0 && -f $oracle/complete ]]
+    mkdir "$out"
+    "${CC:-gcc}" -std=c11 -O2 -Wall -Wextra -Werror -I"$bin/include" \
+        test/small_persistent/vision_provider.c -L"$bin/lib" -Wl,-rpath,"$bin/lib" \
+        -linkleberry-small -o "$out/client"
+    sha256sum "$out/client" "$bin"/lib/*.so "$oracle"/*.{input,output} "$pixels/logo.pixels" >"$out/build.sha256"
+    command=("$out/client" "$MODEL" "$oracle" "$pixels")
+else
+    [[ $# == 2 && -f $out/inputs.json ]]
+    (cd "$bin" && sha256sum -c SHA256SUMS)
+    sha256sum "$bin/vision" "$out/inputs.json" >"$out/build.sha256"
+    command=("$bin/vision" "$MODEL" "$out")
+fi
 exec 9<>"$GPU_LOCK"
 flock -n 9
 export CUDA_DEVICE_ORDER=PCI_BUS_ID OMP_NUM_THREADS=6
@@ -48,4 +63,4 @@ trap finish EXIT
 snapshot >"$out/before"
 [[ $(systemctl show hs-gateway.service -p ActiveState --value) == inactive ]]
 guard
-CUDA_VISIBLE_DEVICES="$GPU0,$GPU1" "$bin/vision" "$MODEL" "$out" | tee "$out/run.log"
+CUDA_VISIBLE_DEVICES="$GPU0,$GPU1" "${command[@]}" | tee "$out/run.log"

@@ -201,15 +201,15 @@ ifn_status ifn_small_worker_enable_vision(ifn_small_worker *worker, size_t cells
 }
 
 ifn_status ifn_small_worker_image(ifn_small_worker *worker, const int32_t *ids, size_t n,
-                                  const ifn_vision_request_image *image, int32_t *out,
-                                  bool (*cancelled)(void *), void *context) {
+                                  const ifn_vision_request_image *image, const ifn_options *staging,
+                                  int32_t *out, bool (*cancelled)(void *), void *context) {
     ifn_executor *w = ifn_engine_of(worker);
     ifn_small_image_source source = {worker->encoder, cancelled, context};
     worker->cancelled = cancelled;
     worker->context = context;
     w->interrupt = ifn_interrupted;
     w->request = worker;
-    ifn_status rc = ifn_small_image_prefill(w, ids, n, image, &source);
+    ifn_status rc = ifn_small_image_prefill(w, ids, n, image, &source, staging);
     w->interrupt = NULL;
     w->request = NULL;
     worker->context = NULL;

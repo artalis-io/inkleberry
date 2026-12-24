@@ -149,10 +149,12 @@ ifn_status ifn_infer_vision_attach(const ifn_infer_vision_policy *policy, ifn_in
                                    const ifn_infer_input_v1 *in,
                                    const ifn_infer_request_config_v1 *c,
                                    ifn_vision_request_image images[IFN_VISION_REQUEST_IMAGES],
-                                   size_t *count) {
+                                   size_t *count, size_t *storage_bytes) {
     if (!policy || !r || !in || !c || !images || !count || r->input_storage)
         return IFN_INVALID_ARGUMENT;
     *count = 0;
+    if (storage_bytes)
+        *storage_bytes = 0;
     const ifn_infer_image_input_v1 *v;
     ifn_status rc = ifn_infer_vision_find(c, &v);
     if (rc)
@@ -167,7 +169,7 @@ ifn_status ifn_infer_vision_attach(const ifn_infer_vision_policy *policy, ifn_in
     rc = ifn_infer_vision_validate(policy, in, c, v, &layout);
     if (rc)
         return rc;
-    float *storage = ifn_infer_alloc(&r->allocator, layout.bytes);
+    float *storage = ifn_infer_alloc(&r->allocator, storage_bytes ? layout.host : layout.bytes);
     if (!storage)
         return IFN_OUT_OF_MEMORY;
     ifn_vision_request_image views[IFN_VISION_REQUEST_IMAGES] = {0};
@@ -186,6 +188,8 @@ ifn_status ifn_infer_vision_attach(const ifn_infer_vision_policy *policy, ifn_in
     }
     memcpy(images, views, layout.count * sizeof *views);
     r->input_storage = storage;
+    if (storage_bytes)
+        *storage_bytes = layout.host;
     *count = layout.count;
     return IFN_OK;
 }

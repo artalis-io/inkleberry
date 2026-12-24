@@ -16,6 +16,8 @@ typedef struct {
     ifn_infer_inkling_request input;
     ifn_vision_request_image images[IFN_VISION_REQUEST_IMAGES];
     size_t count;
+    void *staging;
+    size_t available;
 } ifn_small_request_owner;
 
 static ifn_status ifn_small_image_defaults(ifn_infer_vision_model_v1 *out, ifn_infer_error_v1 *e) {
@@ -149,6 +151,31 @@ static ifn_status ifn_small_image_attach(ifn_infer_request *r, const ifn_infer_i
                                          const ifn_infer_request_config_v1 *c) {
     ifn_small_request_owner *owner = (ifn_small_request_owner *)r;
     ifn_infer_vision_policy p = ifn_small_image_policy(r->session);
-    return ifn_infer_vision_attach(&p, r, in, c, owner->images, &owner->count);
+    size_t bytes;
+    ifn_status rc = ifn_infer_vision_attach(&p, r, in, c, owner->images, &owner->count, &bytes);
+    if (!rc && owner->count) {
+        size_t used;
+        if (!ifn_size_mul(owner->images[0].count, sizeof(float), &used) || used > bytes ||
+            used % _Alignof(max_align_t))
+            return IFN_LIMIT;
+        owner->staging = (unsigned char *)r->input_storage + used;
+        owner->available = bytes - used;
+    }
+    return rc;
+}
+
+/* The synchronous handoff takes one allocation. Request close releases
+ * the entire buffer, including on cancellation before the first step. */
+static void *ifn_small_image_allocate(void *context, size_t bytes) {
+    ifn_small_request_owner *owner = context;
+    if (bytes > owner->available)
+        return NULL;
+    owner->available = 0;
+    return owner->staging;
+}
+
+static void ifn_small_image_release(void *context, void *memory) {
+    (void)context;
+    (void)memory;
 }
 #endif

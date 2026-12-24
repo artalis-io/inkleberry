@@ -26,8 +26,8 @@ ifn_status ifn_small_worker_close(ifn_small_worker **);
 #include "vision_input.h"
 ifn_status ifn_small_worker_enable_vision(ifn_small_worker *, size_t);
 ifn_status ifn_small_worker_image(ifn_small_worker *, const int32_t *, size_t,
-                                  const ifn_vision_request_image *, int32_t *, bool (*)(void *),
-                                  void *);
+                                  const ifn_vision_request_image *, const ifn_options *, int32_t *,
+                                  bool (*)(void *), void *);
 #endif
 #ifdef IFN_SMALL_PAIR_ROWS
 /* Borrowed only for one synchronous admission. */

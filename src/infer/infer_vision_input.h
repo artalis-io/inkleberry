@@ -17,11 +17,14 @@ typedef struct {
 
 /* Plan reads descriptors only. Attach publishes canonical pixels through
  * request input_storage on success. Its image views borrow that allocation.
+ * If storage_bytes is nonnull, reserve the measured host total and return
+ * the complete extent. The tail after the pixels is available for staging.
  * A text-only request returns count zero after checking reserved tokens. */
 ifn_status ifn_infer_vision_measure(const ifn_infer_vision_policy *, const ifn_infer_input_v1 *,
                                     const ifn_infer_request_config_v1 *,
                                     ifn_infer_vision_plan_v1 *);
 ifn_status ifn_infer_vision_attach(const ifn_infer_vision_policy *, ifn_infer_request *,
                                    const ifn_infer_input_v1 *, const ifn_infer_request_config_v1 *,
-                                   ifn_vision_request_image[IFN_VISION_REQUEST_IMAGES], size_t *);
+                                   ifn_vision_request_image[IFN_VISION_REQUEST_IMAGES], size_t *,
+                                   size_t *storage_bytes);
 #endif

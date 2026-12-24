@@ -96,7 +96,7 @@ ifn_status ifn_infer_vision_create(ifn_infer_request *r, const ifn_infer_input_v
     ifn_infer_mini_request *request = (ifn_infer_mini_request *)r;
     ifn_infer_vision_policy policy = ifn_infer_mini_vision_policy(r->session, &request->input);
     ifn_status rc = ifn_infer_vision_attach(&policy, r, in, c, request->vision.images,
-                                            &request->vision.image_count);
+                                            &request->vision.image_count, NULL);
     if (!rc && request->vision.image_count) {
         request->vision.encoder = ifn_infer_mini_owner(r->session->model)->vision;
         request->has_image = true;

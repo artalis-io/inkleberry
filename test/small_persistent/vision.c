@@ -100,8 +100,8 @@ static int ifn_trial(ifn_executor *w, ifn_small_image_source *source, const int 
         lane->image_context = replay;
     }
     double start = ifn_seconds();
-    ifn_status rc =
-        source ? ifn_small_image_prefill(w, ids, n, image, source) : ifn_step(w, ids, n);
+    ifn_status rc = source ? ifn_small_image_prefill(w, ids, n, image, source, &w->allocator)
+                           : ifn_step(w, ids, n);
     double prefill = ifn_seconds() - start;
     w->interrupt = NULL;
     w->request = NULL;
@@ -148,18 +148,19 @@ static int ifn_case_run(ifn_executor *w, ifn_small_image_source *source, const c
     ifn_vision_request_image image = {pixels, rows, cols, cells * 4800, {first, cells, 0}};
     if (cancel) {
         ifn_small_image_source stopped = {source->encoder, ifn_cancel_image, NULL};
-        IFN_CHECK(ifn_small_image_prefill(w, ids, n, &image, &stopped) == IFN_CANCELLED);
+        IFN_CHECK(ifn_small_image_prefill(w, ids, n, &image, &stopped, &w->allocator) ==
+                  IFN_CANCELLED);
         ifn_probe probe = {.worker = w, .cancel_at = 24};
         w->request = &probe;
         w->interrupt = ifn_boundary;
-        ifn_status rc = ifn_small_image_prefill(w, ids, n, &image, source);
+        ifn_status rc = ifn_small_image_prefill(w, ids, n, &image, source, &w->allocator);
         w->request = NULL;
         w->interrupt = NULL;
         IFN_CHECK(rc == IFN_CANCELLED && w->split == 24 && !w->poisoned &&
                   !w->sequence.lane->position && !w->sequence.lane->image_rows &&
                   !w->sequence.lane->image_context);
-        IFN_CHECK(!ifn_small_image_prefill(w, ids, n, &image, source));
-        IFN_CHECK(ifn_small_image_prefill(w, ids, n, &image, source) == IFN_BUSY);
+        IFN_CHECK(!ifn_small_image_prefill(w, ids, n, &image, source, &w->allocator));
+        IFN_CHECK(ifn_small_image_prefill(w, ids, n, &image, source, &w->allocator) == IFN_BUSY);
         w->request = &probe;
         w->interrupt = ifn_boundary;
         rc = ifn_step(w, ids, 1);
@@ -206,7 +207,8 @@ static int ifn_questions(ifn_executor *worker, ifn_small_image_source *source, c
                   prompt[1] <= prompt[0] - 512);
         ifn_vision_request_image image = {pixels, 16, 32, elements, {(size_t)prompt[1], 512, 0}};
         double start = ifn_seconds();
-        IFN_CHECK(!ifn_small_image_prefill(worker, prompt + 2, (size_t)prompt[0], &image, source));
+        IFN_CHECK(!ifn_small_image_prefill(worker, prompt + 2, (size_t)prompt[0], &image, source,
+                                           &worker->allocator));
         double prefill = ifn_seconds() - start;
         start = ifn_seconds();
         for (int i = 1; i <= 96; ++i) {

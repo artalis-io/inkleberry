@@ -51,13 +51,13 @@ int main(void) {
     size_t count = 0;
     policy.enabled = false;
     IFN_CHECK(ifn_infer_vision_measure(&policy, &in, &config, &plan) == IFN_UNSUPPORTED);
-    IFN_CHECK(ifn_infer_vision_attach(&policy, &request, &in, &config, views, &count) ==
+    IFN_CHECK(ifn_infer_vision_attach(&policy, &request, &in, &config, views, &count, NULL) ==
                   IFN_UNSUPPORTED &&
               !request.input_storage && !count);
     policy.enabled = true;
     policy.geometry.width = SIZE_MAX;
     IFN_CHECK(ifn_infer_vision_measure(&policy, &in, &config, &plan) == IFN_LIMIT);
-    IFN_CHECK(ifn_infer_vision_attach(&policy, &request, &in, &config, views, &count) ==
+    IFN_CHECK(ifn_infer_vision_attach(&policy, &request, &in, &config, views, &count, NULL) ==
                   IFN_LIMIT &&
               !request.input_storage && !count);
     policy.geometry.width = 4608;
@@ -69,7 +69,8 @@ int main(void) {
     config.max_output_tokens--;
     unsigned char rgb[] = {255, 0, 0};
     image.pixels.data = rgb;
-    IFN_CHECK(ifn_infer_vision_attach(&policy, &request, &in, &config, views, &count) == IFN_OK &&
+    IFN_CHECK(ifn_infer_vision_attach(&policy, &request, &in, &config, views, &count, NULL) ==
+                  IFN_OK &&
               count == 1 && views[0].count == 4800 && views[0].pixels == request.input_storage);
     float first = views[0].pixels[0];
     memset(rgb, 0, sizeof rgb);

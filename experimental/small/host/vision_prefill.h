@@ -27,7 +27,8 @@ static ifn_status ifn_small_image_encode(void *ctx, const ifn_vision_request_ima
  * The synchronous frame copies finish before the first layer starts. */
 static ifn_status ifn_small_image_prefill(ifn_executor *worker, const int32_t *tokens, size_t count,
                                           const ifn_vision_request_image *image,
-                                          ifn_small_image_source *source) {
+                                          ifn_small_image_source *source,
+                                          const ifn_options *staging) {
     if (!worker || !worker->ready || !source || !source->encoder)
         return IFN_INVALID_ARGUMENT;
     ifn_vision_patch_owner *encoder = source->encoder;
@@ -41,7 +42,7 @@ static ifn_status ifn_small_image_prefill(ifn_executor *worker, const int32_t *t
         !encoder->block_ready || encoder->block_count != IFN_VISION_LAYERS)
         return IFN_INVALID_ARGUMENT;
     ifn_small_vision owner = {0};
-    ifn_status rc = ifn_small_vision_begin(&owner, tokens, count, image, &worker->allocator,
+    ifn_status rc = ifn_small_vision_begin(&owner, tokens, count, image, staging,
                                            ifn_small_image_encode, source);
     if (encoder->poisoned)
         worker->poisoned = true;
@@ -60,7 +61,7 @@ static ifn_status ifn_small_image_prefill(ifn_executor *worker, const int32_t *t
             rc = IFN_FORMAT;
         }
     }
-    worker->allocator.release(worker->allocator.context, owner.attachment);
+    staging->release(staging->context, owner.attachment);
     return rc;
 }
 #endif

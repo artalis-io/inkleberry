@@ -2782,13 +2782,16 @@ typedef struct {
 
 /* Plan reads descriptors only. Attach publishes canonical pixels through
  * request input_storage on success. Its image views borrow that allocation.
+ * If storage_bytes is nonnull, reserve the measured host total and return
+ * the complete extent. The tail after the pixels is available for staging.
  * A text-only request returns count zero after checking reserved tokens. */
 ifn_status ifn_infer_vision_measure(const ifn_infer_vision_policy *, const ifn_infer_input_v1 *,
                                     const ifn_infer_request_config_v1 *,
                                     ifn_infer_vision_plan_v1 *);
 ifn_status ifn_infer_vision_attach(const ifn_infer_vision_policy *, ifn_infer_request *,
                                    const ifn_infer_input_v1 *, const ifn_infer_request_config_v1 *,
-                                   ifn_vision_request_image[IFN_VISION_REQUEST_IMAGES], size_t *);
+                                   ifn_vision_request_image[IFN_VISION_REQUEST_IMAGES], size_t *,
+                                   size_t *storage_bytes);
 #endif
 
 
@@ -11781,10 +11784,12 @@ ifn_status ifn_infer_vision_attach(const ifn_infer_vision_policy *policy, ifn_in
                                    const ifn_infer_input_v1 *in,
                                    const ifn_infer_request_config_v1 *c,
                                    ifn_vision_request_image images[IFN_VISION_REQUEST_IMAGES],
-                                   size_t *count) {
+                                   size_t *count, size_t *storage_bytes) {
     if (!policy || !r || !in || !c || !images || !count || r->input_storage)
         return IFN_INVALID_ARGUMENT;
     *count = 0;
+    if (storage_bytes)
+        *storage_bytes = 0;
     const ifn_infer_image_input_v1 *v;
     ifn_status rc = ifn_am_infer_vision_input_ifn_infer_vision_find(c, &v);
     if (rc)
@@ -11799,7 +11804,7 @@ ifn_status ifn_infer_vision_attach(const ifn_infer_vision_policy *policy, ifn_in
     rc = ifn_am_infer_vision_input_ifn_infer_vision_validate(policy, in, c, v, &layout);
     if (rc)
         return rc;
-    float *storage = ifn_infer_alloc(&r->allocator, layout.bytes);
+    float *storage = ifn_infer_alloc(&r->allocator, storage_bytes ? layout.host : layout.bytes);
     if (!storage)
         return IFN_OUT_OF_MEMORY;
     ifn_vision_request_image views[IFN_VISION_REQUEST_IMAGES] = {0};
@@ -11818,6 +11823,8 @@ ifn_status ifn_infer_vision_attach(const ifn_infer_vision_policy *policy, ifn_in
     }
     memcpy(images, views, layout.count * sizeof *views);
     r->input_storage = storage;
+    if (storage_bytes)
+        *storage_bytes = layout.host;
     *count = layout.count;
     return IFN_OK;
 }
@@ -11922,7 +11929,7 @@ ifn_status ifn_infer_vision_create(ifn_infer_request *r, const ifn_infer_input_v
     ifn_infer_mini_request *request = (ifn_infer_mini_request *)r;
     ifn_infer_vision_policy policy = ifn_am_infer_vision_ifn_infer_mini_vision_policy(r->session, &request->input);
     ifn_status rc = ifn_infer_vision_attach(&policy, r, in, c, request->vision.images,
-                                            &request->vision.image_count);
+                                            &request->vision.image_count, NULL);
     if (!rc && request->vision.image_count) {
         request->vision.encoder = ifn_infer_mini_owner(r->session->model)->vision;
         request->has_image = true;
