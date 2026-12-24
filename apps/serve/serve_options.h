@@ -17,7 +17,8 @@ typedef struct {
     const char *name;
     const ifn_serve_model *model;
     const char *batch_profile, *mtp_weight_profile;
-    uint32_t draft_tokens, max_context;
+    const char *vision_execution, *required_vision_profile;
+    uint32_t draft_tokens, max_context, max_cells;
     bool adaptive, latency, vision, refill, require_refill, slices, tools, prefix_cache;
 } ifn_serve_profile;
 

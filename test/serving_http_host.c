@@ -555,6 +555,8 @@ int main(int argc, char **argv) {
     c.tools_codec = ifn_tool_test_codec();
     c.count_codec = ifn_tool_test_codec();
     if (getenv("IFN_HTTP_TEST_IMAGES")) {
+        if (getenv("IFN_HTTP_TEST_IMAGES_ONLY"))
+            c.tools = NULL;
         c.images = getenv("IFN_HTTP_TEST_LATEST_IMAGE") ? ifn_inkling_latest_image_api()
                                                         : ifn_inkling_images_api();
         if (getenv("IFN_HTTP_TEST_COMPARE_IMAGES"))

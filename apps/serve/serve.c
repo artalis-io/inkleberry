@@ -173,33 +173,42 @@ static void *ifn_serve_worker(void *context) {
     ifn_infer_vision_model_v1 vision;
     IFN_INFER_INIT(vision);
     ifn_infer_extension_v1 model_extensions[2];
-    model_extensions[0] = verification;
+    uint32_t count = 0;
+    const ifn_infer_vision_api_v1 *v = NULL;
     if (!profile->model->aggregate_id)
-        mc.extensions = (ifn_infer_array){model_extensions, 1, sizeof model_extensions[0], 0};
+        model_extensions[count++] = verification;
     if (h->options->vision && !status) {
         const void *table = NULL;
         status = a->query_extension
                      ? a->query_extension(IFN_INFER_EXT_VISION_API, 1, &table, &error)
                      : IFN_UNSUPPORTED;
-        const ifn_infer_vision_api_v1 *v = table;
+        v = table;
         if (!status && (!v || v->struct_size < sizeof *v || v->version != 1 || !v->defaults))
             status = IFN_UNSUPPORTED;
         if (!status)
             status = v->defaults(&vision, &error);
         if (!status) {
+            if (profile->required_vision_profile &&
+                (!v->capabilities ||
+                 !ifn_serve_matches(vision.numerical_profile, profile->required_vision_profile) ||
+                 !ifn_serve_matches(vision.processor_profile, IFN_INFER_VISION_PROCESSOR_V1)))
+                status = IFN_UNSUPPORTED;
             vision.max_image_tokens = h->options->vision_cells;
             if (h->options->compare_images)
                 vision.max_images = 2;
         }
-        IFN_INFER_INIT(model_extensions[1]);
-        model_extensions[1].id = IFN_INFER_EXT_VISION_MODEL;
-        model_extensions[1].version = 1;
-        model_extensions[1].payload = &vision;
-        model_extensions[1].payload_bytes = sizeof vision;
-        mc.extensions.count = 2;
+        IFN_INFER_INIT(model_extensions[count]);
+        model_extensions[count].id = IFN_INFER_EXT_VISION_MODEL;
+        model_extensions[count].version = 1;
+        model_extensions[count].payload = &vision;
+        model_extensions[count].payload_bytes = sizeof vision;
+        count++;
         mc.required_features |= IFN_INFER_CAP_IMAGE_INPUT;
-        sc.execution_profile = ifn_serve_bytes("fp8-eager");
+        if (profile->vision_execution)
+            sc.execution_profile = ifn_serve_bytes(profile->vision_execution);
     }
+    if (count)
+        mc.extensions = (ifn_infer_array){model_extensions, count, sizeof model_extensions[0], 0};
     if (profile->mtp_weight_profile)
         mc.weight_profile = ifn_serve_bytes(profile->mtp_weight_profile);
     if (h->io.request_extensions.count)
@@ -231,6 +240,20 @@ static void *ifn_serve_worker(void *context) {
         status = a->session_create(model, &sc, &session, &error);
     if (!status)
         status = a->session_prepare(session, &error);
+    if (!status && profile->required_vision_profile) {
+        ifn_infer_vision_capabilities_v1 caps;
+        IFN_INFER_INIT(caps);
+        const uint32_t formats = (1u << IFN_INFER_IMAGE_RGB8) | (1u << IFN_INFER_IMAGE_RGBA8);
+        status = v && v->capabilities ? v->capabilities(session, &caps, &error) : IFN_UNSUPPORTED;
+        if (!status &&
+            (!caps.enabled || caps.max_images != 1 ||
+             caps.max_image_tokens != vision.max_image_tokens ||
+             caps.context_tokens != sc.context_tokens ||
+             (caps.pixel_formats & formats) != formats ||
+             !ifn_serve_matches(caps.numerical_profile, profile->required_vision_profile) ||
+             !ifn_serve_matches(caps.processor_profile, IFN_INFER_VISION_PROCESSOR_V1)))
+            status = IFN_UNSUPPORTED;
+    }
     if (status)
         fprintf(stderr, "Provider startup failed: status=%u stage=%u\n", status, error.stage);
     pthread_mutex_lock(&h->gate);
@@ -343,11 +366,11 @@ int main(int argc, char **argv) {
         }
     } else {
         if (argc < 3 || argc > 5) {
-            fprintf(
-                stderr,
-                "usage: %s MODEL_DIRECTORY PROVIDER_LIBRARY [PORT] [ar|fixed|adaptive|mtp1|small]\n"
-                "       %s --serve | --check-config | --version\n",
-                argv[0], argv[0]);
+            fprintf(stderr,
+                    "usage: %s MODEL_DIRECTORY PROVIDER_LIBRARY [PORT] "
+                    "[ar|fixed|adaptive|mtp1|small|small-vision]\n"
+                    "       %s --serve | --check-config | --version\n",
+                    argv[0], argv[0]);
             return 2;
         }
         char *end = NULL;
@@ -492,7 +515,7 @@ int main(int argc, char **argv) {
         config.model_id = "unverified";
     config.observe = ifn_serve_log_observe;
     config.observation_context = log;
-    config.tools = host.io.tools;
+    config.tools = options.profile->tools ? host.io.tools : NULL;
     config.tools_codec = host.io.worker;
     config.images = host.io.images;
     if (options.vision)

@@ -50,6 +50,7 @@ typedef struct {
 } ifn_http_job;
 
 struct ifn_http_server {
+    bool images_only;
     ifn_http_config config;
     ifn_serving *core;
     ifn_transport *transport;
@@ -881,6 +882,10 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     }
     bool raw = counting && yyjson_obj_get(root, "prompt") != NULL;
     bool tooling = yyjson_obj_get(root, "tools") != NULL;
+    if (s->images_only && (tooling || yyjson_obj_get(root, "tool_choice"))) {
+        *error = "Tools are disabled";
+        goto invalid;
+    }
     bool imaging = false;
     yyjson_val *image_messages = yyjson_obj_get(root, "messages");
     for (size_t i = 0; !anthropic && i < yyjson_arr_size(image_messages); i++) {
@@ -2186,9 +2191,14 @@ ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **o
         (uint32_t)normalized.request_defaults.top_k > normalized.max_top_k)
         return IFN_SERVING_INVALID;
     c = &normalized;
+    bool images_only = c->images && !c->tools;
+    if (c->images && c->images->struct_size < sizeof *c->images)
+        return IFN_SERVING_INVALID;
+    if (images_only)
+        normalized.tools = c->images->base;
     if (c->images &&
-        (!c->tools || c->images->struct_size < sizeof *c->images || c->images->base != c->tools ||
-         !c->images->create || !c->images->decode || !c->images->extensions || !c->image_tokens ||
+        (!c->tools || c->images->base != c->tools || !c->images->create || !c->images->decode ||
+         !c->images->extensions || !c->image_tokens ||
          c->image_tokens > IFN_INFER_VISION_MAX_CELLS || c->serving.prefix_cache ||
          c->serving.policy == IFN_SERVING_THROUGHPUT || c->request_defaults.extensions.count))
         return IFN_SERVING_INVALID;
@@ -2228,6 +2238,7 @@ ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **o
         return IFN_SERVING_MEMORY;
     memset(s, 0, sizeof *s);
     s->config = *c;
+    s->images_only = images_only;
     memcpy(s->alias, c->model_alias, alias + 1);
     strcpy(s->request_namespace, c->request_namespace ? c->request_namespace : "local");
     strcpy(s->build_id, c->build_id ? c->build_id : "unknown");
