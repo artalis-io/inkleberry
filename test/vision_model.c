@@ -66,6 +66,15 @@ int main(int argc, char **argv) {
               workspace.feature_bytes == 36864);
     IFN_CHECK(ifn_vision_plan_workspace(huge, 4, 16, &workspace) == IFN_LIMIT &&
               workspace.feature_bytes == 36864);
+    bool small = argc > 1 && !strcmp(argv[1], "--small");
+    if (small) {
+        IFN_CHECK(argc >= 3);
+        ++argv;
+        --argc;
+    }
+    const ifn_vision_geometry selected = small ? wide : IFN_MINI_VISION_GEOMETRY;
+    const ifn_vision_geometry other = small ? IFN_MINI_VISION_GEOMETRY : wide;
+    const size_t expected = small ? 655386624 : 636512256;
     if (argc > 1 && strcmp(argv[1], "--schema")) {
         bool invalid = argc == 3 && !strcmp(argv[1], "--invalid");
         const char *path = argv[invalid ? 2 : 1];
@@ -74,14 +83,14 @@ int main(int argc, char **argv) {
         ifn_vision_weights weights, before;
         memset(&weights, 0x5a, sizeof weights);
         before = weights;
-        ifn_status status = ifn_vision_bind_weights(IFN_MINI_VISION_GEOMETRY, file, &weights);
+        ifn_status status = ifn_vision_bind_weights(selected, file, &weights);
         if (invalid) {
             IFN_CHECK(status == IFN_FORMAT);
             IFN_CHECK(!memcmp(&before, &weights, sizeof weights));
         } else {
-            IFN_CHECK(status == IFN_OK && weights.bytes == 636512256);
+            IFN_CHECK(status == IFN_OK && weights.bytes == expected);
             before = weights;
-            IFN_CHECK(ifn_vision_bind_weights(wide, file, &weights) == IFN_FORMAT &&
+            IFN_CHECK(ifn_vision_bind_weights(other, file, &weights) == IFN_FORMAT &&
                       !memcmp(&before, &weights, sizeof weights));
             for (size_t i = 0; i < IFN_VISION_TENSORS; ++i)
                 IFN_CHECK(weights.tensors[i] != NULL);
@@ -90,9 +99,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     ifn_vision_test_schema schema = {0, 0, argc == 2};
-    IFN_CHECK(ifn_vision_visit_specs(IFN_MINI_VISION_GEOMETRY, ifn_vision_test_spec, &schema) ==
-              IFN_OK);
-    IFN_CHECK(schema.count == 422 && schema.bytes == 636512256);
+    IFN_CHECK(ifn_vision_visit_specs(selected, ifn_vision_test_spec, &schema) == IFN_OK);
+    IFN_CHECK(schema.count == 422 && schema.bytes == expected);
     if (schema.dump) {
         puts("]");
         return 0;

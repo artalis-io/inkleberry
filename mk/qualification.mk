@@ -902,6 +902,7 @@ $(BUILD_DIR)/vision-model$(EXE): test/vision_model.c $(HOST_STATIC) $(BUILD_DIR)
 vision-model-check: $(BUILD_DIR)/vision-model$(EXE)
 	$(BUILD_DIR)/vision-model$(EXE)
 	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE)
+	$(PYTHON) -B test/small_vision_contract.py $(BUILD_DIR)/vision-model$(EXE)
 check: vision-model-check
 
 $(BUILD_DIR)/vision-patch-owner$(EXE): test/vision_patch_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_block.o $(HOST_STATIC) $(BUILD_DIR)/config
