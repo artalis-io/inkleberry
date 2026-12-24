@@ -3,6 +3,7 @@
 #include <serving/ifn_tools_inkling.h>
 #include <yyjson.h>
 #include "../media/image.h"
+#include "../../model/mini_geometry.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -537,7 +538,12 @@ static ifn_status ifn_tool_create_mode(const ifn_tool_codec *codec, ifn_infer_al
         size_t cells = ifn_media_image_tokens(t->image_asset[i]);
         remaining -= cells;
         t->part[t->image_part[i]].bytes = cells;
-        reservation += ifn_media_image_reservation(t->image_asset[i]);
+        size_t charge = ifn_media_image_reservation(t->image_asset[i], IFN_INKLING_HIDDEN);
+        if (!charge || charge > SIZE_MAX - reservation) {
+            ifn_tool_destroy(t);
+            return IFN_LIMIT;
+        }
+        reservation += charge;
     }
     *out = t;
     *owned = reservation;

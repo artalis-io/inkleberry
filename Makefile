@@ -729,7 +729,7 @@ $(BUILD_DIR)/serving-yyjson.o: vendor/yyjson/yyjson.c vendor/yyjson/yyjson.h $(B
 	$(call ifn_compile,$(CC),$(CFLAGS) -std=c11 -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/serving-media.o: $(SERVING_MEDIA) src/serving/media/image.h vendor/stb/stb_image.h src/model/vision_input.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -fwrapv -Iinclude -Isrc/model -Ivendor/stb,$<,$@)
-$(BUILD_DIR)/serving-tools.o: $(SERVING_TOOLS) $(SERVING_TOOLS_HEADERS) vendor/yyjson/yyjson.h $(BUILD_DIR)/config
+$(BUILD_DIR)/serving-tools.o: $(SERVING_TOOLS) $(SERVING_TOOLS_HEADERS) src/serving/media/image.h src/model/mini_geometry.h vendor/yyjson/yyjson.h $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude -Ivendor/yyjson,$<,$@)
 $(BUILD_DIR)/libinkleberry-serving-http.a: $(BUILD_DIR)/serving-http.o $(BUILD_DIR)/serving-yyjson.o
 	$(AR) rcs $@ $^

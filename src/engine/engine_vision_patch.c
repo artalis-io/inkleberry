@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "mini_vision.h"
 #include "engine_vision_internal.h"
 #include <limits.h>
 #include <math.h>
@@ -113,7 +114,7 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
     if (p->started)
         return IFN_BUSY;
     ifn_vision_weights binding;
-    ifn_status status = ifn_vision_bind_weights(file, &binding);
+    ifn_status status = ifn_vision_bind_weights(IFN_MINI_VISION_GEOMETRY, file, &binding);
     if (status != IFN_OK)
         return status;
     /* Select named first-stage roles, independent of schema enumeration order. */

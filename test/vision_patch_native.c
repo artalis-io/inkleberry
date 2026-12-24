@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "mini_vision.h"
 #include "engine_vision_patch.h"
 #include "vision_input.h"
 #include "sha256.h"
@@ -44,7 +45,7 @@ int main(int argc, char **argv) {
     float *normalized = NULL;
     IFN_CHECK(ifn_safetensors_open(argv[1], NULL, &file) == IFN_OK);
     ifn_vision_weights weights;
-    IFN_CHECK(ifn_vision_bind_weights(file, &weights) == IFN_OK);
+    IFN_CHECK(ifn_vision_bind_weights(IFN_MINI_VISION_GEOMETRY, file, &weights) == IFN_OK);
     char hashes[6][65];
     for (size_t i = 0; i < 6; ++i) {
         const void *data = NULL;

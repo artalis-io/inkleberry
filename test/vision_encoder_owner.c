@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "mini_vision.h"
 #include "engine_vision_internal.h"
 #include "engine_internal.h"
 #include <math.h>
@@ -168,7 +169,8 @@ int main(int argc, char **argv) {
             IFN_CHECK(ifn_vision_encoder_prepare(owner, file, 64) == IFN_OK);
             if (profile == IFN_VISION_FP32) {
                 size_t host = 0, device = 0, actual = 0;
-                IFN_CHECK(ifn_vision_plan_encoder(1, &host, &device) == IFN_OK);
+                IFN_CHECK(ifn_vision_plan_encoder(IFN_MINI_VISION_GEOMETRY, 1, &host, &device) ==
+                          IFN_OK);
                 for (unsigned slot = 0; slot < 8; ++slot)
                     if (m.allocated[slot])
                         actual += m.sizes[slot];

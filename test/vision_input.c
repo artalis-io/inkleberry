@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "vision_input.h"
+#include "mini_vision.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,9 @@ static int ifn_vision_test_plan(void) {
         IFN_CHECK(ifn_vision_plan_pixels(&p, SIZE_MAX, &v) == IFN_OK);
         IFN_CHECK(v.tokens == cases[i][2] && v.positions == cases[i][3]);
         IFN_CHECK(v.pixel_bytes == v.tokens * 19200 && v.bf16_bytes == v.tokens * 9600);
-        IFN_CHECK(v.feature_bytes == v.tokens * 4608);
+        size_t features;
+        IFN_CHECK(ifn_vision_feature_bytes(IFN_MINI_VISION_GEOMETRY, v.tokens, 2, &features) &&
+                  features == v.tokens * 4608);
         ifn_vision_plan unchanged = v;
         IFN_CHECK(ifn_vision_plan_pixels(&p, v.tokens - 1, &v) != IFN_OK);
         IFN_CHECK(memcmp(&unchanged, &v, sizeof(v)) == 0);

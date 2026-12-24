@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "engine_vision_encoder.h"
 #include "engine_vision_internal.h"
+#include "mini_vision.h"
 #include <string.h>
 
 ifn_status ifn_vision_encoder_prepare(ifn_vision_patch_owner *p, const ifn_safetensors *file,
@@ -108,7 +109,8 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         if (status == IFN_OK) {
             const void *buffers[] = {p->projector.hidden, p->projector.activated,
                                      p->projector.output};
-            size_t length = tokens * (stage == 2 ? 2304 : 4096) * p->element_bytes;
+            size_t length =
+                tokens * (stage == 2 ? IFN_INKLING_HIDDEN : IFN_VISION_MLP) * p->element_bytes;
             status = ifn_vision_encoder_emit(p, trace, trace_context, 25u + (unsigned)stage,
                                              buffers[stage], length);
         }
@@ -116,7 +118,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
     if (status == IFN_OK && cancel && cancel(context))
         status = IFN_CANCELLED;
     if (status == IFN_OK) {
-        p->encoder_feature_bytes = tokens * 2304 * p->element_bytes;
+        p->encoder_feature_bytes = tokens * IFN_INKLING_HIDDEN * p->element_bytes;
         p->encoder_result = true;
     }
     return status;

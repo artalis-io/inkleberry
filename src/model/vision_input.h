@@ -18,7 +18,7 @@ typedef struct {
 
 typedef struct {
     size_t rows, cols, tokens, positions;
-    size_t input_extent, floats, pixel_bytes, bf16_bytes, feature_bytes;
+    size_t input_extent, floats, pixel_bytes, bf16_bytes;
 } ifn_vision_plan;
 
 typedef struct {

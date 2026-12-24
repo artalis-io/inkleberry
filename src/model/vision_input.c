@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "vision_input.h"
-#include "mini_geometry.h"
 #include "internal.h"
 #include <string.h>
 
@@ -38,8 +37,7 @@ ifn_status ifn_vision_plan_dimensions(size_t width, size_t height, size_t max_to
         !ifn_size_mul(v.tokens, 4, &v.positions) || !ifn_size_add(v.positions, 1, &v.positions) ||
         !ifn_size_mul(v.tokens, 40 * 40 * 3, &v.floats) ||
         !ifn_size_mul(v.floats, sizeof(float), &v.pixel_bytes) ||
-        !ifn_size_mul(v.floats, 2, &v.bf16_bytes) ||
-        !ifn_size_mul(v.tokens, IFN_INKLING_HIDDEN * 2, &v.feature_bytes))
+        !ifn_size_mul(v.floats, 2, &v.bf16_bytes))
         return IFN_LIMIT;
     *out = v;
     return IFN_OK;

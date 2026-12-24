@@ -1764,6 +1764,8 @@
     "docs/validation/vision-decoder-controls-2026-12-09.json",
     "src/model/vision_model.c",
     "src/model/vision_model.h",
+    "src/model/vision_geometry.h",
+    "src/model/mini_vision.h",
     "test/vision_model.c",
     "test/vision_model.py",
     "docs/vision-model.md",

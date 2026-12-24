@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "vision_model.h"
 #include "ifn_infer_vision.h"
-#include "mini_geometry.h"
 #include "vision_block_layout.h"
 #include <stdio.h>
 #include <string.h>
@@ -26,8 +25,8 @@ static ifn_status ifn_vision_spec(ifn_spec_fn visit, void *context, const char *
             return status;                                                                         \
     } while (0)
 
-ifn_status ifn_vision_visit_specs(ifn_spec_fn visit, void *context) {
-    if (!visit)
+ifn_status ifn_vision_visit_specs(ifn_vision_geometry geometry, ifn_spec_fn visit, void *context) {
+    if (!geometry.width || !visit)
         return IFN_INVALID_ARGUMENT;
     const char *prefix = "model.visual.backbone.";
     IFN_VISION_SPEC("embeddings.class_embedding", IFN_VISION_HIDDEN, 0);
@@ -63,7 +62,7 @@ ifn_status ifn_vision_visit_specs(ifn_spec_fn visit, void *context) {
     }
     prefix = "model.visual.";
     IFN_VISION_SPEC("proj_in.weight", IFN_VISION_MLP, 4 * IFN_VISION_HIDDEN);
-    IFN_VISION_SPEC("proj_out.weight", IFN_INKLING_HIDDEN, IFN_VISION_MLP);
+    IFN_VISION_SPEC("proj_out.weight", geometry.width, IFN_VISION_MLP);
     return IFN_OK;
 }
 
@@ -86,12 +85,13 @@ static ifn_status ifn_vision_bind(void *context, const ifn_inkling_spec *s) {
     return IFN_OK;
 }
 
-ifn_status ifn_vision_bind_weights(const ifn_safetensors *file, ifn_vision_weights *out) {
+ifn_status ifn_vision_bind_weights(ifn_vision_geometry geometry, const ifn_safetensors *file,
+                                   ifn_vision_weights *out) {
     if (!file || !out)
         return IFN_INVALID_ARGUMENT;
     ifn_vision_binding b = {0};
     b.file = file;
-    ifn_status status = ifn_vision_visit_specs(ifn_vision_bind, &b);
+    ifn_status status = ifn_vision_visit_specs(geometry, ifn_vision_bind, &b);
     if (status != IFN_OK)
         return status;
     size_t count = 0;
@@ -109,8 +109,9 @@ ifn_status ifn_vision_bind_weights(const ifn_safetensors *file, ifn_vision_weigh
     return IFN_OK;
 }
 
-ifn_status ifn_vision_plan_workspace(size_t tokens, size_t query_rows, ifn_vision_workspace *out) {
-    if (!tokens || !query_rows || !out)
+ifn_status ifn_vision_plan_workspace(ifn_vision_geometry geometry, size_t tokens, size_t query_rows,
+                                     ifn_vision_workspace *out) {
+    if (!geometry.width || !tokens || !query_rows || !out)
         return IFN_INVALID_ARGUMENT;
     ifn_vision_workspace p = {0};
     if (!ifn_size_mul(tokens, 4, &p.positions) || !ifn_size_add(p.positions, 1, &p.positions))
@@ -127,7 +128,7 @@ ifn_status ifn_vision_plan_workspace(size_t tokens, size_t query_rows, ifn_visio
         !ifn_size_mul(scores, sizeof(float), &p.score_bytes) ||
         !ifn_size_mul(tokens, 4 * IFN_VISION_HIDDEN * 2, &p.merged_bytes) ||
         !ifn_size_mul(tokens, IFN_VISION_MLP * 2, &p.projector_bytes) ||
-        !ifn_size_mul(tokens, IFN_INKLING_HIDDEN * 2, &p.feature_bytes))
+        !ifn_vision_feature_bytes(geometry, tokens, 2, &p.feature_bytes))
         return IFN_LIMIT;
     const size_t buffers[] = {p.hidden_bytes, p.qkv_bytes,       p.mlp_bytes,    p.score_bytes,
                               p.merged_bytes, p.projector_bytes, p.feature_bytes};
@@ -151,11 +152,12 @@ static ifn_status ifn_vision_plan_weight(void *context, const ifn_inkling_spec *
     return ifn_size_align(n, 256, &n) && ifn_size_add(*bytes, n, bytes) ? IFN_OK : IFN_LIMIT;
 }
 
-ifn_status ifn_vision_plan_encoder(size_t tokens, size_t *host, size_t *device) {
-    if (!host || !device || !tokens || tokens > IFN_INFER_VISION_MAX_CELLS)
+ifn_status ifn_vision_plan_encoder(ifn_vision_geometry geometry, size_t tokens, size_t *host,
+                                   size_t *device) {
+    if (!geometry.width || !host || !device || !tokens || tokens > IFN_INFER_VISION_MAX_CELLS)
         return IFN_INVALID_ARGUMENT;
     size_t weights = 256, arena = 0, positions = tokens * 4 + 1;
-    ifn_status rc = ifn_vision_visit_specs(ifn_vision_plan_weight, &weights);
+    ifn_status rc = ifn_vision_visit_specs(geometry, ifn_vision_plan_weight, &weights);
     if (rc)
         return rc;
     size_t patch[] = {tokens * 4800 * 4, tokens * 4800 * 4, tokens * 4 * 1024 * 4,
@@ -176,13 +178,17 @@ ifn_status ifn_vision_plan_encoder(size_t tokens, size_t *host, size_t *device) 
         if (!ifn_size_align(n, 256, &n) || !ifn_size_add(arena, n, &arena))
             return IFN_LIMIT;
     }
-    size_t features = tokens * 2304 * 4;
-    if (!ifn_size_align(features, 256, &features) || !ifn_size_add(arena, features, &arena) ||
-        !ifn_size_add(arena, weights, device))
+    size_t features, host_bytes, device_bytes;
+    if (!ifn_vision_feature_bytes(geometry, tokens, sizeof(float), &features) ||
+        !ifn_size_align(features, 256, &features) || !ifn_size_add(arena, features, &arena) ||
+        !ifn_size_add(arena, weights, &device_bytes))
         return IFN_LIMIT;
     size_t pixels = patch[0] > patch[3] ? patch[0] : patch[3];
-    return ifn_size_add(weights, pixels, host) && ifn_size_add(*host, positions * 4096 * 4, host) &&
-                   ifn_size_add(*host, 65536, host)
-               ? IFN_OK
-               : IFN_LIMIT;
+    if (!ifn_size_add(weights, pixels, &host_bytes) ||
+        !ifn_size_add(host_bytes, positions * IFN_VISION_MLP * sizeof(float), &host_bytes) ||
+        !ifn_size_add(host_bytes, 65536, &host_bytes))
+        return IFN_LIMIT;
+    *host = host_bytes;
+    *device = device_bytes;
+    return IFN_OK;
 }

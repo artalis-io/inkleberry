@@ -48,7 +48,11 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t bytes) {
     ifn_media_image *image = NULL;
     if (!ifn_media_image_open((ifn_infer_allocator){NULL, ifn_image_alloc, ifn_image_free},
                               (ifn_infer_bytes){url, n}, 512, &image)) {
-        assert(ifn_media_image_tokens(image) && ifn_media_image_reservation(image));
+        assert(ifn_media_image_tokens(image) && ifn_media_image_reservation(image, 2304));
+        assert(!ifn_media_image_reservation(image, SIZE_MAX));
+        assert(ifn_media_image_reservation(image, 4608) -
+                   ifn_media_image_reservation(image, 2304) ==
+               ifn_media_image_tokens(image) * 2304 * sizeof(float));
         if (!ifn_media_image_decode(image)) {
             ifn_infer_image_v1 pixels;
             assert(!ifn_media_image_pixels(image, &pixels) && pixels.pixels.data);

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "mini_vision.h"
 #include "engine_vision_encoder.h"
 #include "vision_input.h"
 #include "host_clock.h"
@@ -142,7 +143,8 @@ int main(int argc, char **argv) {
     IFN_CHECK(weights);
     IFN_CHECK(ifn_safetensors_open(argv[1], NULL, &file) == IFN_OK);
     weights->file = file;
-    IFN_CHECK(ifn_vision_visit_specs(ifn_vision_encoder_weight, weights) == IFN_OK &&
+    IFN_CHECK(ifn_vision_visit_specs(IFN_MINI_VISION_GEOMETRY, ifn_vision_encoder_weight,
+                                     weights) == IFN_OK &&
               weights->count == 422);
     ifn_vision_patch_backend backend =
         fp32 ? ifn_vision_fp32_cuda_backend() : ifn_vision_patch_cuda_backend();

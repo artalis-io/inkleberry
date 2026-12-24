@@ -232,10 +232,13 @@ size_t ifn_media_image_tokens(const ifn_media_image *p) {
     return p ? p->cells : 0;
 }
 
-size_t ifn_media_image_reservation(const ifn_media_image *p) {
-    return p ? sizeof *p + p->bytes + p->arena_bytes + p->cells * (4800 + 2304) * sizeof(float) +
-                   256
-             : 0;
+size_t ifn_media_image_reservation(const ifn_media_image *p, size_t width) {
+    if (!p || !width || width > SIZE_MAX / sizeof(float) - 4800)
+        return 0;
+    /* Open bounds the compressed input and decoder arena independently. */
+    size_t fixed = sizeof *p + p->bytes + p->arena_bytes + 256;
+    size_t per_cell = (4800 + width) * sizeof(float);
+    return p->cells > (SIZE_MAX - fixed) / per_cell ? 0 : fixed + p->cells * per_cell;
 }
 
 ifn_status ifn_media_image_decode(ifn_media_image *p) {
