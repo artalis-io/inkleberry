@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "infer_internal.h"
+#include "infer_handles.h"
+#include "internal.h"
+#ifndef IFN_INFER_COMMON_ONLY
+#include "infer_mini.h"
+#include "mini_geometry.h"
+#endif
 #include <math.h>
 
 bool ifn_infer_request_cancelled(void *context) {
@@ -13,9 +18,9 @@ void ifn_infer_request_prefilled(void *context, uint64_t tokens) {
 }
 
 ifn_status ifn_infer_request_reserve_tokens(ifn_infer_request *r, size_t *out) {
-    if (r->config.max_output_tokens >= r->session->config.context_tokens)
+    if (r->config.max_output_tokens >= r->session->context_tokens)
         return IFN_INFER_CONTEXT_LIMIT;
-    size_t capacity = r->session->config.context_tokens - (size_t)r->config.max_output_tokens;
+    size_t capacity = r->session->context_tokens - (size_t)r->config.max_output_tokens;
     size_t bytes;
     if (!ifn_size_mul(capacity, sizeof(int32_t), &bytes))
         return IFN_LIMIT;
@@ -123,7 +128,7 @@ int ifn_infer_request_token_event(void *context, int32_t token) {
 static void ifn_infer_request_local_release_request(ifn_infer_request *r) {
     if (r->renderer)
         r->renderer->release(r);
-    ifn_infer_free(&r->allocator, r->vision_pixels);
+    ifn_infer_free(&r->allocator, r->input_storage);
     ifn_infer_free(&r->allocator, r->tokens);
     ifn_options a = r->allocator;
     ifn_infer_free(&a, r);
@@ -172,10 +177,11 @@ static ifn_status ifn_infer_prepare_tokens(ifn_infer_request *r, const ifn_infer
 ifn_status ifn_infer_request_build(ifn_infer_session *s, const ifn_infer_input_v1 *input,
                                    const ifn_infer_request_config_v1 *config,
                                    ifn_infer_request **out, ifn_infer_error_v1 *e,
-                                   ifn_infer_input_limits limits, ifn_infer_prepare_fn prepare) {
+                                   ifn_infer_input_limits limits, size_t owner_bytes,
+                                   ifn_infer_prepare_fn prepare) {
     if (out)
         *out = NULL;
-    if (!s || !out || !prepare)
+    if (!s || !out || !prepare || owner_bytes < sizeof(ifn_infer_request))
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
                                "invalid request arguments");
     if (!ifn_infer_lock(&s->busy))
@@ -185,12 +191,12 @@ ifn_status ifn_infer_request_build(ifn_infer_session *s, const ifn_infer_input_v
         return ifn_infer_error(e, IFN_INFER_NOT_READY, IFN_STAGE_VALIDATE, "session not ready");
     }
     uint64_t start = ifn_infer_now();
-    ifn_infer_request *r = ifn_infer_alloc(&s->allocator, sizeof *r);
+    ifn_infer_request *r = ifn_infer_alloc(&s->allocator, owner_bytes);
     if (!r) {
         ifn_infer_unlock(&s->busy);
         return ifn_infer_error(e, IFN_OUT_OF_MEMORY, IFN_STAGE_VALIDATE, "allocate request");
     }
-    memset(r, 0, sizeof *r);
+    memset(r, 0, owner_bytes);
     r->session = s;
     r->allocator = s->allocator;
     atomic_init(&r->control, 0);
@@ -234,12 +240,28 @@ ifn_status ifn_infer_request_create_tokens(ifn_infer_session *s, const ifn_infer
     }
     return ifn_infer_request_build(s, input, config, out, e,
                                    (ifn_infer_input_limits){SIZE_MAX, vocabulary},
-                                   ifn_infer_prepare_tokens);
+                                   sizeof(ifn_infer_request), ifn_infer_prepare_tokens);
 }
 
 #ifndef IFN_INFER_COMMON_ONLY
-static ifn_status ifn_infer_request_local_scope_begin(ifn_infer_request *r) {
-    ifn_infer_session *s = r->session;
+static ifn_status ifn_infer_mini_prepare_input(ifn_infer_request *r, const ifn_infer_input_v1 *in,
+                                               const ifn_infer_request_config_v1 *c,
+                                               ifn_infer_input_limits limits) {
+    ifn_infer_inkling_policy io = ifn_infer_mini_policy(r->session);
+    return ifn_inkling_prepare_input(r, in, c, limits, &io);
+}
+
+ifn_status ifn_infer_request_create(ifn_infer_session *s, const ifn_infer_input_v1 *input,
+                                    const ifn_infer_request_config_v1 *config,
+                                    ifn_infer_request **out, ifn_infer_error_v1 *e) {
+    return ifn_infer_request_build(s, input, config, out, e,
+                                   (ifn_infer_input_limits){SIZE_MAX, IFN_INKLING_VOCAB},
+                                   sizeof(ifn_infer_mini_request), ifn_infer_mini_prepare_input);
+}
+
+static ifn_status ifn_infer_request_local_scope_begin(ifn_infer_request *request) {
+    ifn_infer_inkling_request *r = ifn_infer_inkling_input(request);
+    ifn_infer_mini_session *s = ifn_infer_mini_lane(request->session);
     bool same = r->scope_bytes && r->scope_bytes == s->cache_scope_bytes &&
                 !memcmp(r->scope, s->cache_scope, r->scope_bytes);
     if (!same) {
@@ -404,8 +426,8 @@ ifn_status ifn_infer_request_execute(ifn_infer_request *r, ifn_infer_emit_fn emi
 
 #ifndef IFN_INFER_COMMON_ONLY
 static ifn_status ifn_infer_request_local_reset(ifn_infer_session *s) {
-    ifn_status rc = ifn_session_reset(s->native);
-    s->cache_scope_bytes = 0;
+    ifn_status rc = ifn_session_reset(ifn_infer_mini_lane(s)->native);
+    ifn_infer_mini_lane(s)->cache_scope_bytes = 0;
     return rc;
 }
 
@@ -418,16 +440,17 @@ ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *st
 static ifn_status ifn_infer_request_local_generate(ifn_infer_request *r,
                                                    ifn_infer_generation *run) {
     ifn_decode_stats stats = {0};
-    ifn_session *native = r->session->native;
+    ifn_infer_mini_request *request = (ifn_infer_mini_request *)r;
+    ifn_session *native = ifn_infer_mini_lane(r->session)->native;
     ifn_run_control control = {ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
     ifn_status rc;
-    if (r->has_image)
-        rc = ifn_session_generate_image(native, run->tokens, run->token_count,
-                                        run->max_output_tokens, &r->decode, &r->vision, NULL, 0,
-                                        ifn_infer_request_token_event, r, &stats, &control);
+    if (request->has_image)
+        rc = ifn_session_generate_image(
+            native, run->tokens, run->token_count, run->max_output_tokens, &request->input.decode,
+            &request->vision, NULL, 0, ifn_infer_request_token_event, r, &stats, &control);
     else
         rc = ifn_session_generate_controlled(native, run->tokens, run->token_count,
-                                             run->max_output_tokens, &r->decode,
+                                             run->max_output_tokens, &request->input.decode,
                                              ifn_infer_request_token_event, r, &stats, &control);
     if (!rc || rc == IFN_CANCELLED) {
         ifn_prefix_info p = IFN_PREFIX_INFO_INIT;

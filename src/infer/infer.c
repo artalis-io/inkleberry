@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #define _POSIX_C_SOURCE 200809L
 #include "allocation_alignment.h"
+#include "infer_handles.h"
+#include "internal.h"
+#ifndef IFN_INFER_COMMON_ONLY
 #include "infer_internal.h"
+#endif
 #include "host_clock.h"
 #include <stdio.h>
 
@@ -200,13 +204,17 @@ ifn_status ifn_infer_defaults(uint32_t kind, void *out, ifn_infer_error_v1 *e) {
     if (kind == IFN_DEFAULT_MODEL) {
         ifn_infer_model_config_v1 *c = out;
         c->max_owned_host_bytes = c->max_owned_device_bytes = UINT64_MAX;
+#ifndef IFN_INFER_COMMON_ONLY
         c->device_id = ifn_infer_text("0");
         c->weight_profile = ifn_infer_text("nvfp4-ar");
+#endif
     } else if (kind == IFN_DEFAULT_SESSION) {
         ifn_infer_session_config_v1 *c = out;
         c->max_owned_host_bytes = c->max_owned_device_bytes = UINT64_MAX;
+#ifndef IFN_INFER_COMMON_ONLY
         c->context_tokens = 8192;
         c->execution_profile = ifn_infer_text("fp8-graph");
+#endif
     } else {
         ifn_infer_request_config_v1 *c = out;
         c->max_output_tokens = 256;

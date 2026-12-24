@@ -163,6 +163,8 @@
     "src/infer/infer.c",
     "src/infer/infer.def",
     "src/infer/infer.exports",
+    "src/infer/infer_handles.h",
+    "src/infer/infer_inkling_io.h",
     "src/infer/infer_internal.h",
     "src/infer/infer_mini.h",
     "src/infer/infer_lifecycle.c",

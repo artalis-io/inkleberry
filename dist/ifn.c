@@ -2413,32 +2413,20 @@ ifn_status ifn_infer_request_create_tokens(ifn_infer_session *, const ifn_infer_
 #endif
 
 
-/* src/infer/infer_internal.h */
+/* src/infer/infer_handles.h */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#ifndef IFN_INFER_INTERNAL_H
-#define IFN_INFER_INTERNAL_H
-
-
-
-
-
-
-
-
+#ifndef IFN_INFER_HANDLES_H
+#define IFN_INFER_HANDLES_H
 
 
 #include <stdatomic.h>
 #include <string.h>
-#define IFN_INFER_FEATURES                                                                         \
-    (IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_RAW_TOKEN_IO |               \
-     IFN_INFER_CAP_REASONING_OUTPUT | IFN_INFER_CAP_REASONING_HISTORY |                            \
-     IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION | IFN_INFER_CAP_MEMORY_PLAN |          \
-     IFN_INFER_CAP_ARTIFACT_VERIFY | IFN_INFER_CAP_PREFILL_PROGRESS | IFN_INFER_CAP_IMAGE_INPUT)
+
 #define IFN_INFER_CANCEL 1u
 #define IFN_INFER_SEALED 2u
-#define IFN_INFER_MAX_INPUT (32u * 1024u * 1024u)
-#define IFN_INFER_UNKNOWN_VENDOR UINT64_C(16)
 
+/* Provider owners embed these records first. The shared lifecycle knows
+ * the complete allocation size, never the trailing provider fields. */
 typedef struct {
     ifn_options upstream;
     atomic_uint_fast64_t live;
@@ -2450,16 +2438,9 @@ struct ifn_infer_model {
     ifn_infer_budget budget;
     ifn_infer_log_fn log;
     void *log_context;
-    bool verify_artifacts;
-    char artifact_fingerprint[65];
     atomic_flag busy;
     uint32_t state, children;
-    ifn_weight_config weights_config;
-    ifn_gpu_weights *weights;
-    ifn_tokenizer *tokenizer;
     uint64_t device_budget;
-    size_t vision_tokens, vision_images;
-    struct ifn_vision_patch_owner *vision;
 };
 
 struct ifn_infer_session {
@@ -2468,13 +2449,10 @@ struct ifn_infer_session {
     ifn_infer_budget budget;
     atomic_flag busy;
     uint32_t state, children;
-    ifn_session_config config;
-    ifn_session *native;
+    uint32_t context_tokens;
     const char *profile;
     ifn_infer_batch *batch;
     uint64_t device_budget;
-    unsigned char cache_scope[64];
-    size_t cache_scope_bytes;
 };
 
 /* A provider prepares owned input under the session gate. Install a static
@@ -2497,7 +2475,7 @@ typedef ifn_status (*ifn_infer_prepare_fn)(ifn_infer_request *, const ifn_infer_
                                            ifn_infer_input_limits);
 ifn_status ifn_infer_request_build(ifn_infer_session *, const ifn_infer_input_v1 *,
                                    const ifn_infer_request_config_v1 *, ifn_infer_request **,
-                                   ifn_infer_error_v1 *, ifn_infer_input_limits,
+                                   ifn_infer_error_v1 *, ifn_infer_input_limits, size_t owner_bytes,
                                    ifn_infer_prepare_fn);
 ifn_status ifn_infer_request_reserve_tokens(ifn_infer_request *, size_t *);
 ifn_status ifn_infer_request_copy_tokens(ifn_infer_request *, const ifn_infer_input_v1 *, size_t,
@@ -2514,13 +2492,8 @@ struct ifn_infer_request {
     atomic_uint_fast64_t generated, processed;
     int32_t *tokens;
     size_t token_count;
-    ifn_decode_options decode;
-    bool has_image;
-    ifn_vision_request vision;
-    float *vision_pixels;
+    void *input_storage; /* Optional request-owned buffer using allocator. */
     ifn_infer_request_config_v1 config;
-    unsigned char scope[64];
-    size_t scope_bytes;
     const ifn_infer_renderer *renderer;
     void *render_state;
     ifn_infer_emit_fn emit;
@@ -2550,6 +2523,82 @@ void ifn_infer_unlock(atomic_flag *);
 ifn_status ifn_infer_no_extensions(ifn_infer_array);
 uint64_t ifn_infer_now(void);
 ifn_status ifn_infer_defaults(uint32_t, void *, ifn_infer_error_v1 *);
+ifn_status ifn_infer_request_cancel(ifn_infer_request *, uint32_t *, ifn_infer_error_v1 *);
+ifn_status ifn_infer_request_progress(const ifn_infer_request *, ifn_infer_progress_v1 *,
+                                      ifn_infer_error_v1 *);
+ifn_status ifn_infer_request_result(const ifn_infer_request *, ifn_infer_result_v1 *,
+                                    ifn_infer_error_v1 *);
+ifn_status ifn_infer_request_close(ifn_infer_request **, ifn_infer_error_v1 *);
+ifn_status ifn_infer_nested_charge(size_t, uint64_t *);
+void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
+ifn_status ifn_infer_request_publish(ifn_infer_request *, bool, ifn_status, ifn_infer_error_v1 *,
+                                     ifn_infer_reset_fn);
+#endif
+
+
+/* src/infer/infer_inkling_io.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_INFER_INKLING_IO_H
+#define IFN_INFER_INKLING_IO_H
+
+
+
+#define IFN_INFER_MAX_INPUT (32u * 1024u * 1024u)
+
+/* Borrowed only for input preparation, under the session gate. */
+typedef struct {
+    ifn_tokenizer *tokenizer;
+    uint64_t features;
+    uint32_t vocabulary, batch_profile;
+    bool graphs, batch_mtp;
+    ifn_status (*attach)(ifn_infer_request *, const ifn_infer_input_v1 *,
+                         const ifn_infer_request_config_v1 *);
+} ifn_infer_inkling_policy;
+
+typedef struct {
+    ifn_infer_request base;
+    ifn_decode_options decode;
+    unsigned char scope[64];
+    size_t scope_bytes;
+} ifn_infer_inkling_request;
+
+#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
+static inline ifn_infer_inkling_request *ifn_infer_inkling_input(ifn_infer_request *r) {
+    return (ifn_infer_inkling_request *)r;
+}
+#endif
+
+ifn_status ifn_infer_request_options(ifn_infer_request *, const ifn_infer_request_config_v1 *,
+                                     ifn_chat_options *, const ifn_infer_inkling_policy *);
+ifn_status ifn_inkling_prepare_input(ifn_infer_request *, const ifn_infer_input_v1 *,
+                                     const ifn_infer_request_config_v1 *, ifn_infer_input_limits,
+                                     const ifn_infer_inkling_policy *);
+#endif
+
+
+/* src/infer/infer_internal.h */
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_INFER_INTERNAL_H
+#define IFN_INFER_INTERNAL_H
+
+
+
+
+
+
+
+
+
+
+#include <stdatomic.h>
+#include <string.h>
+#define IFN_INFER_FEATURES                                                                         \
+    (IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_RAW_TOKEN_IO |               \
+     IFN_INFER_CAP_REASONING_OUTPUT | IFN_INFER_CAP_REASONING_HISTORY |                            \
+     IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION | IFN_INFER_CAP_MEMORY_PLAN |          \
+     IFN_INFER_CAP_ARTIFACT_VERIFY | IFN_INFER_CAP_PREFILL_PROGRESS | IFN_INFER_CAP_IMAGE_INPUT)
+#define IFN_INFER_UNKNOWN_VENDOR UINT64_C(16)
+
 ifn_status ifn_infer_backend_info(ifn_infer_backend_info_v1 *, ifn_infer_error_v1 *);
 ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *, ifn_infer_model **,
                                   ifn_infer_error_v1 *);
@@ -2568,23 +2617,11 @@ ifn_status ifn_infer_session_info(ifn_infer_session *, ifn_infer_session_info_v1
                                   ifn_infer_error_v1 *);
 ifn_status ifn_infer_session_clear(ifn_infer_session *, ifn_infer_error_v1 *);
 ifn_status ifn_infer_session_close(ifn_infer_session **, ifn_infer_error_v1 *);
-ifn_status ifn_infer_request_options(ifn_infer_request *, const ifn_infer_request_config_v1 *,
-                                     ifn_chat_options *);
 ifn_status ifn_infer_request_create(ifn_infer_session *, const ifn_infer_input_v1 *,
                                     const ifn_infer_request_config_v1 *, ifn_infer_request **,
                                     ifn_infer_error_v1 *);
-ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infer_input_v1 *input,
-                                            const ifn_infer_request_config_v1 *config,
-                                            ifn_infer_request **out, ifn_infer_error_v1 *e,
-                                            size_t max_input);
 ifn_status ifn_infer_request_run(ifn_infer_request *, ifn_infer_emit_fn, void *,
                                  ifn_infer_error_v1 *);
-ifn_status ifn_infer_request_cancel(ifn_infer_request *, uint32_t *, ifn_infer_error_v1 *);
-ifn_status ifn_infer_request_progress(const ifn_infer_request *, ifn_infer_progress_v1 *,
-                                      ifn_infer_error_v1 *);
-ifn_status ifn_infer_request_result(const ifn_infer_request *, ifn_infer_result_v1 *,
-                                    ifn_infer_error_v1 *);
-ifn_status ifn_infer_request_close(ifn_infer_request **, ifn_infer_error_v1 *);
 extern const ifn_infer_vision_api_v1 ifn_infer_vision_api;
 ifn_status ifn_infer_vision_options(const ifn_infer_vision_model_v1 *, size_t *);
 void ifn_infer_vision_identity(ifn_sha256 *);
@@ -2604,10 +2641,6 @@ static inline bool ifn_infer_batch_ticket_matches(bool attached, uint64_t live, 
 
 uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *);
 bool ifn_infer_batch_compatible(const ifn_infer_session *);
-ifn_status ifn_infer_nested_charge(size_t, uint64_t *);
-void ifn_infer_request_start(ifn_infer_request *, ifn_infer_emit_fn, void *);
-ifn_status ifn_infer_request_publish(ifn_infer_request *, bool, ifn_status, ifn_infer_error_v1 *,
-                                     ifn_infer_reset_fn);
 ifn_status ifn_infer_request_complete(ifn_infer_request *, ifn_decode_stats *, ifn_status,
                                       ifn_infer_error_v1 *);
 #endif
@@ -2651,15 +2684,42 @@ ifn_status ifn_infer_release_session(ifn_infer_session **, ifn_infer_error_v1 *,
  * a failed upload until device cleanup succeeds, including close retries. */
 typedef struct {
     ifn_infer_model base;
+    ifn_weight_config weights_config;
+    ifn_gpu_weights *weights;
+    ifn_tokenizer *tokenizer;
+    bool verify_artifacts;
+    char artifact_fingerprint[65];
+    size_t vision_tokens, vision_images;
+    struct ifn_vision_patch_owner *vision;
     ifn_inkling_checkpoint *checkpoint;
     const char *profile;
     unsigned char expected_sha256[3][32];
     char device_id[11];
 } ifn_infer_mini_model;
 
+typedef struct {
+    ifn_infer_session base;
+    ifn_session_config config;
+    ifn_session *native;
+    unsigned char cache_scope[64];
+    size_t cache_scope_bytes;
+} ifn_infer_mini_session;
+
+typedef struct {
+    ifn_infer_inkling_request input;
+    bool has_image;
+    ifn_vision_request vision;
+} ifn_infer_mini_request;
+
+static inline ifn_infer_mini_session *ifn_infer_mini_lane(ifn_infer_session *session) {
+    return (ifn_infer_mini_session *)session;
+}
+
 static inline ifn_infer_mini_model *ifn_infer_mini_owner(ifn_infer_model *model) {
     return (ifn_infer_mini_model *)model;
 }
+
+ifn_infer_inkling_policy ifn_infer_mini_policy(ifn_infer_session *);
 #endif
 #endif
 
@@ -11468,15 +11528,16 @@ static ifn_status ifn_am_infer_vision_ifn_infer_vision_validate(ifn_infer_sessio
     ifn_infer_image_input_v1 owned_view;
     memcpy(&owned_view, v, sizeof owned_view);
     v = &owned_view;
-    if (!s->model->vision_tokens || !s->model->vision || s->config.use_graphs ||
-        ifn_infer_batch_profile_kind(s) || c->cache_scope.bytes ||
+    if (!ifn_infer_mini_owner(s->model)->vision_tokens || !ifn_infer_mini_owner(s->model)->vision ||
+        ifn_infer_mini_lane(s)->config.use_graphs || ifn_infer_batch_profile_kind(s) ||
+        c->cache_scope.bytes ||
         (c->required_features & (IFN_INFER_CAP_PREFIX_CACHE | IFN_INFER_CAP_SPECULATION)))
         return IFN_UNSUPPORTED;
     if (in->kind != IFN_INPUT_TOKENS || in->text.bytes || in->text.data ||
         ifn_infer_no_extensions(in->messages) || !in->tokens || !in->token_count ||
         c->output_kind == IFN_OUTPUT_TEXT)
         return IFN_INVALID_ARGUMENT;
-    if (!v->images.count || v->images.count > s->model->vision_images ||
+    if (!v->images.count || v->images.count > ifn_infer_mini_owner(s->model)->vision_images ||
         v->images.count != v->spans.count)
         return IFN_INVALID_ARGUMENT;
     layout->count = (size_t)v->images.count;
@@ -11497,9 +11558,10 @@ static ifn_status ifn_am_infer_vision_ifn_infer_vision_validate(ifn_infer_sessio
             (ifn_vision_pixels){image.pixels.data, (size_t)image.pixels.bytes, image.width,
                                 image.height,      (size_t)image.row_stride,   image.pixel_format};
         ifn_vision_plan *plan = &layout->plans[i];
-        if (layout->tokens == s->model->vision_tokens)
+        if (layout->tokens == ifn_infer_mini_owner(s->model)->vision_tokens)
             return IFN_LIMIT;
-        rc = ifn_vision_plan_pixels(&layout->pixels[i], s->model->vision_tokens - layout->tokens,
+        rc = ifn_vision_plan_pixels(&layout->pixels[i],
+                                    ifn_infer_mini_owner(s->model)->vision_tokens - layout->tokens,
                                     plan);
         if (rc)
             return rc;
@@ -11510,8 +11572,8 @@ static ifn_status ifn_am_infer_vision_ifn_infer_vision_validate(ifn_infer_sessio
         layout->spans[i] = (ifn_vision_span){(size_t)place.first_token, (size_t)place.token_count,
                                              place.image_index};
     }
-    if (in->token_count > s->config.context_tokens ||
-        c->max_output_tokens > s->config.context_tokens - in->token_count)
+    if (in->token_count > ifn_infer_mini_lane(s)->config.context_tokens ||
+        c->max_output_tokens > ifn_infer_mini_lane(s)->config.context_tokens - in->token_count)
         return IFN_INFER_CONTEXT_LIMIT;
     for (size_t i = 0; i < in->token_count; ++i)
         if (in->tokens[i] < 0 || in->tokens[i] >= IFN_INKLING_VOCAB)
@@ -11562,18 +11624,20 @@ ifn_status ifn_infer_vision_create(ifn_infer_request *r, const ifn_infer_input_v
         size_t zero = 0;
         return ifn_vision_validate_spans(r->tokens, r->token_count, NULL, 0, &zero, 0);
     }
-    if (r->decode.draft_tokens || r->decode.adaptive || r->decode.prompt_lookup || r->batch_profile)
+    ifn_infer_mini_request *request = (ifn_infer_mini_request *)r;
+    if (request->input.decode.draft_tokens || request->input.decode.adaptive ||
+        request->input.decode.prompt_lookup || r->batch_profile)
         return IFN_UNSUPPORTED;
     ifn_infer_vision_layout layout = {0};
     rc = ifn_am_infer_vision_ifn_infer_vision_validate(r->session, in, c, v, &layout);
     if (rc)
         return rc;
-    r->vision_pixels = ifn_infer_alloc(&r->allocator, layout.bytes);
-    if (!r->vision_pixels)
+    r->input_storage = ifn_infer_alloc(&r->allocator, layout.bytes);
+    if (!r->input_storage)
         return IFN_OUT_OF_MEMORY;
-    r->vision.encoder = r->session->model->vision;
-    r->vision.image_count = layout.count;
-    float *pixels = r->vision_pixels;
+    request->vision.encoder = ifn_infer_mini_owner(r->session->model)->vision;
+    request->vision.image_count = layout.count;
+    float *pixels = r->input_storage;
     for (size_t i = 0; i < layout.count; ++i) {
         ifn_vision_span span = layout.spans[i];
         const ifn_vision_plan *plan = &layout.plans[span.image];
@@ -11581,11 +11645,11 @@ ifn_status ifn_infer_vision_create(ifn_infer_request *r, const ifn_infer_input_v
         if (rc)
             return rc;
         span.image = i;
-        r->vision.images[i] =
+        request->vision.images[i] =
             (ifn_vision_request_image){pixels, plan->rows, plan->cols, plan->floats, span};
         pixels += plan->floats;
     }
-    r->has_image = true;
+    request->has_image = true;
     return IFN_OK;
 }
 
@@ -11597,12 +11661,12 @@ static ifn_status ifn_am_infer_vision_ifn_infer_vision_capabilities(ifn_infer_se
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
     ifn_infer_vision_capabilities_v1 v = {0};
-    v.enabled = s->state == IFN_HANDLE_READY && s->model->vision && !s->config.use_graphs &&
-                !ifn_infer_batch_profile_kind(s);
-    v.max_images = v.enabled ? (uint32_t)s->model->vision_images : 0;
-    v.max_image_tokens = v.enabled ? s->model->vision_tokens : 0;
+    v.enabled = s->state == IFN_HANDLE_READY && ifn_infer_mini_owner(s->model)->vision &&
+                !ifn_infer_mini_lane(s)->config.use_graphs && !ifn_infer_batch_profile_kind(s);
+    v.max_images = v.enabled ? (uint32_t)ifn_infer_mini_owner(s->model)->vision_images : 0;
+    v.max_image_tokens = v.enabled ? ifn_infer_mini_owner(s->model)->vision_tokens : 0;
     v.pixel_formats = (1u << IFN_INFER_IMAGE_RGB8) | (1u << IFN_INFER_IMAGE_RGBA8);
-    v.context_tokens = s->config.context_tokens;
+    v.context_tokens = ifn_infer_mini_lane(s)->config.context_tokens;
     v.numerical_profile = ifn_infer_text(IFN_INFER_VISION_FP32_V1);
     v.processor_profile = ifn_infer_text(IFN_INFER_VISION_PROCESSOR_V1);
     ifn_status rc = ifn_infer_output(out, &v, sizeof v);
@@ -11620,13 +11684,15 @@ static ifn_status ifn_am_infer_vision_ifn_infer_vision_plan(ifn_infer_session *s
     ifn_status rc = ifn_infer_input(in, sizeof *in);
     if (!rc)
         rc = ifn_infer_input(c, sizeof *c);
-    ifn_infer_request temporary = {0};
-    temporary.session = s;
+    ifn_infer_inkling_request temporary = {0};
+    temporary.base.session = s;
     /* The authoritative request validator is shared: it also checks all options,
      * unknown extensions, incompatible arithmetic and output bounds, without allocation. */
     ifn_chat_options chat;
-    if (!rc)
-        rc = ifn_infer_request_options(&temporary, c, &chat);
+    if (!rc) {
+        ifn_infer_inkling_policy io = ifn_infer_mini_policy(s);
+        rc = ifn_infer_request_options(&temporary.base, c, &chat, &io);
+    }
     const ifn_infer_image_input_v1 *v = NULL;
     if (!rc)
         rc = ifn_am_infer_vision_ifn_infer_vision_find(c, &v);
@@ -11660,6 +11726,10 @@ const ifn_infer_vision_api_v1 ifn_infer_vision_api = {sizeof(ifn_infer_vision_ap
 #define _POSIX_C_SOURCE 200809L
 
 
+
+#ifndef IFN_INFER_COMMON_ONLY
+
+#endif
 
 #include <stdio.h>
 
@@ -11858,13 +11928,17 @@ ifn_status ifn_infer_defaults(uint32_t kind, void *out, ifn_infer_error_v1 *e) {
     if (kind == IFN_DEFAULT_MODEL) {
         ifn_infer_model_config_v1 *c = out;
         c->max_owned_host_bytes = c->max_owned_device_bytes = UINT64_MAX;
+#ifndef IFN_INFER_COMMON_ONLY
         c->device_id = ifn_infer_text("0");
         c->weight_profile = ifn_infer_text("nvfp4-ar");
+#endif
     } else if (kind == IFN_DEFAULT_SESSION) {
         ifn_infer_session_config_v1 *c = out;
         c->max_owned_host_bytes = c->max_owned_device_bytes = UINT64_MAX;
+#ifndef IFN_INFER_COMMON_ONLY
         c->context_tokens = 8192;
         c->execution_profile = ifn_infer_text("fp8-graph");
+#endif
     } else {
         ifn_infer_request_config_v1 *c = out;
         c->max_output_tokens = 256;
@@ -11945,6 +12019,7 @@ ifn_status ifn_infer_get_api(uint32_t major, uint32_t minor, const void **out) {
 /* Module: src/infer/infer_lifecycle.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
+
 ifn_status ifn_infer_resolve_allocator(ifn_infer_allocator allocator, ifn_options *out) {
     ifn_options options = IFN_OPTIONS_INIT;
     options.context = allocator.context;
@@ -11974,13 +12049,15 @@ ifn_status ifn_infer_attach_session_locked(ifn_infer_model *m, const ifn_infer_s
     *out = NULL;
     if (m->state != IFN_HANDLE_READY || m->children == UINT32_MAX)
         return IFN_INFER_NOT_READY;
-    if (bytes < sizeof(ifn_infer_session) || bytes > c->max_owned_host_bytes)
+    if (c->context_tokens > UINT32_MAX || bytes < sizeof(ifn_infer_session) ||
+        bytes > c->max_owned_host_bytes)
         return IFN_LIMIT;
     ifn_infer_session *s = ifn_infer_alloc(&m->allocator, bytes);
     if (!s)
         return IFN_OUT_OF_MEMORY;
     memset(s, 0, bytes);
     s->model = m;
+    s->context_tokens = (uint32_t)c->context_tokens;
     s->device_budget = c->max_owned_device_bytes;
     ifn_infer_budget_init(&s->budget, &m->allocator, c->max_owned_host_bytes - bytes,
                           &s->allocator);
@@ -12054,6 +12131,7 @@ ifn_status ifn_infer_release_session(ifn_infer_session **ptr, ifn_infer_error_v1
 
 
 
+
 #include <stdio.h>
 
 static ifn_status ifn_am_infer_model_ifn_infer_model_local_extensions(ifn_infer_array array,
@@ -12118,13 +12196,34 @@ static ifn_status ifn_am_infer_model_ifn_infer_model_local_extensions(ifn_infer_
     return IFN_OK;
 }
 
-static uint64_t ifn_am_infer_model_ifn_infer_model_local_features(const ifn_infer_model *m) {
+static uint64_t ifn_am_infer_model_ifn_infer_mini_features(const ifn_infer_mini_model *m) {
     uint64_t features = m->weights_config.with_mtp
                             ? IFN_INFER_FEATURES
                             : IFN_INFER_FEATURES & ~IFN_INFER_CAP_SPECULATION;
     if (!m->vision_tokens)
         features &= ~IFN_INFER_CAP_IMAGE_INPUT;
     return m->verify_artifacts ? features : features & ~IFN_INFER_CAP_ARTIFACT_VERIFY;
+}
+
+uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *s) {
+    if (!s || !s->profile)
+        return 0;
+    return !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ? IFN_BATCH_PROFILE_MMA_V1
+           : !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1)
+               ? IFN_BATCH_PROFILE_MMA_MTP1_V1
+               : 0;
+}
+
+ifn_infer_inkling_policy ifn_infer_mini_policy(ifn_infer_session *s) {
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(s->model);
+    uint32_t profile = ifn_infer_batch_profile_kind(s);
+    return (ifn_infer_inkling_policy){.batch_profile = profile,
+                                      .batch_mtp = profile == IFN_BATCH_PROFILE_MMA_MTP1_V1,
+                                      .vocabulary = IFN_INKLING_VOCAB,
+                                      .tokenizer = owner->tokenizer,
+                                      .features = ifn_am_infer_model_ifn_infer_mini_features(owner),
+                                      .graphs = ifn_infer_mini_lane(s)->config.use_graphs != 0,
+                                      .attach = ifn_infer_vision_create};
 }
 
 static ifn_status ifn_am_infer_model_ifn_infer_model_local_source_paths(const ifn_infer_source_v1 *s,
@@ -12224,13 +12323,13 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
         return ifn_infer_error(e, rc, IFN_STAGE_VALIDATE, "allocate model");
     ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
     (void)snprintf(owner->device_id, sizeof owner->device_id, "%u", device);
-    m->vision_tokens = vision_tokens;
-    m->vision_images = vision_images;
-    m->verify_artifacts = verify;
+    owner->vision_tokens = vision_tokens;
+    owner->vision_images = vision_images;
+    owner->verify_artifacts = verify;
     memcpy(owner->expected_sha256, hashes, sizeof hashes);
     m->log = logger.callback;
     m->log_context = logger.context;
-    m->weights_config = wc;
+    owner->weights_config = wc;
     owner->profile = profile;
     *out = m;
     return ifn_infer_error(e, IFN_OK, 0, NULL);
@@ -12238,6 +12337,7 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
 
 ifn_status ifn_infer_model_plan(ifn_infer_model *m, const ifn_infer_source_v1 *s,
                                 ifn_infer_memory_plan_v1 *out, ifn_infer_error_v1 *e) {
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
     if (!m)
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing model");
     if (!ifn_infer_lock(&m->busy))
@@ -12246,17 +12346,17 @@ ifn_status ifn_infer_model_plan(ifn_infer_model *m, const ifn_infer_source_v1 *s
     ifn_status rc = ifn_am_infer_model_ifn_infer_model_local_source_paths(s, paths);
     ifn_weight_plan plan = {0};
     if (!rc)
-        rc = ifn_weights_plan(&m->weights_config, &m->allocator, &plan);
+        rc = ifn_weights_plan(&owner->weights_config, &m->allocator, &plan);
     size_t vision_host = 0, vision_device = 0;
-    if (!rc && m->vision_tokens)
-        rc = ifn_vision_plan_encoder(m->vision_tokens, &vision_host, &vision_device);
+    if (!rc && owner->vision_tokens)
+        rc = ifn_vision_plan_encoder(owner->vision_tokens, &vision_host, &vision_device);
     if (!rc && (plan.arena_bytes > UINT64_MAX - vision_device ||
                 plan.peak_device_bytes > UINT64_MAX - vision_device))
         rc = IFN_LIMIT;
     if (!rc) {
         ifn_infer_memory_plan_v1 v = {0};
         v.owned_host_bytes = sizeof(ifn_infer_mini_model) + atomic_load(&m->budget.live) +
-                             (m->vision ? 0 : vision_host);
+                             (owner->vision ? 0 : vision_host);
         v.owned_device_bytes = plan.arena_bytes + vision_device;
         v.peak_owned_device_bytes = plan.peak_device_bytes + vision_device;
         /* Tokenizer/maps and vendor allocations are not known before loading. */
@@ -12280,13 +12380,13 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
         rc = ifn_am_infer_model_ifn_infer_model_local_source_paths(s, paths);
     ifn_weight_plan plan = {0};
     if (!rc)
-        rc = ifn_weights_plan(&m->weights_config, &m->allocator, &plan);
+        rc = ifn_weights_plan(&owner->weights_config, &m->allocator, &plan);
     size_t vision_host = 0, vision_device = 0;
-    if (!rc && m->vision_tokens)
-        rc = ifn_vision_plan_encoder(m->vision_tokens, &vision_host, &vision_device);
+    if (!rc && owner->vision_tokens)
+        rc = ifn_vision_plan_encoder(owner->vision_tokens, &vision_host, &vision_device);
     if (!rc && vision_host > m->budget.limit - atomic_load(&m->budget.live))
         rc = IFN_LIMIT;
-    if (!rc && m->vision_tokens)
+    if (!rc && owner->vision_tokens)
         rc = ifn_infer_vision_verify(s, &m->allocator);
     if (!rc && (plan.peak_device_bytes > m->device_budget ||
                 vision_device > m->device_budget - plan.peak_device_bytes))
@@ -12297,14 +12397,14 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
     }
     m->state = IFN_HANDLE_PREPARING;
     rc = ifn_tokenizer_open_verified(paths[0], &m->allocator,
-                                     m->verify_artifacts ? owner->expected_sha256[0] : NULL,
-                                     &m->tokenizer);
+                                     owner->verify_artifacts ? owner->expected_sha256[0] : NULL,
+                                     &owner->tokenizer);
     if (!rc)
-        rc = ifn_inkling_checkpoint_open(paths[1], m->weights_config.with_mtp ? paths[2] : NULL,
+        rc = ifn_inkling_checkpoint_open(paths[1], owner->weights_config.with_mtp ? paths[2] : NULL,
                                          &m->allocator, &owner->checkpoint);
-    if (!rc && m->verify_artifacts) {
+    if (!rc && owner->verify_artifacts) {
         unsigned char digest[32];
-        for (unsigned source = 0; !rc && source < (m->weights_config.with_mtp ? 2u : 1u);
+        for (unsigned source = 0; !rc && source < (owner->weights_config.with_mtp ? 2u : 1u);
              source++) {
             rc = ifn_inkling_sha256(owner->checkpoint, source, digest);
             if (!rc && memcmp(digest, owner->expected_sha256[source + 1], 32))
@@ -12314,25 +12414,26 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
             ifn_sha256 identity;
             ifn_sha256_init(&identity);
             (void)ifn_sha256_update(&identity, "ifn-artifacts-v1", 16);
-            for (unsigned i = 0; i < (m->weights_config.with_mtp ? 3u : 2u); i++)
+            for (unsigned i = 0; i < (owner->weights_config.with_mtp ? 3u : 2u); i++)
                 (void)ifn_sha256_update(&identity, owner->expected_sha256[i], 32);
-            if (m->vision_tokens)
+            if (owner->vision_tokens)
                 ifn_infer_vision_identity(&identity);
             ifn_sha256_final(&identity, digest);
-            ifn_sha256_hex(digest, m->artifact_fingerprint);
+            ifn_sha256_hex(digest, owner->artifact_fingerprint);
         }
     }
-    if (!rc && m->vision_tokens) {
+    if (!rc && owner->vision_tokens) {
         ifn_vision_weights binding;
         rc = ifn_vision_bind_weights(ifn_inkling_main_file(owner->checkpoint), &binding);
     }
     if (!rc)
-        rc = ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights);
+        rc = ifn_gpu_weights_create(&owner->weights_config, &m->allocator, &owner->weights);
     if (!rc)
-        rc = ifn_gpu_weights_load(m->weights, owner->checkpoint);
-    if (!rc && m->vision_tokens)
-        rc = ifn_vision_session_encoder_create(owner->checkpoint, m->vision_tokens,
-                                               m->weights_config.device, &m->allocator, &m->vision);
+        rc = ifn_gpu_weights_load(owner->weights, owner->checkpoint);
+    if (!rc && owner->vision_tokens)
+        rc = ifn_vision_session_encoder_create(owner->checkpoint, owner->vision_tokens,
+                                               owner->weights_config.device, &m->allocator,
+                                               &owner->vision);
     if (!rc) {
         ifn_inkling_checkpoint_close(owner->checkpoint);
         owner->checkpoint = NULL;
@@ -12354,9 +12455,9 @@ ifn_status ifn_infer_model_info(ifn_infer_model *m, ifn_infer_model_info_v1 *out
     ifn_infer_model_info_v1 v = {0};
     v.state = m->state;
     v.max_prepared_sessions = 1;
-    v.supported_features = ifn_am_infer_model_ifn_infer_model_local_features(m);
+    v.supported_features = ifn_am_infer_model_ifn_infer_mini_features(owner);
     v.enabled_features = m->state == IFN_HANDLE_READY
-                             ? ifn_am_infer_model_ifn_infer_model_local_features(m) & ~IFN_INFER_CAP_PREFIX_CACHE
+                             ? ifn_am_infer_model_ifn_infer_mini_features(owner) & ~IFN_INFER_CAP_PREFIX_CACHE
                              : 0;
     v.max_context_tokens = 1048576;
     v.max_messages = 1024;
@@ -12369,22 +12470,23 @@ ifn_status ifn_infer_model_info(ifn_infer_model *m, ifn_infer_model_info_v1 *out
     v.resolved_device_id = ifn_infer_text(owner->device_id);
     v.tokenizer_id = ifn_infer_text("inkling-bpe");
     v.template_id = ifn_infer_text("inkling-text-v1");
-    v.fingerprint_verified = m->state == IFN_HANDLE_READY && m->artifact_fingerprint[0];
+    v.fingerprint_verified = m->state == IFN_HANDLE_READY && owner->artifact_fingerprint[0];
     if (v.fingerprint_verified)
-        v.artifact_fingerprint = (ifn_infer_bytes){m->artifact_fingerprint, 64};
+        v.artifact_fingerprint = (ifn_infer_bytes){owner->artifact_fingerprint, 64};
     ifn_status rc = ifn_infer_output(out, &v, sizeof v);
     ifn_infer_unlock(&m->busy);
     return ifn_infer_model_native_error(m, e, rc, IFN_STAGE_VALIDATE);
 }
 
 static ifn_status ifn_am_infer_model_ifn_infer_model_local_cleanup(ifn_infer_model *m) {
-    ifn_status rc = ifn_vision_session_encoder_destroy(&m->vision);
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
+    ifn_status rc = ifn_vision_session_encoder_destroy(&owner->vision);
     if (!rc)
-        rc = ifn_gpu_weights_destroy(&m->weights);
+        rc = ifn_gpu_weights_destroy(&owner->weights);
     if (rc)
         return rc;
-    ifn_inkling_checkpoint_close(ifn_infer_mini_owner(m)->checkpoint);
-    ifn_tokenizer_close(m->tokenizer);
+    ifn_inkling_checkpoint_close(owner->checkpoint);
+    ifn_tokenizer_close(owner->tokenizer);
     return IFN_OK;
 }
 
@@ -12396,14 +12498,16 @@ ifn_status ifn_infer_model_close(ifn_infer_model **ptr, ifn_infer_error_v1 *e) {
 /* Module: src/infer/infer_session.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
+
 static ifn_status ifn_am_infer_session_ifn_infer_session_local_plan_locked(ifn_infer_session *s,
                                                       ifn_infer_memory_plan_v1 *v) {
     uint64_t bytes = 0;
-    ifn_status rc = ifn_session_owned_plan(s->model->weights, &s->config, &s->allocator, &bytes);
+    ifn_status rc = ifn_session_owned_plan(ifn_infer_mini_owner(s->model)->weights,
+                                           &ifn_infer_mini_lane(s)->config, &s->allocator, &bytes);
     if (rc)
         return rc;
     memset(v, 0, sizeof *v);
-    v->owned_host_bytes = sizeof *s + atomic_load(&s->budget.live);
+    v->owned_host_bytes = sizeof(ifn_infer_mini_session) + atomic_load(&s->budget.live);
     v->owned_device_bytes = v->peak_owned_device_bytes = bytes;
     v->unknown_fields = UINT64_C(1) | IFN_INFER_UNKNOWN_VENDOR;
     return IFN_OK;
@@ -12422,7 +12526,7 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
         return ifn_infer_native_error(e, rc, IFN_STAGE_VALIDATE);
     ifn_session_config sc = IFN_SESSION_CONFIG_INIT;
     if (c->context_tokens < 64 || c->context_tokens > 1048576 ||
-        c->max_owned_host_bytes < sizeof(ifn_infer_session))
+        c->max_owned_host_bytes < sizeof(ifn_infer_mini_session))
         return ifn_infer_error(e, IFN_LIMIT, IFN_STAGE_VALIDATE,
                                "session context or host budget invalid");
     sc.context_tokens = (uint32_t)c->context_tokens;
@@ -12447,11 +12551,13 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
             profile = profiles[i].name;
         }
     if (profile && !strcmp(profile, IFN_INFER_BATCH_PROFILE_MMA_V1) &&
-        (m->weights_config.mode != 2 || m->weights_config.with_mtp))
+        (ifn_infer_mini_owner(m)->weights_config.mode != 2 ||
+         ifn_infer_mini_owner(m)->weights_config.with_mtp))
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
                                "MMA requires NVFP4 AR weights");
     if (profile && !strcmp(profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1) &&
-        (m->weights_config.mode != 2 || !m->weights_config.with_mtp))
+        (ifn_infer_mini_owner(m)->weights_config.mode != 2 ||
+         !ifn_infer_mini_owner(m)->weights_config.with_mtp))
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
                                "MTP1 cohort requires NVFP4 MTP weights");
     if (!profile)
@@ -12459,9 +12565,10 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
     if (!ifn_infer_lock(&m->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "model busy");
     ifn_infer_session *s;
-    rc = ifn_infer_attach_session_locked(m, c, sizeof *s, &s);
+    rc = ifn_infer_attach_session_locked(m, c, sizeof(ifn_infer_mini_session), &s);
     if (!rc) {
-        s->config = sc;
+        ifn_infer_mini_session *lane = ifn_infer_mini_lane(s);
+        lane->config = sc;
         s->profile = profile;
     }
     ifn_infer_unlock(&m->busy);
@@ -12491,6 +12598,8 @@ ifn_status ifn_infer_session_prepare(ifn_infer_session *s, ifn_infer_error_v1 *e
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_PREPARE, "missing session");
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_PREPARE, "session busy");
+    ifn_infer_mini_session *lane = ifn_infer_mini_lane(s);
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(s->model);
     ifn_status rc = s->state == IFN_HANDLE_CREATED ? IFN_OK : IFN_INFER_INVALID_STATE;
     ifn_infer_memory_plan_v1 v = {0};
     if (!rc)
@@ -12499,8 +12608,8 @@ ifn_status ifn_infer_session_prepare(ifn_infer_session *s, ifn_infer_error_v1 *e
         rc = IFN_LIMIT;
     if (!rc) {
         s->state = IFN_HANDLE_PREPARING;
-        rc = ifn_session_create(s->model->weights, &s->config, &s->allocator, &s->native);
-        s->state = rc ? ((rc == IFN_BUSY && !s->native) ? IFN_HANDLE_CREATED : IFN_HANDLE_FAILED)
+        rc = ifn_session_create(owner->weights, &lane->config, &s->allocator, &lane->native);
+        s->state = rc ? ((rc == IFN_BUSY && !lane->native) ? IFN_HANDLE_CREATED : IFN_HANDLE_FAILED)
                       : IFN_HANDLE_READY;
     }
     ifn_infer_unlock(&s->busy);
@@ -12513,19 +12622,21 @@ ifn_status ifn_infer_session_info(ifn_infer_session *s, ifn_infer_session_info_v
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing session");
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
+    ifn_infer_mini_session *lane = ifn_infer_mini_lane(s);
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(s->model);
     ifn_infer_session_info_v1 v = {0};
     v.state = s->state;
     v.max_active_runs = 1;
-    v.context_tokens = s->config.context_tokens;
+    v.context_tokens = lane->config.context_tokens;
     v.enabled_features =
         s->state == IFN_HANDLE_READY ? IFN_INFER_FEATURES & ~IFN_INFER_CAP_PREFIX_CACHE : 0;
-    if (!s->model->vision || s->config.use_graphs || ifn_infer_batch_profile_kind(s))
+    if (!owner->vision || lane->config.use_graphs || ifn_infer_batch_profile_kind(s))
         v.enabled_features &= ~IFN_INFER_CAP_IMAGE_INPUT;
-    if (!s->model->weights_config.with_mtp)
+    if (!owner->weights_config.with_mtp)
         v.enabled_features &= ~IFN_INFER_CAP_SPECULATION;
-    if (s->cache_scope_bytes)
+    if (lane->cache_scope_bytes)
         v.enabled_features |= IFN_INFER_CAP_PREFIX_CACHE;
-    if (!s->model->verify_artifacts)
+    if (!owner->verify_artifacts)
         v.enabled_features &= ~IFN_INFER_CAP_ARTIFACT_VERIFY;
     v.resolved_execution_profile = ifn_infer_text(s->profile);
     ifn_status rc = ifn_infer_output(out, &v, sizeof v);
@@ -12538,18 +12649,19 @@ ifn_status ifn_infer_session_clear(ifn_infer_session *s, ifn_infer_error_v1 *e) 
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing session");
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
+    ifn_infer_mini_session *lane = ifn_infer_mini_lane(s);
     ifn_status rc = s->batch                       ? IFN_BUSY
-                    : s->state == IFN_HANDLE_READY ? ifn_session_prefix_cache(s->native, 0)
+                    : s->state == IFN_HANDLE_READY ? ifn_session_prefix_cache(lane->native, 0)
                                                    : IFN_INFER_NOT_READY;
     if (!rc)
-        s->cache_scope_bytes = 0;
+        lane->cache_scope_bytes = 0;
     ifn_infer_unlock(&s->busy);
     return ifn_infer_model_native_error(s->model, e, rc, IFN_STAGE_VALIDATE);
 }
 
 static ifn_status ifn_am_infer_session_ifn_infer_session_local_cleanup(ifn_infer_session *s, uint32_t previous) {
     (void)previous;
-    return ifn_session_destroy(&s->native);
+    return ifn_session_destroy(&ifn_infer_mini_lane(s)->native);
 }
 
 ifn_status ifn_infer_session_close(ifn_infer_session **ptr, ifn_infer_error_v1 *e) {
@@ -12560,6 +12672,11 @@ ifn_status ifn_infer_session_close(ifn_infer_session **ptr, ifn_infer_error_v1 *
 /* Module: src/infer/infer_request.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
+
+#ifndef IFN_INFER_COMMON_ONLY
+
+
+#endif
 #include <math.h>
 
 bool ifn_infer_request_cancelled(void *context) {
@@ -12573,9 +12690,9 @@ void ifn_infer_request_prefilled(void *context, uint64_t tokens) {
 }
 
 ifn_status ifn_infer_request_reserve_tokens(ifn_infer_request *r, size_t *out) {
-    if (r->config.max_output_tokens >= r->session->config.context_tokens)
+    if (r->config.max_output_tokens >= r->session->context_tokens)
         return IFN_INFER_CONTEXT_LIMIT;
-    size_t capacity = r->session->config.context_tokens - (size_t)r->config.max_output_tokens;
+    size_t capacity = r->session->context_tokens - (size_t)r->config.max_output_tokens;
     size_t bytes;
     if (!ifn_size_mul(capacity, sizeof(int32_t), &bytes))
         return IFN_LIMIT;
@@ -12683,7 +12800,7 @@ int ifn_infer_request_token_event(void *context, int32_t token) {
 static void ifn_am_infer_request_ifn_infer_request_local_release_request(ifn_infer_request *r) {
     if (r->renderer)
         r->renderer->release(r);
-    ifn_infer_free(&r->allocator, r->vision_pixels);
+    ifn_infer_free(&r->allocator, r->input_storage);
     ifn_infer_free(&r->allocator, r->tokens);
     ifn_options a = r->allocator;
     ifn_infer_free(&a, r);
@@ -12732,10 +12849,11 @@ static ifn_status ifn_am_infer_request_ifn_infer_prepare_tokens(ifn_infer_reques
 ifn_status ifn_infer_request_build(ifn_infer_session *s, const ifn_infer_input_v1 *input,
                                    const ifn_infer_request_config_v1 *config,
                                    ifn_infer_request **out, ifn_infer_error_v1 *e,
-                                   ifn_infer_input_limits limits, ifn_infer_prepare_fn prepare) {
+                                   ifn_infer_input_limits limits, size_t owner_bytes,
+                                   ifn_infer_prepare_fn prepare) {
     if (out)
         *out = NULL;
-    if (!s || !out || !prepare)
+    if (!s || !out || !prepare || owner_bytes < sizeof(ifn_infer_request))
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE,
                                "invalid request arguments");
     if (!ifn_infer_lock(&s->busy))
@@ -12745,12 +12863,12 @@ ifn_status ifn_infer_request_build(ifn_infer_session *s, const ifn_infer_input_v
         return ifn_infer_error(e, IFN_INFER_NOT_READY, IFN_STAGE_VALIDATE, "session not ready");
     }
     uint64_t start = ifn_infer_now();
-    ifn_infer_request *r = ifn_infer_alloc(&s->allocator, sizeof *r);
+    ifn_infer_request *r = ifn_infer_alloc(&s->allocator, owner_bytes);
     if (!r) {
         ifn_infer_unlock(&s->busy);
         return ifn_infer_error(e, IFN_OUT_OF_MEMORY, IFN_STAGE_VALIDATE, "allocate request");
     }
-    memset(r, 0, sizeof *r);
+    memset(r, 0, owner_bytes);
     r->session = s;
     r->allocator = s->allocator;
     atomic_init(&r->control, 0);
@@ -12794,12 +12912,28 @@ ifn_status ifn_infer_request_create_tokens(ifn_infer_session *s, const ifn_infer
     }
     return ifn_infer_request_build(s, input, config, out, e,
                                    (ifn_infer_input_limits){SIZE_MAX, vocabulary},
-                                   ifn_am_infer_request_ifn_infer_prepare_tokens);
+                                   sizeof(ifn_infer_request), ifn_am_infer_request_ifn_infer_prepare_tokens);
 }
 
 #ifndef IFN_INFER_COMMON_ONLY
-static ifn_status ifn_am_infer_request_ifn_infer_request_local_scope_begin(ifn_infer_request *r) {
-    ifn_infer_session *s = r->session;
+static ifn_status ifn_am_infer_request_ifn_infer_mini_prepare_input(ifn_infer_request *r, const ifn_infer_input_v1 *in,
+                                               const ifn_infer_request_config_v1 *c,
+                                               ifn_infer_input_limits limits) {
+    ifn_infer_inkling_policy io = ifn_infer_mini_policy(r->session);
+    return ifn_inkling_prepare_input(r, in, c, limits, &io);
+}
+
+ifn_status ifn_infer_request_create(ifn_infer_session *s, const ifn_infer_input_v1 *input,
+                                    const ifn_infer_request_config_v1 *config,
+                                    ifn_infer_request **out, ifn_infer_error_v1 *e) {
+    return ifn_infer_request_build(s, input, config, out, e,
+                                   (ifn_infer_input_limits){SIZE_MAX, IFN_INKLING_VOCAB},
+                                   sizeof(ifn_infer_mini_request), ifn_am_infer_request_ifn_infer_mini_prepare_input);
+}
+
+static ifn_status ifn_am_infer_request_ifn_infer_request_local_scope_begin(ifn_infer_request *request) {
+    ifn_infer_inkling_request *r = ifn_infer_inkling_input(request);
+    ifn_infer_mini_session *s = ifn_infer_mini_lane(request->session);
     bool same = r->scope_bytes && r->scope_bytes == s->cache_scope_bytes &&
                 !memcmp(r->scope, s->cache_scope, r->scope_bytes);
     if (!same) {
@@ -12964,8 +13098,8 @@ ifn_status ifn_infer_request_execute(ifn_infer_request *r, ifn_infer_emit_fn emi
 
 #ifndef IFN_INFER_COMMON_ONLY
 static ifn_status ifn_am_infer_request_ifn_infer_request_local_reset(ifn_infer_session *s) {
-    ifn_status rc = ifn_session_reset(s->native);
-    s->cache_scope_bytes = 0;
+    ifn_status rc = ifn_session_reset(ifn_infer_mini_lane(s)->native);
+    ifn_infer_mini_lane(s)->cache_scope_bytes = 0;
     return rc;
 }
 
@@ -12978,16 +13112,17 @@ ifn_status ifn_infer_request_complete(ifn_infer_request *r, ifn_decode_stats *st
 static ifn_status ifn_am_infer_request_ifn_infer_request_local_generate(ifn_infer_request *r,
                                                    ifn_infer_generation *run) {
     ifn_decode_stats stats = {0};
-    ifn_session *native = r->session->native;
+    ifn_infer_mini_request *request = (ifn_infer_mini_request *)r;
+    ifn_session *native = ifn_infer_mini_lane(r->session)->native;
     ifn_run_control control = {ifn_infer_request_cancelled, r, ifn_infer_request_prefilled};
     ifn_status rc;
-    if (r->has_image)
-        rc = ifn_session_generate_image(native, run->tokens, run->token_count,
-                                        run->max_output_tokens, &r->decode, &r->vision, NULL, 0,
-                                        ifn_infer_request_token_event, r, &stats, &control);
+    if (request->has_image)
+        rc = ifn_session_generate_image(
+            native, run->tokens, run->token_count, run->max_output_tokens, &request->input.decode,
+            &request->vision, NULL, 0, ifn_infer_request_token_event, r, &stats, &control);
     else
         rc = ifn_session_generate_controlled(native, run->tokens, run->token_count,
-                                             run->max_output_tokens, &r->decode,
+                                             run->max_output_tokens, &request->input.decode,
                                              ifn_infer_request_token_event, r, &stats, &control);
     if (!rc || rc == IFN_CANCELLED) {
         ifn_prefix_info p = IFN_PREFIX_INFO_INIT;
@@ -13083,16 +13218,9 @@ ifn_status ifn_infer_request_close(ifn_infer_request **ptr, ifn_infer_error_v1 *
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
 
-#include <math.h>
 
-uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *s) {
-    if (!s || !s->profile)
-        return 0;
-    return !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ? IFN_BATCH_PROFILE_MMA_V1
-           : !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1)
-               ? IFN_BATCH_PROFILE_MMA_MTP1_V1
-               : 0;
-}
+
+#include <math.h>
 
 static ifn_status ifn_am_infer_inkling_io_ifn_infer_request_local_array_valid(ifn_infer_array a, size_t element,
                                                       size_t maximum) {
@@ -13105,37 +13233,32 @@ static ifn_status ifn_am_infer_inkling_io_ifn_infer_request_local_array_valid(if
 }
 
 ifn_status ifn_infer_request_options(ifn_infer_request *r, const ifn_infer_request_config_v1 *c,
-                                     ifn_chat_options *chat) {
+                                     ifn_chat_options *chat, const ifn_infer_inkling_policy *io) {
     ifn_status rc = ifn_infer_input(c, sizeof *c);
     if (rc)
         return rc;
-    uint64_t supported = IFN_INFER_FEATURES;
-    if (!r->session->model->vision_tokens)
-        supported &= ~IFN_INFER_CAP_IMAGE_INPUT;
-    if (!r->session->model->weights_config.with_mtp)
-        supported &= ~IFN_INFER_CAP_SPECULATION;
-    if (!r->session->model->verify_artifacts)
-        supported &= ~IFN_INFER_CAP_ARTIFACT_VERIFY;
+    ifn_infer_inkling_request *input = ifn_infer_inkling_input(r);
+    uint64_t supported = io->features;
     if (c->required_features & ~supported)
         return IFN_UNSUPPORTED;
     if (!c->max_output_tokens || !isfinite(c->temperature) || c->temperature < 0 ||
         !isfinite(c->top_p) || c->top_p <= 0 || c->top_p > 1 || c->top_k < 0 ||
-        c->top_k > IFN_INKLING_VOCAB || c->output_kind < IFN_OUTPUT_TEXT ||
+        (uint32_t)c->top_k > io->vocabulary || c->output_kind < IFN_OUTPUT_TEXT ||
         c->output_kind > IFN_OUTPUT_DISCARD || c->max_event_bytes < 4 ||
         c->max_event_bytes > 65536 || c->reserved ||
         (c->output_flags & ~IFN_INFER_OUTPUT_REASONING) || c->history_policy > 1 ||
-        !ifn_infer_span(c->cache_scope, sizeof r->scope))
+        !ifn_infer_span(c->cache_scope, sizeof input->scope))
         return IFN_INVALID_ARGUMENT;
     rc = ifn_am_infer_inkling_io_ifn_infer_request_local_array_valid(c->extensions, sizeof(ifn_infer_extension_v1), 16);
     if (rc)
         return rc;
     if (c->extensions.count > 2)
         return IFN_UNSUPPORTED;
-    r->decode = (ifn_decode_options)IFN_DECODE_OPTIONS_INIT;
-    r->decode.temperature = c->temperature;
-    r->decode.top_p = c->top_p;
-    r->decode.top_k = c->top_k;
-    r->decode.seed = c->seed;
+    input->decode = (ifn_decode_options)IFN_DECODE_OPTIONS_INIT;
+    input->decode.temperature = c->temperature;
+    input->decode.top_p = c->top_p;
+    input->decode.top_k = c->top_k;
+    input->decode.seed = c->seed;
     *chat = (ifn_chat_options)IFN_CHAT_OPTIONS_INIT;
     chat->keep_history_thinking = c->history_policy;
     unsigned seen = 0;
@@ -13168,7 +13291,7 @@ ifn_status ifn_infer_request_options(ifn_infer_request *r, const ifn_infer_reque
             rc = ifn_infer_input(ext.payload, sizeof b);
             if (rc)
                 return rc;
-            uint32_t kind = ifn_infer_batch_profile_kind(r->session);
+            uint32_t kind = io->batch_profile;
             if (!kind || !ifn_infer_equal(b.execution_profile, r->session->profile))
                 return IFN_UNSUPPORTED;
             r->batch_profile = kind;
@@ -13191,47 +13314,47 @@ ifn_status ifn_infer_request_options(ifn_infer_request *r, const ifn_infer_reque
             !isfinite(v.spec_threshold) ||
             (v.adaptive && (v.spec_threshold <= 0 || v.spec_threshold > 1)))
             return IFN_INVALID_ARGUMENT;
-        if ((v.draft_tokens && !r->session->model->weights_config.with_mtp) ||
-            (v.adaptive && (v.draft_tokens != 7 || !r->session->config.use_graphs)) ||
+        if ((v.draft_tokens && !(supported & IFN_INFER_CAP_SPECULATION)) ||
+            (v.adaptive && (v.draft_tokens != 7 || !io->graphs)) ||
             (v.prompt_lookup && !v.adaptive))
             return IFN_UNSUPPORTED;
         seen |= 1;
-        r->decode.draft_tokens = v.draft_tokens;
-        r->decode.adaptive = v.adaptive;
-        r->decode.prompt_lookup = v.prompt_lookup;
+        input->decode.draft_tokens = v.draft_tokens;
+        input->decode.adaptive = v.adaptive;
+        input->decode.prompt_lookup = v.prompt_lookup;
         if (v.adaptive)
-            r->decode.spec_threshold = v.spec_threshold;
+            input->decode.spec_threshold = v.spec_threshold;
         chat->effort = v.thinking_effort;
         chat->enable_thinking = v.enable_thinking;
     }
-    uint32_t selected = ifn_infer_batch_profile_kind(r->session);
+    uint32_t selected = io->batch_profile;
     if (selected != r->batch_profile)
         return IFN_UNSUPPORTED;
-    bool mtp = selected == IFN_BATCH_PROFILE_MMA_MTP1_V1;
+    bool mtp = io->batch_mtp;
     if (mtp && !(seen & 1))
-        r->decode.draft_tokens = 1; /* Explicit profile, not inferred from occupancy. */
+        input->decode.draft_tokens = 1; /* Explicit profile, not inferred from occupancy. */
     if (selected &&
-        (c->temperature != 0 || c->cache_scope.bytes || r->decode.draft_tokens != (mtp ? 1u : 0u) ||
-         r->decode.adaptive || r->decode.prompt_lookup ||
-         (c->required_features & IFN_INFER_CAP_PREFIX_CACHE) ||
+        (c->temperature != 0 || c->cache_scope.bytes ||
+         input->decode.draft_tokens != (mtp ? 1u : 0u) || input->decode.adaptive ||
+         input->decode.prompt_lookup || (c->required_features & IFN_INFER_CAP_PREFIX_CACHE) ||
          (!mtp && (c->required_features & IFN_INFER_CAP_SPECULATION))))
         return IFN_UNSUPPORTED;
-    if (c->max_output_tokens >= r->session->config.context_tokens)
+    if (c->max_output_tokens >= r->session->context_tokens)
         return IFN_INFER_CONTEXT_LIMIT;
     r->config = *c;
     /* Borrowed configuration pointers never survive creation. */
     r->config.extensions = (ifn_infer_array){0};
     r->config.stops = (ifn_infer_array){0};
     r->config.cache_scope = (ifn_infer_bytes){0};
-    r->scope_bytes = (size_t)c->cache_scope.bytes;
-    if (r->scope_bytes)
-        memcpy(r->scope, c->cache_scope.data, r->scope_bytes);
+    input->scope_bytes = (size_t)c->cache_scope.bytes;
+    if (input->scope_bytes)
+        memcpy(input->scope, c->cache_scope.data, input->scope_bytes);
     return IFN_OK;
 }
 
 static ifn_status ifn_am_infer_inkling_io_ifn_infer_request_local_encode(ifn_infer_request *r, const ifn_infer_input_v1 *in,
-                                                 const ifn_chat_options *chat,
-                                                 uint32_t vocabulary) {
+                                                 const ifn_chat_options *chat, uint32_t vocabulary,
+                                                 ifn_tokenizer *tokenizer) {
     ifn_status rc = ifn_infer_input(in, sizeof *in);
     if (rc)
         return rc;
@@ -13256,9 +13379,8 @@ static ifn_status ifn_am_infer_inkling_io_ifn_infer_request_local_encode(ifn_inf
         if (ifn_infer_no_extensions(in->messages))
             rc = IFN_INVALID_ARGUMENT;
         else
-            rc = ifn_tokenizer_encode(r->session->model->tokenizer, in->text.data,
-                                      (size_t)in->text.bytes, 0, scratch, r->tokens, capacity,
-                                      &r->token_count);
+            rc = ifn_tokenizer_encode(tokenizer, in->text.data, (size_t)in->text.bytes, 0, scratch,
+                                      r->tokens, capacity, &r->token_count);
     } else if (in->kind == IFN_INPUT_CHAT) {
         rc = ifn_am_infer_inkling_io_ifn_infer_request_local_array_valid(in->messages, sizeof(ifn_infer_message_v1), 1024);
         if (in->text.data || in->text.bytes || !in->messages.count)
@@ -13306,9 +13428,9 @@ static ifn_status ifn_am_infer_inkling_io_ifn_infer_request_local_encode(ifn_inf
                 (size_t)m.name.bytes};
         }
         if (!rc)
-            rc = ifn_chat_encode(r->session->model->tokenizer, messages, (size_t)in->messages.count,
-                                 chat, scratch, r->tokens, capacity, &r->token_count,
-                                 &r->decode.system_prefix_tokens);
+            rc = ifn_chat_encode(tokenizer, messages, (size_t)in->messages.count, chat, scratch,
+                                 r->tokens, capacity, &r->token_count,
+                                 &ifn_infer_inkling_input(r)->decode.system_prefix_tokens);
         ifn_infer_free(&r->allocator, messages);
     } else
         rc = IFN_UNSUPPORTED;
@@ -13362,17 +13484,18 @@ static const ifn_infer_renderer ifn_am_infer_inkling_io_ifn_inkling_renderer = {
     ifn_am_infer_inkling_io_ifn_inkling_render_push, ifn_am_infer_inkling_io_ifn_inkling_render_finish, ifn_am_infer_inkling_io_ifn_inkling_render_describe,
     ifn_am_infer_inkling_io_ifn_inkling_render_release};
 
-static ifn_status ifn_am_infer_inkling_io_ifn_inkling_prepare_input(ifn_infer_request *r, const ifn_infer_input_v1 *input,
-                                            const ifn_infer_request_config_v1 *config,
-                                            ifn_infer_input_limits limits) {
+ifn_status ifn_inkling_prepare_input(ifn_infer_request *r, const ifn_infer_input_v1 *input,
+                                     const ifn_infer_request_config_v1 *config,
+                                     ifn_infer_input_limits limits,
+                                     const ifn_infer_inkling_policy *io) {
     ifn_chat_options chat = {0};
-    ifn_status rc = ifn_infer_request_options(r, config, &chat);
+    ifn_status rc = ifn_infer_request_options(r, config, &chat, io);
     if (!rc)
-        rc = ifn_am_infer_inkling_io_ifn_infer_request_local_encode(r, input, &chat, limits.vocabulary);
+        rc = ifn_am_infer_inkling_io_ifn_infer_request_local_encode(r, input, &chat, limits.vocabulary, io->tokenizer);
     if (!rc && r->token_count > limits.max_input)
         rc = IFN_INFER_CONTEXT_LIMIT;
     if (!rc)
-        rc = ifn_infer_vision_create(r, input, config);
+        rc = io->attach(r, input, config);
     ifn_text_span stops[8];
     if (!rc)
         rc = ifn_am_infer_inkling_io_ifn_infer_request_local_array_valid(config->stops, sizeof(ifn_infer_bytes), 8);
@@ -13394,29 +13517,14 @@ static ifn_status ifn_am_infer_inkling_io_ifn_inkling_prepare_input(ifn_infer_re
         options.stops = stops;
         options.stop_count = (size_t)config->stops.count;
         ifn_stream *stream = NULL;
-        rc = ifn_stream_create(r->session->model->tokenizer, &options, &r->allocator,
-                               ifn_am_infer_inkling_io_ifn_inkling_render_event, r, &stream);
+        rc = ifn_stream_create(io->tokenizer, &options, &r->allocator, ifn_am_infer_inkling_io_ifn_inkling_render_event, r,
+                               &stream);
         if (!rc) {
             r->render_state = stream;
             r->renderer = &ifn_am_infer_inkling_io_ifn_inkling_renderer;
         }
     }
     return rc;
-}
-
-ifn_status ifn_infer_request_create(ifn_infer_session *s, const ifn_infer_input_v1 *input,
-                                    const ifn_infer_request_config_v1 *config,
-                                    ifn_infer_request **out, ifn_infer_error_v1 *e) {
-    return ifn_infer_request_create_bounded(s, input, config, out, e, SIZE_MAX);
-}
-
-ifn_status ifn_infer_request_create_bounded(ifn_infer_session *s, const ifn_infer_input_v1 *input,
-                                            const ifn_infer_request_config_v1 *config,
-                                            ifn_infer_request **out, ifn_infer_error_v1 *e,
-                                            size_t max_input) {
-    return ifn_infer_request_build(s, input, config, out, e,
-                                   (ifn_infer_input_limits){max_input, IFN_INKLING_VOCAB},
-                                   ifn_am_infer_inkling_io_ifn_inkling_prepare_input);
 }
 
 
@@ -13442,9 +13550,13 @@ struct ifn_infer_batch {
 
 bool ifn_infer_batch_compatible(const ifn_infer_session *s) {
     uint32_t kind = ifn_infer_batch_profile_kind(s);
-    return s->state == IFN_HANDLE_READY && s->model->weights_config.mode == 2 && kind &&
-           ((s->model->weights_config.with_mtp != 0) == (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1)) &&
-           !s->config.use_graphs && s->config.kv_format == IFN_KV_FP8 && !s->cache_scope_bytes;
+    const ifn_infer_mini_session *lane = (const ifn_infer_mini_session *)s;
+    return s->state == IFN_HANDLE_READY &&
+           ifn_infer_mini_owner(s->model)->weights_config.mode == 2 && kind &&
+           ((ifn_infer_mini_owner(s->model)->weights_config.with_mtp != 0) ==
+            (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1)) &&
+           !lane->config.use_graphs && lane->config.kv_format == IFN_KV_FP8 &&
+           !lane->cache_scope_bytes;
 }
 
 static ifn_status ifn_am_infer_batch_ifn_infer_batch_return(ifn_infer_session *s, ifn_status rc, uint32_t stage,
@@ -13467,7 +13579,7 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_capabilities(ifn_infer_sess
         v.min_members = 1;
         v.max_members = v.physical_width = IFN_BATCH_WIDTH;
         v.max_active_runs = 1;
-        v.context_tokens = s->config.context_tokens;
+        v.context_tokens = s->context_tokens;
         v.execution_profile = ifn_infer_text(s->profile);
         rc = ifn_infer_output(out, &v, sizeof v);
     }
@@ -13497,9 +13609,11 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_member_check(ifn_infer_sess
         atomic_load_explicit(&r->running, memory_order_acquire))
         return IFN_BUSY;
     uint32_t kind = ifn_infer_batch_profile_kind(s);
-    if (!kind || r->batch_profile != kind || r->decode.temperature != 0 ||
-        r->decode.draft_tokens != (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1 ? 1u : 0u) ||
-        r->decode.adaptive || r->decode.prompt_lookup || r->scope_bytes)
+    if (!kind || r->batch_profile != kind || ifn_infer_inkling_input(r)->decode.temperature != 0 ||
+        ifn_infer_inkling_input(r)->decode.draft_tokens !=
+            (kind == IFN_BATCH_PROFILE_MMA_MTP1_V1 ? 1u : 0u) ||
+        ifn_infer_inkling_input(r)->decode.adaptive ||
+        ifn_infer_inkling_input(r)->decode.prompt_lookup || ifn_infer_inkling_input(r)->scope_bytes)
         return IFN_UNSUPPORTED;
     return IFN_OK;
 }
@@ -13543,9 +13657,9 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_create(ifn_infer_session *s
     }
     ifn_batch_plan plan;
     rc = ifn_infer_batch_profile_kind(s) == IFN_BATCH_PROFILE_MMA_V1
-             ? ifn_batch_executor_describe(s->native, &plan)
-             : ifn_batch_executor_describe_profile(s->native, ifn_infer_batch_profile_kind(s),
-                                                   &plan);
+             ? ifn_batch_executor_describe(ifn_infer_mini_lane(s)->native, &plan)
+             : ifn_batch_executor_describe_profile(ifn_infer_mini_lane(s)->native,
+                                                   ifn_infer_batch_profile_kind(s), &plan);
     uint64_t owner_charge = 0, native_charge = 0;
     if (!rc)
         rc = ifn_infer_nested_charge(sizeof(ifn_infer_batch), &owner_charge);
@@ -13593,10 +13707,11 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_plan(ifn_infer_batch *b, if
     uint64_t live = atomic_load_explicit(&s->model->budget.live, memory_order_relaxed);
     uint64_t future = b->native ? 0 : b->native_host_charge;
     ifn_status rc = IFN_OK;
-    if (live > UINT64_MAX - sizeof *s->model || live + sizeof *s->model > UINT64_MAX - future)
+    if (live > UINT64_MAX - sizeof(ifn_infer_mini_model) ||
+        live + sizeof(ifn_infer_mini_model) > UINT64_MAX - future)
         rc = IFN_LIMIT;
     else {
-        v.combined_owned_host_bytes = sizeof *s->model + live + future;
+        v.combined_owned_host_bytes = sizeof(ifn_infer_mini_model) + live + future;
         v.unknown_fields = IFN_INFER_MEMORY_UNKNOWN_VENDOR;
         rc = ifn_infer_output(out, &v, sizeof v);
     }
@@ -13632,11 +13747,11 @@ static ifn_status ifn_am_infer_batch_ifn_infer_batch_prepare(ifn_infer_batch *b,
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_PREPARE, "batch busy");
     if (b->state != IFN_BATCH_CREATED || s->state != IFN_HANDLE_READY)
         return ifn_am_infer_batch_ifn_infer_batch_return(s, IFN_INFER_INVALID_STATE, IFN_STAGE_PREPARE, e);
-    s->cache_scope_bytes = 0;
+    ifn_infer_mini_lane(s)->cache_scope_bytes = 0;
     ifn_batch_config config = {ifn_infer_batch_profile_kind(s),
                                (size_t)b->config.max_additional_owned_device_bytes,
                                (size_t)b->config.free_device_headroom};
-    ifn_status rc = ifn_batch_executor_create(s->native, &config, &b->native);
+    ifn_status rc = ifn_batch_executor_create(ifn_infer_mini_lane(s)->native, &config, &b->native);
     if (!rc) {
         rc = ifn_batch_executor_prepare(b->native);
         if (rc)

@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "infer_lifecycle.h"
+#include "infer_mini.h"
 
 static ifn_status ifn_infer_session_local_plan_locked(ifn_infer_session *s,
                                                       ifn_infer_memory_plan_v1 *v) {
     uint64_t bytes = 0;
-    ifn_status rc = ifn_session_owned_plan(s->model->weights, &s->config, &s->allocator, &bytes);
+    ifn_status rc = ifn_session_owned_plan(ifn_infer_mini_owner(s->model)->weights,
+                                           &ifn_infer_mini_lane(s)->config, &s->allocator, &bytes);
     if (rc)
         return rc;
     memset(v, 0, sizeof *v);
-    v->owned_host_bytes = sizeof *s + atomic_load(&s->budget.live);
+    v->owned_host_bytes = sizeof(ifn_infer_mini_session) + atomic_load(&s->budget.live);
     v->owned_device_bytes = v->peak_owned_device_bytes = bytes;
     v->unknown_fields = UINT64_C(1) | IFN_INFER_UNKNOWN_VENDOR;
     return IFN_OK;
@@ -27,7 +29,7 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
         return ifn_infer_native_error(e, rc, IFN_STAGE_VALIDATE);
     ifn_session_config sc = IFN_SESSION_CONFIG_INIT;
     if (c->context_tokens < 64 || c->context_tokens > 1048576 ||
-        c->max_owned_host_bytes < sizeof(ifn_infer_session))
+        c->max_owned_host_bytes < sizeof(ifn_infer_mini_session))
         return ifn_infer_error(e, IFN_LIMIT, IFN_STAGE_VALIDATE,
                                "session context or host budget invalid");
     sc.context_tokens = (uint32_t)c->context_tokens;
@@ -52,11 +54,13 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
             profile = profiles[i].name;
         }
     if (profile && !strcmp(profile, IFN_INFER_BATCH_PROFILE_MMA_V1) &&
-        (m->weights_config.mode != 2 || m->weights_config.with_mtp))
+        (ifn_infer_mini_owner(m)->weights_config.mode != 2 ||
+         ifn_infer_mini_owner(m)->weights_config.with_mtp))
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
                                "MMA requires NVFP4 AR weights");
     if (profile && !strcmp(profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1) &&
-        (m->weights_config.mode != 2 || !m->weights_config.with_mtp))
+        (ifn_infer_mini_owner(m)->weights_config.mode != 2 ||
+         !ifn_infer_mini_owner(m)->weights_config.with_mtp))
         return ifn_infer_error(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
                                "MTP1 cohort requires NVFP4 MTP weights");
     if (!profile)
@@ -64,9 +68,10 @@ ifn_status ifn_infer_session_create(ifn_infer_model *m, const ifn_infer_session_
     if (!ifn_infer_lock(&m->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "model busy");
     ifn_infer_session *s;
-    rc = ifn_infer_attach_session_locked(m, c, sizeof *s, &s);
+    rc = ifn_infer_attach_session_locked(m, c, sizeof(ifn_infer_mini_session), &s);
     if (!rc) {
-        s->config = sc;
+        ifn_infer_mini_session *lane = ifn_infer_mini_lane(s);
+        lane->config = sc;
         s->profile = profile;
     }
     ifn_infer_unlock(&m->busy);
@@ -96,6 +101,8 @@ ifn_status ifn_infer_session_prepare(ifn_infer_session *s, ifn_infer_error_v1 *e
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_PREPARE, "missing session");
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_PREPARE, "session busy");
+    ifn_infer_mini_session *lane = ifn_infer_mini_lane(s);
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(s->model);
     ifn_status rc = s->state == IFN_HANDLE_CREATED ? IFN_OK : IFN_INFER_INVALID_STATE;
     ifn_infer_memory_plan_v1 v = {0};
     if (!rc)
@@ -104,8 +111,8 @@ ifn_status ifn_infer_session_prepare(ifn_infer_session *s, ifn_infer_error_v1 *e
         rc = IFN_LIMIT;
     if (!rc) {
         s->state = IFN_HANDLE_PREPARING;
-        rc = ifn_session_create(s->model->weights, &s->config, &s->allocator, &s->native);
-        s->state = rc ? ((rc == IFN_BUSY && !s->native) ? IFN_HANDLE_CREATED : IFN_HANDLE_FAILED)
+        rc = ifn_session_create(owner->weights, &lane->config, &s->allocator, &lane->native);
+        s->state = rc ? ((rc == IFN_BUSY && !lane->native) ? IFN_HANDLE_CREATED : IFN_HANDLE_FAILED)
                       : IFN_HANDLE_READY;
     }
     ifn_infer_unlock(&s->busy);
@@ -118,19 +125,21 @@ ifn_status ifn_infer_session_info(ifn_infer_session *s, ifn_infer_session_info_v
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing session");
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
+    ifn_infer_mini_session *lane = ifn_infer_mini_lane(s);
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(s->model);
     ifn_infer_session_info_v1 v = {0};
     v.state = s->state;
     v.max_active_runs = 1;
-    v.context_tokens = s->config.context_tokens;
+    v.context_tokens = lane->config.context_tokens;
     v.enabled_features =
         s->state == IFN_HANDLE_READY ? IFN_INFER_FEATURES & ~IFN_INFER_CAP_PREFIX_CACHE : 0;
-    if (!s->model->vision || s->config.use_graphs || ifn_infer_batch_profile_kind(s))
+    if (!owner->vision || lane->config.use_graphs || ifn_infer_batch_profile_kind(s))
         v.enabled_features &= ~IFN_INFER_CAP_IMAGE_INPUT;
-    if (!s->model->weights_config.with_mtp)
+    if (!owner->weights_config.with_mtp)
         v.enabled_features &= ~IFN_INFER_CAP_SPECULATION;
-    if (s->cache_scope_bytes)
+    if (lane->cache_scope_bytes)
         v.enabled_features |= IFN_INFER_CAP_PREFIX_CACHE;
-    if (!s->model->verify_artifacts)
+    if (!owner->verify_artifacts)
         v.enabled_features &= ~IFN_INFER_CAP_ARTIFACT_VERIFY;
     v.resolved_execution_profile = ifn_infer_text(s->profile);
     ifn_status rc = ifn_infer_output(out, &v, sizeof v);
@@ -143,18 +152,19 @@ ifn_status ifn_infer_session_clear(ifn_infer_session *s, ifn_infer_error_v1 *e) 
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing session");
     if (!ifn_infer_lock(&s->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "session busy");
+    ifn_infer_mini_session *lane = ifn_infer_mini_lane(s);
     ifn_status rc = s->batch                       ? IFN_BUSY
-                    : s->state == IFN_HANDLE_READY ? ifn_session_prefix_cache(s->native, 0)
+                    : s->state == IFN_HANDLE_READY ? ifn_session_prefix_cache(lane->native, 0)
                                                    : IFN_INFER_NOT_READY;
     if (!rc)
-        s->cache_scope_bytes = 0;
+        lane->cache_scope_bytes = 0;
     ifn_infer_unlock(&s->busy);
     return ifn_infer_model_native_error(s->model, e, rc, IFN_STAGE_VALIDATE);
 }
 
 static ifn_status ifn_infer_session_local_cleanup(ifn_infer_session *s, uint32_t previous) {
     (void)previous;
-    return ifn_session_destroy(&s->native);
+    return ifn_session_destroy(&ifn_infer_mini_lane(s)->native);
 }
 
 ifn_status ifn_infer_session_close(ifn_infer_session **ptr, ifn_infer_error_v1 *e) {

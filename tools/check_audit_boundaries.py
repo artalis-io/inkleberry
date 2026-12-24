@@ -97,6 +97,11 @@ def model_edges(root):
     # A model adapter must be able to use opaque requests without importing
     # a native session layout, tokenizer, or model-specific extension.
     for path, allowed in (('src/infer/infer_executor.h', {'ifn_infer.h', 'stdbool.h'}),
+                          ('src/infer/infer_handles.h', {'infer_executor.h', 'ifn_infer_batch.h',
+                                                      'stdatomic.h', 'string.h'}),
+                          ('src/infer/infer_lifecycle.h', {'infer_handles.h'}),
+                          ('test/synthetic_provider.c', {'synthetic_provider.h', 'synthetic_executor.h',
+                                                         'infer_lifecycle.h'}),
                           ('test/synthetic_executor.h', {'infer_executor.h'}),
                           ('test/synthetic_executor.c', {'synthetic_executor.h'}),
                           ('test/synthetic_provider.h', {'ifn_infer.h'}),

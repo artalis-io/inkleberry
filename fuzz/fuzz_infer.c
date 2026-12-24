@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Host-only ABI validation; execution is the explicit test mock. */
-#include "infer_internal.h"
+#include "infer_mini.h"
 
 int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size) {
     if (size < 8)
@@ -29,7 +29,8 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size) {
     ifn_infer_request *r = NULL;
     if (ifn_infer_model_create(&mc, &m, NULL))
         return 0;
-    if (ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights))
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
+    if (ifn_gpu_weights_create(&owner->weights_config, &m->allocator, &owner->weights))
         goto done;
     m->state = IFN_HANDLE_READY;
     if (ifn_infer_session_create(m, &sc, &s, NULL) || ifn_infer_session_prepare(s, NULL))

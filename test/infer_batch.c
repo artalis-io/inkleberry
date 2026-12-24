@@ -150,6 +150,9 @@ static void ifn_batch_isolation_and_cleanup(void) {
     assert(ifn_handle_api->session_clear_cache(s, NULL) == IFN_BUSY);
     assert(ifn_handle_api->session_close(&s, NULL) == IFN_BUSY);
     assert(!ifn_batch_api->prepare(b, NULL));
+    assert(!ifn_batch_api->plan(b, &plan, NULL));
+    assert(plan.combined_owned_host_bytes ==
+           sizeof(ifn_infer_mini_model) + atomic_load(&m->budget.live));
     assert(!ifn_batch_api->run(b, NULL));
     ifn_infer_result_v1 before[2], after[2];
     for (unsigned i = 0; i < 2; i++) {
@@ -354,7 +357,7 @@ static void ifn_batch_profile_admission(void) {
 
 static void ifn_batch_text_stop(const char *tokenizer) {
     ifn_infer_model *m = ifn_handle_model();
-    assert(!ifn_tokenizer_open(tokenizer, &m->allocator, &m->tokenizer));
+    assert(!ifn_tokenizer_open(tokenizer, &m->allocator, &ifn_infer_mini_owner(m)->tokenizer));
     ifn_infer_session *s = ifn_batch_session(m);
     ifn_infer_request *r[2];
     assert(!ifn_batch_request(s, &r[0], IFN_OUTPUT_TEXT, ifn_infer_text("AB")));
@@ -927,7 +930,8 @@ static void ifn_batch_mtp_rejections(ifn_infer_session *s) {
         if (mode < 7)
             assert(status == IFN_UNSUPPORTED && !request);
         else {
-            assert(status == IFN_OK && request && request->decode.draft_tokens == 1);
+            assert(status == IFN_OK && request &&
+                   ifn_infer_inkling_input(request)->decode.draft_tokens == 1);
             assert(!ifn_handle_api->request_close(&request, NULL));
         }
     }
@@ -935,14 +939,14 @@ static void ifn_batch_mtp_rejections(ifn_infer_session *s) {
 
 static void ifn_batch_mtp_profile(void) {
     ifn_infer_model *m = ifn_handle_model();
-    m->weights_config.mode = 2;
+    ifn_infer_mini_owner(m)->weights_config.mode = 2;
     ifn_infer_session_config_v1 config;
     IFN_INFER_INIT(config);
     assert(!ifn_handle_api->defaults(IFN_DEFAULT_SESSION, &config, NULL));
     config.execution_profile = ifn_infer_text(IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1);
     ifn_infer_session *s = NULL;
     assert(ifn_handle_api->session_create(m, &config, &s, NULL) == IFN_UNSUPPORTED && !s);
-    m->weights_config.with_mtp = 1;
+    ifn_infer_mini_owner(m)->weights_config.with_mtp = 1;
     s = ifn_batch_session_profile(m, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1);
     ifn_batch_mtp_rejections(s);
     ifn_infer_batch_capabilities_v1 cap;
@@ -953,7 +957,7 @@ static void ifn_batch_mtp_profile(void) {
     for (unsigned i = 0; i < 2; i++) {
         assert(!ifn_batch_request(s, &requests[i], IFN_OUTPUT_RAW_TOKENS, (ifn_infer_bytes){0}));
         assert(requests[i]->batch_profile == IFN_BATCH_PROFILE_MMA_MTP1_V1 &&
-               requests[i]->decode.draft_tokens == 1);
+               ifn_infer_inkling_input(requests[i])->decode.draft_tokens == 1);
     }
     ifn_infer_batch_member_v1 members[2];
     ifn_batch_observer observers[2] = {{0}};

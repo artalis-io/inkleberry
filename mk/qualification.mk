@@ -658,9 +658,10 @@ $(BUILD_DIR)/synthetic-executor.o: test/synthetic_executor.c test/synthetic_exec
 $(BUILD_DIR)/architecture-client.o: test/architecture_conformance.c test/synthetic_provider.h $(PUBLIC_HEADERS) $(BUILD_DIR)/config
 	$(call ifn_compile,$(CC),$(filter-out $(PRIVATE_CPPFLAGS),$(CPPFLAGS)) $(CFLAGS) $(WARNFLAGS),$<,$@)
 
+IFN_CONFORMANCE_FLAGS = $(filter-out $(PRIVATE_CPPFLAGS),$(CPPFLAGS)) -Isrc/infer -Isrc/core -Isrc/platform -DIFN_INFER_COMMON_ONLY
 IFN_CONFORMANCE_SOURCES = test/synthetic_provider.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c src/core/foundation.c src/platform/host_clock.c src/platform/host_posix.c src/platform/host_win.c
 $(BUILD_DIR)/architecture-conformance$(EXE): $(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/architecture-client.o $(BUILD_DIR)/synthetic-executor.o $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/architecture-client.o $(BUILD_DIR)/synthetic-executor.o,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+	$(call ifn_program,$(CC),$(IFN_CONFORMANCE_FLAGS) $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) $(BUILD_DIR)/architecture-client.o $(BUILD_DIR)/synthetic-executor.o,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: architecture-conformance-check
 architecture-conformance-check: $(BUILD_DIR)/architecture-conformance$(EXE)
 	$(BUILD_DIR)/architecture-conformance$(EXE)
@@ -679,9 +680,9 @@ IFN_COMPOSITION_PROVIDER = $(IFN_CONFORMANCE_SOURCES) test/synthetic_executor.c 
 $(BUILD_DIR)/composition-host: $(IFN_COMPOSITION_HOST) apps/serve/serve_options.h apps/serve/serve_log.h apps/serve/serve_tokenizer.h include/ifn_version.h $(IFN_COMPOSITION_LIBS)
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,$(IFN_COMPOSITION_HOST) $(IFN_COMPOSITION_LIBS),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
 $(BUILD_DIR)/composition-provider.so: $(IFN_COMPOSITION_PROVIDER) test/synthetic_provider.h test/synthetic_executor.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
-	$(CC) $(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) -fPIC -fvisibility=hidden $(PLAIN_SHARED_FLAGS) $(IFN_COMPOSITION_PROVIDER) $(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) -o $@
+	$(CC) $(IFN_CONFORMANCE_FLAGS) $(CFLAGS) $(WARNFLAGS) -fPIC -fvisibility=hidden $(PLAIN_SHARED_FLAGS) $(IFN_COMPOSITION_PROVIDER) $(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) -o $@
 $(BUILD_DIR)/synthetic-backpressure: $(IFN_CONFORMANCE_SOURCES) test/synthetic_executor.c test/synthetic_backpressure.c test/synthetic_provider.h test/synthetic_executor.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/libinkleberry-serving.a
-	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) test/synthetic_executor.c test/synthetic_backpressure.c $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+	$(call ifn_program,$(CC),$(IFN_CONFORMANCE_FLAGS) $(CFLAGS) $(WARNFLAGS),$(IFN_CONFORMANCE_SOURCES) test/synthetic_executor.c test/synthetic_backpressure.c $(BUILD_DIR)/libinkleberry-serving.a,$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: provider-composition-check
 provider-composition-check: $(BUILD_DIR)/synthetic-backpressure $(BUILD_DIR)/composition-host $(BUILD_DIR)/composition-provider.so serving-native
 	$(BUILD_DIR)/synthetic-backpressure

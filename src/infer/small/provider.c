@@ -2,6 +2,11 @@
 /* Opt-in Linux qualification provider. Shared ABI handles are first members.
  * Keep CUDA, staging and the research forward out of the request protocol. */
 #include "infer_lifecycle.h"
+#include "infer_inkling_io.h"
+#include "internal.h"
+#include "sha256.h"
+#include "vision_input.h"
+#include "small/geometry.h"
 #include "worker.h"
 #include "small/small_checkpoint.h"
 
@@ -15,6 +20,8 @@ static atomic_flag ifn_owner = ATOMIC_FLAG_INIT;
 
 typedef struct {
     ifn_infer_model base;
+    ifn_tokenizer *tokenizer;
+    char artifact_fingerprint[65];
     ifn_small_mapped mapping;
     char devices[IFN_SMALL_DEVICE_NAMES];
     bool parallel;
@@ -137,7 +144,7 @@ static ifn_status ifn_load_small(ifn_infer_model *m, const ifn_infer_source_v1 *
             !ifn_sha256_unhex(pins[2].digest, 64, digest))
             rc = IFN_FORMAT;
         if (!rc)
-            rc = ifn_tokenizer_open_verified(path, &m->allocator, digest, &m->tokenizer);
+            rc = ifn_tokenizer_open_verified(path, &m->allocator, digest, &owner->tokenizer);
         if (!rc)
             rc = ifn_small_map(&owner->mapping, root, owner->parallel ? NULL : &m->allocator);
         if (!rc) {
@@ -146,7 +153,7 @@ static ifn_status ifn_load_small(ifn_infer_model *m, const ifn_infer_source_v1 *
             for (size_t i = 0; i < n; ++i)
                 (void)ifn_sha256_update(&hash, pins[i].digest, 64);
             ifn_sha256_final(&hash, digest);
-            ifn_sha256_hex(digest, m->artifact_fingerprint);
+            ifn_sha256_hex(digest, owner->artifact_fingerprint);
         }
         m->state = rc ? IFN_HANDLE_FAILED : IFN_HANDLE_READY;
     }
@@ -176,7 +183,7 @@ static ifn_status ifn_info_small(ifn_infer_model *m, ifn_infer_model_info_v1 *ou
         .resolved_device_id = ifn_infer_text(((ifn_small_model *)m)->devices)};
     if (m->state == IFN_HANDLE_READY) {
         v.fingerprint_verified = 1;
-        v.artifact_fingerprint = ifn_infer_text(m->artifact_fingerprint);
+        v.artifact_fingerprint = ifn_infer_text(((ifn_small_model *)m)->artifact_fingerprint);
         size_t n;
         const ifn_small_pin *pins = ifn_small_checkpoint_pins(&n);
         v.tokenizer_id = ifn_infer_text(pins[2].digest);
@@ -189,7 +196,7 @@ static ifn_status ifn_info_small(ifn_infer_model *m, ifn_infer_model_info_v1 *ou
 
 static ifn_status ifn_small_model_cleanup(ifn_infer_model *m) {
     ifn_small_unmap(&((ifn_small_model *)m)->mapping);
-    ifn_tokenizer_close(m->tokenizer);
+    ifn_tokenizer_close(((ifn_small_model *)m)->tokenizer);
     return IFN_OK;
 }
 
@@ -233,7 +240,6 @@ static ifn_status ifn_new_lane(ifn_infer_model *m, const ifn_infer_session_confi
         rc = ifn_infer_attach_session_locked(m, c, sizeof(ifn_small_session), &base);
         if (!rc) {
             ((ifn_small_session *)base)->plan = plan;
-            base->config.context_tokens = c->context_tokens;
             base->profile = ifn_profile;
             *out = base;
         }
@@ -289,7 +295,7 @@ static ifn_status ifn_lane_info(ifn_infer_session *s, ifn_infer_session_info_v1 
         return ifn_reply(e, IFN_BUSY, IFN_STAGE_VALIDATE);
     ifn_infer_session_info_v1 v = {.state = s->state,
                                    .max_active_runs = 1,
-                                   .context_tokens = s->config.context_tokens,
+                                   .context_tokens = s->context_tokens,
                                    .enabled_features =
                                        s->state == IFN_HANDLE_READY ? IFN_SMALL_CAPS : 0,
                                    .resolved_execution_profile = ifn_infer_text(ifn_profile)};
@@ -321,6 +327,27 @@ static ifn_status ifn_lane_close(ifn_infer_session **p, ifn_infer_error_v1 *e) {
     return ifn_infer_release_session(p, e, ifn_small_session_cleanup);
 }
 
+/* Extensions are rejected before admission. Keep Inkling's reserved
+ * placeholder check without constructing a Mini vision owner. */
+static ifn_status ifn_small_text_only(ifn_infer_request *r, const ifn_infer_input_v1 *in,
+                                      const ifn_infer_request_config_v1 *c) {
+    (void)in;
+    (void)c;
+    size_t zero = 0;
+    return ifn_vision_validate_spans(r->tokens, r->token_count, NULL, 0, &zero, 0);
+}
+
+static ifn_status ifn_small_prepare_input(ifn_infer_request *r, const ifn_infer_input_v1 *in,
+                                          const ifn_infer_request_config_v1 *c,
+                                          ifn_infer_input_limits limits) {
+    const ifn_infer_inkling_policy io = {.vocabulary = IFN_SMALL_MODEL_VOCAB,
+                                         .tokenizer =
+                                             ((ifn_small_model *)r->session->model)->tokenizer,
+                                         .features = IFN_SMALL_CAPS,
+                                         .attach = ifn_small_text_only};
+    return ifn_inkling_prepare_input(r, in, c, limits, &io);
+}
+
 static ifn_status ifn_new_request(ifn_infer_session *s, const ifn_infer_input_v1 *in,
                                   const ifn_infer_request_config_v1 *c, ifn_infer_request **out,
                                   ifn_infer_error_v1 *e) {
@@ -334,7 +361,9 @@ static ifn_status ifn_new_request(ifn_infer_session *s, const ifn_infer_input_v1
         rc = IFN_INFER_CONTEXT_LIMIT;
     if (rc)
         return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
-    return ifn_infer_request_create_bounded(s, in, c, out, e, IFN_SMALL_INPUT_LIMIT);
+    return ifn_infer_request_build(
+        s, in, c, out, e, (ifn_infer_input_limits){IFN_SMALL_INPUT_LIMIT, IFN_SMALL_MODEL_VOCAB},
+        sizeof(ifn_infer_inkling_request), ifn_small_prepare_input);
 }
 
 static ifn_status ifn_small_request_generate(ifn_infer_request *r, ifn_infer_generation *run) {

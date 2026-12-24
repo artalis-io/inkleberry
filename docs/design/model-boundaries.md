@@ -401,7 +401,7 @@ Mini now keeps its checkpoint, expected source hashes, weight profile and
 device ID in a [private model owner](../../src/infer/infer_mini.h). Its
 base is the first member, as in Small. Model admission and planning account
 for the full owner. Both providers publish a fingerprint and continue to
-share its storage contract. Common handles still carry Inkling tokenizer,
+share its storage contract. At C17 common handles still carried Inkling tokenizer,
 weight configuration and vision fields. The provider implementation still
 links shared input and vision code. A standalone tokenizer and minimal link
 closure are separate work.
@@ -429,7 +429,7 @@ test vocabularies of 262147 and 262148 IDs. A one-letter test codec maps
 lowercase input to an uppercase countdown with zero as EOS. The tests
 mutate the caller's prompt and stop byte after creation and check emitted
 bytes, usage, stop suppression, cancellation and allocation rollback.
-The internal handle declarations still refer to Inkling data types.
+At C19 the internal handle declarations still referred to Inkling data types.
 
 The HTTP Messages parser uses the serving adapter's top-k ceiling.
 Both Inkling profiles set 200058. A zero ceiling or the previous HTTP
@@ -488,3 +488,19 @@ at the serving ring, verifies the two retained bytes and cancellation of
 the third, then checks successful reuse and exactly one release per request.
 This is CPU lifecycle coverage. It does not measure TCP throughput, device
 lifetime or another checkpoint's numerical behavior.
+
+## Provider-owned handles after C20
+
+The [common handles](../../src/infer/infer_handles.h) contain lifecycle,
+budget, input ownership and output state. The synthetic provider builds
+without model or engine include directories. Mini and Small each own
+their tokenizer and fingerprint. They share the Inkling input policy and
+renderer. Small supplies a text-only attachment check and no longer links
+Mini's vision provider. Mini owns the native session, prefix scope and
+image request. Request construction reads current capabilities under
+the session lock and allocates the complete provider record once.
+
+Mini's combined batch plan includes the full Mini model owner, including
+the private fields split out in C17. Callers comparing the combined
+plan to a host budget now see the full allocation. Small continues to use its own owner sizes.
+These changes leave public records and numerical kernels unchanged.

@@ -58,6 +58,9 @@ class Boundaries(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for path, header in [('src/infer/infer_executor.h', 'ifn_engine.h'),
+                                 ('src/infer/infer_handles.h', 'infer_internal.h'),
+                                 ('src/infer/infer_lifecycle.h', 'infer_mini.h'),
+                                 ('test/synthetic_provider.c', 'infer_inkling_io.h'),
                                  ('test/synthetic_executor.h', 'infer_internal.h'),
                                  ('test/synthetic_executor.c', 'ifn_infer_inkling.h'),
                                  ('test/synthetic_provider.h', 'infer_internal.h'),

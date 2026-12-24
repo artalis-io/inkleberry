@@ -2,6 +2,7 @@
 #include "infer_lifecycle.h"
 #include "infer_mini.h"
 #include "vision_model.h"
+#include "mini_geometry.h"
 #include <stdio.h>
 
 static ifn_status ifn_infer_model_local_extensions(ifn_infer_array array,
@@ -66,13 +67,34 @@ static ifn_status ifn_infer_model_local_extensions(ifn_infer_array array,
     return IFN_OK;
 }
 
-static uint64_t ifn_infer_model_local_features(const ifn_infer_model *m) {
+static uint64_t ifn_infer_mini_features(const ifn_infer_mini_model *m) {
     uint64_t features = m->weights_config.with_mtp
                             ? IFN_INFER_FEATURES
                             : IFN_INFER_FEATURES & ~IFN_INFER_CAP_SPECULATION;
     if (!m->vision_tokens)
         features &= ~IFN_INFER_CAP_IMAGE_INPUT;
     return m->verify_artifacts ? features : features & ~IFN_INFER_CAP_ARTIFACT_VERIFY;
+}
+
+uint32_t ifn_infer_batch_profile_kind(const ifn_infer_session *s) {
+    if (!s || !s->profile)
+        return 0;
+    return !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_V1) ? IFN_BATCH_PROFILE_MMA_V1
+           : !strcmp(s->profile, IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1)
+               ? IFN_BATCH_PROFILE_MMA_MTP1_V1
+               : 0;
+}
+
+ifn_infer_inkling_policy ifn_infer_mini_policy(ifn_infer_session *s) {
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(s->model);
+    uint32_t profile = ifn_infer_batch_profile_kind(s);
+    return (ifn_infer_inkling_policy){.batch_profile = profile,
+                                      .batch_mtp = profile == IFN_BATCH_PROFILE_MMA_MTP1_V1,
+                                      .vocabulary = IFN_INKLING_VOCAB,
+                                      .tokenizer = owner->tokenizer,
+                                      .features = ifn_infer_mini_features(owner),
+                                      .graphs = ifn_infer_mini_lane(s)->config.use_graphs != 0,
+                                      .attach = ifn_infer_vision_create};
 }
 
 static ifn_status ifn_infer_model_local_source_paths(const ifn_infer_source_v1 *s,
@@ -172,13 +194,13 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
         return ifn_infer_error(e, rc, IFN_STAGE_VALIDATE, "allocate model");
     ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
     (void)snprintf(owner->device_id, sizeof owner->device_id, "%u", device);
-    m->vision_tokens = vision_tokens;
-    m->vision_images = vision_images;
-    m->verify_artifacts = verify;
+    owner->vision_tokens = vision_tokens;
+    owner->vision_images = vision_images;
+    owner->verify_artifacts = verify;
     memcpy(owner->expected_sha256, hashes, sizeof hashes);
     m->log = logger.callback;
     m->log_context = logger.context;
-    m->weights_config = wc;
+    owner->weights_config = wc;
     owner->profile = profile;
     *out = m;
     return ifn_infer_error(e, IFN_OK, 0, NULL);
@@ -186,6 +208,7 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
 
 ifn_status ifn_infer_model_plan(ifn_infer_model *m, const ifn_infer_source_v1 *s,
                                 ifn_infer_memory_plan_v1 *out, ifn_infer_error_v1 *e) {
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
     if (!m)
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing model");
     if (!ifn_infer_lock(&m->busy))
@@ -194,17 +217,17 @@ ifn_status ifn_infer_model_plan(ifn_infer_model *m, const ifn_infer_source_v1 *s
     ifn_status rc = ifn_infer_model_local_source_paths(s, paths);
     ifn_weight_plan plan = {0};
     if (!rc)
-        rc = ifn_weights_plan(&m->weights_config, &m->allocator, &plan);
+        rc = ifn_weights_plan(&owner->weights_config, &m->allocator, &plan);
     size_t vision_host = 0, vision_device = 0;
-    if (!rc && m->vision_tokens)
-        rc = ifn_vision_plan_encoder(m->vision_tokens, &vision_host, &vision_device);
+    if (!rc && owner->vision_tokens)
+        rc = ifn_vision_plan_encoder(owner->vision_tokens, &vision_host, &vision_device);
     if (!rc && (plan.arena_bytes > UINT64_MAX - vision_device ||
                 plan.peak_device_bytes > UINT64_MAX - vision_device))
         rc = IFN_LIMIT;
     if (!rc) {
         ifn_infer_memory_plan_v1 v = {0};
         v.owned_host_bytes = sizeof(ifn_infer_mini_model) + atomic_load(&m->budget.live) +
-                             (m->vision ? 0 : vision_host);
+                             (owner->vision ? 0 : vision_host);
         v.owned_device_bytes = plan.arena_bytes + vision_device;
         v.peak_owned_device_bytes = plan.peak_device_bytes + vision_device;
         /* Tokenizer/maps and vendor allocations are not known before loading. */
@@ -228,13 +251,13 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
         rc = ifn_infer_model_local_source_paths(s, paths);
     ifn_weight_plan plan = {0};
     if (!rc)
-        rc = ifn_weights_plan(&m->weights_config, &m->allocator, &plan);
+        rc = ifn_weights_plan(&owner->weights_config, &m->allocator, &plan);
     size_t vision_host = 0, vision_device = 0;
-    if (!rc && m->vision_tokens)
-        rc = ifn_vision_plan_encoder(m->vision_tokens, &vision_host, &vision_device);
+    if (!rc && owner->vision_tokens)
+        rc = ifn_vision_plan_encoder(owner->vision_tokens, &vision_host, &vision_device);
     if (!rc && vision_host > m->budget.limit - atomic_load(&m->budget.live))
         rc = IFN_LIMIT;
-    if (!rc && m->vision_tokens)
+    if (!rc && owner->vision_tokens)
         rc = ifn_infer_vision_verify(s, &m->allocator);
     if (!rc && (plan.peak_device_bytes > m->device_budget ||
                 vision_device > m->device_budget - plan.peak_device_bytes))
@@ -245,14 +268,14 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
     }
     m->state = IFN_HANDLE_PREPARING;
     rc = ifn_tokenizer_open_verified(paths[0], &m->allocator,
-                                     m->verify_artifacts ? owner->expected_sha256[0] : NULL,
-                                     &m->tokenizer);
+                                     owner->verify_artifacts ? owner->expected_sha256[0] : NULL,
+                                     &owner->tokenizer);
     if (!rc)
-        rc = ifn_inkling_checkpoint_open(paths[1], m->weights_config.with_mtp ? paths[2] : NULL,
+        rc = ifn_inkling_checkpoint_open(paths[1], owner->weights_config.with_mtp ? paths[2] : NULL,
                                          &m->allocator, &owner->checkpoint);
-    if (!rc && m->verify_artifacts) {
+    if (!rc && owner->verify_artifacts) {
         unsigned char digest[32];
-        for (unsigned source = 0; !rc && source < (m->weights_config.with_mtp ? 2u : 1u);
+        for (unsigned source = 0; !rc && source < (owner->weights_config.with_mtp ? 2u : 1u);
              source++) {
             rc = ifn_inkling_sha256(owner->checkpoint, source, digest);
             if (!rc && memcmp(digest, owner->expected_sha256[source + 1], 32))
@@ -262,25 +285,26 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
             ifn_sha256 identity;
             ifn_sha256_init(&identity);
             (void)ifn_sha256_update(&identity, "ifn-artifacts-v1", 16);
-            for (unsigned i = 0; i < (m->weights_config.with_mtp ? 3u : 2u); i++)
+            for (unsigned i = 0; i < (owner->weights_config.with_mtp ? 3u : 2u); i++)
                 (void)ifn_sha256_update(&identity, owner->expected_sha256[i], 32);
-            if (m->vision_tokens)
+            if (owner->vision_tokens)
                 ifn_infer_vision_identity(&identity);
             ifn_sha256_final(&identity, digest);
-            ifn_sha256_hex(digest, m->artifact_fingerprint);
+            ifn_sha256_hex(digest, owner->artifact_fingerprint);
         }
     }
-    if (!rc && m->vision_tokens) {
+    if (!rc && owner->vision_tokens) {
         ifn_vision_weights binding;
         rc = ifn_vision_bind_weights(ifn_inkling_main_file(owner->checkpoint), &binding);
     }
     if (!rc)
-        rc = ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights);
+        rc = ifn_gpu_weights_create(&owner->weights_config, &m->allocator, &owner->weights);
     if (!rc)
-        rc = ifn_gpu_weights_load(m->weights, owner->checkpoint);
-    if (!rc && m->vision_tokens)
-        rc = ifn_vision_session_encoder_create(owner->checkpoint, m->vision_tokens,
-                                               m->weights_config.device, &m->allocator, &m->vision);
+        rc = ifn_gpu_weights_load(owner->weights, owner->checkpoint);
+    if (!rc && owner->vision_tokens)
+        rc = ifn_vision_session_encoder_create(owner->checkpoint, owner->vision_tokens,
+                                               owner->weights_config.device, &m->allocator,
+                                               &owner->vision);
     if (!rc) {
         ifn_inkling_checkpoint_close(owner->checkpoint);
         owner->checkpoint = NULL;
@@ -302,9 +326,9 @@ ifn_status ifn_infer_model_info(ifn_infer_model *m, ifn_infer_model_info_v1 *out
     ifn_infer_model_info_v1 v = {0};
     v.state = m->state;
     v.max_prepared_sessions = 1;
-    v.supported_features = ifn_infer_model_local_features(m);
+    v.supported_features = ifn_infer_mini_features(owner);
     v.enabled_features = m->state == IFN_HANDLE_READY
-                             ? ifn_infer_model_local_features(m) & ~IFN_INFER_CAP_PREFIX_CACHE
+                             ? ifn_infer_mini_features(owner) & ~IFN_INFER_CAP_PREFIX_CACHE
                              : 0;
     v.max_context_tokens = 1048576;
     v.max_messages = 1024;
@@ -317,22 +341,23 @@ ifn_status ifn_infer_model_info(ifn_infer_model *m, ifn_infer_model_info_v1 *out
     v.resolved_device_id = ifn_infer_text(owner->device_id);
     v.tokenizer_id = ifn_infer_text("inkling-bpe");
     v.template_id = ifn_infer_text("inkling-text-v1");
-    v.fingerprint_verified = m->state == IFN_HANDLE_READY && m->artifact_fingerprint[0];
+    v.fingerprint_verified = m->state == IFN_HANDLE_READY && owner->artifact_fingerprint[0];
     if (v.fingerprint_verified)
-        v.artifact_fingerprint = (ifn_infer_bytes){m->artifact_fingerprint, 64};
+        v.artifact_fingerprint = (ifn_infer_bytes){owner->artifact_fingerprint, 64};
     ifn_status rc = ifn_infer_output(out, &v, sizeof v);
     ifn_infer_unlock(&m->busy);
     return ifn_infer_model_native_error(m, e, rc, IFN_STAGE_VALIDATE);
 }
 
 static ifn_status ifn_infer_model_local_cleanup(ifn_infer_model *m) {
-    ifn_status rc = ifn_vision_session_encoder_destroy(&m->vision);
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
+    ifn_status rc = ifn_vision_session_encoder_destroy(&owner->vision);
     if (!rc)
-        rc = ifn_gpu_weights_destroy(&m->weights);
+        rc = ifn_gpu_weights_destroy(&owner->weights);
     if (rc)
         return rc;
-    ifn_inkling_checkpoint_close(ifn_infer_mini_owner(m)->checkpoint);
-    ifn_tokenizer_close(m->tokenizer);
+    ifn_inkling_checkpoint_close(owner->checkpoint);
+    ifn_tokenizer_close(owner->tokenizer);
     return IFN_OK;
 }
 

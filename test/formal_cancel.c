@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis
  * Real public ABI with mock native execution. Instrument only the cancellation CAS
  * to force the legal read -> completion/seal -> stale CAS schedule. */
-#include "infer_internal.h"
+#include "infer_mini.h"
 #include "platform.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,7 +76,8 @@ int main(int argc, char **argv) {
     ifn_infer_model *model = NULL;
     ifn_infer_session *session = NULL;
     IFN_CHECK(!ifn_test_api->model_create(&mc, &model, NULL));
-    IFN_CHECK(!ifn_gpu_weights_create(&model->weights_config, &model->allocator, &model->weights));
+    IFN_CHECK(!ifn_gpu_weights_create(&ifn_infer_mini_owner(model)->weights_config,
+                                      &model->allocator, &ifn_infer_mini_owner(model)->weights));
     model->state = IFN_HANDLE_READY;
     IFN_CHECK(!ifn_test_api->session_create(model, &sc, &session, NULL));
     IFN_CHECK(!ifn_test_api->session_prepare(session, NULL));
