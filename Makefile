@@ -916,12 +916,12 @@ $(BUILD_DIR)/vision-patch.cuda.o: cuda/vision_patch.cu src/cuda_abi.h $(BUILD_DI
 $(BUILD_DIR)/backend-vision-patch.cuda.o: cuda/vision_patch.cu src/cuda_abi.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -Isrc -c $< -o $@
 
-$(BUILD_DIR)/vision-block.cuda.o: cuda/vision_block.cu src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
+$(BUILD_DIR)/vision-block.cuda.o: cuda/vision_block.cu cuda/vision_block_types.hpp src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
-$(BUILD_DIR)/backend-vision-block.cuda.o: cuda/vision_block.cu src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
+$(BUILD_DIR)/backend-vision-block.cuda.o: cuda/vision_block.cu cuda/vision_block_types.hpp src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -Isrc -c $< -o $@
 
-$(BUILD_DIR)/vision-fp32.cuda.o: cuda/vision_fp32.cu src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
+$(BUILD_DIR)/vision-fp32.cuda.o: cuda/vision_fp32.cu cuda/vision_block_types.hpp src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) -Isrc -c $< -o $@
-$(BUILD_DIR)/backend-vision-fp32.cuda.o: cuda/vision_fp32.cu src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
+$(BUILD_DIR)/backend-vision-fp32.cuda.o: cuda/vision_fp32.cu cuda/vision_block_types.hpp src/cuda_abi.h src/model/vision_block_layout.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) --fmad=false $(CUDA_TARGET_FLAGS) $(CUDA_PIC_FLAGS) -Isrc -c $< -o $@

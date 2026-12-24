@@ -109,6 +109,7 @@ typedef struct ifn_cuda_c_vision_projector {
     void * activated;
     void * output;
     int32_t tokens;
+    int32_t output_width;
 } ifn_cuda_c_vision_projector;
 #endif
 #ifdef __cplusplus

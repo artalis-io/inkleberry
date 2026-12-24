@@ -339,7 +339,10 @@ extern "C" int32_t ifn_vision_fp32_block_stage(int32_t stage, const ifn_cuda_vis
  * These bias-free FP32 projections reuse the original exact GELU kernel above. */
 extern "C" int32_t ifn_vision_fp32_projector_stage(int32_t stage, const ifn_cuda_vision_projector *p,
                                               void *blas, void *raw_stream) {
-    if (!p || p->tokens <= 0 || p->tokens > INT32_MAX / 4096)
+    // S-V1: validate the projector dimensions before launch.
+    if (!p || p->tokens <= 0 || p->tokens > INT32_MAX / 4096 ||
+        (p->output_width != IFN_VISION_MINI_WIDTH &&
+         (p->output_width != IFN_VISION_SMALL_WIDTH || p->tokens > IFN_VISION_SMALL_MAX_CELLS)))
         return 1;
     if (stage == 1) {
         size_t count = (size_t)p->tokens * 4096;
@@ -352,7 +355,7 @@ extern "C" int32_t ifn_vision_fp32_projector_stage(int32_t stage, const ifn_cuda
     if (stage != 0 && stage != 2)
         return 1;
     float alpha = 1.0f, beta = 0.0f;
-    int width = stage == 0 ? 4096 : 2304;
+    int width = stage == 0 ? 4096 : p->output_width;
     cublasStatus_t status =
         cublasGemmEx(static_cast<cublasHandle_t>(blas), CUBLAS_OP_T, CUBLAS_OP_N, width, p->tokens,
                      4096, &alpha, stage == 0 ? p->in_weight : p->out_weight, CUDA_R_32F, 4096,

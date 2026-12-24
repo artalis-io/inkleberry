@@ -398,6 +398,10 @@
         {
           "name": "tokens",
           "type": "int32"
+        },
+        {
+          "name": "output_width",
+          "type": "int32"
         }
       ]
     }

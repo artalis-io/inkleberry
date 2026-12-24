@@ -32,6 +32,11 @@ enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISIO
 ifn_status ifn_vision_patch_create(size_t max_tokens, int device, const ifn_options *,
                                    const ifn_vision_patch_backend *, ifn_vision_patch_owner **);
 /* Explicit profile, fixed for the owner's lifetime; backend must match. */
+ifn_status ifn_vision_patch_create_geometry(ifn_vision_geometry geometry, size_t tokens, int device,
+                                            const ifn_options *options,
+                                            const ifn_vision_patch_backend *b,
+                                            ifn_vision_profile profile,
+                                            ifn_vision_patch_owner **out);
 ifn_status ifn_vision_patch_create_profile(size_t, int, const ifn_options *,
                                            const ifn_vision_patch_backend *, ifn_vision_profile,
                                            ifn_vision_patch_owner **);

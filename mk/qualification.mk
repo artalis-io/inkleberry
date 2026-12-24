@@ -959,7 +959,7 @@ $(BUILD_DIR)/vision-encoder-owner$(EXE): test/vision_encoder_owner.c test/mock_g
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$(filter-out %.h $(BUILD_DIR)/config,$^),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: vision-encoder-owner-check
 vision-encoder-owner-check: $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE)
-	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE)
+	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE) --small-owner
 check: vision-encoder-owner-check
 .PHONY: vision-encoder-qualification-check
 vision-encoder-qualification-check:

@@ -28,7 +28,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(len(self.schema['functions']), 82)
         self.assertEqual(self.schema['records'][-3]['name'], 'ifn_cuda_c_vision_patch')
         self.assertEqual(self.schema['functions'][76]['name'], 'ifn_vision_patch_stage')
-        self.assertEqual(sum(2 + len(r['fields']) for r in self.schema['records']), 104)
+        self.assertEqual(sum(2 + len(r['fields']) for r in self.schema['records']), 105)
         legacy = copy.deepcopy(self.schema)
         legacy['records'] = legacy['records'][:7]
         legacy['functions'] = legacy['functions'][:76]

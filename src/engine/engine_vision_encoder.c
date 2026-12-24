@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "engine_vision_encoder.h"
 #include "engine_vision_internal.h"
-#include "mini_vision.h"
 #include <string.h>
 
 ifn_status ifn_vision_encoder_prepare(ifn_vision_patch_owner *p, const ifn_safetensors *file,
@@ -71,6 +70,11 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         return IFN_INVALID_ARGUMENT;
     if (p->poisoned || p->block_count != IFN_VISION_LAYERS || !p->projector.output)
         return IFN_GPU_ERROR;
+    size_t feature_bytes;
+    if (!ifn_vision_feature_bytes(ifn_vision_owner_geometry(p), tokens, p->element_bytes,
+                                  &feature_bytes) ||
+        feature_bytes > p->encoder_feature_capacity)
+        return IFN_LIMIT;
     size_t positions = tokens * 4 + 1, bytes = positions * 1024 * p->element_bytes;
     ifn_status status =
         ifn_vision_encoder_emit(p, trace, trace_context, (unsigned)first_layer, input, bytes);
@@ -109,8 +113,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         if (status == IFN_OK) {
             const void *buffers[] = {p->projector.hidden, p->projector.activated,
                                      p->projector.output};
-            size_t length =
-                tokens * (stage == 2 ? IFN_INKLING_HIDDEN : IFN_VISION_MLP) * p->element_bytes;
+            size_t length = stage == 2 ? feature_bytes : tokens * IFN_VISION_MLP * p->element_bytes;
             status = ifn_vision_encoder_emit(p, trace, trace_context, 25u + (unsigned)stage,
                                              buffers[stage], length);
         }
@@ -118,7 +121,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
     if (status == IFN_OK && cancel && cancel(context))
         status = IFN_CANCELLED;
     if (status == IFN_OK) {
-        p->encoder_feature_bytes = tokens * IFN_INKLING_HIDDEN * p->element_bytes;
+        p->encoder_feature_bytes = feature_bytes;
         p->encoder_result = true;
     }
     return status;

@@ -516,6 +516,7 @@ typedef struct ifn_cuda_c_vision_projector {
     void * activated;
     void * output;
     int32_t tokens;
+    int32_t output_width;
 } ifn_cuda_c_vision_projector;
 #endif
 #ifdef __cplusplus
@@ -2109,7 +2110,11 @@ ifn_status ifn_vision_plan_encoder(ifn_vision_geometry geometry, size_t, size_t 
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_VISION_BLOCK_LAYOUT_H
 #define IFN_VISION_BLOCK_LAYOUT_H
-/* Private fixed Mini geometry/roles shared by C orchestration and CUDA. */
+/* Private geometry shared by C orchestration and CUDA. */
+#define IFN_VISION_MINI_WIDTH 2304
+#define IFN_VISION_SMALL_WIDTH 4608
+/* Standalone Small qualification corpus only. */
+#define IFN_VISION_SMALL_MAX_CELLS 512
 #define IFN_VISION_BLOCK_WIDTH 1024
 #define IFN_VISION_BLOCK_HEADS 16
 #define IFN_VISION_BLOCK_HEAD_DIM 64
@@ -2201,6 +2206,11 @@ enum { IFN_VISION_PACKED, IFN_VISION_PROJECTED, IFN_VISION_EMBEDDINGS, IFN_VISIO
 ifn_status ifn_vision_patch_create(size_t max_tokens, int device, const ifn_options *,
                                    const ifn_vision_patch_backend *, ifn_vision_patch_owner **);
 /* Explicit profile, fixed for the owner's lifetime; backend must match. */
+ifn_status ifn_vision_patch_create_geometry(ifn_vision_geometry geometry, size_t tokens, int device,
+                                            const ifn_options *options,
+                                            const ifn_vision_patch_backend *b,
+                                            ifn_vision_profile profile,
+                                            ifn_vision_patch_owner **out);
 ifn_status ifn_vision_patch_create_profile(size_t, int, const ifn_options *,
                                            const ifn_vision_patch_backend *, ifn_vision_profile,
                                            ifn_vision_patch_owner **);
@@ -2245,7 +2255,8 @@ typedef ifn_status (*ifn_vision_encoder_trace)(void *, unsigned, const void *, s
 ifn_status ifn_vision_encoder_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
                                   size_t count, bool (*cancel)(void *), void *,
                                   ifn_vision_encoder_trace, void *);
-/* Exact N*2304*(profile element bytes); only a complete successful encoder run is readable. */
+/* Exact N*output_width*(profile element bytes); only a complete successful encoder run is readable.
+ */
 ifn_status ifn_vision_encoder_read(ifn_vision_patch_owner *, void *, size_t bytes);
 #endif
 
@@ -2286,7 +2297,12 @@ ifn_status ifn_vision_patch_error(int);
 ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *, ifn_device_scope, ifn_status);
 ifn_status ifn_vision_patch_enter(ifn_vision_patch_owner *, ifn_device_scope *);
 ifn_status ifn_vision_patch_sync(ifn_vision_patch_owner *);
+
 /* Shared checked preparation/forward mechanisms; no new execution owner. */
+static inline ifn_vision_geometry ifn_vision_owner_geometry(const ifn_vision_patch_owner *p) {
+    return (ifn_vision_geometry){(size_t)p->projector.output_width};
+}
+
 ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *, const ifn_safetensors *, size_t,
                                      bool);
 ifn_status ifn_vision_block_forward(ifn_vision_patch_owner *, size_t, size_t, size_t, const void *,
@@ -7487,7 +7503,8 @@ ifn_status ifn_vision_bf16_features(float *data, size_t count) {
 ifn_status ifn_vision_session_validate(ifn_session *s, const ifn_vision_request *r,
                                        const int32_t *tokens, size_t count,
                                        const ifn_decode_options *options) {
-    if (!s || !r || !r->encoder || !r->image_count || r->image_count > IFN_VISION_REQUEST_IMAGES ||
+    if (!s || !r || !r->encoder || r->encoder->projector.output_width != IFN_INKLING_HIDDEN ||
+        !r->image_count || r->image_count > IFN_VISION_REQUEST_IMAGES ||
         r->encoder->profile != IFN_VISION_FP32 || r->encoder->device != s->device.ordinal)
         return IFN_INVALID_ARGUMENT;
     if (s->config.use_graphs || s->prefix.enabled || options->draft_tokens || options->adaptive)
@@ -7538,7 +7555,8 @@ static ifn_status ifn_am_engine_vision_session_ifn_vision_mini_encode(void *cont
 }
 
 ifn_status ifn_vision_session_begin(ifn_session *s, const ifn_vision_request *r) {
-    if (!s || !r || !r->encoder || s->vision)
+    if (!s || !r || !r->encoder || r->encoder->projector.output_width != IFN_INKLING_HIDDEN ||
+        s->vision)
         return IFN_INVALID_ARGUMENT;
     ifn_vision_mini_source source = {s, r->encoder};
     ifn_status rc =
@@ -7605,7 +7623,6 @@ void ifn_vision_session_retire(ifn_session *s) {
 
 /* Module: src/engine/engine_vision_encoder.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-
 
 
 #include <string.h>
@@ -7677,6 +7694,11 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         return IFN_INVALID_ARGUMENT;
     if (p->poisoned || p->block_count != IFN_VISION_LAYERS || !p->projector.output)
         return IFN_GPU_ERROR;
+    size_t feature_bytes;
+    if (!ifn_vision_feature_bytes(ifn_vision_owner_geometry(p), tokens, p->element_bytes,
+                                  &feature_bytes) ||
+        feature_bytes > p->encoder_feature_capacity)
+        return IFN_LIMIT;
     size_t positions = tokens * 4 + 1, bytes = positions * 1024 * p->element_bytes;
     ifn_status status =
         ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, (unsigned)first_layer, input, bytes);
@@ -7715,8 +7737,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
         if (status == IFN_OK) {
             const void *buffers[] = {p->projector.hidden, p->projector.activated,
                                      p->projector.output};
-            size_t length =
-                tokens * (stage == 2 ? IFN_INKLING_HIDDEN : IFN_VISION_MLP) * p->element_bytes;
+            size_t length = stage == 2 ? feature_bytes : tokens * IFN_VISION_MLP * p->element_bytes;
             status = ifn_am_engine_vision_encoder_ifn_vision_encoder_emit(p, trace, trace_context, 25u + (unsigned)stage,
                                              buffers[stage], length);
         }
@@ -7724,7 +7745,7 @@ ifn_status ifn_vision_encoder_forward(ifn_vision_patch_owner *p, size_t rows, si
     if (status == IFN_OK && cancel && cancel(context))
         status = IFN_CANCELLED;
     if (status == IFN_OK) {
-        p->encoder_feature_bytes = tokens * IFN_INKLING_HIDDEN * p->element_bytes;
+        p->encoder_feature_bytes = feature_bytes;
         p->encoder_result = true;
     }
     return status;
@@ -7743,7 +7764,6 @@ ifn_status ifn_vision_encoder_read(ifn_vision_patch_owner *p, void *out, size_t 
 /* Module: src/engine/engine_vision_block.c */
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 
-
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -7758,7 +7778,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     if (!p->backend.block_stage || (full && !p->backend.projector_stage))
         return IFN_UNSUPPORTED;
     ifn_vision_weights validated;
-    ifn_status status = ifn_vision_bind_weights(IFN_MINI_VISION_GEOMETRY, file, &validated);
+    ifn_status status = ifn_vision_bind_weights(ifn_vision_owner_geometry(p), file, &validated);
     if (status != IFN_OK)
         return status;
     static const char *const roles[] = {"ln_1.weight",
@@ -7837,7 +7857,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     size_t feature_offset = arena_bytes;
     if (full) {
         size_t aligned;
-        if (!ifn_vision_feature_bytes(IFN_MINI_VISION_GEOMETRY, p->max_tokens, p->element_bytes,
+        if (!ifn_vision_feature_bytes(ifn_vision_owner_geometry(p), p->max_tokens, p->element_bytes,
                                       &p->encoder_feature_capacity) ||
             !ifn_size_align(p->encoder_feature_capacity, 256, &aligned) ||
             !ifn_size_add(arena_bytes, aligned, &arena_bytes))
@@ -8143,9 +8163,23 @@ ifn_status ifn_vision_patch_create_profile(size_t tokens, int device, const ifn_
                                            const ifn_vision_patch_backend *b,
                                            ifn_vision_profile profile,
                                            ifn_vision_patch_owner **out) {
+    return ifn_vision_patch_create_geometry(IFN_MINI_VISION_GEOMETRY, tokens, device, options, b,
+                                            profile, out);
+}
+
+_Static_assert(IFN_INKLING_HIDDEN == IFN_VISION_MINI_WIDTH, "Mini projector width");
+
+ifn_status ifn_vision_patch_create_geometry(ifn_vision_geometry geometry, size_t tokens, int device,
+                                            const ifn_options *options,
+                                            const ifn_vision_patch_backend *b,
+                                            ifn_vision_profile profile,
+                                            ifn_vision_patch_owner **out) {
     if (out)
         *out = NULL;
-    if (!out || !tokens || tokens > (size_t)INT_MAX / (4 * 1200) || device < 0 || !b ||
+    if ((geometry.width != IFN_VISION_MINI_WIDTH &&
+         (geometry.width != IFN_VISION_SMALL_WIDTH || profile != IFN_VISION_FP32 ||
+          tokens > IFN_VISION_SMALL_MAX_CELLS)) ||
+        !out || !tokens || tokens > (size_t)INT_MAX / (4 * 1200) || device < 0 || !b ||
         !b->memory.enter || !b->memory.leave || !b->memory.allocate || !b->memory.release ||
         !b->memory.stream_create || !b->memory.stream_destroy || !b->memory.sync ||
         !b->memory.copy || !b->blas_create || !b->blas_destroy || !b->stage ||
@@ -8156,6 +8190,7 @@ ifn_status ifn_vision_patch_create_profile(size_t tokens, int device, const ifn_
     if (status != IFN_OK)
         return status;
     ifn_vision_patch_owner p = {0};
+    p.projector.output_width = (int32_t)geometry.width;
     p.allocator = a;
     p.backend = *b;
     p.max_tokens = tokens;
@@ -8197,7 +8232,7 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
     if (p->started)
         return IFN_BUSY;
     ifn_vision_weights binding;
-    ifn_status status = ifn_vision_bind_weights(IFN_MINI_VISION_GEOMETRY, file, &binding);
+    ifn_status status = ifn_vision_bind_weights(ifn_vision_owner_geometry(p), file, &binding);
     if (status != IFN_OK)
         return status;
     /* Select named first-stage roles, independent of schema enumeration order. */

@@ -27,7 +27,8 @@ ifn_status ifn_vision_bf16_features(float *data, size_t count) {
 ifn_status ifn_vision_session_validate(ifn_session *s, const ifn_vision_request *r,
                                        const int32_t *tokens, size_t count,
                                        const ifn_decode_options *options) {
-    if (!s || !r || !r->encoder || !r->image_count || r->image_count > IFN_VISION_REQUEST_IMAGES ||
+    if (!s || !r || !r->encoder || r->encoder->projector.output_width != IFN_INKLING_HIDDEN ||
+        !r->image_count || r->image_count > IFN_VISION_REQUEST_IMAGES ||
         r->encoder->profile != IFN_VISION_FP32 || r->encoder->device != s->device.ordinal)
         return IFN_INVALID_ARGUMENT;
     if (s->config.use_graphs || s->prefix.enabled || options->draft_tokens || options->adaptive)
@@ -78,7 +79,8 @@ static ifn_status ifn_vision_mini_encode(void *context, const ifn_vision_request
 }
 
 ifn_status ifn_vision_session_begin(ifn_session *s, const ifn_vision_request *r) {
-    if (!s || !r || !r->encoder || s->vision)
+    if (!s || !r || !r->encoder || r->encoder->projector.output_width != IFN_INKLING_HIDDEN ||
+        s->vision)
         return IFN_INVALID_ARGUMENT;
     ifn_vision_mini_source source = {s, r->encoder};
     ifn_status rc =

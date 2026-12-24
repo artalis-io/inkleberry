@@ -68,6 +68,8 @@ with tempfile.TemporaryDirectory(prefix='ifn-vision-schema-') as folder:
     wide[role]['data_offsets'][1] = 655386624
     run(path, header, invalid=True, small=True)
     run(path, wide, small=True, size=655386624)
+    if sys.argv[3:] == ['--small-owner']:
+        subprocess.run([sys.argv[2], str(path), '--small'], check=True, timeout=120)
     run(path, wide, invalid=True, size=655386624)
     wide[role]['shape'].reverse()
     run(path, wide, invalid=True, small=True, size=655386624)

@@ -60,9 +60,23 @@ ifn_status ifn_vision_patch_create_profile(size_t tokens, int device, const ifn_
                                            const ifn_vision_patch_backend *b,
                                            ifn_vision_profile profile,
                                            ifn_vision_patch_owner **out) {
+    return ifn_vision_patch_create_geometry(IFN_MINI_VISION_GEOMETRY, tokens, device, options, b,
+                                            profile, out);
+}
+
+_Static_assert(IFN_INKLING_HIDDEN == IFN_VISION_MINI_WIDTH, "Mini projector width");
+
+ifn_status ifn_vision_patch_create_geometry(ifn_vision_geometry geometry, size_t tokens, int device,
+                                            const ifn_options *options,
+                                            const ifn_vision_patch_backend *b,
+                                            ifn_vision_profile profile,
+                                            ifn_vision_patch_owner **out) {
     if (out)
         *out = NULL;
-    if (!out || !tokens || tokens > (size_t)INT_MAX / (4 * 1200) || device < 0 || !b ||
+    if ((geometry.width != IFN_VISION_MINI_WIDTH &&
+         (geometry.width != IFN_VISION_SMALL_WIDTH || profile != IFN_VISION_FP32 ||
+          tokens > IFN_VISION_SMALL_MAX_CELLS)) ||
+        !out || !tokens || tokens > (size_t)INT_MAX / (4 * 1200) || device < 0 || !b ||
         !b->memory.enter || !b->memory.leave || !b->memory.allocate || !b->memory.release ||
         !b->memory.stream_create || !b->memory.stream_destroy || !b->memory.sync ||
         !b->memory.copy || !b->blas_create || !b->blas_destroy || !b->stage ||
@@ -73,6 +87,7 @@ ifn_status ifn_vision_patch_create_profile(size_t tokens, int device, const ifn_
     if (status != IFN_OK)
         return status;
     ifn_vision_patch_owner p = {0};
+    p.projector.output_width = (int32_t)geometry.width;
     p.allocator = a;
     p.backend = *b;
     p.max_tokens = tokens;
@@ -114,7 +129,7 @@ ifn_status ifn_vision_patch_prepare(ifn_vision_patch_owner *p, const ifn_safeten
     if (p->started)
         return IFN_BUSY;
     ifn_vision_weights binding;
-    ifn_status status = ifn_vision_bind_weights(IFN_MINI_VISION_GEOMETRY, file, &binding);
+    ifn_status status = ifn_vision_bind_weights(ifn_vision_owner_geometry(p), file, &binding);
     if (status != IFN_OK)
         return status;
     /* Select named first-stage roles, independent of schema enumeration order. */

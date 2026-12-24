@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-#include "mini_vision.h"
 #include "engine_vision_internal.h"
 #include <limits.h>
 #include <math.h>
@@ -15,7 +14,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     if (!p->backend.block_stage || (full && !p->backend.projector_stage))
         return IFN_UNSUPPORTED;
     ifn_vision_weights validated;
-    ifn_status status = ifn_vision_bind_weights(IFN_MINI_VISION_GEOMETRY, file, &validated);
+    ifn_status status = ifn_vision_bind_weights(ifn_vision_owner_geometry(p), file, &validated);
     if (status != IFN_OK)
         return status;
     static const char *const roles[] = {"ln_1.weight",
@@ -94,7 +93,7 @@ ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *p, const ifn_safete
     size_t feature_offset = arena_bytes;
     if (full) {
         size_t aligned;
-        if (!ifn_vision_feature_bytes(IFN_MINI_VISION_GEOMETRY, p->max_tokens, p->element_bytes,
+        if (!ifn_vision_feature_bytes(ifn_vision_owner_geometry(p), p->max_tokens, p->element_bytes,
                                       &p->encoder_feature_capacity) ||
             !ifn_size_align(p->encoder_feature_capacity, 256, &aligned) ||
             !ifn_size_add(arena_bytes, aligned, &arena_bytes))

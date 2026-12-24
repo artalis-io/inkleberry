@@ -5,6 +5,7 @@
 #include <math.h>
 #include "mock_gpu.h"
 #define IFN_CHECK IFN_MOCK_GPU_LOCAL_CHECK
+static size_t ifn_encoder_test_width;
 static int ifn_encoder_test_fault = -1;
 static float *ifn_encoder_test_copy_target;
 
@@ -84,7 +85,7 @@ static int32_t ifn_encoder_test_project(int32_t stage, const ifn_cuda_c_vision_p
     (void)stream;
     ++ifn_encoder_test_projectors;
     if (!io->input || !io->in_weight || !io->out_weight || !io->hidden || !io->activated ||
-        !io->output || io->tokens != 1)
+        !io->output || io->tokens != 1 || (size_t)io->output_width != ifn_encoder_test_width)
         return 700;
     return stage == ifn_encoder_test_fault ? 700 : 0;
 }
@@ -99,7 +100,8 @@ static ifn_status ifn_encoder_test_trace(void *context, unsigned boundary, const
                                          size_t bytes) {
     ifn_encoder_test_cancel *c = context;
     if (!data ||
-        bytes != (boundary <= 23 ? 5 * 1024 : (boundary == 27 ? 2304 : 4096)) * c->element_bytes)
+        bytes != (boundary <= 23 ? 5 * 1024 : (boundary == 27 ? ifn_encoder_test_width : 4096)) *
+                     c->element_bytes)
         return IFN_FORMAT;
     if (boundary == c->boundary) {
         c->requested = true;
@@ -114,7 +116,10 @@ static bool ifn_encoder_test_poll(void *context) {
 }
 
 int main(int argc, char **argv) {
-    IFN_CHECK(argc == 2);
+    bool small = argc == 3 && !strcmp(argv[2], "--small");
+    IFN_CHECK(argc == 2 || small);
+    ifn_encoder_test_width = small ? 4608 : 2304;
+    ifn_vision_geometry geometry = {ifn_encoder_test_width};
     ifn_safetensors *file = NULL;
     IFN_CHECK(ifn_safetensors_open(argv[1], NULL, &file) == IFN_OK);
     ifn_vision_patch_owner conversion = {0};
@@ -134,7 +139,7 @@ int main(int argc, char **argv) {
     const unsigned char nonfinite[] = {0x80, 0x7f};
     IFN_CHECK(ifn_vision_weights_copy(&conversion, lifted, nonfinite, sizeof nonfinite) ==
               IFN_FORMAT);
-    for (unsigned profile_index = 0; profile_index < 2; ++profile_index) {
+    for (unsigned profile_index = small ? 1u : 0u; profile_index < 2; ++profile_index) {
         ifn_vision_profile profile = profile_index ? IFN_VISION_FP32 : IFN_VISION_BF16;
         size_t element_bytes = profile_index ? sizeof(float) : 2;
         for (int fault = -1; fault < 3; ++fault) {
@@ -149,12 +154,26 @@ int main(int argc, char **argv) {
             backend.stage = ifn_encoder_test_patch;
             backend.block_stage = ifn_encoder_test_block;
             ifn_vision_patch_owner *owner = NULL;
+            IFN_CHECK(ifn_vision_patch_create_geometry((ifn_vision_geometry){2305}, 1, 0, NULL,
+                                                       &backend, profile,
+                                                       &owner) == IFN_INVALID_ARGUMENT &&
+                      !owner);
+            IFN_CHECK(ifn_vision_patch_create_geometry((ifn_vision_geometry){4608},
+                                                       profile_index ? 513 : 1, 0, NULL, &backend,
+                                                       profile, &owner) == IFN_INVALID_ARGUMENT &&
+                      !owner);
+            if (small) {
+                IFN_CHECK(ifn_vision_patch_create_profile(1, 0, NULL, &backend, profile, &owner) ==
+                          IFN_OK);
+                IFN_CHECK(ifn_vision_patch_prepare(owner, file) != IFN_OK && !m.live && !m.stream);
+                IFN_CHECK(ifn_vision_patch_destroy(&owner) == IFN_OK);
+            }
             IFN_CHECK(ifn_vision_patch_create_profile(
                           1, 0, NULL, &backend, profile_index ? IFN_VISION_BF16 : IFN_VISION_FP32,
                           &owner) == IFN_INVALID_ARGUMENT &&
                       !owner);
-            IFN_CHECK(ifn_vision_patch_create_profile(1, 0, NULL, &backend, profile, &owner) ==
-                      IFN_OK);
+            IFN_CHECK(ifn_vision_patch_create_geometry(geometry, 1, 0, NULL, &backend, profile,
+                                                       &owner) == IFN_OK);
             IFN_CHECK(ifn_vision_patch_prepare(owner, file) == IFN_OK);
             IFN_CHECK(ifn_vision_encoder_prepare(owner, file, 64) == IFN_UNSUPPORTED);
             IFN_CHECK(ifn_vision_patch_destroy(&owner) == IFN_OK && !m.live);
@@ -163,22 +182,21 @@ int main(int argc, char **argv) {
                           1, 0, NULL, &backend, profile_index ? IFN_VISION_BF16 : IFN_VISION_FP32,
                           &owner) == IFN_INVALID_ARGUMENT &&
                       !owner);
-            IFN_CHECK(ifn_vision_patch_create_profile(1, 0, NULL, &backend, profile, &owner) ==
-                      IFN_OK);
+            IFN_CHECK(ifn_vision_patch_create_geometry(geometry, 1, 0, NULL, &backend, profile,
+                                                       &owner) == IFN_OK);
             IFN_CHECK(ifn_vision_patch_prepare(owner, file) == IFN_OK);
             IFN_CHECK(ifn_vision_encoder_prepare(owner, file, 64) == IFN_OK);
             if (profile == IFN_VISION_FP32) {
                 size_t host = 0, device = 0, actual = 0;
-                IFN_CHECK(ifn_vision_plan_encoder(IFN_MINI_VISION_GEOMETRY, 1, &host, &device) ==
-                          IFN_OK);
+                IFN_CHECK(ifn_vision_plan_encoder(geometry, 1, &host, &device) == IFN_OK);
                 for (unsigned slot = 0; slot < 8; ++slot)
                     if (m.allocated[slot])
                         actual += m.sizes[slot];
                 IFN_CHECK(device == actual && host > owner->encoder_feature_capacity);
             }
             float pixels[4800] = {0};
-            unsigned char features[2304 * 4];
-            size_t feature_bytes = 2304 * element_bytes;
+            unsigned char features[4608 * 4];
+            size_t feature_bytes = geometry.width * element_bytes;
             IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) ==
                       IFN_INVALID_ARGUMENT);
             ifn_encoder_test_fault = fault;
@@ -219,7 +237,17 @@ int main(int argc, char **argv) {
                                                  NULL) == IFN_INVALID_ARGUMENT);
                 IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) ==
                           IFN_INVALID_ARGUMENT);
-                if (profile == IFN_VISION_FP32) {
+                if (small) {
+                    ifn_session session = {0};
+                    ifn_vision_request request = {owner, 1, {{pixels, 1, 1, 4800, {1, 1, 0}}}};
+                    const int32_t tokens[] = {40, IFN_VISION_PLACEHOLDER, 40};
+                    ifn_decode_options options = IFN_DECODE_OPTIONS_INIT;
+                    IFN_CHECK(ifn_vision_session_validate(&session, &request, tokens, 3,
+                                                          &options) == IFN_INVALID_ARGUMENT);
+                    IFN_CHECK(ifn_vision_session_begin(&session, &request) ==
+                                  IFN_INVALID_ARGUMENT &&
+                              !session.vision);
+                } else if (profile == IFN_VISION_FP32) {
                     ifn_session session = {0};
                     session.device.backend = backend.memory;
                     session.allocator = owner->allocator;

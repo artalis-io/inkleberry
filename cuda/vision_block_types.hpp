@@ -14,6 +14,6 @@ struct ifn_cuda_vision_block {
 struct ifn_cuda_vision_projector {
     const void *in_weight, *out_weight, *input;
     void *hidden, *activated, *output;
-    int32_t tokens;
+    int32_t tokens, output_width; // S-V1: checked projector geometry.
 };
 #endif
