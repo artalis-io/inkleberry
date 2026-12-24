@@ -4,9 +4,7 @@
 #endif
 #define _POSIX_C_SOURCE 200809L
 #include "serve_options.h"
-#include "serve_tokenizer.h"
 #include "ifn_infer_vision.h"
-#include "ifn_infer_batch.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -19,60 +17,13 @@
 
 extern char **environ;
 
-/* Resolve once at startup. A missing batch profile disables throughput.
- * A non-null aggregate ID requires provider-side checkpoint verification. */
-static const ifn_serve_model ifn_mini = {.adapter = &ifn_serve_inkling,
-                                         .alias = "inkling-mini",
-                                         .packaged = true,
-                                         .batch_request = true};
-static const ifn_serve_model ifn_small = {.adapter = &ifn_serve_inkling,
-                                          .alias = "inkling-small",
-                                          .aggregate_id = "Inkling-2-Small",
-                                          .cli_gateway = true,
-                                          .require_auth = true};
-
-static const ifn_serve_profile ifn_profiles[] = {
-    {.name = "ar",
-     .model = &ifn_mini,
-     .batch_profile = IFN_INFER_BATCH_PROFILE_MMA_V1,
-     .latency = true,
-     .vision = true,
-     .refill = true,
-     .slices = true,
-     .tools = true,
-     .prefix_cache = true},
-    {.name = "fixed",
-     .model = &ifn_mini,
-     .mtp_weight_profile = "nvfp4-mtp",
-     .draft_tokens = 4,
-     .latency = true,
-     .tools = true,
-     .prefix_cache = true},
-    {.name = "adaptive",
-     .model = &ifn_mini,
-     .mtp_weight_profile = "nvfp4-mtp",
-     .draft_tokens = 7,
-     .adaptive = true,
-     .latency = true,
-     .tools = true,
-     .prefix_cache = true},
-    {.name = "mtp1",
-     .model = &ifn_mini,
-     .batch_profile = IFN_INFER_BATCH_PROFILE_MMA_MTP1_V1,
-     .mtp_weight_profile = "nvfp4-mtp",
-     .tools = true},
-    {.name = "small",
-     .model = &ifn_small,
-     .batch_profile = "small-bf16-nvfp4x4-review-v1",
-     .max_context = 8704,
-     .refill = true,
-     .require_refill = true}};
-
 const ifn_serve_profile *ifn_serve_profile_find(const char *name) {
+    size_t count;
+    const ifn_serve_profile *profiles = ifn_serve_profiles(&count);
     if (name)
-        for (size_t i = 0; i < sizeof ifn_profiles / sizeof ifn_profiles[0]; ++i)
-            if (!strcmp(name, ifn_profiles[i].name))
-                return &ifn_profiles[i];
+        for (size_t i = 0; i < count; ++i)
+            if (!strcmp(name, profiles[i].name))
+                return &profiles[i];
     return NULL;
 }
 

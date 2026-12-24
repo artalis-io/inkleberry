@@ -21,6 +21,8 @@ typedef struct {
     bool adaptive, latency, vision, refill, require_refill, slices, tools, prefix_cache;
 } ifn_serve_profile;
 
+/* Linked by the application. The returned table has static lifetime. */
+const ifn_serve_profile *ifn_serve_profiles(size_t *count);
 const ifn_serve_profile *ifn_serve_profile_find(const char *name);
 
 typedef struct {

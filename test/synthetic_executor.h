@@ -11,6 +11,7 @@ typedef struct {
     unsigned runs, resets;
 } ifn_synthetic_state;
 
+extern const ifn_infer_executor ifn_synthetic_executor;
 ifn_synthetic_state *ifn_synthetic_prepared(ifn_infer_request *);
 ifn_status ifn_synthetic_generate(ifn_infer_request *, ifn_infer_generation *);
 #endif
