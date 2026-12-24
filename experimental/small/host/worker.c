@@ -12,6 +12,9 @@ static double ifn_now(void) {
 #include "executor.h"
 #endif
 #include "small/worker.h"
+#ifdef IFN_SMALL_VISION
+#include "vision_prefill.h"
+#endif
 #include <stdio.h>
 
 struct ifn_small_worker {
@@ -26,6 +29,9 @@ struct ifn_small_worker {
     bool (*cancelled)(void *);
     void *context;
     bool teardown_failed;
+#ifdef IFN_SMALL_VISION
+    ifn_vision_patch_owner *encoder;
+#endif
 };
 
 static ifn_executor *ifn_engine_of(ifn_small_worker *w) {
@@ -87,6 +93,10 @@ ifn_status ifn_small_worker_close(ifn_small_worker **ptr) {
     for (int g = 0; g < 2; ++g)
         if (cudaSetDevice(g) || cudaDeviceSynchronize())
             return IFN_GPU_ERROR;
+#ifdef IFN_SMALL_VISION
+    if (ifn_vision_patch_destroy(&(*ptr)->encoder))
+        return IFN_GPU_ERROR;
+#endif
     if (ifn_worker_close(w)) {
 #endif
         (*ptr)->teardown_failed = true;
@@ -169,6 +179,49 @@ ifn_status ifn_small_worker_step(ifn_small_worker *worker, const int32_t *ids, s
     *out = ifn_small_text_greedy(w->logits);
     return *out < 0 || *out >= IFN_SMALL_VOCAB ? IFN_GPU_ERROR : IFN_OK;
 }
+
+#ifdef IFN_SMALL_VISION
+ifn_status ifn_small_worker_enable_vision(ifn_small_worker *worker, size_t cells) {
+    ifn_executor *w = ifn_engine_of(worker);
+    const ifn_safetensors *file = w->model->shard[IFN_SMALL_MODEL_SHARDS - 1];
+    ifn_vision_patch_backend backend = ifn_vision_fp32_cuda_backend();
+    ifn_status rc =
+        ifn_vision_patch_create_geometry(IFN_SMALL_VISION_GEOMETRY, cells, 0, &worker->allocator,
+                                         &backend, IFN_VISION_FP32, &worker->encoder);
+    if (!rc)
+        rc = ifn_vision_patch_prepare(worker->encoder, file);
+    if (!rc)
+        rc = ifn_vision_encoder_prepare(worker->encoder, file, 64);
+    if (rc)
+        return rc;
+    size_t available, total;
+    if (cudaSetDevice(0) || cudaMemGetInfo(&available, &total))
+        return IFN_GPU_ERROR;
+    return total - available > w->plan.peak.device[0] ? IFN_LIMIT : IFN_OK;
+}
+
+ifn_status ifn_small_worker_image(ifn_small_worker *worker, const int32_t *ids, size_t n,
+                                  const ifn_vision_request_image *image, int32_t *out,
+                                  bool (*cancelled)(void *), void *context) {
+    ifn_executor *w = ifn_engine_of(worker);
+    ifn_small_image_source source = {worker->encoder, cancelled, context};
+    worker->cancelled = cancelled;
+    worker->context = context;
+    w->interrupt = ifn_interrupted;
+    w->request = worker;
+    ifn_status rc = ifn_small_image_prefill(w, ids, n, image, &source);
+    w->interrupt = NULL;
+    w->request = NULL;
+    worker->context = NULL;
+    worker->cancelled = NULL;
+    if (w->poisoned)
+        return IFN_GPU_ERROR;
+    if (rc)
+        return rc;
+    *out = ifn_small_text_greedy(w->logits);
+    return *out < 0 || *out >= IFN_SMALL_VOCAB ? IFN_GPU_ERROR : IFN_OK;
+}
+#endif
 
 ifn_status ifn_small_worker_retire(ifn_small_worker *worker) {
     ifn_executor *w = ifn_engine_of(worker);

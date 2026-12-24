@@ -124,7 +124,7 @@ stages are reported individually without a pass threshold.
 This screen establishes standalone agreement on the recorded inputs only.
 ## Private singleton decoder handoff (S-V2)
 
-The source-only `vision` qualification build enables `IFN_SMALL_VISION_PROBE`.
+The source-only `vision` qualification build enables `IFN_SMALL_VISION`.
 It prepares the S-V1 encoder on GPU 0 from the Small worker's immutable
 shard 24 mapping. The worker checks its existing two-device memory plan
 against free space **after** the encoder loads. This standalone test

@@ -19,6 +19,16 @@ ifn_status ifn_small_worker_step(ifn_small_worker *, const int32_t *, size_t, in
                                  bool (*)(void *), void *);
 ifn_status ifn_small_worker_retire(ifn_small_worker *);
 ifn_status ifn_small_worker_close(ifn_small_worker **);
+#ifdef IFN_SMALL_VISION
+#ifdef IFN_SMALL_PAIR_ROWS
+#error "Vision requires a singleton Small worker"
+#endif
+#include "vision_input.h"
+ifn_status ifn_small_worker_enable_vision(ifn_small_worker *, size_t);
+ifn_status ifn_small_worker_image(ifn_small_worker *, const int32_t *, size_t,
+                                  const ifn_vision_request_image *, int32_t *, bool (*)(void *),
+                                  void *);
+#endif
 #ifdef IFN_SMALL_PAIR_ROWS
 /* Borrowed only for one synchronous admission. */
 typedef struct {

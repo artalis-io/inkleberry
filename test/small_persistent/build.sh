@@ -15,7 +15,7 @@ vision_libs=()
 case $source_name in
     vision)
         target=vision
-        flags+=(VISION_PROBE)
+        flags+=(VISION)
         make -j4 CUDA_ROOT="$cuda" CUDA_ARCH=120a gpu
         vision_libs=(libinkleberry-gpu.a -lcublas -L"$cuda/lib64/stubs" -lcuda -lstdc++ -lpthread)
         ;;

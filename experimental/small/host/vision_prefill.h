@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_SMALL_VISION_PREFILL_H
 #define IFN_SMALL_VISION_PREFILL_H
-#ifndef IFN_SMALL_VISION_PROBE
-#error "Standalone Small vision qualification only"
+#ifndef IFN_SMALL_VISION
+#error "Small singleton vision build only"
 #endif
 #include "executor.h"
 #include "vision.h"
