@@ -954,7 +954,7 @@ $(BUILD_DIR)/vision-encoder-native$(EXE): $(BUILD_DIR)/vision-encoder-native.o $
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 check: $(BUILD_DIR)/vision-encoder-native.o
 
-$(BUILD_DIR)/vision-encoder-owner$(EXE): test/vision_encoder_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/vision-encoder-owner$(EXE): test/vision_encoder_owner.c test/mock_gpu.h $(BUILD_DIR)/vision_features.o $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$(filter-out %.h $(BUILD_DIR)/config,$^),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: vision-encoder-owner-check
 vision-encoder-owner-check: $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE)
@@ -1086,3 +1086,11 @@ $(BUILD_DIR)/small-cohort: test/small_cohort.c src/engine/small/cohort.h include
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
 $(BUILD_DIR)/small-admission: src/core/state_layout.h src/model/small/state.h src/model/small/geometry.h src/model/small/quant.h src/core/quant_blocks.h test/small_admission.c test/filesystem.h src/model/small/mapped.c src/model/small/mapped.h src/engine/small/greedy.c src/engine/small/greedy.h src/engine/small/plan.c src/engine/small/plan.h src/model/small/small_checkpoint.c src/model/small/small_checkpoint.h $(BUILD_DIR)/small_checkpoint_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR) test/small_admission.c src/model/small/mapped.c src/engine/small/greedy.c src/engine/small/plan.c src/model/small/small_checkpoint.c $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
+
+# Synthetic projected rows require neither a native decoder nor a GPU.
+$(BUILD_DIR)/vision-features$(EXE): test/vision_features.c $(BUILD_DIR)/vision_features.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(BUILD_DIR)/vision_features.o $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-features-check
+vision-features-check: $(BUILD_DIR)/vision-features$(EXE)
+	$(BUILD_DIR)/vision-features$(EXE)
+check: vision-features-check

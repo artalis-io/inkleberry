@@ -6,14 +6,6 @@ struct ifn_vision_patch_owner;
 #include "vision_input.h"
 #include "engine_control.h"
 
-#define IFN_VISION_REQUEST_IMAGES 2u
-
-typedef struct {
-    const float *pixels;
-    size_t rows, cols, count;
-    ifn_vision_span span;
-} ifn_vision_request_image;
-
 /* Canonical pixels and the prepared encoder are borrowed under the decoder lease.
  * Descriptors are supplied in prompt order with sequential image indices. */
 typedef struct {

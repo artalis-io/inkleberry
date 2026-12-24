@@ -25,6 +25,14 @@ typedef struct {
     size_t first, count, image;
 } ifn_vision_span;
 
+#define IFN_VISION_REQUEST_IMAGES 2u
+
+typedef struct {
+    const float *pixels;
+    size_t rows, cols, count;
+    ifn_vision_span span;
+} ifn_vision_request_image;
+
 /* On failure outputs remain unchanged. Byte totals describe named buffers only,
  * NOT total encoder/decoder VRAM, attention scratch or vendor workspace. */
 /* Geometry-only planning shared with serving header probes. */
