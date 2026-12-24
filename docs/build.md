@@ -198,3 +198,13 @@ The compatibility layer requires explicit `CUDA_ARCH=86 EXPERIMENTAL_AMPERE=1`.
 It has host-only dispatch/resource tests and isolated build/package artifacts;
 GPU compilation and execution of this implementation are deferred.
 See [experimental Ampere status and build contract](experimental-ampere.md).
+
+### Keel event backend changes
+
+The POSIX build records the successful Keel selection in
+`$(BUILD_DIR)/keel-config`. Switching `BACKEND` in the same directory
+rebuilds the Keel archive using the pinned clean archive rule. Run
+`make keel-backend-check` to check archive membership in both directions
+and when returning to the platform default. Use separate build directories
+for simultaneous builds. This check covers build selection only. Production
+continues to use kqueue on macOS and epoll on Linux.

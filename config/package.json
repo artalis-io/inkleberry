@@ -262,6 +262,7 @@
     "test/synthetic_module.c",
     "test/synthetic_profiles.c",
     "test/provider_composition.py",
+    "test/keel_backend.py",
     "test/infer.c",
     "test/infer_consumer.c",
     "test/infer_exports.py",

@@ -667,6 +667,11 @@ architecture-conformance-check: $(BUILD_DIR)/architecture-conformance$(EXE)
 check: architecture-conformance-check
 
 ifneq ($(IFN_WINDOWS),1)
+.PHONY: keel-backend-check
+keel-backend-check:
+	$(PYTHON) test/keel_backend.py '$(MAKE)' '$(AR)' '$(CC)'
+check: keel-backend-check
+
 # Same CLI, worker and HTTP stack. Only the linked profile table and loaded provider differ.
 IFN_COMPOSITION_HOST = apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_log.c test/synthetic_profiles.c
 IFN_COMPOSITION_LIBS = $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a
