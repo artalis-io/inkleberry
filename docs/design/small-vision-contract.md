@@ -174,5 +174,49 @@ existing name, hat and water keyword probes with EOS within 96 tokens.
 Inspect the actual answers. Timings include diagnostic work and cannot
 establish a throughput or latency regression bound.
 
-Native S-V2 results, end-to-end quality, matched speed, serving and larger
-images remain unqualified.
+### S-V2 evidence from 25 December 2026
+
+Commit `962af58` ran on rtx-85b4 with two RTX PRO 6000 Blackwell Max-Q
+GPUs, SM120a, CUDA 13.5.37, driver 620.70.10, GCC 13.3 and six OpenMP
+threads. The test used the persistent single-lane Small pilot profile,
+original 24 shards, FP32 vision on device 0, tile 64 and BF16-rounded
+features. All seven S-V1 inputs passed revalidation before the run.
+
+**Same-input replay passed 3/3.** All embedding and first-layer row hashes,
+final norm hashes and 15 complete logit vectors matched the external
+S-V1 native replay bit-for-bit. Encoding cancellation and layer-24
+interruptions in image prefill and subsequent decode all recovered. Six
+text tokens plus four forced decode steps produced identical states and
+logits before and after the image trials on the same worker.
+
+**CPU-feature sensitivity remains visible.** After rounding, 20 of 18,432
+square elements and 7,672 of 2,359,296 logo elements differed between the
+CPU and native encoder. Feeding those different rows to the same Small
+decoder preserved all 15 greedy heads in these probes. Logit drift was
+substantial in the longer prompts. RMSE below covers all five vectors of
+200,058 post-softcap logits per prompt.
+
+| Prompt rows | Image span, zero-based | Matching heads | Logit RMSE | Maximum absolute difference |
+| --- | --- | --- | --- | --- |
+| 6 | 1–4 | 5/5 | 0.000298 | 0.002655 |
+| 2051 | 2047–2050 | 5/5 | 0.410079 | 3.011284 |
+| 514 | 1–512 | 5/5 | 0.466308 | 2.715624 |
+
+**Logo questions passed 3/3.** The pinned Small template produced
+“Inkleberry Finn”, “A straw hat.” and “The character is on water.” All
+three responses reached EOS in 8, 8 and 10 tokens respectively. The
+single-run encoder plus prefill times were 6.184, 5.928 and 6.026 seconds.
+No matched speed baseline was collected. The probes do not establish
+broader task quality, CPU logit parity, multi-image support, serving
+readiness or larger-image behavior.
+
+Both UUID guards passed before and after execution. Memory returned to 2
+and 26 MiB with no compute processes, and all four service states matched.
+External evidence is under `/data/scratch/ifn-sv2.rXUsjEB9/work` on rtx-85b4.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Qualification executable | `5bd6a424ef53f5bbfc9d41ab14a51c294a9edbfe75f06a2603b1a42efc40c8d6` |
+| Input manifest | `ad619e583bad9cd46b158c6c95d8de22d9959255f2e8a9268a6661c8d2db2c71` |
+| Run log | `33a613b7a20574c6f7dc43097f82609d494c44bb8de0f3db99289a16db125354` |
+| Sensitivity and answers | `7a85a4f7c426268e54817e8518a46ac18f9078cc943230a8a73c4632fcefc124` |
