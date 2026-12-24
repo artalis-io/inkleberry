@@ -82,10 +82,12 @@ def compare(port, key):
     require(baseline[1]['completion_tokens'] == 32, 'short control')
     for _ in range(3):
         require(control() == baseline, 'control drift')
+    counts = {}
     for name, question in QUESTIONS.items():
         part = dict(type='text', text=question)
         request = body([image, part])
         count = call('/tokenize', request)['count']
+        counts[name] = count
         require(count > 512, 'missing placeholders')
         result = call(CHAT, dict(request, **greedy))
         answer = result['choices'][0]['message']['content']
@@ -100,9 +102,27 @@ def compare(port, key):
                 and message['stop_reason'] == 'end_turn', 'Messages mismatch')
         stream = call(CHAT, dict(request, stream=True, stream_options=dict(include_usage=True), **greedy))
         require(stream == (answer, count), 'SSE mismatch')
-    call(CHAT, dict(body([image, text]), stream=True, **greedy), disconnect=True)
-    for _ in range(3):
-        require(control() == baseline, 'text changed after images')
+    # Compare identical transitions, reversing the order on the second pair.
+    for disconnect in (False, True, True, False):
+        print('disconnect', disconnect, flush=True)
+        request = dict(body([image, text]), stream=True, stream_options=dict(include_usage=True), **greedy)
+        result = call(CHAT, request, disconnect=disconnect)
+        if not disconnect:
+            require(result == (EXPECTED['name'], counts['name']), 'image replay mismatch')
+        for _ in range(3):
+            require(control() == baseline, 'text changed after images')
+
+
+def check_log(path):
+    with path.open() as log:
+        records = [json.loads(line) for line in log if line.startswith('{')]
+    done = [r for r in records if r.get('event') == 'finished']
+    require(len(done) == 29 and all(r['cleanup_complete'] for r in done), 'incomplete retirement')
+    for row, tokens in zip(done[4:13], [8]*6 + [10]*3):
+        require(row['outcome'] == 'completed' and row['output_tokens'] == tokens, 'S-V3 length')
+    for index, expected in zip((13, 17, 21, 25), ('completed', 'cancelled', 'cancelled', 'completed')):
+        require(done[index]['outcome'] == expected, 'stream disposition')
+        require(all(r['output_tokens'] == 32 for r in done[index+1:index+4]), 'control length')
 
 
 def main(server, provider, model, directory):
@@ -131,6 +151,7 @@ def main(server, provider, model, directory):
                 raise
             proc.stdout.close()
         require(proc.returncode == 0, 'shutdown failed')
+    check_log(out / 'server.log')
     (out / 'complete').touch(exist_ok=False)
 
 
