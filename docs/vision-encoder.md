@@ -26,7 +26,9 @@ The previously qualified block CUDA operators are an immutable byte prefix of
 `cuda/vision_block.cu`; `test/fixtures/vision-kernel-prefix.json` enforces this.
 Projector entry points append to that file and reuse its GELU kernel. The additive
 BF16 implementation added three bridge functions; with the separate FP32 entries,
-the internal bridge has 82 prototypes, 10 records and 104 independent layout checks.
+the internal bridge has 82 prototypes, 10 records and 105 independent layout checks.
+The [standalone Small FP32 comparison](design/small-vision-contract.md) uses a
+separate 4608-wide output. The Mini results below apply only to Mini.
 Public ABI, quantization, decoder mathematics, Keel and serving policy are unchanged.
 
 Cancellation is polled between synchronized operators/attention tiles. Partial

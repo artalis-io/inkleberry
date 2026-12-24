@@ -1772,6 +1772,7 @@
     "test/vision_model.py",
     "test/small_vision_contract.py",
     "tools/small_vision_reference.py",
+    "tools/small_vision_native.py",
     "tools/inkling2_small_reference.json",
     "docs/design/small-vision-contract.md",
     "docs/vision-model.md",

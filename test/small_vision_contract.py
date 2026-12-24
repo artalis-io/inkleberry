@@ -6,9 +6,52 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+import tempfile
+import struct
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import small_vision_reference as sv
+import small_vision_native as native
+
+
+class NativeComparison(unittest.TestCase):
+    def test_require_complete_readback(self):
+        record = dict(tokens=2, positions=9, input_sha256='a', captures=['b']*28,
+                      feature_sha256='b', canonical_exact=True, repeat_exact=True,
+                      shape_recovery=True, cancel_recovery=True, elapsed_ns=[1]*5)
+        native.check_capture(record, 2, 'a')
+        for change in (dict(captures=['b']*27), dict(feature_sha256='c'), dict(positions=5),
+                       dict(cancel_recovery=False), dict(shape_recovery=False),
+                       dict(repeat_exact=False), dict(elapsed_ns=[0]*5)):
+            with self.assertRaises(ValueError):
+                native.check_capture(dict(record, **change), 2, 'a')
+
+    def test_file_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'capture'
+            path.write_bytes(b'1234')
+            expected = sv.digest(path)
+            native.checked_file(path, 4, expected)
+            for changed in (b'123', b'1235'):
+                path.write_bytes(changed)
+                with self.assertRaises(ValueError):
+                    native.checked_file(path, 4, expected)
+
+    def test_row_screen(self):
+        try:
+            import numpy  # Optional for the offline comparison.
+        except ImportError:
+            self.skipTest('NumPy unavailable')
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / 'cpu', Path(tmp) / 'native'
+            a.write_bytes(struct.pack('<4f', 100, 0, 0, 1))
+            self.assertTrue(native.screen(native.metrics(a, a, (2, 2))))
+            b.write_bytes(struct.pack('<4f', 100, 0, 0, -1))
+            self.assertFalse(native.screen(native.metrics(a, b, (2, 2))))
+            for bad in (0, float('nan'), float('inf')):
+                b.write_bytes(struct.pack('<4f', 100, 0, 0, bad))
+                with self.assertRaises(ValueError):
+                    native.metrics(a, b, (2, 2))
 
 
 class SmallVision(unittest.TestCase):
