@@ -717,7 +717,7 @@ lint: serving-boundary-check
 
 ifneq ($(IFN_WINDOWS),1)
 # Protocol and concrete network libraries are independent of the provider and each other.
-IFN_SERVE_IO_TEST = apps/serve/serve_tokenizer.c apps/serve/serve_options.c $(BUILD_DIR)/libinkleberry-tools.a $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC)
+IFN_SERVE_IO_TEST = apps/serve/serve_tokenizer.c apps/serve/serve_options.c apps/serve/serve_profiles.c $(BUILD_DIR)/libinkleberry-tools.a $(BUILD_DIR)/serving-yyjson.o $(HOST_STATIC)
 IFN_SERVE_IO_DEPS = $(IFN_SERVE_IO_TEST) apps/serve/serve_tokenizer.h apps/serve/serve_options.h $(PUBLIC_HEADERS) $(SERVING_HEADERS)
 $(BUILD_DIR)/serve-tokenizer$(EXE): test/serve_tokenizer.c $(IFN_SERVE_IO_DEPS)
 	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,test/serve_tokenizer.c $(IFN_SERVE_IO_TEST),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
@@ -796,8 +796,8 @@ serving-log-check: $(BUILD_DIR)/serve-log-test$(EXE) $(BUILD_DIR)/serve-log-cont
 	$(BUILD_DIR)/serve-log-contention-test$(EXE)
 check: serving-log-check
 .PHONY: serving-native
-$(BUILD_DIR)/inkleberry-serve$(EXE): apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
-	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_log.c apps/serve/serve_tokenizer.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
+$(BUILD_DIR)/inkleberry-serve$(EXE): apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_profiles.c apps/serve/serve_options.h apps/serve/serve_log.c apps/serve/serve_log.h apps/serve/serve_tokenizer.c apps/serve/serve_tokenizer.h include/ifn_version.h $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC)
+	$(call ifn_program,$(CC),$(CFLAGS) $(WARNFLAGS) -Iinclude,apps/serve/serve.c apps/serve/serve_options.c apps/serve/serve_profiles.c apps/serve/serve_log.c apps/serve/serve_tokenizer.c $(BUILD_DIR)/libinkleberry-serving-http.a $(BUILD_DIR)/libinkleberry-transport-keel.a $(BUILD_DIR)/libkeel.a $(BUILD_DIR)/libinkleberry-serving.a $(BUILD_DIR)/libinkleberry-tools.a $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS) $(if $(filter Linux,$(shell uname -s)),-ldl,),$@)
 serving-native: $(BUILD_DIR)/inkleberry-serve$(EXE)
 check: serving-native
 endif

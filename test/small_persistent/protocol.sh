@@ -10,7 +10,7 @@ if [[ $feature == -DIFN_SMALL_INTERLEAVE_START ]]; then extra=(-DIFN_SMALL_PAIR_
 "${CC:-gcc}" "$feature" "${extra[@]}" -std=c11 -O1 -g -Wall -Wextra -Werror -fno-omit-frame-pointer -fsanitize=address,undefined \
     -ffunction-sections -fdata-sections -Wl,--gc-sections -DIFN_INFER_COMMON_ONLY \
     -Iinclude -Isrc -Isrc/core -Isrc/engine -Isrc/infer -Isrc/model -Isrc/cpu -Isrc/platform -I.build \
-    test/small_persistent/protocol.c src/infer/small/provider.c src/infer/{infer,infer_lifecycle,infer_request,infer_vision}.c \
+    test/small_persistent/protocol.c src/infer/small/provider.c src/infer/{infer,infer_lifecycle,infer_request,infer_inkling_io,infer_vision}.c \
     src/model/small/{small_checkpoint,mapped}.c "${host[@]}" -lm -o .build/small-protocol
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 .build/small-protocol
 done

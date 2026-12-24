@@ -44,6 +44,13 @@ static size_t ifn_http_test_oom(size_t fail) {
     c.transport.output_bytes = 131072;
     ifn_http_server *server = NULL;
     if (!fail) {
+        c.max_top_k = UINT32_MAX;
+        assert(ifn_http_create(&c, &server) == IFN_SERVING_INVALID && !server);
+        c.max_top_k = 7;
+        c.request_defaults.top_k = 8;
+        assert(ifn_http_create(&c, &server) == IFN_SERVING_INVALID && !server);
+        c.max_top_k = 0;
+        c.request_defaults.top_k = 0;
         char long_label[81];
         memset(long_label, 'x', 80);
         long_label[80] = 0;

@@ -4,6 +4,7 @@
 #include <ifn_infer_vision.h>
 #include <yyjson.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -1099,7 +1100,7 @@ static ifn_http_owner *ifn_http_parse(ifn_http_server *s, const ifn_transport_re
     }
     v = yyjson_obj_get(root, "top_k");
     if (v) {
-        if (!yyjson_is_uint(v) || yyjson_get_uint(v) > 200058)
+        if (!yyjson_is_uint(v) || yyjson_get_uint(v) > s->config.max_top_k)
             goto invalid;
         o->request.top_k = (int32_t)yyjson_get_uint(v);
     }
@@ -2172,8 +2173,19 @@ static bool ifn_http_identity(const char *text, size_t capacity) {
 ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **out) {
     if (out)
         *out = NULL;
-    if (!out || !c || c->struct_size != sizeof *c)
+    if (!out || !c ||
+        (c->struct_size != sizeof *c && c->struct_size != offsetof(ifn_http_config, max_top_k)))
         return IFN_SERVING_INVALID;
+    /* Copy only the caller's declared extent before reading appended policy. */
+    ifn_http_config normalized = {0};
+    memcpy(&normalized, c, c->struct_size);
+    normalized.struct_size = sizeof normalized;
+    if (!normalized.max_top_k)
+        normalized.max_top_k = IFN_HTTP_LEGACY_MAX_TOP_K;
+    if (normalized.max_top_k > INT32_MAX || normalized.request_defaults.top_k < 0 ||
+        (uint32_t)normalized.request_defaults.top_k > normalized.max_top_k)
+        return IFN_SERVING_INVALID;
+    c = &normalized;
     if (c->images &&
         (!c->tools || c->images->struct_size < sizeof *c->images || c->images->base != c->tools ||
          !c->images->create || !c->images->decode || !c->images->extensions || !c->image_tokens ||
@@ -2185,8 +2197,7 @@ ifn_serving_status ifn_http_create(const ifn_http_config *c, ifn_http_server **o
                      !c->tools->finish || !c->tools->message || !c->tools->calls ||
                      !c->tools->destroy || !c->tools_codec.encode || !c->tools_codec.decode))
         return IFN_SERVING_INVALID;
-    if (!out || !c || c->struct_size != sizeof *c || !c->network ||
-        c->network->struct_size < sizeof *c->network || c->network->major != 1 ||
+    if (!c->network || c->network->struct_size < sizeof *c->network || c->network->major != 1 ||
         !c->network->create || !c->network->run || !c->network->port || !c->network->wake ||
         !c->network->begin || !c->network->write || !c->network->finish || !c->network->progress ||
         !c->network->pending || !c->network->abort_response || !c->network->stop ||

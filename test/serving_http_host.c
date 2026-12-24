@@ -7,6 +7,7 @@
 #include <serving/ifn_http.h>
 #include <serving/ifn_transport_keel.h>
 #include <signal.h>
+#include <stddef.h>
 #include <limits.h>
 
 static ifn_http_observation ifn_http_test_observations[512];
@@ -532,6 +533,12 @@ int main(int argc, char **argv) {
     network.write = ifn_http_test_write;
     c.network = &network;
     c.model_alias = "inkling-mini";
+    if (getenv("IFN_HTTP_TEST_LARGE_VOCAB"))
+        c.max_top_k = 262148;
+    if (getenv("IFN_HTTP_TEST_LEGACY_SIZE")) {
+        c.struct_size = offsetof(ifn_http_config, max_top_k);
+        c.max_top_k = 1; /* Must be ignored outside the declared extent. */
+    }
     char namespace_label[33] = "test-process", build_label[] = "test-build",
          model_label[] = "test-model";
     const char *test_namespace = getenv("IFN_HTTP_TEST_NAMESPACE");

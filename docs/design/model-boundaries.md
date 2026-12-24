@@ -379,3 +379,112 @@ terminal classification. Mini keeps its native decode statistics internally.
 This checks request ownership, admission, execution and result publication.
 It does not exercise a checkpoint reader, tokenizer, GPU kernels or device
 state for a third model. The adapter is a test fixture with no public ABI.
+
+## C17 stateful provider lifecycle
+
+The [conformance client](../../test/architecture_conformance.c) now compiles
+with public include paths and exercises a test-only [v1 table](../../test/synthetic_provider.c).
+It obtains opaque models and sessions through create, load and prepare.
+Two built-in sources have distinct seeds and independent allocator ledgers.
+Only one prepared session can hold the fixture's execution slot. Preparation
+failure releases the slot. Failed close retains the owner and blocks the
+other session until successful retry.
+
+The generator borrows prepared scratch under the shared request gate.
+Cancellation invokes reset before reuse. A failed reset poisons the session
+and the driver seals a prepared sibling without invoking the generator.
+The test checks output, copied prompts, child ownership, allocation failures,
+callback lifetime, recovery counters and the second model's independent output.
+Only the fixture has failure switches. It has no installed entry point.
+
+Mini now keeps its checkpoint, expected source hashes, weight profile and
+device ID in a [private model owner](../../src/infer/infer_mini.h). Its
+base is the first member, as in Small. Model admission and planning account
+for the full owner. Both providers publish a fingerprint and continue to
+share its storage contract. Common handles still carry Inkling tokenizer,
+weight configuration and vision fields. The provider implementation still
+links shared input and vision code. A standalone tokenizer and minimal link
+closure are separate work.
+
+## C18 provider input and output policy
+
+[Request construction](../../src/infer/infer_request.c) holds the session
+gate while a provider prepares owned input. The shared code checks token
+storage and copies raw IDs against the supplied vocabulary. It also owns
+event ordering, cancellation, terminal results and cleanup. Raw token and
+discard output bypass text rendering. A text provider installs a static
+renderer and request-owned state. Rendering finishes before the cancellation
+seal. The renderer can report stop or EOS on success and releases its state
+on rollback or close.
+
+[Inkling I/O](../../src/infer/infer_inkling_io.c) owns text and chat encoding,
+profile and extension selection, vision admission and stream rendering.
+Mini and Small continue to share that codec. Small retains its separate
+input bounds and greedy policy. The public inference v1 table is unchanged.
+
+The conformance executable links foundation and platform support directly
+with common inference code. Its link omits the host archive, Inkling codec,
+vision implementation, CPU decoder and native engine. The client uses two
+test vocabularies of 262147 and 262148 IDs. A one-letter test codec maps
+lowercase input to an uppercase countdown with zero as EOS. The tests
+mutate the caller's prompt and stop byte after creation and check emitted
+bytes, usage, stop suppression, cancellation and allocation rollback.
+The internal handle declarations still refer to Inkling data types.
+
+The HTTP Messages parser uses the serving adapter's top-k ceiling.
+Both Inkling profiles set 200058. A zero ceiling or the previous HTTP
+configuration extent preserves this default. The ceiling applies only
+where the wire protocol already allows top-k. Providers independently
+validate request options.
+
+## C19 independent artifact and resource plan
+
+The [synthetic provider](../../test/synthetic_provider.c) binds a 1 × 2
+coefficient row and a 2 × 1 column containing the seed and vocabulary.
+Planning and loading use the same validator. It checks unique roles, exact
+shapes, payload sizes and arithmetic bounds before publishing either tensor.
+The source expires at return. The model stores a copy inline, and preparation
+allocates separate copies for the session. Reversing the descriptors and
+varying the input coefficient independently exercise both roles.
+
+The model plan covers the model alone. The session plan adds its owner,
+executor state, two buffers and allocator headers through preparation.
+The parent budget must cover both plans. Requests need additional headroom.
+The [public-table client](../../test/architecture_conformance.c) measures
+actual allocator charges, checks both limits one byte short, and fails
+each preparation allocation in turn. It verifies reverse release and retries
+on the same session with the exact planned budgets.
+
+The fixture stays in the source test suite and outside runtime libraries
+and the generated distribution. Its host copies exercise ownership and
+rollback without device transfers or a production checkpoint format.
+
+## C20 serving composition rehearsal
+
+The POSIX server resolves a profile once through the table linked into
+the executable. [Production profiles](../../apps/serve/serve_profiles.c)
+retain the Mini and Small adapters, aliases and policy limits. The
+[test host](../../test/synthetic_profiles.c) links the same entry point,
+options, worker, lifecycle, HTTP and Keel transport with a single
+`countdown` profile. The production CLI rejects that name. Neither the
+profile nor the [test module](../../test/synthetic_module.c) ships in
+runtime archives.
+
+Run `make provider-composition-check` on POSIX. The
+[process test](../../test/provider_composition.py) passes a one-letter
+user message through a dynamically loaded provider. Fixed test identities
+exercise aggregate matching. They provide no checkpoint integrity evidence.
+A missing tensor and a mismatched identity must both fail before a port
+is announced. As in the [startup contract](../formal-startup.md), process
+exit fences partial startup. The test makes no cleanup claim for those exits.
+
+A pipe pauses the test worker after request creation and before generation.
+One termination signal closes admission while the admitted request finishes.
+A second signal exercises accepted cancellation. After a clean exit,
+a new process selects the other inventory. For prompt `c` its changed
+input coefficient yields `FEDCBA` in place of `CBA`.
+The [slow reader test](../../test/synthetic_backpressure.c) stops consumption
+at the serving ring, verifies the two retained bytes and cancellation of
+the third, then checks successful reuse and exactly one release per request.
+This is CPU lifecycle coverage. It does not measure TCP throughput, device
+lifetime or another checkpoint's numerical behavior.

@@ -35,17 +35,13 @@ struct ifn_infer_model {
     ifn_infer_log_fn log;
     void *log_context;
     bool verify_artifacts;
-    unsigned char expected_sha256[3][32];
     char artifact_fingerprint[65];
     atomic_flag busy;
     uint32_t state, children;
     ifn_weight_config weights_config;
-    const char *profile;
-    char device_id[11];
     ifn_gpu_weights *weights;
     ifn_tokenizer *tokenizer;
-    ifn_inkling_checkpoint *checkpoint;
-    uint64_t required, device_budget;
+    uint64_t device_budget;
     size_t vision_tokens, vision_images;
     struct ifn_vision_patch_owner *vision;
 };
@@ -65,6 +61,33 @@ struct ifn_infer_session {
     size_t cache_scope_bytes;
 };
 
+/* A provider prepares owned input under the session gate. Install a static
+ * renderer only after its state is owned. Finish precedes cancellation seal,
+ * describe follows it and must preserve errors. Release also handles rollback. */
+typedef struct {
+    int (*push)(ifn_infer_request *, int32_t);
+    ifn_status (*finish)(ifn_infer_request *);
+    void (*describe)(ifn_infer_request *);
+    void (*release)(ifn_infer_request *);
+} ifn_infer_renderer;
+
+typedef struct {
+    size_t max_input;
+    uint32_t vocabulary;
+} ifn_infer_input_limits;
+
+typedef ifn_status (*ifn_infer_prepare_fn)(ifn_infer_request *, const ifn_infer_input_v1 *,
+                                           const ifn_infer_request_config_v1 *,
+                                           ifn_infer_input_limits);
+ifn_status ifn_infer_request_build(ifn_infer_session *, const ifn_infer_input_v1 *,
+                                   const ifn_infer_request_config_v1 *, ifn_infer_request **,
+                                   ifn_infer_error_v1 *, ifn_infer_input_limits,
+                                   ifn_infer_prepare_fn);
+ifn_status ifn_infer_request_reserve_tokens(ifn_infer_request *, size_t *);
+ifn_status ifn_infer_request_copy_tokens(ifn_infer_request *, const ifn_infer_input_v1 *, size_t,
+                                         uint32_t);
+int ifn_infer_request_text_event(ifn_infer_request *, uint32_t, const char *, size_t);
+
 struct ifn_infer_request {
     ifn_infer_session *session;
     ifn_infer_batch *batch;
@@ -82,7 +105,8 @@ struct ifn_infer_request {
     ifn_infer_request_config_v1 config;
     unsigned char scope[64];
     size_t scope_bytes;
-    ifn_stream *stream;
+    const ifn_infer_renderer *renderer;
+    void *render_state;
     ifn_infer_emit_fn emit;
     void *context;
     uint64_t sequence, started;

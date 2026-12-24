@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "infer_lifecycle.h"
+#include "infer_mini.h"
 #include "vision_model.h"
 #include <stdio.h>
 
@@ -115,7 +116,7 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
     rc = ifn_infer_resolve_allocator(c->allocator, &a);
     if (rc)
         return ifn_infer_native_error(e, rc, IFN_STAGE_VALIDATE);
-    if (c->max_owned_host_bytes < sizeof(ifn_infer_model))
+    if (c->max_owned_host_bytes < sizeof(ifn_infer_mini_model))
         return ifn_infer_error(e, IFN_LIMIT, IFN_STAGE_VALIDATE, "model host budget too small");
     ifn_weight_config wc = IFN_WEIGHT_CONFIG_INIT;
     wc.with_mtp = 0;
@@ -166,19 +167,19 @@ ifn_status ifn_infer_model_create(const ifn_infer_model_config_v1 *c, ifn_infer_
                                    "unexpected MTP hash for AR model");
     }
     ifn_infer_model *m;
-    rc = ifn_infer_allocate_model(c, &a, sizeof *m, &m);
+    rc = ifn_infer_allocate_model(c, &a, sizeof(ifn_infer_mini_model), &m);
     if (rc)
         return ifn_infer_error(e, rc, IFN_STAGE_VALIDATE, "allocate model");
-    (void)snprintf(m->device_id, sizeof m->device_id, "%u", device);
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
+    (void)snprintf(owner->device_id, sizeof owner->device_id, "%u", device);
     m->vision_tokens = vision_tokens;
     m->vision_images = vision_images;
     m->verify_artifacts = verify;
-    memcpy(m->expected_sha256, hashes, sizeof hashes);
+    memcpy(owner->expected_sha256, hashes, sizeof hashes);
     m->log = logger.callback;
     m->log_context = logger.context;
     m->weights_config = wc;
-    m->profile = profile;
-    m->required = c->required_features;
+    owner->profile = profile;
     *out = m;
     return ifn_infer_error(e, IFN_OK, 0, NULL);
 }
@@ -202,8 +203,8 @@ ifn_status ifn_infer_model_plan(ifn_infer_model *m, const ifn_infer_source_v1 *s
         rc = IFN_LIMIT;
     if (!rc) {
         ifn_infer_memory_plan_v1 v = {0};
-        v.owned_host_bytes =
-            sizeof *m + atomic_load(&m->budget.live) + (m->vision ? 0 : vision_host);
+        v.owned_host_bytes = sizeof(ifn_infer_mini_model) + atomic_load(&m->budget.live) +
+                             (m->vision ? 0 : vision_host);
         v.owned_device_bytes = plan.arena_bytes + vision_device;
         v.peak_owned_device_bytes = plan.peak_device_bytes + vision_device;
         /* Tokenizer/maps and vendor allocations are not known before loading. */
@@ -221,6 +222,7 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
     if (!ifn_infer_lock(&m->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_LOAD, "model busy");
     ifn_status rc = m->state == IFN_HANDLE_CREATED ? IFN_OK : IFN_INFER_INVALID_STATE;
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
     char paths[3][4096];
     if (!rc)
         rc = ifn_infer_model_local_source_paths(s, paths);
@@ -242,17 +244,18 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
         return ifn_infer_model_native_error(m, e, rc, IFN_STAGE_LOAD);
     }
     m->state = IFN_HANDLE_PREPARING;
-    rc = ifn_tokenizer_open_verified(
-        paths[0], &m->allocator, m->verify_artifacts ? m->expected_sha256[0] : NULL, &m->tokenizer);
+    rc = ifn_tokenizer_open_verified(paths[0], &m->allocator,
+                                     m->verify_artifacts ? owner->expected_sha256[0] : NULL,
+                                     &m->tokenizer);
     if (!rc)
         rc = ifn_inkling_checkpoint_open(paths[1], m->weights_config.with_mtp ? paths[2] : NULL,
-                                         &m->allocator, &m->checkpoint);
+                                         &m->allocator, &owner->checkpoint);
     if (!rc && m->verify_artifacts) {
         unsigned char digest[32];
         for (unsigned source = 0; !rc && source < (m->weights_config.with_mtp ? 2u : 1u);
              source++) {
-            rc = ifn_inkling_sha256(m->checkpoint, source, digest);
-            if (!rc && memcmp(digest, m->expected_sha256[source + 1], 32))
+            rc = ifn_inkling_sha256(owner->checkpoint, source, digest);
+            if (!rc && memcmp(digest, owner->expected_sha256[source + 1], 32))
                 rc = ifn_error(IFN_FORMAT, "checkpoint checksum mismatch");
         }
         if (!rc) {
@@ -260,7 +263,7 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
             ifn_sha256_init(&identity);
             (void)ifn_sha256_update(&identity, "ifn-artifacts-v1", 16);
             for (unsigned i = 0; i < (m->weights_config.with_mtp ? 3u : 2u); i++)
-                (void)ifn_sha256_update(&identity, m->expected_sha256[i], 32);
+                (void)ifn_sha256_update(&identity, owner->expected_sha256[i], 32);
             if (m->vision_tokens)
                 ifn_infer_vision_identity(&identity);
             ifn_sha256_final(&identity, digest);
@@ -269,18 +272,18 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
     }
     if (!rc && m->vision_tokens) {
         ifn_vision_weights binding;
-        rc = ifn_vision_bind_weights(ifn_inkling_main_file(m->checkpoint), &binding);
+        rc = ifn_vision_bind_weights(ifn_inkling_main_file(owner->checkpoint), &binding);
     }
     if (!rc)
         rc = ifn_gpu_weights_create(&m->weights_config, &m->allocator, &m->weights);
     if (!rc)
-        rc = ifn_gpu_weights_load(m->weights, m->checkpoint);
+        rc = ifn_gpu_weights_load(m->weights, owner->checkpoint);
     if (!rc && m->vision_tokens)
-        rc = ifn_vision_session_encoder_create(m->checkpoint, m->vision_tokens,
+        rc = ifn_vision_session_encoder_create(owner->checkpoint, m->vision_tokens,
                                                m->weights_config.device, &m->allocator, &m->vision);
     if (!rc) {
-        ifn_inkling_checkpoint_close(m->checkpoint);
-        m->checkpoint = NULL;
+        ifn_inkling_checkpoint_close(owner->checkpoint);
+        owner->checkpoint = NULL;
     }
     /* On failure retain mapped input until native cleanup has succeeded. Even
      * a failed stream synchronization must not shorten borrowed DMA lifetime. */
@@ -295,6 +298,7 @@ ifn_status ifn_infer_model_info(ifn_infer_model *m, ifn_infer_model_info_v1 *out
         return ifn_infer_error(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE, "missing model");
     if (!ifn_infer_lock(&m->busy))
         return ifn_infer_error(e, IFN_BUSY, IFN_STAGE_VALIDATE, "model busy");
+    ifn_infer_mini_model *owner = ifn_infer_mini_owner(m);
     ifn_infer_model_info_v1 v = {0};
     v.state = m->state;
     v.max_prepared_sessions = 1;
@@ -309,8 +313,8 @@ ifn_status ifn_infer_model_info(ifn_infer_model *m, ifn_infer_model_info_v1 *out
     v.max_stop_bytes = 64;
     v.max_event_bytes = 65536;
     v.model_id = ifn_infer_text("inkling-2-mini");
-    v.resolved_weight_profile = ifn_infer_text(m->profile);
-    v.resolved_device_id = ifn_infer_text(m->device_id);
+    v.resolved_weight_profile = ifn_infer_text(owner->profile);
+    v.resolved_device_id = ifn_infer_text(owner->device_id);
     v.tokenizer_id = ifn_infer_text("inkling-bpe");
     v.template_id = ifn_infer_text("inkling-text-v1");
     v.fingerprint_verified = m->state == IFN_HANDLE_READY && m->artifact_fingerprint[0];
@@ -327,7 +331,7 @@ static ifn_status ifn_infer_model_local_cleanup(ifn_infer_model *m) {
         rc = ifn_gpu_weights_destroy(&m->weights);
     if (rc)
         return rc;
-    ifn_inkling_checkpoint_close(m->checkpoint);
+    ifn_inkling_checkpoint_close(ifn_infer_mini_owner(m)->checkpoint);
     ifn_tokenizer_close(m->tokenizer);
     return IFN_OK;
 }

@@ -173,9 +173,11 @@ static inline bool ifn_batch2_cohort_plan_rows(ifn_batch2_cohort *c, size_t grou
     return true;
 }
 
+#ifndef IFN_AMALGAMATION_INTERNAL /* modular qualification fixtures only */
 static inline bool ifn_batch2_cohort_plan(ifn_batch2_cohort *c, size_t groups) {
     return ifn_batch2_cohort_plan_rows(c, groups, 1);
 }
+#endif
 
 static inline int ifn_batch2_cohort_clear(ifn_session *s, const ifn_batch2_cohort *c, void *base,
                                           unsigned lane) {
@@ -199,6 +201,7 @@ static inline int ifn_batch2_cohort_clear(ifn_session *s, const ifn_batch2_cohor
     return 0;
 }
 
+#ifndef IFN_AMALGAMATION_INTERNAL /* modular qualification fixtures only */
 static inline int ifn_batch2_cohort_guards(ifn_session *s, const ifn_batch2_cohort *c, void *base) {
     unsigned char bytes[256];
     if (s->device.backend.sync(s->device.backend.context, s->stream))
@@ -212,6 +215,7 @@ static inline int ifn_batch2_cohort_guards(ifn_session *s, const ifn_batch2_coho
     }
     return 0;
 }
+#endif
 
 #undef IFN_BATCH2_ACTIVATIONS
 #endif /* modular or CUDA-enabled amalgamation */

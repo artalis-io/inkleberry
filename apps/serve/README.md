@@ -14,7 +14,8 @@ credential or geographic/customer data. Embedding examples remain in `examples/`
 ## Startup profiles
 
 The CLI and packaged service resolve the profile once through
-[`ifn_serve_profile_find`](serve_options.c). The same descriptor supplies
+[`ifn_serve_profile_find`](serve_options.c). The [linked profile table](serve_profiles.c)
+keeps the production descriptors together. Each descriptor supplies
 artifact requirements, allowed policies, the HTTP alias and the batch profile.
 Each provider still verifies its artifacts and must implement the selected
 extensions before the worker becomes ready.

@@ -142,7 +142,7 @@ class Startup(unittest.TestCase):
                 # HOST_STATIC is fixed by the repository for the selected build graph.
                 command = CC+FLAGS+['-std=c11','-O1','-Wall','-Wextra','-Werror','-pthread',
                     '-I'+str(ROOT/'include'),'-I'+str(ROOT/'test'),'-I'+str(ROOT/'vendor/yyjson'),
-                    test,ROOT/'apps/serve/serve_options.c',ROOT/'apps/serve/serve_log.c',ROOT/'apps/serve/serve_tokenizer.c',*libs,
+                    test,ROOT/'apps/serve/serve_options.c',ROOT/'apps/serve/serve_profiles.c',ROOT/'apps/serve/serve_log.c',ROOT/'apps/serve/serve_tokenizer.c',*libs,
                     HOST,'-lm','-o',binary]
                 if sys.platform.startswith('linux'):
                     command.append('-ldl')
