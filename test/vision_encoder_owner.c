@@ -211,6 +211,9 @@ int main(int argc, char **argv) {
                 for (unsigned j = 0; j < i; ++j)
                     IFN_CHECK(ifn_encoder_test_qweights[i] != ifn_encoder_test_qweights[j]);
             if (fault < 0) {
+                if (small)
+                    IFN_CHECK(ifn_vision_encoder_read(owner, features, 2304 * element_bytes) ==
+                              IFN_INVALID_ARGUMENT);
                 IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) == IFN_OK);
                 unsigned char patch[5 * 1024 * 4];
                 IFN_CHECK(ifn_vision_patch_read(owner, IFN_VISION_EMBEDDINGS, patch,
