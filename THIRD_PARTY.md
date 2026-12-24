@@ -55,7 +55,7 @@ Jev Bush's BSD-0-Clause tools at `85fd51f8c99b1b8b7ea26d33e02413e681a9271d`.
 These are developer audits, not imported model algorithms or runtime dependencies.
 
 ## Optional serving dependencies (not linked into inference)
-Keel v3.6.4, MIT, commit ecc943fae1c05c120c5cab9b00c3a0b28e1b9f2a.
+Keel v3.6.9, MIT, commit f3dc96c5f37b6d4151e4b79368e0dd5ee95adf9b.
 Sources in vendor/keel are an unmodified build subset from that release.
 
 The optional HTTP protocol uses yyjson 0.13.0 (MIT), commit
