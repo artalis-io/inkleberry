@@ -237,7 +237,7 @@ static ifn_status ifn_synthetic_session_create(ifn_infer_model *m,
     rc = ifn_infer_attach_session_locked(m, c, sizeof(ifn_synthetic_session), out);
     if (!rc) {
         (*out)->profile = ifn_synthetic_profile;
-        (*out)->config.context_tokens = c->context_tokens;
+        (*out)->config.context_tokens = (uint32_t)c->context_tokens;
     }
     ifn_infer_unlock(&m->busy);
     return ifn_synthetic_reply(e, rc);
