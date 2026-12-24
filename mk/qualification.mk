@@ -1094,3 +1094,11 @@ $(BUILD_DIR)/vision-features$(EXE): test/vision_features.c $(BUILD_DIR)/vision_f
 vision-features-check: $(BUILD_DIR)/vision-features$(EXE)
 	$(BUILD_DIR)/vision-features$(EXE)
 check: vision-features-check
+
+# No native engine headers, Mini provider objects or GPU library required.
+$(BUILD_DIR)/vision-policy$(EXE): test/vision_policy.c src/infer/infer_vision_input.c src/infer/infer.c $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(IFN_CONFORMANCE_FLAGS) -Isrc/model $(CFLAGS) $(WARNFLAGS),$< src/infer/infer_vision_input.c src/infer/infer.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-policy-check
+vision-policy-check: $(BUILD_DIR)/vision-policy$(EXE)
+	$(BUILD_DIR)/vision-policy$(EXE)
+check: vision-policy-check

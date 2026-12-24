@@ -110,3 +110,20 @@ original allocations. No provider failure or production deployment occurred.
 CI initially found a test assuming exactly ten public headers. It now validates
 membership against the canonical SDK manifest, including the new header. This
 follow-up changes tests only; the native implementation above is unchanged.
+
+## C23 provider boundary
+
+Mini owns the ID8 table, metadata hashes, native encoder, execution constraints
+and session lock. Under that lock it supplies an explicit image policy to
+the [private image input interface](../src/infer/infer_vision_input.h).
+Planning and creation use the same validation for cell and context limits,
+vocabulary, image descriptors, placement and host storage. Planning now
+rejects speculative image options just as creation does. Creation copies
+canonical pixels into request-owned storage. Image views borrow that allocation
+until the common request cleanup runs.
+
+The independent CPU test links without native engine headers or a Mini
+provider. It uses the Inkling processor and placeholder contract with a
+different vocabulary and projection width. Small remains text-only. Enabling
+image input requires a separately validated checkpoint, native projection,
+decoder integration, resource budgets and model-backed qualification.

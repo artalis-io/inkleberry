@@ -123,9 +123,28 @@ int main(void) {
     uint64_t before = atomic_load(&s->budget.live);
     image.pixels.data = (const void *)(uintptr_t)1; /* Plan never reads contents. */
     IFN_CHECK(vision->plan(s, &in, &c, &plan, NULL) == IFN_OK && plan.image_tokens == 1 &&
-              plan.canonical_pixel_bytes == 4800 * 4 && atomic_load(&s->budget.live) == before);
+              plan.canonical_pixel_bytes == 4800 * 4 &&
+              plan.additional_owned_host_bytes == (4800 + 2304) * 4 + 256 &&
+              atomic_load(&s->budget.live) == before);
     image.pixels.data = pixels;
     ifn_infer_request *r = NULL;
+    /* An explicit speculative profile cannot pass planning and fail only
+     * after the caller has reserved image storage. */
+    {
+        ifn_infer_inkling_request_v1 tuning;
+        IFN_INFER_INIT(tuning);
+        tuning.draft_tokens = 1;
+        ifn_infer_extension_v1 extensions[] = {ext, ext};
+        extensions[1].id = IFN_INFER_EXT_INKLING_REQUEST;
+        extensions[1].payload = &tuning;
+        extensions[1].payload_bytes = sizeof tuning;
+        c.extensions = (ifn_infer_array){extensions, 2, sizeof ext, 0};
+        ifn_infer_mini_owner(m)->weights_config.with_mtp = 1;
+        IFN_CHECK(vision->plan(s, &in, &c, &plan, NULL) == IFN_UNSUPPORTED);
+        IFN_CHECK(api->request_create(s, &in, &c, &r, NULL) == IFN_UNSUPPORTED && !r);
+        ifn_infer_mini_owner(m)->weights_config.with_mtp = 0;
+        c.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
+    }
     tokens[1] = IFN_VISION_PLACEHOLDER;
     IFN_CHECK(api->request_create(s, &in, &c, &r, NULL) == IFN_INVALID_ARGUMENT && !r);
     tokens[1] = 65;
