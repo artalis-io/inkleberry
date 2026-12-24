@@ -436,3 +436,25 @@ Both Inkling profiles set 200058. A zero ceiling or the previous HTTP
 configuration extent preserves this default. The ceiling applies only
 where the wire protocol already allows top-k. Providers independently
 validate request options.
+
+## C19 independent artifact and resource plan
+
+The [synthetic provider](../../test/synthetic_provider.c) binds a 1 × 2
+coefficient row and a 2 × 1 column containing the seed and vocabulary.
+Planning and loading use the same validator. It checks unique roles, exact
+shapes, payload sizes and arithmetic bounds before publishing either tensor.
+The source expires at return. The model stores a copy inline, and preparation
+allocates separate copies for the session. Reversing the descriptors and
+varying the input coefficient independently exercise both roles.
+
+The model plan covers the model alone. The session plan adds its owner,
+executor state, two buffers and allocator headers through preparation.
+The parent budget must cover both plans. Requests need additional headroom.
+The [public-table client](../../test/architecture_conformance.c) measures
+actual allocator charges, checks both limits one byte short, and fails
+each preparation allocation in turn. It verifies reverse release and retries
+on the same session with the exact planned budgets.
+
+The fixture stays in the source test suite and outside runtime libraries
+and the generated distribution. Its host copies exercise ownership and
+rollback without device transfers or a production checkpoint format.

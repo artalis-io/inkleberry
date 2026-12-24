@@ -14,13 +14,24 @@
 
 typedef struct {
     size_t calls, live, fail;
+    /* Only the isolated plan tests require strict reverse release. */
+    bool trace, unordered;
+    void *stack[8];
+    size_t sizes[8], bytes;
 } ifn_conformance_allocator;
 
 static void *ifn_conformance_alloc(void *context, size_t bytes) {
     ifn_conformance_allocator *a = context;
     if (++a->calls == a->fail)
         return NULL;
+    if (a->trace && (a->live >= 8 || bytes > SIZE_MAX - a->bytes))
+        return NULL;
     void *p = malloc(bytes);
+    if (p && a->trace) {
+        a->stack[a->live] = p;
+        a->sizes[a->live] = bytes;
+        a->bytes += bytes;
+    }
     if (p)
         ++a->live;
     return p;
@@ -28,6 +39,12 @@ static void *ifn_conformance_alloc(void *context, size_t bytes) {
 
 static void ifn_conformance_free(void *context, void *p) {
     ifn_conformance_allocator *a = context;
+    if (a->trace) {
+        if (!a->live || a->stack[a->live - 1] != p)
+            a->unordered = true;
+        else
+            a->bytes -= a->sizes[a->live - 1];
+    }
     --a->live;
     free(p);
 }
@@ -135,6 +152,71 @@ static int ifn_conformance_codec(ifn_infer_session *s, ifn_conformance_allocator
     return 0;
 }
 
+static int ifn_conformance_inventory(ifn_infer_model *m, ifn_infer_source_v1 src,
+                                     const ifn_conformance_allocator *a) {
+    const char *invalid[] = {"missing",   "duplicate",    "unknown", "transposed",
+                             "truncated", "inconsistent", "overflow"};
+    size_t calls = a->calls;
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        src.directory = (ifn_infer_bytes){invalid[i], strlen(invalid[i])};
+        ifn_infer_memory_plan_v1 plan;
+        ifn_infer_model_info_v1 info;
+        ifn_infer_error_v1 error;
+        IFN_INFER_INIT(plan);
+        IFN_INFER_INIT(info);
+        IFN_INFER_INIT(error);
+        IFN_CHECK(ifn_api->model_plan(m, &src, &plan, NULL) == IFN_FORMAT);
+        IFN_CHECK(ifn_api->model_load(m, &src, &error) == IFN_FORMAT &&
+                  error.stage == IFN_STAGE_LOAD);
+        IFN_CHECK(!ifn_api->model_info(m, &info, NULL) && info.state == IFN_HANDLE_CREATED &&
+                  !info.enabled_features && a->calls == calls);
+    }
+    return 0;
+}
+
+static int ifn_conformance_plan(ifn_infer_model_config_v1 mc, ifn_infer_session_config_v1 sc,
+                                ifn_infer_source_v1 src, uint64_t model, uint64_t session) {
+    IFN_CHECK(model && session && session <= UINT64_MAX - model);
+    /* Independently starve the parent and child by one byte. Then exercise
+     * each preparation failure and retry on the exact same pair of owners. */
+    for (unsigned trial = 0; trial < 3; ++trial) {
+        ifn_conformance_allocator ledger = {.trace = true};
+        mc.allocator.context = &ledger;
+        mc.max_owned_host_bytes = model + session - (trial == 0 ? 1u : 0u);
+        sc.max_owned_host_bytes = session - (trial == 1 ? 1u : 0u);
+        ifn_infer_model *m = NULL;
+        ifn_infer_session *s = NULL;
+        IFN_CHECK(!ifn_api->model_create(&mc, &m, NULL));
+        IFN_CHECK(!ifn_api->model_load(m, &src, NULL) && ledger.bytes == model);
+        IFN_CHECK(!ifn_api->session_create(m, &sc, &s, NULL));
+        const size_t baseline = ledger.bytes;
+        ifn_infer_error_v1 error;
+        IFN_INFER_INIT(error);
+        if (trial < 2) {
+            size_t calls = ledger.calls;
+            IFN_CHECK(ifn_api->session_prepare(s, &error) == IFN_LIMIT &&
+                      error.stage == IFN_STAGE_PREPARE && ledger.calls == calls);
+        } else {
+            for (size_t i = 1; i <= 3; ++i) {
+                ledger.fail = ledger.calls + i;
+                IFN_CHECK(ifn_api->session_prepare(s, &error) == IFN_OUT_OF_MEMORY &&
+                          error.stage == IFN_STAGE_PREPARE);
+                ifn_infer_session_info_v1 info;
+                IFN_INFER_INIT(info);
+                IFN_CHECK(!ifn_api->session_info(s, &info, NULL) &&
+                          info.state == IFN_HANDLE_CREATED && !info.enabled_features);
+                IFN_CHECK(!ledger.unordered && ledger.live == 2 && ledger.bytes == baseline);
+            }
+            ledger.fail = 0;
+            IFN_CHECK(!ifn_api->session_prepare(s, NULL) && ledger.bytes == model + session);
+        }
+        IFN_CHECK(!ifn_api->session_close(&s, NULL) && ledger.bytes == model);
+        IFN_CHECK(!ifn_api->model_close(&m, NULL) && !ledger.unordered && !ledger.live &&
+                  !ledger.bytes);
+    }
+    return 0;
+}
+
 int main(void) {
     ifn_conformance_allocator a = {0};
     ifn_conformance_allocator b = {0};
@@ -170,6 +252,8 @@ int main(void) {
     src.format_id = (ifn_infer_bytes){"synthetic", 9};
     src.directory = (ifn_infer_bytes){"zero", 4};
     IFN_CHECK(!ifn_api->model_plan(m, &src, &plan, NULL) && plan.owned_host_bytes);
+    uint64_t model_bytes = plan.owned_host_bytes;
+    IFN_CHECK(!ifn_conformance_inventory(m, src, &a));
     mc.allocator.context = &b;
     mc.max_owned_host_bytes = plan.owned_host_bytes - 1;
     IFN_CHECK(ifn_api->model_create(&mc, &other, NULL) == IFN_LIMIT && !other && !b.calls);
@@ -186,6 +270,7 @@ int main(void) {
     IFN_CHECK(!ifn_api->session_create(other, &sc, &peer, NULL));
     IFN_CHECK(!ifn_api->session_plan(s, &plan, NULL) && plan.owned_host_bytes &&
               !plan.owned_device_bytes);
+    IFN_CHECK(!ifn_conformance_plan(mc, sc, src, model_bytes, plan.owned_host_bytes));
     IFN_CHECK(ifn_api->model_close(&m, NULL) == IFN_BUSY && m);
 
     int32_t tokens[] = {262146, 6};
@@ -336,8 +421,18 @@ int main(void) {
     IFN_CHECK(!ifn_conformance_codec(peer, &b, 262148, "FEDCBA"));
     IFN_CHECK(!ifn_api->session_close(&peer, NULL) && !peer);
     IFN_CHECK(!ifn_api->model_close(&other, NULL) && !other && !b.live);
-    puts(
-        "Synthetic provider: two vocabularies, text, stops, ownership, cancellation, EOS and close "
-        "retry passed");
+
+    /* Keep the first seed and vocabulary, changing only the input coefficient. */
+    src.directory = (ifn_infer_bytes){"double", 6};
+    IFN_CHECK(!ifn_api->model_create(&mc, &other, NULL));
+    IFN_CHECK(!ifn_api->model_load(other, &src, NULL));
+    IFN_CHECK(!ifn_api->session_create(other, &sc, &peer, NULL));
+    IFN_CHECK(!ifn_api->session_prepare(peer, NULL));
+    IFN_CHECK(!ifn_conformance_codec(peer, &b, 262147, "FEDCBA"));
+    IFN_CHECK(!ifn_api->session_close(&peer, NULL) && !peer);
+    IFN_CHECK(!ifn_api->model_close(&other, NULL) && !other && !b.live);
+    puts("Synthetic provider: tensor roles, exact budgets, rollback, two vocabularies, text, "
+         "stops, ownership, cancellation, EOS and close "
+         "retry passed");
     return 0;
 }

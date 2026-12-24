@@ -10,8 +10,13 @@ static const char ifn_synthetic_profile[] = "synthetic-countdown";
 static atomic_flag ifn_synthetic_owner = ATOMIC_FLAG_INIT;
 
 typedef struct {
+    uint32_t coefficients[2]; /* 1 x 2 row for the recurrence */
+    uint32_t initial[2];      /* 2 x 1 column of seed and vocabulary */
+} ifn_synthetic_weights;
+
+typedef struct {
     ifn_infer_model base;
-    uint32_t seed, vocabulary;
+    ifn_synthetic_weights weights;
 } ifn_synthetic_model;
 
 typedef struct {
@@ -73,26 +78,83 @@ static ifn_status ifn_synthetic_model_create(const ifn_infer_model_config_v1 *c,
     return ifn_synthetic_reply(e, rc);
 }
 
-/* Two built-in sources distinguish ownership without files or a tokenizer. */
-static ifn_status ifn_synthetic_source(const ifn_infer_source_v1 *src, uint32_t *seed) {
+enum { IFN_SYNTHETIC_ROW, IFN_SYNTHETIC_COLUMN };
+
+typedef struct {
+    unsigned role;
+    size_t rows, columns, bytes;
+    const uint32_t *data;
+} ifn_synthetic_tensor;
+
+/* The source and its payloads expire on return. Only publish a complete,
+ * validated inventory, independent of the order of its descriptors. */
+static ifn_status ifn_synthetic_bind(const ifn_synthetic_tensor *inventory, size_t count,
+                                     ifn_synthetic_weights *out) {
+    if (count != 2)
+        return IFN_FORMAT;
+    const uint32_t *row = NULL, *column = NULL;
+    for (size_t i = 0; i < count; ++i) {
+        const ifn_synthetic_tensor *t = &inventory[i];
+        if (!t->data || t->bytes != 2 * sizeof(uint32_t))
+            return IFN_FORMAT;
+        if (t->role == IFN_SYNTHETIC_ROW && !row && t->rows == 1 && t->columns == 2)
+            row = t->data;
+        else if (t->role == IFN_SYNTHETIC_COLUMN && !column && t->rows == 2 && t->columns == 1)
+            column = t->data;
+        else
+            return IFN_FORMAT;
+    }
+    /* Bound the recurrence before any arithmetic in the executor. */
+    if (!row || !column || row[0] > 4 || row[1] > 4 || column[0] > 1 ||
+        column[1] != IFN_SYNTHETIC_VOCAB + column[0])
+        return IFN_FORMAT;
+    memcpy(out->coefficients, row, sizeof out->coefficients);
+    memcpy(out->initial, column, sizeof out->initial);
+    return IFN_OK;
+}
+
+static ifn_status ifn_synthetic_source(const ifn_infer_source_v1 *src, ifn_synthetic_weights *out) {
     ifn_status rc = ifn_infer_input(src, sizeof *src);
     if (rc)
         return rc;
     if (!ifn_infer_equal(src->format_id, "synthetic"))
         return IFN_UNSUPPORTED;
-    if (ifn_infer_equal(src->directory, "zero"))
-        *seed = 0;
-    else if (ifn_infer_equal(src->directory, "one"))
-        *seed = 1;
-    else
+    uint32_t row[] = {3, 1}, column[] = {0, IFN_SYNTHETIC_VOCAB};
+    ifn_synthetic_tensor tensors[] = {{IFN_SYNTHETIC_ROW, 1, 2, sizeof row, row},
+                                      {IFN_SYNTHETIC_COLUMN, 2, 1, sizeof column, column}};
+    size_t count = 2;
+    if (ifn_infer_equal(src->directory, "one")) {
+        ++column[0];
+        ++column[1];
+        ifn_synthetic_tensor first = tensors[0];
+        tensors[0] = tensors[1];
+        tensors[1] = first;
+    } else if (ifn_infer_equal(src->directory, "double"))
+        row[1] = 2;
+    else if (ifn_infer_equal(src->directory, "missing"))
+        count = 1;
+    else if (ifn_infer_equal(src->directory, "duplicate"))
+        tensors[1] = tensors[0];
+    else if (ifn_infer_equal(src->directory, "unknown"))
+        tensors[0].role = 2;
+    else if (ifn_infer_equal(src->directory, "transposed")) {
+        tensors[0].rows = 2;
+        tensors[0].columns = 1;
+    } else if (ifn_infer_equal(src->directory, "truncated"))
+        --tensors[1].bytes;
+    else if (ifn_infer_equal(src->directory, "inconsistent"))
+        ++column[1];
+    else if (ifn_infer_equal(src->directory, "overflow"))
+        row[0] = UINT32_MAX;
+    else if (!ifn_infer_equal(src->directory, "zero"))
         return IFN_FORMAT;
-    return IFN_OK;
+    return ifn_synthetic_bind(tensors, count, out);
 }
 
 static ifn_status ifn_synthetic_model_plan(ifn_infer_model *m, const ifn_infer_source_v1 *src,
                                            ifn_infer_memory_plan_v1 *out, ifn_infer_error_v1 *e) {
-    uint32_t seed;
-    ifn_status rc = m ? ifn_synthetic_source(src, &seed) : IFN_INVALID_ARGUMENT;
+    ifn_synthetic_weights weights;
+    ifn_status rc = m ? ifn_synthetic_source(src, &weights) : IFN_INVALID_ARGUMENT;
     ifn_infer_memory_plan_v1 v = {.owned_host_bytes = sizeof(ifn_synthetic_model)};
     return ifn_synthetic_reply(e, rc ? rc : ifn_infer_output(out, &v, sizeof v));
 }
@@ -104,13 +166,10 @@ static ifn_status ifn_synthetic_load(ifn_infer_model *m, const ifn_infer_source_
     if (!ifn_infer_lock(&m->busy))
         return ifn_synthetic_reply(e, IFN_BUSY);
     ifn_status rc = m->state == IFN_HANDLE_CREATED
-                        ? ifn_synthetic_source(src, &((ifn_synthetic_model *)m)->seed)
+                        ? ifn_synthetic_source(src, &((ifn_synthetic_model *)m)->weights)
                         : IFN_INFER_INVALID_STATE;
-    if (!rc) {
-        ifn_synthetic_model *model = (ifn_synthetic_model *)m;
-        model->vocabulary = IFN_SYNTHETIC_VOCAB + model->seed;
+    if (!rc)
         m->state = IFN_HANDLE_READY;
-    }
     ifn_infer_unlock(&m->busy);
     return ifn_infer_error(e, rc, IFN_STAGE_LOAD, rc ? "load failed" : NULL);
 }
@@ -171,17 +230,56 @@ static ifn_status ifn_synthetic_session_create(ifn_infer_model *m,
     return ifn_synthetic_reply(e, rc);
 }
 
+/* The session owner passes through the model allocator once. Its three
+ * preparation allocations each pass through both budget headers. */
+static ifn_status ifn_synthetic_charges(uint64_t *total, uint64_t *preparation) {
+    uint64_t headers, state, tensor;
+    if (ifn_infer_nested_charge(0, &headers) ||
+        ifn_infer_nested_charge(sizeof(ifn_synthetic_state), &state) ||
+        ifn_infer_nested_charge(2 * sizeof(uint32_t), &tensor) || tensor > (UINT64_MAX - state) / 2)
+        return IFN_LIMIT;
+    *preparation = state + 2 * tensor;
+    uint64_t owner = sizeof(ifn_synthetic_session) + headers / 2;
+    if (*preparation > UINT64_MAX - owner)
+        return IFN_LIMIT;
+    *total = owner + *preparation;
+    return IFN_OK;
+}
+
 static ifn_status ifn_synthetic_session_plan(ifn_infer_session *s, ifn_infer_memory_plan_v1 *out,
                                              ifn_infer_error_v1 *e) {
     if (!s)
         return ifn_synthetic_reply(e, IFN_INVALID_ARGUMENT);
     ifn_infer_memory_plan_v1 v = {0};
-    ifn_status rc = ifn_infer_nested_charge(sizeof(ifn_synthetic_state), &v.owned_host_bytes);
-    if (!rc) {
-        v.owned_host_bytes += sizeof(ifn_synthetic_session);
-        rc = ifn_infer_output(out, &v, sizeof v);
+    uint64_t preparation;
+    ifn_status rc = ifn_synthetic_charges(&v.owned_host_bytes, &preparation);
+    return ifn_synthetic_reply(e, rc ? rc : ifn_infer_output(out, &v, sizeof v));
+}
+
+static void ifn_synthetic_release_state(ifn_infer_session *s, ifn_synthetic_state *state) {
+    ifn_infer_free(&s->allocator, state->initial);
+    ifn_infer_free(&s->allocator, state->coefficients);
+    ifn_infer_free(&s->allocator, state);
+}
+
+static ifn_status ifn_synthetic_acquire(ifn_synthetic_session *owner) {
+    ifn_infer_session *s = &owner->base;
+    const ifn_synthetic_weights *w = &((ifn_synthetic_model *)s->model)->weights;
+    ifn_synthetic_state *state = ifn_infer_alloc(&s->allocator, sizeof *state);
+    if (!state)
+        return IFN_OUT_OF_MEMORY;
+    *state = (ifn_synthetic_state){0};
+    state->coefficients = ifn_infer_alloc(&s->allocator, sizeof w->coefficients);
+    if (state->coefficients)
+        state->initial = ifn_infer_alloc(&s->allocator, sizeof w->initial);
+    if (!state->initial) {
+        ifn_synthetic_release_state(s, state);
+        return IFN_OUT_OF_MEMORY;
     }
-    return ifn_synthetic_reply(e, rc);
+    memcpy(state->coefficients, w->coefficients, sizeof w->coefficients);
+    memcpy(state->initial, w->initial, sizeof w->initial);
+    owner->prepared = state;
+    return IFN_OK;
 }
 
 static ifn_status ifn_synthetic_prepare(ifn_infer_session *s, ifn_infer_error_v1 *e) {
@@ -189,23 +287,24 @@ static ifn_status ifn_synthetic_prepare(ifn_infer_session *s, ifn_infer_error_v1
         return ifn_synthetic_reply(e, IFN_INVALID_ARGUMENT);
     if (!ifn_infer_lock(&s->busy))
         return ifn_synthetic_reply(e, IFN_BUSY);
-    ifn_synthetic_session *owner = (ifn_synthetic_session *)s;
+    uint64_t total, preparation;
+    ifn_infer_budget *parent = &s->model->budget;
+    uint64_t live = atomic_load(&parent->live);
     ifn_status rc = IFN_OK;
     if (s->state != IFN_HANDLE_CREATED)
         rc = IFN_INFER_INVALID_STATE;
+    else if (ifn_synthetic_charges(&total, &preparation) ||
+             total - sizeof(ifn_synthetic_session) > s->budget.limit || live > parent->limit ||
+             preparation > parent->limit - live)
+        rc = IFN_LIMIT;
     else if (!ifn_infer_lock(&ifn_synthetic_owner))
         rc = IFN_BUSY;
     else {
-        owner->prepared = ifn_infer_alloc(&s->allocator, sizeof *owner->prepared);
-        if (!owner->prepared) {
+        rc = ifn_synthetic_acquire((ifn_synthetic_session *)s);
+        if (rc)
             ifn_infer_unlock(&ifn_synthetic_owner);
-            rc = IFN_OUT_OF_MEMORY;
-        } else {
-            *owner->prepared =
-                (ifn_synthetic_state){.seed = ((ifn_synthetic_model *)s->model)->seed,
-                                      .vocabulary = ((ifn_synthetic_model *)s->model)->vocabulary};
+        else
             s->state = IFN_HANDLE_READY;
-        }
     }
     ifn_infer_unlock(&s->busy);
     return ifn_infer_error(e, rc, IFN_STAGE_PREPARE, rc ? "prepare failed" : NULL);
@@ -257,7 +356,7 @@ static ifn_status ifn_synthetic_cleanup(ifn_infer_session *s, uint32_t previous)
     if (owner->fail_close && previous != IFN_HANDLE_CLOSING)
         return IFN_GPU_ERROR;
     if (owner->prepared) {
-        ifn_infer_free(&s->allocator, owner->prepared);
+        ifn_synthetic_release_state(s, owner->prepared);
         owner->prepared = NULL;
         ifn_infer_unlock(&ifn_synthetic_owner);
     }
@@ -359,7 +458,7 @@ static ifn_status ifn_synthetic_encode(ifn_infer_request *r, const ifn_infer_inp
 static ifn_status ifn_synthetic_create(ifn_infer_session *s, const ifn_infer_input_v1 *in,
                                        const ifn_infer_request_config_v1 *c, ifn_infer_request **r,
                                        ifn_infer_error_v1 *e) {
-    uint32_t vocabulary = s ? ((ifn_synthetic_model *)s->model)->vocabulary : 0;
+    uint32_t vocabulary = s ? ((ifn_synthetic_model *)s->model)->weights.initial[1] : 0;
     if (in && in->hdr.struct_size >= sizeof *in && in->kind == IFN_INPUT_RAW_TEXT)
         return ifn_infer_request_build(s, in, c, r, e, (ifn_infer_input_limits){1, vocabulary},
                                        ifn_synthetic_encode);
