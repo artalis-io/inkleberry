@@ -9,6 +9,8 @@ reproduced the native cache behavior offline and screened three alternatives.
 absent experts improved pair time but slowed decode on both flagged charts.
 [S-V13](#s-v13-selective-inheritance) selected a four-use minimum for
 native testing based on offline transfer estimates.
+[S-V14](#s-v14-results) improved all median pair times. Individual
+chart and full-window timings still need replication.
 
 ## S-V7 question and decision rule
 
@@ -811,3 +813,102 @@ Evidence on rtx-85b4 is under `/data/scratch/ifn-sv13.1htVjJ2K`.
 | --- | --- |
 | First pass (`screen.json`) | `9221489e19cbcf1ca7810110586c4d99cf36d59ca216586f988884852d5974be` |
 | Second pass (`final.json`) | `6cd32b1b1a549963cd604fb22e66c283103160ce00d62568bc775abd4d528f71` |
+
+## S-V14 native four-use minimum
+
+The diagnostic build at `cf1678d` inherits half the resident score
+only for experts selected at least four times in the current layer of
+a prefill of at least 128 positions. The ordinary prompt seed remains
+a lower bound. Cache capacity, protection, victim selection and the
+production worker are unchanged. S-V13 estimated about 47 / 46 ms of
+link traffic saved per repeat / new-topic chart pair before staging
+and overlap. Use the S-V7 timing gate against both controls.
+
+The test kept the S-V12 chart schedule intact, then appended six
+primer / image / follow-up trials. Charts 6–11 use new heights and a
+different winner for each color permutation. Each color and position
+wins twice. Three follow-ups repeat the primer and three change topic.
+Each new image appears once per worker. They test generalization within
+the same synthetic chart task. The short schedule is unchanged.
+
+On rtx-85b4 the default, candidate and default ran in fresh singleton
+processes for each workload. The S-V4 HTTP host and S-V7 control used
+the pinned Small checkpoint `885d78bfca61`, context 8,704 and image
+limit 512 cells. The candidate used GCC 13.3, CUDA 13.5 and the same
+three companion binaries on two RTX PRO 6000 Blackwell Max-Q GPUs.
+
+Use the S-V7 environment and reservation guards, a fresh output directory
+and the private S-V11 capture and S-V13 replay directories above.
+The reporter is at `801798a`.
+
+```sh
+bash test/small_persistent/build-vision-trace.sh "$DEVICES" "$OUT/four" --retain-four
+for task in charts short; do
+    bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/$task" \
+        "--four-$task" "$SERVER" "$OUT/four" || exit 1
+done
+python3 -B test/small_persistent/four_report.py "$OUT" "$SV11" "$SV13" >"$OUT/report.json"
+```
+
+### S-V14 results
+
+**Keep four uses diagnostic pending replication.** All eight median
+pair times improved against both controls. No measured phase median
+regressed by more than 1.32%, including primers. The controls moved
+enough to affect the size of the gain. For example, chart 3 median
+decode was 200.2 and 220.3 ms on the two controls and 200.2 ms on the
+candidate. Individual trials still include slowdowns.
+
+All 456 requests retired cleanly with identical greedy choices, token
+IDs and expert sets across builds. Both controls agreed on residency
+across 8,082 HTTP forward calls per build. The 4,536 calls with ordered
+picks matched replay on residency, uploads and bytes. The original 12
+chart decodes took 3,404 uploads versus 3,760 on each control. All
+chart, logo, retrieval and generation checks passed for these fixtures.
+
+Each row contains six matched trials. Pair time excludes the primer
+and sums the prefix and follow-up worker calls. Prefill includes the
+first output token. Percentages are median paired changes against
+control 1 / control 2. Negative means faster.
+
+| Prefix and follow-up | Pair ms, four uses | Pair change | Prefix prefill % | Prefix decode % | Follow-up prefill % | Follow-up decode % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chart and repeat | 11,341 | −1.70% / −1.41% | −0.01 / 0.00 | −4.97 / −5.02 | −9.93 / −8.83 | +0.46 / 0.00 |
+| Chart and new topic | 11,278 | −1.62% / −2.19% | −0.14 / −0.14 | −5.41 / −8.90 | −9.09 / −9.85 | +0.09 / −1.16 |
+| Chart 1 extra | 11,380 | −0.93% / −3.00% | +0.04 / −0.83 | −2.47 / −6.57 | −8.72 / −10.30 | +1.32 / −3.94 |
+| Chart 3 extra | 11,626 | −1.17% / −3.09% | −0.05 / −0.53 | −1.00 / −6.33 | −8.10 / −8.32 | +0.43 / −4.66 |
+| Unseen charts | 11,370 | −1.61% / −1.14% | −0.10 / +0.06 | −2.70 / −3.19 | −9.17 / −9.16 | −0.26 / +0.75 |
+| Logo and repeat | 8,736 | −4.36% / −1.65% | −1.98 / +0.10 | −11.48 / −8.83 | −10.31 / −9.14 | −5.52 / +0.17 |
+| Routes and repeat | 6,477 | −4.01% / −1.51% | −1.63 / −0.04 | −5.51 / +0.09 | −10.74 / −9.58 | −4.90 / +0.63 |
+| Logo and new topic | 9,182 | −3.18% / −1.46% | −1.08 / 0.00 | −13.10 / −6.54 | −8.07 / −7.04 | −6.74 / +0.78 |
+
+Unseen chart pairs improved in every trial. Their decode uploads fell
+from 1,860 to 1,676. Chart 6 took 217.4 ms to decode versus 216.1 and
+207.3 ms (+0.59% / +4.89%) despite 28 fewer uploads. Chart 7 changed
+by +2.71% / −3.08%. Charts 8–11 decoded faster against both controls.
+The six chart 3 repetitions ranged from −14.57% to +8.71% across
+comparisons. Replicate with fresh controls, repeat charts 3 and 6
+individually and repeat the full window before changing any default.
+
+Single stress observations are prefill / decode in milliseconds.
+
+| Request | Control 1 | Four uses | Control 2 |
+| --- | ---: | ---: | ---: |
+| 4,096 retrieval | 6,749 / 226 | 6,763 / 230 | 6,714 / 228 |
+| 8,192 retrieval | 7,257 / 251 | 6,628 / 209 | 7,152 / 254 |
+| 8,192 + 512 | 8,415 / 17,396 | 7,902 / 17,419 | 8,390 / 18,378 |
+| Warm replay | 1,654 / 2,991 | 1,580 / 2,936 | 1,672 / 3,225 |
+
+Driver 620.70.10 reported 300 W limits. Peak sampled GPU usage was
+93,482 / 93,250 MiB on every worker, peak RSS 365.70 GiB and swap
+zero. Both guarded runs ended with 2 / 26 MiB idle, no compute
+processes and unchanged monitored services. Ordinary vision, throughput
+and interactive worker preprocessing matched S-V12 byte for byte.
+
+Evidence on rtx-85b4 is under `/data/scratch/ifn-sv14.gb33ucbz`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Four-use diagnostic provider | `ce80ba9c2b6671b1dcfb422df8ca8320cce7de45b53f4ba406a1a8506629abc7` |
+| Chart inputs | `9b534301314139387c716f406a80fcf60b69ff70f20738a6d832caa4235f6bae` |
+| Comparison (`report.json`) | `a2ea024a8d78428b63aea58834d5dc7b1a7aacb232a74a405fb096ccfd158bd2` |

@@ -7000,3 +7000,11 @@ Requiring four prompt picks for inherited credit reduced predicted
 chart decode uploads from 3,760 to 3,404 across 12 trials. Full-window
 decode payload increased 1.17%. Keep the default pending matched native
 timings, quality checks and independent image fixtures.
+
+## S-V14 native four-use minimum
+
+[Guarded timing](small-vision-retention.md#s-v14-results) confirmed
+the predicted 3,404 chart decode uploads. Median request pairs were
+0.93–4.36% faster across eight workloads and two controls. All 456
+requests passed. Chart 6 decoded more slowly on its single trial, and
+chart 3 timings varied. Keep the default until independent replication.
