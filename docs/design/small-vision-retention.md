@@ -912,3 +912,44 @@ Evidence on rtx-85b4 is under `/data/scratch/ifn-sv14.gb33ucbz`.
 | Four-use diagnostic provider | `ce80ba9c2b6671b1dcfb422df8ca8320cce7de45b53f4ba406a1a8506629abc7` |
 | Chart inputs | `9b534301314139387c716f406a80fcf60b69ff70f20738a6d832caa4235f6bae` |
 | Comparison (`report.json`) | `a2ea024a8d78428b63aea58834d5dc7b1a7aacb232a74a405fb096ccfd158bd2` |
+
+## S-V15 replication protocol
+
+Use the S-V14 binaries and unchanged four-use policy. The primary
+comparison repeats all eight S-V14 workloads in fresh default,
+candidate and default processes. The S-V14 median pair improvements
+were 0.93–4.36% against individual controls. The S-V13 transfer
+estimates still apply. Keep the S-V7 decision rule and report both
+controls separately. Check chart 3 variability, chart 6's one-off
+slowdown and full-window decode explicitly.
+
+After the original 96 chart requests, append six blocks of three
+trials using every permutation of the following order once.
+
+| Arm | Primer | Prefix | Follow-up |
+| --- | --- | --- | --- |
+| replica3 | Essay 3 | Chart 3 | Essay 3 or 9 |
+| replica6 | Essay 0 | Chart 6 | Essay 0 or 6 |
+| context | 8,192-token retrieval | 8,192-token image prompt + 512 outputs | Essay 0 |
+
+Alternate repeated and unrelated chart follow-ups. Each arm appears
+twice per position. The new blocks measure sensitivity to request
+history on familiar inputs. They do not add independent images.
+Keep the separate 56-request short workload. Compare each worker's
+original schedule against its S-V14 counterpart, including token IDs,
+expert demand, residency, upload counts and bytes at every forward.
+Check the added trials across workers, including the 512-token budget
+and warm replay. Never pool these trials with the original measurements.
+
+Use the S-V7 environment, exclusive reservation, fresh output directory
+and the S-V11, S-V13 and S-V14 evidence paths above. From the source
+root at `c2f0b04`, set `FOUR` to the verified S-V14 candidate prefix.
+
+```sh
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/charts" \
+    --four-replica "$SERVER" "$FOUR" || exit 1
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/short" \
+    --four-short "$SERVER" "$FOUR" || exit 1
+python3 -B test/small_persistent/replica_report.py \
+    "$OUT" "$SV11" "$SV13" "$SV14" >"$OUT/report.json"
+```
