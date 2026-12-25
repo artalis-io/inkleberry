@@ -6961,3 +6961,10 @@ independent replication, wider inputs and full-context qualification.
 showed matching output and routing but a median chart decode slowdown
 of 18–33% across comparisons. Keep the existing default. The diagnostic
 retention policy failed the phase regression gate.
+
+## S-V9 decode displacement
+
+[Offline trace analysis](small-vision-retention.md#s-v9-decode-displacement)
+attributed 91.7% of the extra chart decode uploads to experts missing
+at prefill exit. Many primer entries unused by the chart were needed by
+the next essay. Keep the default policy and test any change in isolation.

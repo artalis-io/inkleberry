@@ -271,3 +271,103 @@ under `/data/scratch/ifn-sv8.Gm7D3qr5/runa` on rtx-85b4.
 | --- | --- |
 | Common input manifest | `c5e5e00c093ae68cff9de417cf4989a983662dad688f2520d125a5a1b73dd789` |
 | Comparison report | `8505979e00aa3df15046651349de40cf18cbe4aff78d60ec8ae218068b358d07` |
+
+## S-V9 decode displacement
+
+**Keep the default.** The extra chart decode work was largely determined
+by the cache contents at the end of prefill. The saved S-V7 and S-V8
+traces allow exact accounting at forward-call boundaries. No new GPU
+timing, model changes or inference runs were needed.
+
+### Method
+
+On 25 December 2026, reporter `6b102d5` on rtx-85b4 rechecked the two
+completed brackets above. Set `SV7` and `SV8` to their respective run
+directories and write the result outside both. Use Python 3.11 or later.
+
+```sh
+CUDA_VISIBLE_DEVICES="" python3 -B test/small_persistent/displacement.py \
+    "$SV7" "$SV8" > "$OUT/displacement.json"
+```
+
+The reporter verifies both original comparison reports, holdout outcomes,
+sample and trace agreement, and matching token IDs and expert demands.
+The two controls agreed on per-call residency, upload counts and bytes.
+Each control pair therefore contributes one baseline. The report hashes
+the six logs. Repeated analysis produced byte-identical output at
+`/data/scratch/ifn-sv9.2OtWcmYw/reuse.json` with SHA-256
+`a3dd7a6e31e24ef40820d76f6597b3bd29428a4bbb77999d918209d6c4a48fad`.
+
+Count one expert by layer and expert ID per request. Decode begins after
+the prefill call that chose the first token. Split uploads three ways.
+
+1. **Initial** counts distinct decode experts missing when prefill ended.
+2. **Later** counts other misses visible at decode call entry, including
+   previously resident experts evicted before first use and repeat loads.
+3. **Within** counts the remaining uploads beyond each call's entry misses.
+   A layer is protected during its own scan. An earlier layer can evict
+   a later layer's expert in the same call. Snapshots give the count of
+   such uploads but cannot identify each victim or its exact eviction time.
+
+### Results
+
+Totals cover the preceding request only. Each of six charts occurs twice.
+The S-V7 logo and route rows repeat fixed prompts. These observations
+share workers and histories.
+
+| Workload | Requests | Policy | Initial | Later | Within | Total uploads |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| S-V7 logo | 12 | Default | 5,436 | 216 | 96 | 5,748 |
+| S-V7 logo | 12 | Half score | 4,296 | 108 | 48 | 4,452 |
+| S-V7 routes | 6 | Default | 1,668 | 36 | 18 | 1,722 |
+| S-V7 routes | 6 | Half score | 1,338 | 54 | 18 | 1,410 |
+| S-V8 chart | 12 | Default | 3,652 | 60 | 48 | 3,760 |
+| S-V8 chart | 12 | Half score | 4,982 | 132 | 96 | 5,210 |
+
+For charts, 1,330 of 1,450 extra uploads (91.7%) came from initial
+misses. Mean additional payload was 2.32 GiB per chart, including
+2.10 GiB from that initial deficit. At the historical 107.1 GiB/s link
+calibration, the latter represents about 20 ms of ideal transfer time.
+Staging and overlap prevent direct conversion into wall-clock savings.
+The four successive decode calls added 628, 328, 48 and 446 uploads
+across the 12 trials. The deficit persisted beyond the first call.
+
+| Chart | Extra uploads per presentation | Extra initial misses | Lost | Saved |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 116 | 105 | 200 | 95 |
+| 1 | 141 | 135 | 211 | 76 |
+| 2 | 105 | 94 | 186 | 92 |
+| 3 | 149 | 138 | 207 | 69 |
+| 4 | 117 | 105 | 189 | 84 |
+| 5 | 97 | 88 | 189 | 101 |
+
+Lost and saved refer to experts needed by decode and present at prefill
+exit only in the control or only in the candidate, respectively. All
+2,364 lost chart entries were used by the chart prompt. Of these, 1,400
+were absent from the primer's demand. The candidate saved 1,034 decode
+entries, including 748 in layers 0–13. All 2,014 lost NVFP4 entries
+were in layers 14–38. The logo instead saved 2,280 and lost 1,140.
+The two workloads differ in primer, prompt, routing and length. The
+comparison cannot isolate image content or sequence length as the cause.
+
+### Cost of discarding prior text history
+
+Of the entries resident only in the candidate after chart prefill, 19,460
+were used by the primer and absent from the chart prompt. Chart decode
+used just 238 of these (1.2%). The remainder had substantial later value.
+
+| Follow-up | Unused during chart decode | Still resident at follow-up | Needed by follow-up | Mean needed payload |
+| --- | ---: | ---: | ---: | ---: |
+| Repeated topic | 9,611 | 9,559 | 9,559 | 28.48 GiB |
+| New topic | 9,611 | 9,559 | 7,938 | 23.72 GiB |
+
+These figures measure demand overlap. Some entries may be evicted before
+use. The payload is an upper bound on direct first-use savings for this
+subset. A blanket reset risks discarding most of the follow-up benefit.
+
+For a next diagnostic comparison, test a lower cap on inherited scores
+for experts absent from the current prompt. Keep capacity and the current
+prompt seed fixed. Compare against both existing policies on both workloads.
+Require chart decode recovery, preserved follow-up gains, matching outputs
+and routing, the existing phase limits and full-window checks. Future
+demand is available only to offline analysis.
