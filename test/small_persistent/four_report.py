@@ -38,7 +38,7 @@ def images(runs):
     return result
 
 
-def report(root, baseline, screen):
+def report(root, baseline, screen, study=http_four, extra_arms=()):
     original, path = baseline/'final.json', screen/'final.json'
     require(displacement.digest(original) == zero_report.FORECAST and
             displacement.digest(path) == FORECAST, 'replay report drift')
@@ -51,9 +51,9 @@ def report(root, baseline, screen):
         if key == 'charts':
             verify_inputs(json.loads((directory/'control1/inputs.json').read_text()),
                           json.loads((capture/'inputs.json').read_text()))
-            evidence = http_holdout.report(directory, schedule=http_four.sequence)
-            order = http_four.plan(directory/'control1')
-            evidence['focus'] = zero_report.focus(directory, order, ('focus1', 'focus3', 'unseen'))
+            evidence = http_holdout.report(directory, schedule=study.sequence)
+            order = study.plan(directory/'control1')
+            evidence['focus'] = zero_report.focus(directory, order, ('focus1', 'focus3', 'unseen', *extra_arms))
             evidence['images'] = hot_report.load(directory, images)
         else:
             evidence = dict(timing=hot_report.load(directory))

@@ -10,14 +10,16 @@ bin=$(realpath "$1")
 out=$(realpath "$2")
 [[ ! -e $out/before && ! -e $out/complete ]]
 if [[ $# == 5 && ( $3 == --zero-charts || $3 == --zero-short ||
-    $3 == --four-charts || $3 == --four-short ) ]]; then
+    $3 == --four-charts || $3 == --four-short || $3 == --four-replica ) ]]; then
     variant=zero
     if [[ $3 == --four-* ]]; then variant=four; fi
+    driver=http_${variant}.py
+    if [[ $3 == --four-replica ]]; then driver=http_replica.py; fi
     server=$(realpath "$4")
     candidate=$(realpath "$5")
     mkdir "$out"
     sha256sum "$server" "$bin"/lib/*.so "$candidate"/lib/*.so logo-small.png >"$out/build.sha256"
-    command=(python3 -B test/small_persistent/"http_${variant}.py" "$server" "$MODEL" "$out"
+    command=(python3 -B test/small_persistent/"$driver" "$server" "$MODEL" "$out"
              "$bin/lib/libinkleberry-small-retention.so" "$candidate/lib/libinkleberry-small-${variant}.so" "$3")
 elif [[ $# == 4 && ( $3 == --capture-charts || $3 == --capture-short ) ]]; then
     server=$(realpath "$4")
