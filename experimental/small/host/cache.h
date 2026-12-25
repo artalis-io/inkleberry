@@ -167,6 +167,9 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
         }
     }
 #endif
+#if defined(IFN_SMALL_TEST_FOUR) && !defined(IFN_SMALL_TEST_ZERO)
+#error "Four-pick minimum requires the zero-cap diagnostic"
+#endif
 #if defined(IFN_SMALL_TEST_ZERO) && defined(IFN_SMALL_TEST_CAP)
 #error "Select one diagnostic score cap"
 #endif
@@ -207,6 +210,10 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
              * prompt seed (4), but can still outrank a cold zero-score slot. */
             if (!d[g].uses[e] && prior[e] > 3)
                 prior[e] = 3;
+#elif defined(IFN_SMALL_TEST_FOUR)
+            /* S-V14: inherit credit only after four picks in this prompt. */
+            if (d[g].uses[e] < 4)
+                prior[e] = 0;
 #elif defined(IFN_SMALL_TEST_ZERO)
             /* Keep inherited credit only for experts used by this prompt. */
             if (!d[g].uses[e])

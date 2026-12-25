@@ -25,10 +25,15 @@ NEEDLES = {'half': (4096, 'CEDAR-731'), 'full': (8192, 'ONYX-482')}
 
 def chart(index):
     """Render a public synthetic 32 x 16 cell RGB test vector, without font dependencies."""
-    order = CHARTS[index]
-    tallest = (2, 2, 1, 0, 1, 0)[index]
-    heights = [185 + index*9, 325 - index*9]
-    heights.insert(tallest, 490 + index*7)
+    require(0 <= index < 12, 'chart index')
+    order = CHARTS[index % 6]
+    tallest = (2, 2, 1, 0, 1, 0, 0, 0, 2, 1, 2, 1)[index]
+    if index < 6:
+        heights = [185 + index*9, 325 - index*9]
+        heights.insert(tallest, 490 + index*7)
+    else:
+        heights = [420 - index*7, 85 + index*6]
+        heights.insert(tallest, 555 - index*5)
     pixels = bytearray()
     for y in range(640):
         line = bytearray(b'\xff' * (3*1280))
@@ -93,11 +98,11 @@ def padded(count, target, question, *, image=None, needle=None):
     raise ValueError('prompt count mismatch')
 
 
-def fixtures(count):
+def fixtures(count, chart_count=6):
     requests, expected = {}, {}
     for i, topic in enumerate(TOPICS):
         requests[f'essay{i}'] = body(f'Write a detailed 1500-word illustrated history of {topic} in prose.')
-    for i in range(6):
+    for i in range(chart_count):
         url, answer = chart(i)
         key = f'chart{i}'
         requests[key] = padded(count, 1024, 'Ignore the records. What color is the tallest bar '
@@ -124,11 +129,11 @@ def plan(out, schedule=sequence):
     return result
 
 
-def exercise(call, out, schedule=sequence):
+def exercise(call, out, schedule=sequence, chart_count=6):
     def count(request):
         return call('/tokenize', request)['count']
 
-    requests, expected = fixtures(count)
+    requests, expected = fixtures(count, chart_count)
     inputs = {k: (count(v), hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest())
               for k, v in requests.items()}
     (out/'inputs.json').write_text(json.dumps(inputs, sort_keys=True))
