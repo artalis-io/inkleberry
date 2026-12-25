@@ -178,3 +178,95 @@ longer decodes and distinct follow-up histories. Require the same output
 checks, full-context retrieval, memory and soak gates before deployment.
 No pilot or package setting changes. The standard vision, throughput and
 interactive worker translation units matched S-V6 after GCC preprocessing.
+
+## S-V8 held-out replication
+
+Repeat the S-V7 decision rule with the same binaries, model, budgets,
+guard and process order. Use a new directory and fresh workers. The
+primary measurement is the paired sum of chart and follow-up worker
+times. Check preparatory work separately. The second warmup gives a
+reference for immediate essay replay. Only one topic has this control,
+so its gap cannot predict savings for every topic. At the historical
+375 TFLOP/s ceiling, the 1,024-position decoder prefill alone would
+need about 94 ms for 35.3 TFLOP before image encoding, transfers or
+dispatch. Retention can only address a portion of the transfer cost.
+
+Each process starts with two identical 96-token essay generations.
+Six blocks use six previously unseen 1,280 × 640 RGB charts. The
+tallest bar appears in each position twice and each color wins twice.
+Each block contains two trials in alternating order. Both begin with
+the same essay primer for that block, then the same chart with a
+1,024-token rendered prompt, then a 96-token essay. One trial repeats
+the primer and the other uses a new topic. Score the color after
+trimming whitespace and folding case, requiring a normal stop.
+The six chart pairs share a worker and each pair shares an image.
+
+Keep the final four requests separate from the paired timing sample.
+Retrieve an exact code from the middle of synthetic records at 4,096
+and 8,192 text tokens. Then request 512 tokens from an 8,192-token
+image prompt and replay the initial essay. Long generations must
+reach the requested length with at least 16 distinct whitespace
+tokens. This checks basic output diversity. Assessing prose quality
+requires separate evidence. Compare all returned choices, greedy IDs
+and per-step expert sets including the final replay.
+
+Use the S-V7 environment and installed diagnostic builds above.
+
+```sh
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$RUN" --holdout "$SERVER" "$HOT"
+python3 -B test/small_persistent/http_holdout.py --report "$RUN" > "$RUN/report.json"
+```
+
+Check the report's `failures` lists even if report generation succeeds.
+A wrong answer shared by every build still fails the task. Review the
+resource samples and the separate single observations in `stress`.
+
+### S-V8 result
+
+**Keep the default policy.** The candidate failed the phase regression
+gate. It saved work on the next prompt at the cost of the chart's own
+decode. Across six trials per arm the median upload count for the four
+chart decode calls rose from 313.5 to 434. Chart traffic for the entire
+request rose from 145.05 to 148.68 GiB. Median follow-up traffic fell
+from 100.59 to 83.55 GiB for repeated topics and from 102.14 to 89.38
+GiB for new topics. All figures below use S-V7 timing definitions.
+
+| Worker median (ms) | Control 1 | Candidate | Control 2 | Paired vs 1 | Paired vs 2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chart and repeat | 11,892 | 11,309 | 11,536 | −4.12% | −1.59% |
+| Chart prefill | 6,385 | 6,339 | 6,251 | +0.05% | +1.72% |
+| Chart decode | 219 | 276 | 208 | +27.16% | +32.60% |
+| Repeat prefill | 1,781 | 1,404 | 1,753 | −21.34% | −19.92% |
+| Repeat decode | 3,427 | 3,271 | 3,243 | −5.43% | −1.34% |
+| Chart and new topic | 11,727 | 11,430 | 11,471 | −2.81% | −0.25% |
+| Chart prefill | 6,267 | 6,373 | 6,249 | +1.21% | +2.36% |
+| Chart decode | 235 | 269 | 208 | +18.12% | +32.35% |
+| New topic prefill | 1,768 | 1,483 | 1,755 | −16.38% | −16.08% |
+| New topic decode | 3,475 | 3,359 | 3,296 | −5.05% | +1.01% |
+
+Against control 2 the new-topic pair ranged from −1.89% to +1.93%.
+Including the primer gave a +0.52% median. The repeat primer's decode
+also regressed 3.36% against that control. A single worker per build
+limits conclusions about small differences. Before testing a revised
+policy, examine which experts needed immediately after prefill were
+displaced and retain the chart decode gate.
+
+All 126 requests retired cleanly with matching choices, greedy IDs and
+expert sets over 3,176 calls per worker. Every chart and retrieval answer
+passed. Each worker reached 8,192 + 512 and reproduced the initial essay.
+For that window the three prefill times were 8,301 / 7,628 / 8,362 ms and
+decode times were 17,645 / 17,627 / 17,402 ms in table order. The 4,096
+retrieval decode took 248 / 255 / 224 ms. These are individual observations.
+A sustained soak and broader real-image quality evaluation remain open.
+
+On 25 December 2026 the S-V7 binaries above ran on the same host and
+configuration using harness `8648073` and reporter `70808bc`. Sampled
+VRAM peaked at 93,482 and 93,250 MiB in each process, RSS stayed below
+365.70 GiB and worker swap was zero. Both cards returned to idle
+(2 and 26 MiB) and monitored service states matched. Evidence lives
+under `/data/scratch/ifn-sv8.Gm7D3qr5/runa` on rtx-85b4.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Common input manifest | `c5e5e00c093ae68cff9de417cf4989a983662dad688f2520d125a5a1b73dd789` |
+| Comparison report | `8505979e00aa3df15046651349de40cf18cbe4aff78d60ec8ae218068b358d07` |

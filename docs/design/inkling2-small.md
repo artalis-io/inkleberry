@@ -6954,3 +6954,10 @@ decayed resident expert score during long prefill. All three combined
 workloads improved against both controls with identical greedy IDs
 and routing sets. Keep this policy in diagnostic builds pending
 independent replication, wider inputs and full-context qualification.
+
+## S-V8 held-out singleton replication
+
+[Chart and full-window results](small-vision-retention.md#s-v8-result)
+showed matching output and routing but a median chart decode slowdown
+of 18–33% across comparisons. Keep the existing default. The diagnostic
+retention policy failed the phase regression gate.
