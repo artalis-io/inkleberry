@@ -6,6 +6,38 @@ The provider owns typed pixels and spans; codecs, Base64, MIME and chat renderin
 stay in serving. No network/image fetch, filesystem input, tool execution, extra
 HTTP worker or changes to Keel are introduced.
 
+## Small singleton pilot
+
+Use the source-built Linux host and the separate Small vision installation.
+Reserve both idle GPUs under the [pilot rules](performance/small-decode/small-pilot.md).
+The following assumes an approved reservation, the pinned Small checkpoint
+in `MODEL`, and an operator-supplied standalone key.
+
+```sh
+make -j4 serving-native
+bash experimental/small/build.sh resident-v s2-v vision
+export INKLEBERRY_TOKENIZER_SHA256=7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6
+export INKLEBERRY_WEIGHTS_SHA256=9d2a42b715975f6b595c0b9480f9648f571560fab1212a79e3589209f37a1d0b
+export INKLEBERRY_SERVE_CONTEXT_TOKENS=8704
+: "${INKLEBERRY_API_KEY:?export a standalone key}"
+CUDA_VISIBLE_DEVICES="$GPU0,$GPU1" .build/inkleberry-serve "$MODEL" "$PWD/s2-v/lib/libinkleberry-small.so" 8080 small-vision
+```
+
+The weights value identifies the complete vision checkpoint and processor
+profile. The CLI enables vision and checks the prepared session before
+listening. Start with a clean environment. Leave policy at latency and
+refill, slices, prefix caching and tools off. Use model `inkling-small`
+and temperature zero. Both Chat Completions and Messages accept a single
+user turn containing one inline PNG or JPEG and text. Count the same
+messages with `/tokenize` or `/v1/messages/count_tokens`. Image cells count
+toward the 8,192 input limit. Allow up to 512 output tokens within context
+(default 8,192, maximum 8,704). `INKLEBERRY_SERVE_VISION_CELLS` can lower
+the 512-cell cap. Only strict history is supported.
+
+The existing `small` throughput profile remains text only. The remaining
+deployment, comparison, Pi and performance guidance on this page applies
+to Mini. See [Small HTTP evidence](design/small-vision-contract.md#s-v4-singleton-http).
+
 ## Explicit deployment profile
 
 Set `INKLEBERRY_SERVE_VISION=1` with `INKLEBERRY_SERVE_PROFILE=ar` and

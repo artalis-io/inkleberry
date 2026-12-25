@@ -25,6 +25,7 @@ extensions before the worker becomes ready.
 | `ar` (default) | `inkling-mini` | Latency or throughput | Vision requires latency with prefix caching off |
 | `fixed`, `adaptive` | `inkling-mini` | Latency | Verified MTP weights |
 | `mtp1` | `inkling-mini` | Fixed throughput | Verified MTP weights |
+| `small-vision` | `inkling-small` | Singleton latency | [Separate vision build](../../docs/serving-vision.md#small-singleton-pilot), one image up to 512 cells, no tools or cache |
 | `small` | `inkling-small` | Throughput with refill | [Experimental source build](../../experimental/small/README.md), text only, no host prefill slices, context up to 8,704 |
 
 The packaged service accepts Mini profiles only. Small requires the explicit

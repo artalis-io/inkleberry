@@ -1,7 +1,8 @@
-# Inkling 2 Small vision reference and standalone encoder (S-V0 through S-V3)
+# Inkling 2 Small vision from reference to HTTP (S-V0 through S-V4)
 
 The Small throughput and interactive profiles remain text-only. The
-[vision profile](#s-v3-singleton-provider) enables the singleton C ABI.
+[vision profile](#s-v3-singleton-provider) enables the singleton C ABI
+and [HTTP serving](#s-v4-singleton-http).
 
 The S-V0 CPU qualification tool reads the
 original checkpoint and writes evidence outside the checkout. It never loads
@@ -298,6 +299,87 @@ directory and S-V0 CPU capture. Choose a fresh external RUN directory.
 bash test/small_persistent/qualify-vision.sh "$PREFIX" "$RUN" --provider "$WORK" "$OUT"
 ```
 
-This qualifies the direct singleton path on these fixtures only. HTTP
-integration, multiple images, wider quality coverage and matched speed
-comparisons remain open. The S-V2 CPU-feature sensitivity still applies.
+This qualifies the direct singleton path on these fixtures only. The
+S-V2 CPU-feature sensitivity still applies.
+
+## S-V4 singleton HTTP
+
+The [source-built host](../serving-vision.md#small-singleton-pilot) accepts
+`small-vision` with the S-V3 installation. Startup sends just the vision
+extension for aggregate-verified weights, preserves the provider's decoder
+defaults and checks the prepared profile, processor, context, formats and
+image budget before readiness. Mini keeps its artifact manifest and eager
+vision execution. The HTTP adapter can use the image codec without admitting
+function tools. The public configuration layout stays unchanged.
+
+Build with `make serving-native`. Under the same exclusive reservation and
+environment as S-V3, choose a fresh external RUN path and run from the root.
+
+```sh
+bash test/small_persistent/qualify-vision.sh "$PREFIX" "$RUN" --http "$PWD/.build/inkleberry-serve"
+```
+
+The client starts one authenticated loopback process with a fresh key
+and checks refusal of missing credentials, malformed data, duplicate images
+and tool choice. It compares both count endpoints with generation and
+replays a greedy text control around the image requests and stream disconnect.
+Check `exit-status`, `complete`, service snapshots and device guards together.
+
+### Native evidence on rtx-85b4
+
+The Linux GCC host from `15e31ce` ran with the S-V3 provider and its
+three unchanged companions on two RTX PRO 6000 Blackwell Max-Q GPUs
+(CUDA 13.5, 8,704 context, 512 cells). Server SHA-256
+`d9c409ff3b8d3eaa1211d301001e4308078c0997cfb66304fdae287ae67838e5`.
+Evidence lives outside the repository in
+`/data/scratch/ifn-sv4.xfzCPpNL`.
+
+The first run (`runa1`, harness `79d8b76`) used the same public RGB
+logo and questions as S-V3. Chat Completions JSON, Messages JSON and
+Chat Completions SSE agreed on all three visible answers. Both count
+endpoints matched the usage reported by generation. Output lengths
+include the terminal token.
+
+| Probe | Input | Output | Answer |
+| --- | ---: | ---: | --- |
+| Name | 540 | 8 | Inkleberry Finn |
+| Hat | 540 | 8 | A straw hat. |
+| Water | 541 | 10 | The character is on water. |
+
+Across these nine requests the admission-to-first-output interval was
+5.82–6.20 s and total server elapsed time was 6.28–6.57 s. A disconnected
+image stream retired as cancelled with cleanup complete. The same text
+prompt (25 in, 32 out) took 0.874 s warm before images and 2.470 s on
+its first replay after disconnect. Subsequent replays took 0.874 and
+0.873 s. The first cold text request took 4.060 s.
+
+The second run (`runa2`, harness `765ae1d`) reproduced all nine answers
+and measured four image-to-text transitions in the order below. Each used
+the same name question and the same three text replays. Times are seconds.
+First output uses server admission as its origin. Total times are client
+wall clock through response read.
+
+| Image stream | First text output | First text total | Next two text totals |
+| --- | ---: | ---: | ---: |
+| Completed | 1.366 | 2.485 | 0.874, 0.872 |
+| Disconnected | 1.366 | 2.503 | 0.875, 0.873 |
+| Disconnected | 1.376 | 2.514 | 0.877, 0.873 |
+| Completed | 1.368 | 2.468 | 0.873, 0.873 |
+
+The first replay slowed down both before and after first output. Queue
+time stayed below 3 ms. Cancellation alone cannot explain this result.
+All text responses and usage matched. Both disconnects retired as cancelled
+after seven tokens. All 29 admitted requests completed cleanup. Both runs
+returned the GPUs to 2 and 26 MiB with no compute processes, unchanged
+service states and passing UUID guards.
+
+The second server log SHA-256 is
+`3e1ea206bfc6605ca5d9dfd6ab7a70e06573214cbde7e5abdc35b2e107d95b15`.
+The client log SHA-256 is
+`6e03ef6e7241d74d88d7d6918ce8fa333bb59a0e92a1257aaee32ca840b12268`.
+
+Keep latency-sensitive text on a separate worker. These observations cover
+one RGB PNG, three prompts, standalone authentication and one hardware
+pair. Isolating the transition cost needs matched long text and image
+prefixes with separate prefill and decode measurements. Broader quality,
+gateway integration, multi-image input and speed parity remain unqualified.
