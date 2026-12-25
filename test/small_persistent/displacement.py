@@ -81,6 +81,15 @@ def groups(path):
         require(next(trace, None) is None, 'trailing trace')
 
 
+def reuse(extra, chart, follow, live):
+    # Count only entries unique to the candidate after prefill and untouched
+    # by chart decode. They must survive to follow-up entry to help directly.
+    idle = extra & ~chart
+    return dict(idle=idle.bit_count(), survived=(idle & live).bit_count(),
+                needed=(idle & live & follow).bit_count(),
+                needed_bytes=payload(idle & live & follow))
+
+
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -95,17 +104,27 @@ def study(root, holdout):
         result = hot_report.load(root)
     require(json.loads((root/'report.json').read_text()) == result, 'report mismatch')
     records = []
-    previous = None
+    previous = pending = None
     for i, batch in enumerate(zip(*(groups(root/name) for name in RUNS), strict=True)):
         (row, control, demand), (_, candidate, _), (_, replay, _) = batch
         for a, b, c in zip(control, candidate, replay, strict=True):
             require(a[:3] == c[:3] and a[4:] == c[4:], 'control residency drift')
             require((a[0], a[2], a[-1]) == (b[0], b[2], b[-1]), 'routing or token drift')
+        if pending is not None:
+            extra, chart, live = pending
+            records[-1]['primer_reuse'] = reuse(extra, chart, demand, live)
+            pending = None
         if row['key'] in ('logo', 'routes') or row['key'].startswith('chart'):
             require(previous is not None, 'missing primer')
             records.append(dict(index=i, key=row['key'], arm=row['arm'],
                                 **compare(control, candidate, previous)))
+            extra = candidate[0][1] & ~control[0][1] & previous & ~control[0][0]
+            chart = 0
+            for step in control[1:]:
+                chart |= step[0]
+            pending = extra, chart, candidate[-1][1]
         previous = demand
+    require(pending is None, 'missing follow-up')
     require(len(records) == (12 if holdout else 18), 'incomplete comparison')
     return dict(traces={name: digest(root/name/'server.log')
                         for name in RUNS}, records=records)

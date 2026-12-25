@@ -2,7 +2,7 @@
 """Small, synthetic cache traces for S-V9 accounting."""
 import unittest
 
-from displacement import compare, partition
+from displacement import compare, partition, reuse
 from retention_report import MX_BYTES, NV_BYTES
 
 
@@ -33,6 +33,11 @@ class Displacement(unittest.TestCase):
         self.assertEqual(result['unused_lost']['neither'], 1)
         self.assertEqual(result['candidate']['initial_bytes'], MX_BYTES)
         self.assertEqual(result['control']['initial_bytes'], NV_BYTES)
+
+    def test_follow_up_must_use_surviving_idle_entries(self):
+        # Exclude an immediate hit, an evicted key and a surviving unused key.
+        result = reuse(15, 1, 11, 13)
+        self.assertEqual(result, dict(idle=3, survived=2, needed=1, needed_bytes=NV_BYTES))
 
     def test_incomplete_or_incomparable(self):
         rows = [step(1, 1), step(2, 2, 1)]
