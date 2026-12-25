@@ -11,7 +11,7 @@
 #include <time.h>
 
 typedef struct {
-    uint64_t ns, uploads, bytes;
+    uint64_t ns, uploads, bytes, clock[2];
 } ifn_trace_sample;
 
 static ifn_trace_sample ifn_sample_worker(const ifn_small_worker *worker) {
@@ -19,10 +19,48 @@ static ifn_trace_sample ifn_sample_worker(const ifn_small_worker *worker) {
     struct timespec t;
     uint64_t ns =
         clock_gettime(CLOCK_MONOTONIC, &t) ? 0 : (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
-    return (ifn_trace_sample){ns, s[0].uploads + s[1].uploads, s[0].bytes + s[1].bytes};
+    return (ifn_trace_sample){
+        ns, s[0].uploads + s[1].uploads, s[0].bytes + s[1].bytes, {s[0].clock, s[1].clock}};
 }
 
-static void ifn_trace_forward(ifn_trace_sample a, ifn_trace_sample b, size_t n, int32_t token) {
+#ifdef IFN_SMALL_RETENTION_TRACE
+/* Each stripe advances its own clock on first use of a layer/expert in a
+ * step. Eviction clears live but leaves the timestamp. Sample after both
+ * stripes join, outside the timed interval. Low nibble is experts 0..3. */
+static void ifn_trace_sets(const ifn_small_worker *worker, const ifn_trace_sample *before) {
+    _Static_assert(IFN_SMALL_EXPERTS % 4 == 0, "packed expert groups");
+
+    enum { digits = IFN_SMALL_LAYERS * IFN_SMALL_EXPERTS / 4 };
+
+    char used[digits + 1], live[digits + 1];
+    size_t index = digits;
+    used[index] = live[index] = 0;
+    for (int l = 0; l < IFN_SMALL_LAYERS; ++l) {
+        for (int e = 0; e < IFN_SMALL_EXPERTS; e += 4) {
+            unsigned demand = 0, resident = 0;
+            for (int j = 0; j < 4; ++j) {
+                unsigned g = j & 1;
+                const ifn_stripe *s = &worker->engine.stripe[g];
+                if (s->stamp[l][e + j] > before->clock[g])
+                    demand |= 1u << j;
+                if (s->live[l][e + j])
+                    resident |= 1u << j;
+            }
+            --index;
+            used[index] = "0123456789abcdef"[demand];
+            live[index] = "0123456789abcdef"[resident];
+        }
+    }
+    fprintf(stderr, "sv6 %s %s\n", used, live);
+}
+#endif
+
+static void ifn_trace_forward(const ifn_small_worker *worker, ifn_trace_sample a, size_t n,
+                              int32_t token) {
+    ifn_trace_sample b = ifn_sample_worker(worker);
+#ifdef IFN_SMALL_RETENTION_TRACE
+    ifn_trace_sets(worker, &a);
+#endif
     if (a.ns && b.ns > a.ns)
         fprintf(stderr, "sv5 %zu %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRId32 "\n", n, b.ns - a.ns,
                 b.uploads - a.uploads, b.bytes - a.bytes, token);
@@ -33,7 +71,7 @@ ifn_status ifn_small_worker_step(ifn_small_worker *worker, const int32_t *ids, s
     ifn_trace_sample a = ifn_sample_worker(worker);
     ifn_status rc = ifn_untraced_step(worker, ids, n, out, cancelled, context);
     if (!rc)
-        ifn_trace_forward(a, ifn_sample_worker(worker), n, *out);
+        ifn_trace_forward(worker, a, n, *out);
     return rc;
 }
 
@@ -43,6 +81,6 @@ ifn_status ifn_small_worker_image(ifn_small_worker *worker, const int32_t *ids, 
     ifn_trace_sample a = ifn_sample_worker(worker);
     ifn_status rc = ifn_untraced_image(worker, ids, n, image, staging, out, cancelled, context);
     if (!rc)
-        ifn_trace_forward(a, ifn_sample_worker(worker), n, *out);
+        ifn_trace_forward(worker, a, n, *out);
     return rc;
 }
