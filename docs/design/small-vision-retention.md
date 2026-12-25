@@ -7,6 +7,8 @@ tested a partial fix that still missed the decode gate. [S-V11](#s-v11-results)
 reproduced the native cache behavior offline and screened three alternatives.
 [S-V12](#s-v12-native-zero-cap) confirmed that zero inherited credit for
 absent experts improved pair time but slowed decode on both flagged charts.
+[S-V13](#s-v13-selective-inheritance) selected a four-use minimum for
+native testing based on offline transfer estimates.
 
 ## S-V7 question and decision rule
 
@@ -715,3 +717,97 @@ Evidence is under `/data/scratch/ifn-sv12.jU7sK2Jj` on rtx-85b4.
 | Cap 0 diagnostic provider | `d481803172d0c304f7dce929526af52f1aa14d7039c4974421b68dbcd0cea636` |
 | Chart inputs | `c5e5e00c093ae68cff9de417cf4989a983662dad688f2520d125a5a1b73dd789` |
 | Comparison (`report.json`) | `543d6ebafe015e06cc19fcc29b2041700fd094a98014ba8ff8b1327076c11992` |
+
+## S-V13 selective inheritance
+
+**Keep the default.** Screen a four-use minimum next in a guarded native
+comparison. The result below measures simulated expert transfers under
+fixed routing. It establishes neither latency nor numerical equivalence
+for a new worker. No worker, model settings or GPU services changed.
+
+The CPU replay on rtx-85b4 consumed the S-V11 ordered picks and the
+corresponding first 42 chart and 56 short requests from S-V12. It
+included the startup probe, preserved request order and excluded the
+36 additional S-V12 requests without ordered picks. It verified the
+frozen report and capture hashes, token and routing agreement, and
+native residency, upload counts and bytes for default and cap 0 on all
+4,536 HTTP forward calls per policy. The two chart arms reuse each
+chart. They do not provide independent images.
+
+### Where cap 0 displaced decode experts
+
+For each chart, clone the complete cap 0 cache just before prefill and
+disable inherited credit in the clone. Compare the first decode demand
+against the two post-prefill resident sets. Then compare actual misses
+at each decode step, including evictions during the step. On charts 1
+and 3 the same-entry comparison and the independent default replay
+agreed on all recorded differences in both arms.
+
+| Per presentation | Chart 1 | Chart 3 |
+| --- | ---: | ---: |
+| Extra residents after prefill | 1,494 | 1,374 |
+| Of those, used just 1–3 times in the prompt | 815 | 760 |
+| First-step demand lost / gained at prefill exit | 36 / 28 | 33 / 26 |
+| First-step uploads added / saved | 38 / 28 | 34 / 26 |
+| All four decode steps, uploads added / saved | 117 / 102 | 104 / 88 |
+
+Every extra resident had inherited credit and a zero prompt seed
+(1–15 uses). Of the extra residents used just 1–3 times, only six on
+chart 1 and eight on chart 3 were needed at the first step. The raw
+report records expert IDs as `384 * layer + expert`. The `inherited`
+rows contain ID, prompt count, seed, inherited value and first-step
+demand. The `ticks` arrays identify added and saved uploads. Pool
+differences do not establish a unique pairing of a survivor and a victim.
+
+### Offline screen
+
+The first pass at `a246c92` tested three changes independently against
+cap 0. Limit inherited credit to 3, require a positive prompt seed
+(at least 16 picks), or apply credit only to residents surviving prefill.
+The second pass at `fe68c50` added a minimum of four picks based on
+the low-use population above. It reproduced every earlier record and
+summary exactly after removing the new policy. The four-use result is
+exploratory because the same charts informed and evaluated that choice.
+
+All variants keep the 128-position threshold, live-only half score,
+pool capacities, layer protection and victim selection. The four-use
+rule allows inherited credit for a resident with at least four picks
+in its layer on the current prompt. Otherwise use the ordinary prompt
+seed. No future decode information enters the decision.
+
+| Rule | Chart decode uploads, 12 trials | Chart 1 decode bytes | Chart 3 decode bytes | Repeat pair bytes | New-topic pair bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 3,760 | — | — | — | — |
+| Cap 0 | 3,798 | +5.15% | +7.05% | −4.15% | −3.72% |
+| Used cap 3 | 3,764 | +3.61% | +6.02% | −4.44% | −4.03% |
+| Positive seed | 3,760 | 0% | 0% | 0% | 0% |
+| After prefill | 3,752 | +0.28% | −0.56% | −0.58% | −0.61% |
+| Four uses | 3,404 | −5.95% | −2.61% | −2.00% | −2.02% |
+
+Pair changes are medians of six matched payload differences in percent
+relative to default, excluding primers. Four uses reduced decode bytes
+on all six charts and saved an average 5.073 / 4.970 GiB per repeat /
+new-topic chart pair. At the historical 107.1 GiB/s that is about
+47 / 46 ms of transfer before staging and overlap. Short pair medians
+were −2.40% for logo and repeat, −2.01% for text routes and repeat,
+and −1.90% for logo and new topic. Across all requests the largest
+prefill increase was 0.04% on the warm essay. The largest decode
+increase was 1.17% on the 8,192 + 512 window. Time that window and
+the two flagged charts explicitly, and include unseen images before
+considering promotion.
+
+Run with Python 3.12 from the repository root using the private evidence
+directories above. Keep the output private with the source traces.
+
+```sh
+umask 077
+CUDA_VISIBLE_DEVICES="" python3 -B test/small_persistent/vision_screen.py \
+    "$SV11" "$SV12" >"$OUT/final.json"
+```
+
+Evidence on rtx-85b4 is under `/data/scratch/ifn-sv13.1htVjJ2K`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| First pass (`screen.json`) | `9221489e19cbcf1ca7810110586c4d99cf36d59ca216586f988884852d5974be` |
+| Second pass (`final.json`) | `6cd32b1b1a549963cd604fb22e66c283103160ce00d62568bc775abd4d528f71` |

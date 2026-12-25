@@ -6991,3 +6991,12 @@ S-V11 transfer forecast. Follow-up prefill improved enough to shorten
 all measured pairs. Chart 1 and chart 3 decoded more slowly in every
 extra trial against both controls, exceeding the median regression
 limit. Keep zero cap diagnostic and the production default unchanged.
+
+## S-V13 selective inheritance
+
+[Offline replay](small-vision-retention.md#s-v13-selective-inheritance)
+identified zero-seed experts occupying slots needed at chart decode.
+Requiring four prompt picks for inherited credit reduced predicted
+chart decode uploads from 3,760 to 3,404 across 12 trials. Full-window
+decode payload increased 1.17%. Keep the default pending matched native
+timings, quality checks and independent image fixtures.
