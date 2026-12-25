@@ -55,13 +55,13 @@ def compare(runs, arms=ARMS, plan=None):
     return report
 
 
-def load(root, comparator=compare):
+def load(root, comparator=compare, names=RUNS):
     require((root/'complete').is_file() and (root/'exit-status').read_text().strip() == '0',
             'unsuccessful bracket')
     require((root/'services.before').read_bytes() == (root/'services.after').read_bytes(),
             'service state changed')
     configs, runs = [], []
-    for name in RUNS:
+    for name in names:
         path = root/name
         config = json.loads((path/'config.json').read_text())
         require(config['name'] == name and (path/'complete').is_file(), 'incomplete run')

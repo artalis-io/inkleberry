@@ -154,15 +154,15 @@ def exercise(call, out):
     return responses
 
 
-def report(root):
+def report(root, names=RUNS):
     def compare(runs):
-        plans = [plan(root/name) for name in RUNS]
-        inputs = [(root/name/'inputs.json').read_bytes() for name in RUNS]
+        plans = [plan(root/name) for name in names]
+        inputs = [(root/name/'inputs.json').read_bytes() for name in names]
         require(inputs[0] == inputs[1] == inputs[2] and plans[0] == plans[1] == plans[2], 'input drift')
         manifest = json.loads(inputs[0])
         require(set(manifest) == {key for _, key, _ in sequence()}, 'fixture set')
         failures, stress, references = {}, {}, {}
-        for name, run_rows, order in zip(RUNS, runs, plans):
+        for name, run_rows, order in zip(names, runs, plans):
             require(len(order) == len(run_rows), 'incomplete run')
             answers = json.loads((root/name/'answers.json').read_text())
             failures[name] = [row['key'] for row in answers if not row['passed']]
@@ -183,7 +183,7 @@ def report(root):
         end = next(i for i, row in enumerate(order) if row[0] == 'stress')
         return dict(failures=failures, stress=stress, timing=hot_report.compare(
             [rows[:end] for rows in runs], ARMS, order[:end]))
-    return hot_report.load(root, compare)
+    return hot_report.load(root, compare, names)
 
 
 if __name__ == '__main__':

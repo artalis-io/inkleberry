@@ -19,6 +19,7 @@ TOPICS = ('volcanoes', 'medieval trade', 'database indexes', 'photosynthesis',
           'orchestral music', 'the history of navigation')
 ARMS = ('logo', 'routes', 'unrelated')
 RUNS = ('control1', 'candidate', 'control2')
+HOT_RUNS = ('hot1', 'candidate', 'hot2')
 
 
 def schedule():
@@ -138,15 +139,20 @@ def analyze(path, responses, plan=None):
     return samples
 
 
-def run(server, model, directory, control, candidate, *, study=None):
+def run(server, model, directory, control, candidate, capped=None, *, study=None):
     root = Path(directory)
     reference = None
-    for name in RUNS:
+    order = RUNS if capped is None else ('hot1', *RUNS, 'hot2')
+    for name in order:
         out = root/name
         out.mkdir()
-        provider = candidate if name == 'candidate' else control
+        provider, policy = control, 'default'
+        if name.startswith('hot') or (name == 'candidate' and capped is None):
+            provider, policy = candidate, 'half-score'
+        elif name == 'candidate':
+            provider, policy = capped, 'absent-cap-3'
         config = dict(name=name, provider=hashlib.sha256(Path(provider).read_bytes()).hexdigest(),
-                      context=8704, policy='half-score' if name == 'candidate' else 'default')
+                      context=8704, policy=policy)
         (out/'config.json').write_text(json.dumps(config))
         responses = []
 

@@ -9,7 +9,7 @@ ulimit -c 0
 bin=$(realpath "$1")
 out=$(realpath "$2")
 [[ ! -e $out/before && ! -e $out/complete ]]
-if [[ $# == 5 && ( $3 == --hot-study || $3 == --holdout ) ]]; then
+if [[ ( $# == 5 || $# == 6 ) && ( $3 == --hot-study || $3 == --holdout ) ]]; then
     driver=http_hot.py
     if [[ $3 == --holdout ]]; then
         driver=http_holdout.py
@@ -20,6 +20,11 @@ if [[ $# == 5 && ( $3 == --hot-study || $3 == --holdout ) ]]; then
     sha256sum "$server" "$bin"/lib/*.so "$hot"/lib/*.so logo-small.png >"$out/build.sha256"
     command=(python3 -B "test/small_persistent/$driver" "$server" "$MODEL" "$out"
              "$bin/lib/libinkleberry-small-retention.so" "$hot/lib/libinkleberry-small-hot.so")
+    if [[ $# == 6 ]]; then
+        capped=$(realpath "$6")
+        sha256sum "$capped"/lib/*.so >>"$out/build.sha256"
+        command+=("$capped/lib/libinkleberry-small-cap.so")
+    fi
 elif [[ $# == 5 && $3 == --retention ]]; then
     server=$(realpath "$4")
     [[ -f $5/suite.json ]]
