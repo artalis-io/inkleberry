@@ -58,7 +58,9 @@ def compare(control, candidate, primer):
     require(lost['count'] - saved['count'] == trial['initial'] - baseline['initial']
             and lost['bytes'] - saved['bytes'] == trial['initial_bytes'] - baseline['initial_bytes'],
             'displacement accounting')
-    return dict(control=baseline, candidate=trial, lost=lost, saved=saved)
+    return dict(control=baseline, candidate=trial, lost=lost, saved=saved,
+                unused_lost=classify(before & ~after & ~used, prompt, primer),
+                unused_saved=classify(after & ~before & ~used, prompt, primer))
 
 
 def groups(path):
