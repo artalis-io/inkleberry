@@ -182,7 +182,7 @@ def report(root, names=RUNS):
                     require(row['n'] == (8192 if key == 'window' else NEEDLES[key][0]), 'context')
         end = next(i for i, row in enumerate(order) if row[0] == 'stress')
         return dict(failures=failures, stress=stress, timing=hot_report.compare(
-            [rows[:end] for rows in runs], ARMS, order[:end]))
+            [rows[:end] for rows in runs], ARMS, order[:end], names))
     return hot_report.load(root, compare, names)
 
 

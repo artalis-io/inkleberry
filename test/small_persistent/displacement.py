@@ -103,9 +103,13 @@ def study(root, holdout):
     else:
         result = hot_report.load(root)
     require(json.loads((root/'report.json').read_text()) == result, 'report mismatch')
+    return attribution(root, holdout)
+
+
+def attribution(root, holdout, names=RUNS):
     records = []
     previous = pending = None
-    for i, batch in enumerate(zip(*(groups(root/name) for name in RUNS), strict=True)):
+    for i, batch in enumerate(zip(*(groups(root/name) for name in names), strict=True)):
         (row, control, demand), (_, candidate, _), (_, replay, _) = batch
         for a, b, c in zip(control, candidate, replay, strict=True):
             require(a[:3] == c[:3] and a[4:] == c[4:], 'control residency drift')
@@ -127,7 +131,7 @@ def study(root, holdout):
     require(pending is None, 'missing follow-up')
     require(len(records) == (12 if holdout else 18), 'incomplete comparison')
     return dict(traces={name: digest(root/name/'server.log')
-                        for name in RUNS}, records=records)
+                        for name in names}, records=records)
 
 
 if __name__ == '__main__':

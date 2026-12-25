@@ -34,7 +34,7 @@ def distribution(values):
     return [median(values), min(values), max(values)]
 
 
-def compare(runs, arms=ARMS, plan=None):
+def compare(runs, arms=ARMS, plan=None, names=RUNS):
     require(len(runs) == 3, 'missing control')
     signatures = [[(r['n'], r['signature']) for r in run] for run in runs]
     require(signatures[0] == signatures[1] == signatures[2], 'inconsistent outputs or routing')
@@ -45,11 +45,11 @@ def compare(runs, arms=ARMS, plan=None):
         for key in trials[0][arm][0]:
             values = [[r[key] for r in t[arm]] for t in trials]
             require(all(len(v) == 6 for v in values), 'incomplete trials')
-            stats = {name: distribution(v) for name, v in zip(RUNS, values)}
+            stats = {name: distribution(v) for name, v in zip(names, values)}
             if key.endswith('_ms'):
                 require(all(x > 0 for sample in values for x in sample), 'missing timing')
                 for i in (0, 2):
-                    stats['delta_pct_'+RUNS[i]] = distribution(
+                    stats['delta_pct_'+names[i]] = distribution(
                         [100*(b/a-1) for a, b in zip(values[i], values[1])])
             report[arm][key] = stats
     return report
