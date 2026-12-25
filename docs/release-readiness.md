@@ -1,27 +1,26 @@
 # Release readiness and qualification matrix
 
-Evidence index reviewed **9 December 2026**. This describes recorded runs, not a
-blanket qualification of every commit, context or profile. Follow each receipt
-for exact source, model/tokenizer, compiler, driver, KV precision, graph policy,
-sampling parameters and artifact hashes. A current release candidate must match
-those inputs or receive appropriate requalification. `VERSION` is `0.3.0`. The
-[v0.3.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.3.0)
-records current artifacts and build/package qualification. v0.2.0 load/recovery and
-v0.1.0 singleton results retain their historical scope.
+Reviewed 25 December 2026. Match the revision, artifacts, platform,
+checkpoint and execution profile to the linked results. A build check
+establishes packaging and linkage. Native output, latency and recovery
+each require their own measurements.
 
-**Current position:** controlled single-model RTX deployment is the strongest
-candidate. GB10 has substantial native/HTTP evidence, with separate numerical and
-operational limits. Windows/Ampere remains experimental. Keep AR as the default.
-Inkleberry owns execution fidelity, resource management, cancellation, cache
-correctness and error reporting. Model capabilities, harness task success and host
-recovery are separate responsibilities. Engine-induced numerical or behavioral
-regressions remain part of engine validation.
+## Current scope
+
+| Configuration | Evidence and limits |
+| --- | --- |
+| Mini v0.5.0 | [Release notes](release-notes-v050.md) and [qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.5.0/qualification.json) cover the Linux packages. The release includes Messages and Chat Completions. The [source tree transport](serving-transport.md) has since advanced to Keel 3.6.9. |
+| Mini text | Default latency AR. Use the dated RTX batching and endurance results below for the corresponding profiles. Windows/Ampere remains experimental. |
+| Mini images | [Native 4K screenshots](serving-vision.md#native-4k-uhd) on RTX and GB10 use an explicit cell budget. Review [mixed-worker latency](serving-vision.md#keep-interactive-text-responsive) before sharing a worker. |
+| Small text | [Isolated dual-GPU pilot](performance/small-decode/small-pilot.md) built from source. Both [gateway runs](performance/small-decode/provider-gateway.md) completed eight hours and missed the 250 ms p95 stream gap objective. Fleet integration remains open. |
+| Small images | [Separate singleton build](serving-vision.md#small-singleton-pilot). [S-V8](design/small-vision-retention.md#s-v8-result) demonstrated diagnostic full-window replay. The candidate retention policy failed the decode regression gate. Sustained vision endurance remains open. |
+
+Use the [Mini checklist](mini-release-checklist.md) for a new build.
+The older release sections below preserve the scope of their original runs.
 
 ## Batched speculation and gateway integration — v0.3.0
 
-[Release notes](release-notes-v030.md) and [checklist](mini-release-checklist.md)
-separate current build/package validation from historical model-backed evidence.
-The current tag does not inherit a fresh eight-hour run or native HS deployment pass.
+[v0.3.0 release notes](release-notes-v030.md) describe this milestone.
 
 | Feature / boundary | Evidence | Disposition |
 | --- | --- | --- |
@@ -30,7 +29,7 @@ The current tag does not inherit a fresh eight-hour run or native HS deployment 
 | Canonical tokenizer and clients | [Client/gateway receipt](validation/client-gateway-2026-12-08.md) | Native tokenizer/chat/tool parity and direct client results retain the linked pins. |
 | Gateway-managed mode | [Isolated qualification](validation/gateway-managed-2026-12-08.md) | 15 actual-HS/extracted-server protocol checks and 14 Linux composition tests passed with a CPU provider double. Native HS deployment remains pending in HS. |
 | HTTP failure/flush/tick fixes | PR #120, then green full CI and actual-socket regressions in PR #121 | Later runtime changes; not an extension of the earlier soak. |
-| Exact release packages | [v0.3.0 qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.3.0/qualification.json) | Current source/build/CI/extracted-package checks; native execution is marked separately. No production service or rollout changes. |
+| Exact release packages | [v0.3.0 qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.3.0/qualification.json) | v0.3.0 source/build/CI/extracted-package checks; native execution is marked separately. No production service or rollout changes. |
 
 ## Mini batching — v0.2.0
 
@@ -46,9 +45,9 @@ See the [release checklist](mini-release-checklist.md) and [v0.2.0 notes](releas
 | HTTP throughput, cancellation and output isolation | [Fixed cohorts](validation/fixed-cohort-http-2026-12-05.md), [independent completion](validation/http-independent-completion-2026-12-05.md) | Opt-in greedy grouped MMA; retain the recorded strict JSON baseline failure. |
 | FIFO lane refill and bounded prompt admission | [HTTP refill](validation/http-lane-refill-2026-12-05.md), [HTTP prefill](validation/http-prefill-2026-12-06.md) | Refill is opt-in. Slices default on only with throughput/refill; <=2048 tokens per operation is not a wall-clock bound. |
 | Composed shutdown and stale-generation protocols | [Continuous lifecycle](formal-continuous-lifecycle.md) | Bounded source-pinned protocol evidence complements runtime tests; no CUDA arithmetic proof. |
-| Current mixed-cohort eight-hour endurance | Two historical failures; corrected runtime merge `bbc84e8b659a8cee31d60fb33ff205cc5737a681`, qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` | **Passed (scoped):** corrected run completed 28,880.814 s with 7,146 admitted/retired, 340 correctly classified deadlines and zero drops. [Receipt](validation/cohort-endurance-2026-12-07.md). Both prior failures remain preserved. [Timeline and remaining gates](mini-release-checklist.md#endurance-and-revision-reconciliation); do not substitute historical singleton endurance. |
+| Corrected mixed-cohort eight-hour endurance | Two historical failures; corrected runtime merge `bbc84e8b659a8cee31d60fb33ff205cc5737a681`, qualifier `4eb55bfff716bed7c874f14de6a8af52dd7f5199` | **Passed (scoped):** corrected run completed 28,880.814 s with 7,146 admitted/retired, 340 correctly classified deadlines and zero drops. [Receipt](validation/cohort-endurance-2026-12-07.md). Both prior failures remain preserved. [Timeline and remaining gates](mini-release-checklist.md#endurance-and-revision-reconciliation); do not substitute historical singleton endurance. |
 | Fixed-cohort MTP1 eight-hour HTTP | Harness `d0450c943480bb86242e01e085c2e0c0ef7f571e`, runtime base `23eecb546a0ae92c0f834abe8b33be0f53e1e98d` | **Passed (scoped):** 28,845.527 measured seconds, 11,007 admitted/retired, 579 active cancellations, 579 deadlines and zero drops. Fresh independent regrade and vLLM restoration passed. [Receipt](validation/mtp-fixed-soak-2026-12-08.md). Fixed B2 only; later PR #120 fixes are not retroactively covered. |
-| Subsequent request capability and completion-ID fixes | [C audit and resolution](audits/2026-12-06-c-audit.md), merged [PR #108](https://github.com/artalis-io/inkleberry/pull/108), merge `ca7e4610c33a9b9ff016af53744d84d846de457e` | Host/HTTP regressions and CI are separate evidence; original soak predates these fixes, current rerun includes them. |
+| Subsequent request capability and completion-ID fixes | [C audit and resolution](audits/2026-12-06-c-audit.md), merged [PR #108](https://github.com/artalis-io/inkleberry/pull/108), merge `ca7e4610c33a9b9ff016af53744d84d846de457e` | Host/HTTP regressions and CI are separate evidence; original soak predates these fixes, the corrected rerun includes them. |
 | Logger and transport timer fixes | [Logger protocol](formal-logger.md), [timer ordering](deadline-timer-ordering.md), [executed timing checks](validation/deadline-timer-ordering-2026-12-07.json) | CPU/socket, ASan/UBSan, TSan and scoped TLA+/Lean passes; corrected integrated endurance also passed for the linked source/configuration. |
 | Released artifact and capacity envelope | [Release qualification](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json) | Use the exact artifact hashes, measured workload/configuration and scoped recovery results in the release record. CPU CI and older results do not extend this envelope. |
 

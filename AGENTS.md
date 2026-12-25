@@ -2,9 +2,10 @@
 
 Inkleberry Finn is a C11 inference library and native CUDA server.
 Inkling-2-Mini ships in the Linux packages. Inkling-2-Small is an
-experimental text provider built from source for an isolated dual-GPU
-pilot. Both implement the versioned C inference ABI. Preserve explicit
-ownership, small typed interfaces, generated amalgamation and installed
+experimental provider for an isolated dual-GPU pilot. Paired text and
+singleton vision use separate source builds. Both models implement the
+versioned C inference ABI. Preserve explicit ownership, small typed
+interfaces, generated amalgamation and installed
 consumer tests. Keep the two models’ resource budgets independent.
 
 ## Read first
@@ -29,6 +30,7 @@ new configuration automatically. Qualification/diagnostic Make rules live in
 | `include/ifn*.h` | Public API, types and ownership contracts |
 | `include/serving/`, `src/serving/` | Optional lifecycle/protocol/transport/model-tool boundaries |
 | `src/core/`, `src/platform/`, `src/model/` | Shared host mechanisms, OS adapters and model/input policy |
+| `src/cpu/` | CPU primitives and reference decoder assembly |
 | `src/engine/`, `src/infer/` | Native execution and versioned provider implementation |
 | `src/cuda/` | Checked adapters around the retained native implementation |
 | `cuda/` | Namespace-adapted CUDA C++20 kernels and bridge |
@@ -92,11 +94,18 @@ test both models when shared primitives or serving code change.
   Isolate KV, convolution history and request state. Charge shared storage
   once, both histories separately and pinned staging against host and pin
   budgets. Reserve both GPUs before loading.
-- Small exposes batch and ticketed refill (extensions 3 and 6). Validate
-  ticket generation and slot on retirement. An initial peer may emit before
+- The `throughput` and `interactive` text builds expose batch and ticketed
+  refill (extensions 3 and 6). Validate ticket generation and slot on
+  retirement. An initial peer may emit before
   begin returns in the opt-in build. Hold callback contexts and attachments
   through cleanup. A terminal device failure poisons the worker. Stop
   admission, reap the process and verify both devices before replacement.
+- Build [Small vision](docs/design/small-vision-contract.md#s-v3-singleton-provider)
+  in a separate prefix. It exposes extension 8 and omits batch and refill.
+  Use the [`small-vision` startup contract](docs/serving-vision.md#small-singleton-pilot)
+  with its own fingerprint and one image up to 512 cells. Preserve the
+  singleton latency policy. Keep [retention experiments](docs/design/small-vision-retention.md#s-v8-result)
+  in the qualification harness.
 - Keep the original NVFP4/MXFP8 checkpoint, FP32 fallback, goldens and
   [accelerated contract](docs/performance/small-decode/accelerated-numerical-contract.md).
   `small-bf16-nvfp4x4-review-v1` requires both independent arithmetic
@@ -104,7 +113,7 @@ test both models when shared primitives or serving code change.
   Near ties can change expert selection or greedy output.
 - The [same source-built host](README.md#switch-models-at-startup) selects
   the provider at startup. Drain and replace the process to switch models.
-  Keep Small on the explicit two-layer throughput pilot default. Initial
+  Keep the Small text pilot on two-layer throughput by default. Initial
   interleaving is opt-in. Preserve the private namespace for gateway mode.
   [Fleet registration and recovery](docs/performance/small-decode/hs-integration-handover.md)
   belong to Herding Sparks.

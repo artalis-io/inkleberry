@@ -41,18 +41,24 @@ profile. An HTTP request cannot switch weights.
   NVFP4/MXFP8 checkpoint spans 363 GiB. Keep GPU expert caches warm across
   requests and histories private. Preserve the FP32 controls and
   [accelerated arithmetic contract](docs/performance/small-decode/accelerated-numerical-contract.md).
-- **Serving.** The positional `small` profile serves `inkling-small` as
+- **Text serving.** The positional `small` profile serves `inkling-small` as
   greedy text with streaming, cancellation and ticketed slot refill.
   Default context is 8,192, configurable to 8,704 with separate 8,192
   input and 512 output caps. Vision, tools, prefix reuse and caller-driven
   prefill slicing are disabled. Single-request speculative benchmarks
   describe the research driver.
-- **Schedules.** Select `pair-interleave 2` explicitly for the pilot default
-  or `pair-interleave-start` for interactive use. Both require HTTP
+- **Text builds.** Select `throughput` for the two-layer pilot default
+  or `interactive` for initial interleaving. See the [build commands](experimental/small/README.md). Both require HTTP
   `throughput`, refill enabled and `INKLEBERRY_SERVE_PREFILL_SLICES=0`.
   The provider interleaves work at joined layer boundaries. The interactive
   build can emit peer tokens during initial admission. Keep scheduling
   and kernels frozen unless a reproducible defect requires a change.
+- **Vision.** Install `vision` separately and start the host with
+  [`small-vision`](docs/serving-vision.md#small-singleton-pilot). Use its own
+  aggregate fingerprint, latency policy and one image up to 512 cells.
+  The alias stays `inkling-small`. No batch, refill, slicing, tools or
+  prefix reuse. Keep [diagnostic retention](docs/design/small-vision-retention.md#s-v8-result)
+  out of deployment builds.
 - **Operations.** Follow the [pilot runbook](docs/performance/small-decode/small-pilot.md).
   Reserve and check both GPUs. Replace a poisoned worker before serving
   again. Gateway-managed mode requires a trusted private network namespace.
@@ -77,20 +83,11 @@ profile. An HTTP request cannot switch weights.
 
 ## Qualification
 
-Use dated evidence with the exact source revision, checkpoint, numerical
-profile, platform, and package. The [Small gateway runs](docs/performance/small-decode/provider-gateway.md)
-retired all 6,844 throughput and 6,810 interactive admissions in separate
-eight-hour tests. Both missed the 250 ms p95 maximum stream gap objective
-at 495 and 277 ms respectively. Report those separately from native decode
-rates and Mini results.
-
-For Mini, Linux AMD64 RTX PRO 6000 (`sm_120a`) has
-singleton and B=2 serving evidence, including a fixed-cohort MTP1 eight-hour
-soak. AMD64 RTX and Linux ARM64 DGX Spark GB10 (`sm_121a`) both passed all six
-native 4K screenshot cases on the pinned vision run. The two-Spark isolated
-vision/text trial is evidence for separate GPUs. The v0.5.0 archives have
-separate build, linkage, and extracted-configuration checks.
-[Release evidence](docs/release-notes-v050.md) · [Readiness matrix](docs/release-readiness.md)
+Record the exact revision, checkpoint, numerical profile, platform and
+package. Check the [readiness matrix](docs/release-readiness.md) for
+dated results and open limits. Keep [Small text gateway evidence](docs/performance/small-decode/provider-gateway.md)
+separate from [singleton vision](docs/design/small-vision-contract.md)
+and [Mini package checks](docs/release-notes-v050.md).
 
 Run relevant checks from AGENTS.md, including installed C/C++ consumers when
 changing public contracts. Host tests and compiler checks cover their stated

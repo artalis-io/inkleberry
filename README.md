@@ -13,10 +13,10 @@ engine that fits your hardware and application.
 | Model | Where to start | Tested hardware |
 | --- | --- | --- |
 | **Inkling-2-Mini** | [Packaged Linux server](#quickstart) or [embedded C provider](#embed-in-your-application). Text, tools and image input. | RTX PRO 6000 Blackwell Max-Q or DGX Spark GB10 |
-| **Inkling-2-Small** | [Experimental text pilot](#small-text-pilot). A persistent provider built from source, with streaming, cancellation and slot reuse. | Two 96 GB RTX PRO 6000 Blackwell Max-Q GPUs and 512 GB host RAM on Linux x86-64 |
+| **Inkling-2-Small** | [Two text streams](#small-text-pilot) or [one image request at a time](#small-vision-pilot). Separate experimental builds from source. | Two 96 GB RTX PRO 6000 Blackwell Max-Q GPUs and 512 GB host RAM on Linux x86-64 |
 
 [Download Mini v0.5.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0) ·
-[Switch models](#switch-models-at-startup) · [Vision](#ask-about-a-screenshot) · [Benchmarks](#measured-performance) ·
+[Switch models](#switch-models-at-startup) · [Mini vision](#ask-about-a-screenshot) · [Benchmarks](#measured-performance) ·
 [Small pilot runbook](docs/performance/small-decode/small-pilot.md) ·
 [C SDK](#embed-in-your-application)
 
@@ -31,7 +31,7 @@ engine that fits your hardware and application.
 The OpenAI Chat Completions and Anthropic Messages APIs provide streamed and collected responses, tool calls,
 canonical token counting, readiness, and metrics. The packaged Mini server supports standalone API-key
 authentication and an explicit gateway-managed loopback mode for colocated
-Herding Sparks deployments. [HTTP API and limits](docs/serving-transport.md) ·
+Herding Sparks deployments. [HTTP endpoints](docs/serving-contract.md#http-endpoints) · [Limits](docs/serving-operations.md) ·
 [Anthropic Messages](docs/anthropic-messages.md) ·
 [Serving profiles](docs/fixed-cohort-serving.md) ·
 [Gateway mode](docs/gateway-managed-serving.md)
@@ -102,7 +102,8 @@ text users need low latency. [Vision request examples, limits, and Pi setup](doc
 
 One source-built `inkleberry-serve` binary runs either model. Its positional
 arguments are the checkpoint directory, provider library, port and profile.
-Choose **one** of these standalone launches in a clean shell. Export
+These examples start text workers. For images, see [Mini](#ask-about-a-screenshot)
+or [Small](#small-vision-pilot). Choose one launch in a clean shell. Export
 `INKLEBERRY_API_KEY` privately for the positional CLI, supply the verified
 digests for that model and export `CUDA_VISIBLE_DEVICES` to the reserved GPU
 for Mini or the ordered pair for Small.
@@ -115,7 +116,7 @@ INKLEBERRY_WEIGHTS_SHA256="$MINI_WEIGHTS_SHA256" \
 ```
 
 ```sh
-# Small · two GPUs · HTTP model "inkling-small"
+# Small text · two GPUs · HTTP model "inkling-small"
 INKLEBERRY_TOKENIZER_SHA256="$SMALL_TOKENIZER_SHA256" \
 INKLEBERRY_WEIGHTS_SHA256="$SMALL_FINGERPRINT" \
 INKLEBERRY_SERVE_POLICY=throughput INKLEBERRY_SERVE_COHORT_WAIT_MS=100 \
@@ -123,7 +124,7 @@ INKLEBERRY_SERVE_REFILL=1 INKLEBERRY_SERVE_PREFILL_SLICES=0 \
 .build/inkleberry-serve "$SMALL_MODEL" ./s2/lib/libinkleberry-small.so 8080 small
 ```
 
-Small checks the [aggregate checkpoint fingerprint](docs/performance/small-decode/provider-interleave.md#experimental-http-refill)
+Small text checks the [aggregate checkpoint fingerprint](docs/performance/small-decode/provider-interleave.md#experimental-http-refill)
 across its pinned files. The examples assume the matching provider builds
 are already installed at the shown paths. The packaged Mini `--serve`
 command uses a credential file for standalone access. Positional Mini
@@ -169,11 +170,23 @@ replay exercises, including time spent on abandoned work.
 
 The pilot supports greedy text generation with up to 8,192 input tokens
 and 512 generated tokens per request within the configured context.
-For one inline image, Small has a separate experimental
-[singleton HTTP profile](docs/serving-vision.md#small-singleton-pilot) and
-[direct C ABI](docs/design/small-vision-contract.md#s-v3-singleton-provider).
-Use Mini for tool calls, two-image comparison or packaged serving.
-[HS integration handover](docs/performance/small-decode/hs-integration-handover.md)
+See the [HS integration handover](docs/performance/small-decode/hs-integration-handover.md)
+for the remaining deployment work.
+
+## Small vision pilot
+
+Build the separate `vision` provider and start the host with
+[`small-vision` and its checkpoint fingerprint](docs/serving-vision.md#small-singleton-pilot).
+Use the same two GPUs and HTTP alias `inkling-small`. One request can
+include one inline PNG or JPEG and text in a single user turn. The
+worker returns greedy text. Up to 512 image cells count against the
+8,192-token input limit. Select a context of 8,704 to allow the full
+input plus 512 output tokens. [Direct C API](docs/design/small-vision-contract.md#s-v3-singleton-provider)
+
+The vision worker runs one request at a time. Use Mini for tool calls,
+two-image comparison, native 4K screenshots or packaged serving.
+[Small vision measurements](docs/design/small-vision-contract.md#s-v5-transition-and-quality-measurements)
+show that the next text request can pay for expert reloads.
 
 ## Measured performance
 

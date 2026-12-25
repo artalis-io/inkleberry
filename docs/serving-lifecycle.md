@@ -17,6 +17,9 @@ limits. Lack of capability fails before admission.
 
 ## Ownership and scheduling
 
+These steps describe singleton dispatch. For two requests under one
+execution owner see [cohort serving](fixed-cohort-serving.md).
+
 1. Configure an injected aligned allocator, thread-safe monotonic clock and bounded
    nonblocking notification hook. This core does not choose resource defaults.
 2. Construct an immutable **owned** envelope: every input/message/stop/extension span
@@ -35,8 +38,10 @@ limits. Lack of capability fails before admission.
 
 Completed-but-draining jobs remain charged to their principal and global registry.
 A new generation ID is assigned on every admission; stale IDs cannot affect a
-reused slot. Empty cross-request cache scopes are mandatory in this first adapter.
-Only chat input and text/reasoning output chunks are admitted; no raw-token output.
+reused slot. Callers leave cache scopes empty. When [prefix reuse](http-prefix-cache.md)
+is enabled, the worker derives the scope from the verified principal.
+The core accepts chat input with text output or token IDs with raw token
+output. Model adapters handle tool framing and image attachments.
 
 Copied chunks use one producer and one consumer with release/acquire publication.
 They preserve provider kind, sequence and UTF-8 bytes. Small-buffer reads do not

@@ -1,7 +1,8 @@
-# Inline image serving (V4)
+# Inline image serving
 
-The optional image adapter accepts an inline PNG/JPEG in a single user message.
-The explicit comparison policy accepts a pair under the same total cell budget.
+For Mini use the [latency AR profile](#explicit-deployment-profile).
+Mini can also compare two images within one cell budget. For Small use
+the [singleton build](#small-singleton-pilot) with one inline PNG or JPEG.
 The provider owns typed pixels and spans; codecs, Base64, MIME and chat rendering
 stay in serving. No network/image fetch, filesystem input, tool execution, extra
 HTTP worker or changes to Keel are introduced.
@@ -41,6 +42,8 @@ to Mini. Keep latency-sensitive text on a separate worker. The
 reloaded expert weights in both prefill and decode on the pilot GPUs.
 [Retention measurements](design/small-vision-contract.md#s-v6-expert-retention)
 also show how the preceding text or image prompt affects the next request.
+The [S-V8 experiment](design/small-vision-retention.md#s-v8-result)
+slowed chart decode. Keep the standard vision build for the pilot.
 See [Small HTTP evidence](design/small-vision-contract.md#s-v4-singleton-http).
 
 ## Explicit deployment profile
@@ -83,15 +86,17 @@ cannot manufacture image spans.
 
 ## Bounds and lifecycle
 
-The provisional cap is 512 cells of 40x40 source pixels, with shared integer
-geometry and no implicit resize/crop. For example, 1280x640 uses 512 cells;
-1920x1080 exceeds this first milestone. This cap is separate from the model's
-text context and the privately qualified 2048-cell encoder case.
+Mini defaults to 512 cells of 40 × 40 pixels with no implicit resize or
+crop. A 1280 × 640 image fills the default budget. For 1920 × 1080
+or larger images, configure [a larger budget](#native-4k-uhd). Image
+cells also consume context tokens.
 
-Inline URLs are bounded to 4 MiB, request bodies to 5 MiB. The serving codec uses
-an injected 32 MiB arena with no fallback allocation. The retained envelope counts
-compressed input, turn storage, decode arena and provider attachment reservation;
-the vision composition ceiling is 256 MiB per admitted envelope. Existing retained,
+Inline URLs are bounded to 4 MiB and request bodies to 5 MiB. The codec
+reserves 32 MiB per image. For images above 512 cells it adds 24 KiB
+per cell across the whole image. The retained envelope includes compressed
+input, turn storage, decode arena and provider attachment reservation.
+The envelope limit is 256 MiB when configured for up to 512 cells and
+448 MiB for larger configurations. Existing retained,
 queued and per-principal limits still bound concurrent ownership. JSON metadata
 parsing is serialized on the loop; full decoding and native encoding run on the
 single inference worker after admission. Image work can delay queued text work;
@@ -224,7 +229,7 @@ cancellation followed by a successful text request.
 Set `INKLEBERRY_SERVE_VISION_HISTORY=compare` with vision enabled. Put both
 inline PNG or JPEG screenshots in one user message, surrounded by ordinary
 text identifying the before and after images. Inkleberry preserves their order.
-The pair shares the 512-cell limit. Two 640×640 screenshots use 256 cells each.
+The pair shares the configured cell budget, 512 by default. Two 640×640 screenshots use 256 cells each.
 `/tokenize` counts both images, and JSON and streaming completions report the
 same prompt usage. Pi's standard latest-screenshot workflow continues to use
 its separate latest policy.

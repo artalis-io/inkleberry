@@ -7,6 +7,12 @@ parser, tokenizer, generation CLI and low-level engine APIs remain available.
 CUDA mathematics is unchanged. Reviewed namespace/host-error adapters retain
 reconstructable upstream provenance.
 
+The native configuration examples below use Mini. Query the loaded
+provider before selecting a capability. See [Small paired text](performance/small-decode/provider-refill.md),
+[Small singleton vision](design/small-vision-contract.md#s-v3-singleton-provider),
+[Mini vision](provider-vision.md) and the [CPU reference](build.md#cpu-reference-provider)
+for their separate model and request requirements.
+
 ## Multiple streams
 
 Each request owns its tokenized input, output filter, sequence numbers,
@@ -23,9 +29,9 @@ Preparing/closing a request also returns BUSY while its session executes. Prepar
 queued work between runs; a server can retain unprepared input in its own bounded
 queue while a run is active.
 
-This contract permits a future provider to advertise more execution capacity
-without changing callbacks or request ownership. It does not promise CUDA-stream
-parallelism, continuous batching, multi-GPU execution or fairness today. A server
+One execution owner may advance several members through a negotiated
+[batch extension](provider-batching.md). Small can also use two devices
+under that owner. The base ABI gives no fairness guarantee. A server
 must bound queues, impose deadlines and handle disconnects. Keep one provider
 instance loaded per process, for its lifetime. Session limits are not permissions
 to load duplicate providers and bypass native resource constraints.
@@ -105,7 +111,7 @@ another process from consuming it. OOM may still occur during acquisition.
 
 ## Configuration and capabilities
 
-Backend ID: `artalis.inkleberry`. Current defaults:
+Mini backend `artalis.inkleberry` uses these defaults.
 
 - Device ID: decimal CUDA ordinal `0` in the caller's visible-device namespace.
 - Weight profile: `nvfp4-ar`. Also `exact-ar`, `fp8-ar`, `exact-mtp`, `fp8-mtp`,

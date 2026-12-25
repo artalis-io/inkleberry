@@ -88,9 +88,9 @@ raw token sequences, checks exact usage, pre-run/active cancellation, same-worke
 text goldens and verified model loading. Model/GPU evidence is required before
 claiming native qualification; host tests alone cannot establish that.
 
-HTTP PNG/JPEG decoding, prompt rendering/count parity, streaming/backpressure and
-isolated packaged serving are the next milestone; this extension does not enable
-an image HTTP endpoint by itself. Existing formal protocol models retain their
+The [HTTP adapter](serving-vision.md) handles PNG/JPEG decoding,
+prompt rendering, token counts, streaming and backpressure.
+Existing formal protocol models retain their
 prior scoped guarantees; their source mappings are reviewed without claiming new
 image numerical/DMA proofs.
 

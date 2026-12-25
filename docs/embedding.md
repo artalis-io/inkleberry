@@ -19,7 +19,9 @@ Only standard system headers are included. No Python, Zig, source tree or genera
 is needed by the embedding consumer. A C++ application includes the same header
 and links the implementation compiled as C. Do not compile the implementation as
 C++, and do not link both modular and amalgamated definitions into one application.
-This host build does not implement CPU model generation.
+For CPU generation build the [separate CPU reference provider](build.md#cpu-reference-provider).
+The GPU instructions below cover Mini. Small requires its own [provider
+and companion libraries](../experimental/small/README.md).
 
 ## GPU inference
 

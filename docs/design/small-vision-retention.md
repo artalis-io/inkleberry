@@ -1,6 +1,10 @@
-# S-V7 singleton expert retention experiment
+# Small singleton expert retention experiments
 
-## Question and decision rule
+**Decision** — Keep the default policy. The [S-V8 replication](#s-v8-result)
+found a chart decode regression. The S-V7 measurements below explain
+why the candidate advanced to replication.
+
+## S-V7 question and decision rule
 
 Can the singleton retain frequently reused experts through a 540-token
 prefill at fixed capacity, improve the following request and reduce their
@@ -172,11 +176,8 @@ decode took 3.7% longer than the first. The route and unrelated combined
 gains are small enough to warrant replication. The six cases per workload
 share a single worker per build and give no population confidence bound.
 
-The experiment does not qualify a production switch. The next comparison
-should repeat on fresh workers with held-out images, longer prefills,
-longer decodes and distinct follow-up histories. Require the same output
-checks, full-context retrieval, memory and soak gates before deployment.
-No pilot or package setting changes. The standard vision, throughput and
+These results justified the S-V8 comparison below. No pilot or package
+setting changed. The standard vision, throughput and
 interactive worker translation units matched S-V6 after GCC preprocessing.
 
 ## S-V8 held-out replication

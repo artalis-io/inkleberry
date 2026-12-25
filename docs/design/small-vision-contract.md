@@ -2,7 +2,8 @@
 
 The Small throughput and interactive profiles remain text-only. The
 [vision profile](#s-v3-singleton-provider) enables the singleton C ABI
-and [HTTP serving](#s-v4-singleton-http).
+and [HTTP serving](#s-v4-singleton-http). For later diagnostic results
+see the [S-V8 decision](small-vision-retention.md#s-v8-result).
 
 The S-V0 CPU qualification tool reads the
 original checkpoint and writes evidence outside the checkout. It never loads

@@ -1,5 +1,10 @@
 # Build and validation
 
+The native Make targets below build Mini. For the experimental
+dual-GPU Small provider, choose a [separate installation](../experimental/small/README.md)
+for throughput, interactive text or singleton vision. Both models use
+the [same source-built HTTP host](../README.md#switch-models-at-startup).
+
 The host library needs a C11 compiler and `libm`. Development targets also use
 Make, Python 3 standard library, a C++ compiler for header-consumer checks and
 clang-format 18 for formatting. No Python package installation is required.
@@ -11,7 +16,7 @@ profile and workloads. Host checks also run on macOS ARM64; that is not a macOS 
 
 ```sh
 make -j8
-make check install-check
+make check install-check install-contract-check
 make lint
 make sanitize
 make fuzz-smoke
