@@ -6930,3 +6930,11 @@ when completion cannot be proved. Inject device loss during copies, failures
 of each stage and host commit, synchronization and cleanup failures under load.
 Verify that no stale result can publish and no slot can be reused after failure.
 The standalone Python failure tests cover the driver boundary only.
+
+## S-V5 singleton transition experiment
+
+[Matched text and image trials](small-vision-contract.md#s-v5-transition-and-quality-measurements)
+reproduced expert reloads in both prefill and decode on the first text
+probe after either prompt. The 512-cell logo produced more reloads than
+the length-matched route list. Production scheduling and kernels remain
+unchanged. The paired throughput pilot was outside this experiment.

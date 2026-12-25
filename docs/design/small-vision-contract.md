@@ -1,4 +1,4 @@
-# Inkling 2 Small vision from reference to HTTP (S-V0 through S-V4)
+# Inkling 2 Small vision from reference to HTTP (S-V0 through S-V5)
 
 The Small throughput and interactive profiles remain text-only. The
 [vision profile](#s-v3-singleton-provider) enables the singleton C ABI
@@ -380,6 +380,115 @@ The client log SHA-256 is
 
 Keep latency-sensitive text on a separate worker. These observations cover
 one RGB PNG, three prompts, standalone authentication and one hardware
-pair. Isolating the transition cost needs matched long text and image
-prefixes with separate prefill and decode measurements. Broader quality,
+pair. S-V5 follows up with length-matched text and image prefixes and
+separate prefill and decode measurements. Broader quality,
 gateway integration, multi-image input and speed parity remain unqualified.
+
+## S-V5 transition and quality measurements
+
+The S-V4 text probe is a 25-token prompt with 32 greedy output tokens.
+After two warmups, each trial runs one 540-token prompt with eight output
+tokens, then the probe and its immediate replay. The order is image,
+text, text, image, repeated three times. Image uses the logo name question.
+Text uses a list of routes padded to the same token count with the host
+tokenizer. This controls sequence length and output budget. Different
+content can select different experts even within a single modality.
+
+The first process uses the S-V4 host and original S-V3 provider. It also
+runs nine pinned 1280 × 640 crops from the Mini evaluation suite after all
+timing trials. The score requires a normal stop and exact case-sensitive
+text after stripping outer whitespace. A completed run can include wrong
+answers. Inspect `quality.json` separately.
+
+The second process uses the same server and a diagnostic provider linked
+with the same device build. The wrapper reads both stripes' cumulative
+expert uploads and bytes around each synchronous worker call. Prefill
+includes first-token selection. Decode sums the next 31 calls on the
+probe, excluding event delivery and retirement. The trace checks every
+probe token ID against its first execution within the diagnostic process.
+The normal host checks response and usage stability without tracing.
+The diagnostic library writes token IDs to a private log. Use only these
+public fixtures and never deploy it.
+
+### Reproduction
+
+Use the S-V4 environment, a verified Small device build in `DEVICES`,
+the original vision installation in `PREFIX`, the server executable
+in `SERVER` and fresh external directories. `FIXTURES` contains the
+original `suite.json` (SHA-256
+`17552e6eb93e3b4b482839bfb4dd398a3b4ea2adcbf3bfcca45005a2d1e91dee`)
+and its two pinned crop PNGs from `tools/vision_eval_fixtures.py`.
+Rendering with another Chrome version can change the hashes.
+
+```sh
+bash test/small_persistent/build-vision-trace.sh "$DEVICES" "$TRACE"
+bash test/small_persistent/qualify-vision.sh "$PREFIX" "$RUN1" --transitions "$SERVER" "$FIXTURES"
+bash test/small_persistent/qualify-vision.sh "$TRACE" "$RUN2" --transitions "$SERVER" --trace
+```
+
+Check each exit status, completion marker, guard results and service snapshots.
+`samples.json` records nanoseconds, counts and bytes. Use only the six
+`first` and six `repeat` records per arm for transition comparisons.
+
+### Unmodified provider results
+
+On rtx-85b4 the S-V4 host and original S-V3 provider ran the harness from
+`9f09587` on both RTX PRO 6000 Blackwell Max-Q GPUs with CUDA 13.5, the
+pinned checkpoint, 8,704 context and 512 cells. The table shows medians
+and observed ranges in milliseconds. Run time covers the provider's
+`request_run` call. First output starts at admission.
+
+| Previous prompt | First output | Probe run | Immediate replay run | Paired run penalty |
+| --- | ---: | ---: | ---: | ---: |
+| Logo | 1,363 (1,347–1,370) | 2,478 (2,467–2,511) | 874 (873–889) | 1,604 (1,583–1,635) |
+| Route list | 1,094 (1,093–1,098) | 2,110 (2,101–2,145) | 880 (873–889) | 1,233 (1,213–1,265) |
+
+Pairing adjacent unlike trials, the image arm added 369 ms (321–398)
+to probe runtime and 268 ms (253–276) to first output. Queue time
+never exceeded 0.51 ms on these probes. Most of the observed slowdown
+also occurs after the text list. Six pairs in one process describe these
+two specific prompts. They cannot establish a general image penalty or
+a population confidence interval.
+
+All nine additional answers matched exactly. The dispatch crop returned
+`13:20`, `B17` and `Review`. The warehouse crop returned `16:50`, `B12`
+and `Queued`. Small returned `UNKNOWN` for the absent load, cropped-out
+banner and undisplayed phone number. This covers two synthetic screenshots
+at the 512-cell cap. Full-page screenshots, JPEG, multi-image requests
+and gateway deployment remain outside this evidence.
+
+### Where the time went
+
+Expert cache turnover is the leading explanation. The first probe after
+the logo uploaded 51.45 GiB of expert weights across both devices, compared
+with 39.44 GiB after the route list. All immediate replays uploaded zero.
+The counters were identical across all six trials per arm. Every probe
+reproduced the same 32 token IDs. These are expert payload sizes recorded
+by `ifn_upload` in `experimental/small/host/cache.h`. They exclude other
+traffic and cannot measure how much transfer overlapped computation.
+
+| Previous prompt | Phase | Uploads | GiB | First probe ms | Replay ms | Paired penalty ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Logo | Prefill | 1,457 | 28.59 | 1,367 | 310 | 1,056 (1,019–1,062) |
+| Logo | Decode | 1,223 | 22.85 | 1,118 | 568 | 548 (515–586) |
+| Route list | Prefill | 1,085 | 21.37 | 1,094 | 306 | 788 (779–789) |
+| Route list | Decode | 951 | 18.06 | 1,029 | 567 | 461 (445–476) |
+
+Each timing column is a median. Ranges cover all six paired differences.
+The diagnostic paired image-minus-text runtime gap was 362 ms (284–404),
+consistent with the unmodified run. Both phases slow down. The extra cost
+persists without image processing on the probe itself. Before changing
+cache policy, test whether the same pattern holds for other routes,
+prompt lengths and images. Keep latency-sensitive text separate.
+
+Both runs completed all retirements, left no compute processes, restored
+2 and 26 MiB device occupancy and preserved the four service states.
+External evidence is in `/data/scratch/ifn-sv5.QaTr4QY3` on rtx-85b4.
+The diagnostic build used `75c481c` and the S-V3 device objects.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| production/samples.json | `abee3f2241cf69eaef2a256d7bb43be4cfae1b0dc92c74ea7d033e17162f93be` |
+| production/quality.json | `c73d7a2208538ce0a0aaa1acf9096a7c1a107dad219fa76c77ee968d80b18d6d` |
+| diagnostic/samples.json | `287813cd0bd4395d417540970eb680e8839a1417dc6853d5913f5a348a3941f1` |
+| libinkleberry-small-trace.so | `88f4a57897f90d3e5e802833b51887a93fec5f7d770dd619649ede14a1316a3a` |

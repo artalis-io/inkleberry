@@ -12,7 +12,7 @@ The root [README](../README.md) remains the product/build entry point.
 | Review the next inference milestone | [Bounded batched-decode design and kernel audit](design/batched-decode.md), [numerical execution profiles](design/numerical-execution-profiles.md), [bounded prefill design](design/chunked-prefill-fairness.md), [prefill stall/cursor evidence](validation/prefill-fairness-2026-12-06.md), [bounded provider API](provider-batching.md#bounded-prompt-admission-optional-id7), [provider slice qualification](validation/provider-prefill-2026-12-06.md), [HTTP slice qualification](validation/http-prefill-2026-12-06.md), [mixed HTTP soak](cohort-soak.md), [native rehearsal and endurance status](validation/cohort-soak-2026-12-06.md) |
 | Review the CPU reference backend | [Scalar C, AVX2 and NEON design](design/cpu-reference-backend.md) |
 | Operate the isolated Small pilot | [Runbook](performance/small-decode/small-pilot.md) · [Qualification](performance/small-decode/provider-gateway.md) · [Herding Sparks handover](performance/small-decode/hs-integration-handover.md) |
-| Compare Small vision features | [Small vision from S-V0 CPU reference through S-V4 HTTP](design/small-vision-contract.md) |
+| Compare Small vision features | [Small vision from S-V0 CPU reference through S-V5 transition and quality measurements](design/small-vision-contract.md) |
 | Evaluate Inkling 2 Small on core-1 | [Checkpoint feasibility and qualification design](design/inkling2-small.md) · [CUDA optimization roadmap](design/inkling2-small-optimization.md) |
 | Delegate bounded tasks from a coding harness | [Ask Inkleberry design](design/ask-inkleberry.md) |
 | Investigate Mistral 5 Nano | [Pinned checkpoint inventory and implementation plan](design/mistral-nano.md) |

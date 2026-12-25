@@ -36,7 +36,10 @@ the 512-cell cap. Only strict history is supported.
 
 The existing `small` throughput profile remains text only. The remaining
 deployment, comparison, Pi and performance guidance on this page applies
-to Mini. See [Small HTTP evidence](design/small-vision-contract.md#s-v4-singleton-http).
+to Mini. Keep latency-sensitive text on a separate worker. The
+[first text request after an image](design/small-vision-contract.md#s-v5-transition-and-quality-measurements)
+reloaded expert weights in both prefill and decode on the pilot GPUs.
+See [Small HTTP evidence](design/small-vision-contract.md#s-v4-singleton-http).
 
 ## Explicit deployment profile
 
