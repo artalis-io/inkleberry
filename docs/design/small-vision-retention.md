@@ -9,8 +9,9 @@ reproduced the native cache behavior offline and screened three alternatives.
 absent experts improved pair time but slowed decode on both flagged charts.
 [S-V13](#s-v13-selective-inheritance) selected a four-use minimum for
 native testing based on offline transfer estimates.
-[S-V14](#s-v14-results) improved all median pair times. Individual
-chart and full-window timings still need replication.
+[S-V14](#s-v14-results) improved all median pair times.
+[S-V15](#s-v15-results) replicated the pair gains with a small
+full-window decode cost. Four uses remains diagnostic.
 
 ## S-V7 question and decision rule
 
@@ -953,3 +954,58 @@ bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/short" \
 python3 -B test/small_persistent/replica_report.py \
     "$OUT" "$SV11" "$SV13" "$SV14" >"$OUT/report.json"
 ```
+
+### S-V15 results
+
+**The pair improvement replicated.** Four uses shortened all 66 matched
+pairs against both controls. The eight original workload medians improved
+by 1.12–2.05%. Across all eleven arms the largest phase median slowdown
+was 2.08% for the primer decode before charts 6–11. The diagnostic
+passes the S-V7 timing screen on these fixtures. Keep the production
+default pending broader image quality and sustained stability evidence.
+
+The 25–26 December 2026 run on rtx-85b4 used the verified S-V14 binaries,
+checkpoint, host, two RTX PRO 6000 Blackwell Max-Q GPUs and driver
+620.70.10. All 618 requests retired cleanly with matching choices,
+token IDs and expert sets. The two controls agreed on residency for
+14,130 forward calls across the two workloads. Each worker matched
+its S-V14 counterpart on the original schedule (8,082 calls across both
+workloads), including residency, upload counts and bytes. All 4,536
+calls covered by ordered picks matched the replay. Retrieval, logo,
+chart answers, the full output budget and warm replay passed.
+
+Each row covers six trials. Values are median paired percent changes
+against control 1 / control 2. Negative means faster. Pair time sums
+the prefix and follow-up forward calls, excluding the primer. Prefill
+includes the first output token. The last three rows come from the
+additional blocks.
+
+| Workload | Pair % | Prefix prefill % | Prefix decode % | Follow-up prefill % | Follow-up decode % |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chart and repeat | −1.24 / −1.18 | +0.12 / +0.13 | −6.16 / −4.83 | −9.31 / −9.45 | +0.37 / +0.06 |
+| Chart and new topic | −1.39 / −1.56 | −0.01 / +0.09 | −4.40 / −5.80 | −9.06 / −8.97 | +0.37 / −0.62 |
+| Chart 1 extra | −1.54 / −1.46 | −0.07 / +0.03 | −5.55 / −4.33 | −9.59 / −9.61 | +0.40 / +0.39 |
+| Chart 3 extra | −1.34 / −1.20 | +0.04 / +0.04 | +0.48 / −1.25 | −8.27 / −8.03 | +0.08 / −0.39 |
+| Charts 6–11 | −1.76 / −1.82 | 0.00 / −0.06 | −3.41 / −8.46 | −9.68 / −9.71 | −0.95 / −0.79 |
+| Logo and repeat | −1.39 / −2.05 | +0.07 / −0.05 | −5.97 / −8.09 | −9.29 / −9.17 | +0.16 / −2.35 |
+| Routes and repeat | −1.53 / −1.78 | +0.06 / +0.09 | −1.17 / −2.29 | −9.33 / −9.25 | −0.24 / −2.32 |
+| Logo and new topic | −1.12 / −1.21 | −0.10 / +0.01 | −9.55 / −12.82 | −6.77 / −6.68 | +0.12 / +1.75 |
+| Chart 3 replication | −1.23 / −1.20 | −0.01 / +0.07 | −6.27 / −1.92 | −7.99 / −7.82 | +0.26 / −0.32 |
+| Chart 6 replication | −1.43 / −1.38 | +0.04 / +0.06 | −5.47 / −3.82 | −8.44 / −8.67 | −0.46 / −0.49 |
+| Full window and replay | −1.44 / −1.85 | −6.46 / −6.66 | +0.56 / +0.19 | −0.05 / +0.01 | −1.05 / −0.56 |
+
+Chart 6 decoded faster in all six additional trials. Chart 3 remained
+variable, with individual decode changes from −11.01% to +4.14%.
+The full window took 17,522 ms median decode versus 17,433 and
+17,493 ms. Its individual changes ranged from −0.39% to +1.57%.
+The original single 4,096-token retrieval decoded in 242 ms versus
+227 and 243 ms. That isolated slowdown against one control warrants
+repetition before claiming a benefit at half context.
+
+Peak sampled GPU use was 93,482 / 93,250 MiB on all six workers.
+Peak process RSS reached 365.70 GiB with zero swap. Both guarded
+runs ended at 2 / 26 MiB idle with no compute processes and identical
+before and after service states. Evidence is under
+`/data/scratch/ifn-sv15.lLLDo2nl` on rtx-85b4. The chart input
+manifest matched S-V14. The SHA-256 of `report.json` is
+`c737c0d7e45d3c14f0a32275622b1bac150396139ea4ac494e420fefef0e985f`.

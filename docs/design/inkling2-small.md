@@ -7008,3 +7008,11 @@ the predicted 3,404 chart decode uploads. Median request pairs were
 0.93–4.36% faster across eight workloads and two controls. All 456
 requests passed. Chart 6 decoded more slowly on its single trial, and
 chart 3 timings varied. Keep the default until independent replication.
+
+## S-V15 native replication
+
+[Fresh S-V14 controls](small-vision-retention.md#s-v15-results)
+confirmed faster pairs on all 66 matched trials with exact greedy
+agreement across 618 requests. Full-window prefill improved 6.46–6.66%
+and decode slowed 0.19–0.56%. Keep four uses diagnostic pending wider
+quality and sustained stability checks.
