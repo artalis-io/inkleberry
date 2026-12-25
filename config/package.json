@@ -1775,6 +1775,7 @@
     "tools/small_vision_native.py",
     "tools/inkling2_small_reference.json",
     "docs/design/small-vision-contract.md",
+    "docs/design/small-vision-retention.md",
     "docs/vision-model.md",
     "cuda/vision_patch.cu",
     "cuda/vision_patch_types.hpp",

@@ -1,0 +1,180 @@
+# S-V7 singleton expert retention experiment
+
+## Question and decision rule
+
+Can the singleton retain frequently reused experts through a 540-token
+prefill at fixed capacity, improve the following request and reduce their
+combined time? Use the [S-V6 observations](small-vision-contract.md#s-v6-expert-retention)
+as the starting point. The pilot scheduler, device kernels, precision,
+slot counts and production defaults stay fixed.
+
+Test a single change. At the start of each layer of a prefill of at least
+128 positions, save half the current score, rounded down, for each resident
+expert. Use zero for absent experts. When the layer finishes, use the larger
+of this value and the incoming prompt seed, with the original cap of 28.
+The current layer remains ineligible for eviction during its own scan.
+The prior score decays and grants no permanent reservation. Short prompts
+and decode keep the original scoring. The diagnostic build uses a temporary
+384-byte array and the same 3,400 NVFP4 slots per device and 560/640
+MXFP8 slots. Only the test linker enables the switch.
+
+The primary metric is the sum of worker calls in the preceding request and
+the follow-up. Compare identical trial positions against both neighboring
+controls. Check each request's prefill and decode, the preparatory probe,
+traffic and unrelated follow-ups separately. Require a win against both
+controls without regressions above roughly 3% elsewhere. A promising
+result still needs replication and wider quality and stability testing.
+This is a lossless experiment. Reject a difference in greedy IDs, expert
+sets or returned choices.
+
+## Limits before the change
+
+The [S-V6 probe](small-vision-contract.md#s-v6-expert-retention) ran in
+2,477 ms after the logo and 874 ms on immediate replay. Removing all
+reload costs would at best recover about 1.60 s on this probe under the
+same conditions. The 51.45 GiB of expert uploads alone would take at
+least 480 ms at the historical concurrent pinned-copy calibration of
+107.1 GiB/s. Pageable staging, skew and overlap change the observed cost.
+This policy can also evict weights needed by the preceding request.
+
+Using [same-card calibration](inkling2-small.md#device-bandwidth-reference)
+and [Small arithmetic](inkling2-small-prefill.md#roofline-assumptions),
+a 540-position prompt requires about 18.6 TFLOP before image encoding,
+or 50 ms at 375 BF16 TFLOP/s with perfect square-GEMM utilization. The
+decode weight estimate is 9.60 GB dense and router matrices, 1.84 GB head,
+and 7.83 GB across 320 NVFP4 and 64 MXFP8 expert selections per step.
+Reading FP32 K and V once at 540 positions adds about 0.21 GB across
+48 layers. At 1,470 GB/s device copy bandwidth, sequential dense and head
+reads plus perfectly split expert reads give an optimistic 10.6 ms per
+step including KV. These are historical calibrations and idealized bounds.
+The practical control is the warm replay. No kernel changes are in scope.
+
+## Workload
+
+Three fresh processes run in sequence under one exclusive reservation.
+Both controls load the same diagnostic library. Each starts with two
+warmups and then runs all six permutations of the following three cases.
+Every trial starts with the S-V6 number-list probe, 25 input and 32 output
+tokens, to establish a known recent workload.
+
+| Case | Preceding request | Follow-up |
+| --- | --- | --- |
+| Logo | Public logo name question | Repeat the number list |
+| Routes | Length-matched text route list | Repeat the number list |
+| Unrelated | Public logo name question | A new essay topic in each block |
+
+The preceding request always has 540 input and eight output tokens. Each
+follow-up generates 32 tokens. The six essay topics use different prompts
+and are paired by topic across builds. The first worker call includes
+first-token selection. Decode sums the remaining seven or 31 calls.
+Request logging, snapshot capture and retirement are outside these sums.
+HTTP responses, cleanup status, expert-use masks and tokens are checked
+independently. Measurements use synthetic inputs and the public logo.
+Keep raw logs private. They contain generated IDs and routing information.
+
+## Reproduction and safeguards
+
+Use a clean Linux tree and the [S-V6 reservation and CUDA environment](small-vision-contract.md#s-v6-expert-retention)
+on the approved host. Set `DEVICES` to the verified S-V3 device build
+and `SERVER` to the S-V4 host. Choose fresh external installation and run
+directories. The server and all four libraries must remain immutable.
+The harness checks 300 W power limits on both reserved cards, samples
+GPU clocks, temperature, utilization, VRAM and host memory, and requests
+a graceful stop of its own child if the sampled budget or ownership
+checks fail. The sampled guard uses a 97,000 MiB per-device cutoff, a
+410 GiB process RSS cutoff, at least 16 GiB available host memory and
+zero swap for the worker. Sampling does not bound transient peaks.
+
+```sh
+bash test/small_persistent/build-vision-trace.sh "$DEVICES" "$CONTROL" --retention
+bash test/small_persistent/build-vision-trace.sh "$DEVICES" "$HOT" --retain-hot
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$RUN" --hot-study "$SERVER" "$HOT"
+python3 -B test/small_persistent/hot_report.py "$RUN" > "$RUN/report.json"
+```
+
+The same exclusive lock covers all three processes. Both UUIDs must
+pass the idle guard before and after each process. The report requires
+successful exit, unchanged service state, matching control libraries,
+complete trial order and the same output and routing signatures for
+corresponding requests. Review the resource samples alongside the report.
+Each three-element summary gives the median, minimum and maximum. The
+paired percentage is 100 × (candidate / control − 1) per trial.
+
+## Native evidence
+
+The 25 December 2026 run on rtx-85b4 used the S-V4 server, pinned Small
+checkpoint, original S-V3 device objects and GCC with CUDA 13.5. Both
+RTX PRO 6000 Blackwell Max-Q cards used driver 620.70.10, the existing
+300 W limits and automatic clocks. The context was 8,704 tokens with
+512 cells. The isolated provider builds used `a122530`, the trial harness
+used `4834b36` and the offline comparison used `fbe9da6`.
+
+The first attempt reserved a name already used by the guard snapshot.
+It failed before model loading. The second stopped during startup after
+a check exposed Python's decimal integer conversion limit for the routing
+mask. Hexadecimal serialization preserves the full mask. Neither attempt
+contributed measurements. The complete bracket uses fresh directories in
+`/data/scratch/ifn-sv7.xaBgmJGu/runc` on rtx-85b4.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Server | `d9c409ff3b8d3eaa1211d301001e4308078c0997cfb66304fdae287ae67838e5` |
+| Both control providers | `7e939b3b30bdfed5612e1bb8bec55bf1861675b00d32823391f3fbbd325ebd8e` |
+| Candidate provider | `f6f62f9bf3dc52df50a0808663d9875e877c0c3b38d91a42f7af25b30add8b33` |
+| Comparison report | `a3f030f82b3b8d1e8ccd7f37eec1f455fd7c1eac1a41298c6983d3f0832e4fc5` |
+
+### Result
+
+Keep the candidate for independent qualification. All 18 paired sums
+improved against each control. All 168 requests retired cleanly with
+matching choices, token IDs and per-step expert sets across the three
+runs. The sampled VRAM maxima were 93,482 and 93,250 MiB in every run.
+Peak sampled RSS stayed below 366 GiB including mappings. The worker
+had no sampled swap. Both devices returned to 2 and 26 MiB with no
+compute processes. The four service states matched at teardown.
+
+Times are medians in milliseconds over six trials per case. The last
+two columns give median paired changes and their observed ranges.
+A negative change means faster execution.
+
+| Combined worker time | Control 1 | Candidate | Control 2 | Change vs 1 | Change vs 2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Logo then repeated probe | 8,913 | 8,419 | 8,865 | −5.52% [−6.25, −5.12] | −5.21% [−5.81, −4.48] |
+| Routes then repeated probe | 6,617 | 6,379 | 6,563 | −3.50% [−4.19, −3.05] | −2.90% [−3.27, −2.42] |
+| Logo then unrelated prompt | 9,358 | 9,062 | 9,288 | −3.32% [−3.52, −2.68] | −2.32% [−2.77, −2.22] |
+
+| Phase in ms | Control 1 | Candidate | Control 2 |
+| --- | ---: | ---: | ---: |
+| Logo prefill before repeated probe | 6,056 | 6,053 | 6,026 |
+| Logo decode before repeated probe | 371 | 312 | 356 |
+| Repeated probe prefill after logo | 1,363 | 1,038 | 1,366 |
+| Repeated probe decode after logo | 1,124 | 1,017 | 1,111 |
+| Routes prefill | 4,200 | 4,198 | 4,190 |
+| Routes decode | 285 | 267 | 273 |
+| Repeated probe prefill after routes | 1,094 | 918 | 1,091 |
+| Repeated probe decode after routes | 1,034 | 1,009 | 1,009 |
+| Logo prefill before unrelated prompt | 6,135 | 6,115 | 6,097 |
+| Logo decode before unrelated prompt | 368 | 310 | 357 |
+| Unrelated prefill | 1,528 | 1,356 | 1,512 |
+| Unrelated decode | 1,333 | 1,300 | 1,327 |
+
+The post-logo probe found 4,552 of 5,543 experts resident, up from
+3,260. Its payload fell from 51.45 to 38.76 GiB. Median time fell from
+2,490 and 2,478 ms to 2,053 ms. This recovers about 27% of the measured
+gap to the S-V6 warm replay. The remaining gap is substantial. The
+matched route probe used 33.73 GiB versus 39.44 GiB. The unrelated
+follow-ups used a median 60.02 GiB versus 64.75 GiB.
+
+The largest median regression among individual worker phases was 0.8%
+for preparatory prefill. Individual samples varied more. One unrelated
+decode took 3.3% longer than the second control, and one preparatory
+decode took 3.7% longer than the first. The route and unrelated combined
+gains are small enough to warrant replication. The six cases per workload
+share a single worker per build and give no population confidence bound.
+
+The experiment does not qualify a production switch. The next comparison
+should repeat on fresh workers with held-out images, longer prefills,
+longer decodes and distinct follow-up histories. Require the same output
+checks, full-context retrieval, memory and soak gates before deployment.
+No pilot or package setting changes. The standard vision, throughput and
+interactive worker translation units matched S-V6 after GCC preprocessing.

@@ -591,6 +591,8 @@ experiment should test bounded retention during the preceding prefill
 against the existing policy at fixed capacity. Measure both requests and
 include unrelated follow-up prompts to detect costs shifted to other work.
 No change to the pilot is recommended from a single repeated probe.
+[S-V7](small-vision-retention.md) tests a decayed score floor and adds
+unrelated follow-ups with a separate diagnostic library.
 
 All 110 requests retired cleanly. The guards passed before and after the
 run. The two devices returned to 2 and 26 MiB with no compute processes

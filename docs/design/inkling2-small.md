@@ -6946,3 +6946,11 @@ showed that the preceding prefill displaced most of the text probe's
 missing experts. The six workload arms kept production policy and
 budgets fixed. Further evaluation needs unrelated follow-up requests
 and accounting for the cost of the preceding prefill.
+
+## S-V7 singleton retention policy
+
+[The fixed-capacity comparison](small-vision-retention.md) tested a
+decayed resident expert score during long prefill. All three combined
+workloads improved against both controls with identical greedy IDs
+and routing sets. Keep this policy in diagnostic builds pending
+independent replication, wider inputs and full-context qualification.
