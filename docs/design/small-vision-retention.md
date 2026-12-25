@@ -3,7 +3,8 @@
 **Decision** — Keep the default policy. The [S-V8 replication](#s-v8-result)
 found a chart decode regression. [S-V9](#s-v9-decode-displacement)
 traced the extra transfers to prefill. [S-V10](#s-v10-cap-on-inherited-scores)
-tested a partial fix that still missed the decode gate.
+tested a partial fix that still missed the decode gate. [S-V11](#s-v11-results)
+reproduced the native cache behavior offline and screened three alternatives.
 
 ## S-V7 question and decision rule
 
@@ -482,3 +483,133 @@ The isolated evidence directory on rtx-85b4 is
 | --- | --- |
 | Capped diagnostic provider | `0c70ce931cf68f1799bfc0778cdbc4890b74cea1403b66a2c6902ed531520b5b` |
 | Combined report | `601c2620393b7d30bc5557e0999be9cebf6d85469747f4a9e8a12e1ab99fe183` |
+
+## S-V11 offline singleton replay
+
+The S-V10 masks identify experts used in a forward call. A faithful
+cache replay also needs the order of first use and the number of times
+each expert was selected per layer. Capture those picks once on the
+default singleton. Use the existing S-V10 runs to check replay before
+interpreting any alternatives.
+
+### Reproduction
+
+Use the S-V7 toolchain and reservation setup, the same checkpoint and
+the verified S-V3 device objects. Set `SV10` to the parent of the two
+S-V10 brackets. Choose fresh private directories for `PICKS` and `OUT`.
+Use Python 3.11 or later. Each native invocation holds the two GPUs
+exclusively for one workload. The last command needs only the evidence
+directories and a CPU.
+
+```sh
+bash test/small_persistent/build-vision-trace.sh "$DEVICES" "$PICKS" --capture-picks
+bash test/small_persistent/qualify-vision.sh "$PICKS" "$OUT/charts" --capture-charts "$SERVER"
+bash test/small_persistent/qualify-vision.sh "$PICKS" "$OUT/short" --capture-short "$SERVER"
+CUDA_VISIBLE_DEVICES="" python3 -B test/small_persistent/vision_replay.py \
+    "$OUT" "$SV10" > "$OUT/replay.json"
+```
+
+The test provider writes ordered picks to the private server log. Keep
+the logs on the lab host. Logging runs inside the forward call and
+invalidates timing comparisons. The ordinary builds have no capture hook
+enabled. Never deploy a capture provider.
+
+### Replay rules
+
+- Start each workload with empty pools. Replay the worker's two-position
+  startup probe and one decode step before the first HTTP request.
+  Reset sequence history between requests while keeping the expert pools.
+- Validate all 48 layers in order, eight distinct experts per position,
+  and the 384-expert range. Count repeats while retaining first occurrence
+  order. Split each layer by expert parity and keep the NVFP4 and MXFP8
+  pools separate. Each device has 3,400 NVFP4 slots. The MXFP8 capacities
+  are 560 and 640.
+- Evict the lowest score, breaking ties by oldest touch outside the
+  current layer. A layer cannot evict itself, so the simulator can apply
+  its final prompt seed before visiting the layer. The native temporary
+  scan score cannot affect another layer before that seed is applied.
+  Preserve the 128-position threshold, the live-only inherited half score,
+  and the decode increment of four with saturation at 31.
+- Check every forward's demand, token, exact resident set, upload count
+  and payload bytes against the native references. Compare the captured
+  input and answer manifests on the held-out workload. Reject drift and
+  incomplete runs. Report prefill and decode separately, using the same
+  first-token convention as S-V7.
+
+The report's `policies` entries give the inherited score limits for
+experts absent from and present in the prompt, respectively. A limit of
+15 leaves any halved decode score unchanged. Each request stores traffic
+in the order listed by `columns`. The two warmups and the four held-out
+stress requests remain outside the six-trial summaries.
+
+### S-V11 results
+
+On 25 December 2026 the guarded capture on rtx-85b4 used `f3186db`
+with the S-V10 server, companion libraries, checkpoint, and both RTX
+PRO 6000 Blackwell Max-Q devices. Both workers passed their guards,
+completed 42 and 56 requests respectively and left service states
+unchanged. Peak sampled GPU usage was 93,482 and 93,250 MiB. Peak
+worker RSS was 365.70 GiB with zero worker swap. Both GPUs returned
+to idle at 2 and 26 MiB.
+
+An initial parser assumed the first record belonged to HTTP and rejected
+the startup probe. Including the two preparation calls fixed alignment
+without dropping records. Replay matched all 3,176 chart-suite and
+1,360 short-suite HTTP forward calls for each of the three native
+policies. This checks resident sets at call boundaries. Native traces
+do not record each individual victim or intermediate score. A separate
+CPU regression compares the heap with a linear victim scan after each
+layer on small pools.
+
+During the 12 chart prefills the capped replay recorded 51,248 evictions
+of zero-score experts used earlier in that prompt. In every case the
+same pool still held at least one eligible score-3 expert from an earlier
+layer that this prompt had skipped. This counts eviction opportunities.
+Changing a rank can change all later victims, so the count cannot be
+read as a number of avoidable uploads.
+
+| Inherited score limit | Chart decode uploads | Chart and repeat GiB | Chart and new topic GiB |
+| --- | ---: | ---: | ---: |
+| Default, no inheritance | 3,760 | 1,479.30 | 1,486.61 |
+| Half score | 5,210 | 1,398.08 | 1,434.97 |
+| Absent cap 3 | 5,032 | 1,390.80 | 1,426.37 |
+| Absent cap 1 | 4,678 | 1,384.59 | 1,417.85 |
+| Absent cap 0 | 3,798 | 1,417.29 | 1,431.79 |
+| Cap 3 for all | 5,000 | 1,387.50 | 1,422.85 |
+
+Each GiB column sums the expert payload of six pairs, excluding primers.
+The upload column sums chart decode only across both arms. The last three
+policies have offline estimates only. Absent cap 1 minimized aggregate
+chart-pair traffic but added 918 chart decode uploads versus default.
+Absent cap 0 added 38. It allows inherited credit only for experts used
+by the current prompt. Unused experts can remain resident at score zero.
+
+The report's `summary` gives median, minimum and maximum paired percentage
+changes in bytes relative to default. For absent cap 0 the table shows these changes.
+
+| Workload | Pair payload change | Preceding decode payload change |
+| --- | ---: | ---: |
+| Chart and repeat | −4.15% [−4.52, −3.79] | +0.30% [−4.55, +7.05] |
+| Chart and new topic | −3.72% [−4.31, −3.18] | +0.30% [−4.55, +7.05] |
+| Logo and repeat | −4.13% [−4.19, −4.08] | −20.92% [−20.92, −20.92] |
+| Routes and repeat | −3.97% [−4.05, −3.91] | −11.65% [−11.65, −11.65] |
+| Logo and new topic | −3.22% [−3.73, −3.13] | −20.92% [−20.92, −20.92] |
+
+**Keep the production default.** Screen absent cap 0 next under native
+timing guards. Inspect chart1 (+5.15% decode traffic) and chart3
+(+7.05%) and retain the full-window replay. The apparent benefit depends on fixed
+routing. The replay has no timing model for DMA overlap, device skew,
+kernel execution or contention. It cannot establish a latency win,
+numerical agreement for a new build or production suitability.
+
+Two CPU replays agreed on every request. The final reporter at `d32500d`
+added the paired summaries. Evidence lives in
+`/data/scratch/ifn-sv11.LGGn89L7` on rtx-85b4, with `SV10` pointing
+to the original S-V10 evidence directory above.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Capture diagnostic provider | `5692373c8e861db4e22f76ea0420e4e26a328c0dc7d84bd6d5e00252354b8e16` |
+| Chart capture log | `ab4e6c7879ef3612db3c2efc5f2a89b1fb8ea7adc4bc903103045b0c1b7ccbf3` |
+| Short capture log | `ef7c871375bf677784b32ddce0ed068f8caa1fededfbc9e68d792009d9e06e9b` |
+| Final replay report (`final.json`) | `0e6db2bfa1599758dafdf54efae381c114e27302d0aee0b5de44d640b8d1b977` |

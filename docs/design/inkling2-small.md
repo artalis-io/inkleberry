@@ -6975,3 +6975,11 @@ the next essay. Keep the default policy and test any change in isolation.
 the text follow-up gains but left chart decode 18–19% slower than default
 in the paired medians. Keep the existing policy. All 490 requests matched
 across builds and both five-worker comparisons completed under the guards.
+
+## S-V11 offline cache replay
+
+[Ordered expert replay](small-vision-retention.md#s-v11-results) matched
+4,536 HTTP forward calls per native policy. Giving no inherited credit
+to experts absent from the prompt brought chart decode within 38 uploads
+of default across 12 trials. Keep the default until native comparisons
+resolve the two charts with more than 5% extra decode payload.
