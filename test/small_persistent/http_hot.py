@@ -106,6 +106,12 @@ def exercise(call):
     return responses
 
 
+def signature(choice, group):
+    # Fixed geometry exceeds Python's default decimal integer conversion limit.
+    payload = [choice, [(hex(s[0]), s[-1]) for s in group]]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
 def analyze(path, responses):
     with path.open() as log:
         done = [r for r in (json.loads(line) for line in log if line.startswith('{'))
@@ -123,9 +129,7 @@ def analyze(path, responses):
             phases, demand, live = attribute(group, entry)
             ids = [s[-1] for s in group]
             require(len(set(ids)) >= 3, 'degenerate output')
-            signature = hashlib.sha256(json.dumps([choice, [(s[0], s[-1]) for s in group]],
-                                                  sort_keys=True).encode()).hexdigest()
-            samples.append(dict(arm=arm, key=key, n=n, m=m, signature=signature,
+            samples.append(dict(arm=arm, key=key, n=n, m=m, signature=signature(choice, group),
                                 needed=demand.bit_count(), retained=(demand & (entry or 0)).bit_count(),
                                 run_ns=row['run_ns'], **phases))
             entry = live
