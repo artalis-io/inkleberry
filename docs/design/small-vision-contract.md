@@ -1,4 +1,4 @@
-# Inkling 2 Small vision from reference to HTTP (S-V0 through S-V5)
+# Inkling 2 Small vision from reference to HTTP (S-V0 through S-V6)
 
 The Small throughput and interactive profiles remain text-only. The
 [vision profile](#s-v3-singleton-provider) enables the singleton C ABI
@@ -492,3 +492,113 @@ The diagnostic build used `75c481c` and the S-V3 device objects.
 | production/quality.json | `c73d7a2208538ce0a0aaa1acf9096a7c1a107dad219fa76c77ee968d80b18d6d` |
 | diagnostic/samples.json | `287813cd0bd4395d417540970eb680e8839a1417dc6853d5913f5a348a3941f1` |
 | libinkleberry-small-trace.so | `88f4a57897f90d3e5e802833b51887a93fec5f7d770dd619649ede14a1316a3a` |
+
+## S-V6 expert retention
+
+The question is how much of the S-V5 traffic is already required when
+the 25-token text probe starts. An expert here is one layer and expert
+index. Each pair belongs to one device and one encoding pool.
+
+### Method
+
+Use the S-V5 server, checkpoint, device objects, reservation variables
+and pinned fixtures. Use a fresh diagnostic installation and run directory.
+From the repository root on Linux with Python 3.10 or later, run the
+following under the same pilot rules.
+
+```sh
+bash test/small_persistent/build-vision-trace.sh "$DEVICES" "$TRACE" --retention
+bash test/small_persistent/qualify-vision.sh "$TRACE" "$RUN" --retention "$SERVER" "$FIXTURES"
+python3 -B test/small_persistent/retention_report.py "$RUN" > "$RUN/retention.json"
+```
+
+The diagnostic build records the resident set and the experts used after
+each synchronous forward. An expert's per-stripe timestamp advances on
+use and survives eviction. Comparing it with that stripe's clock before
+the call identifies even keys used and evicted within the same call.
+This depends on the current singleton cache implementation. Mask capture
+and logging occur after the timer stops. Keep the token and routing traces
+private and the diagnostic library out of deployments.
+
+Two initial probes warm the worker. Each trial sends a preceding request,
+the fixed text probe and an immediate replay. Six blocks place each of
+the six preceding requests once in every position and balance adjacent
+pairs within blocks. The logo and route list use 540 input and eight
+output tokens. The dispatch and warehouse departure lookups and their
+text control use 561 input and seven output tokens. A separate 128-token
+city list with eight output tokens tests a shorter, repetitive workload.
+It changes both length and content. No comparison isolates length alone.
+
+For each probe, take the union of all experts used by prefill and the
+31 subsequent decode steps. Count each key absent at entry once, charging
+it to the phase of first use. These uploads are unavoidable given the
+starting cache state. Subtract them from measured uploads to count
+additional transfers caused by replacement during the probe. This
+includes resident keys evicted before first use and keys loaded repeatedly.
+The count does not establish that all additional transfers can be avoided
+with the same slot budgets. The report checks trace alignment, payload
+sizes, repeated expert sets, output IDs and HTTP retirement.
+
+### Native results on rtx-85b4
+
+The S-V4 server ran the diagnostic singleton build from `9ae7566`
+with the same S-V3 device objects and S-V5 configuration on both RTX
+PRO 6000 Blackwell Max-Q GPUs. Capture used `f2a2bb4` and offline analysis
+used `1730e27`. No production code, eviction policy or resource limits
+changed. The cache holds immutable weights. Request KV and conversation
+state remain isolated.
+
+The probe uses 5,543 distinct layer/expert pairs. In the table, the
+two retention columns count probe keys still resident after the preceding
+request's prefill and at the end of that request. The last three columns
+describe the probe itself. Extra uploads are those above the number of
+distinct keys missing on entry.
+
+| Preceding request | After prefill | At probe entry | Missing | Extra uploads | Total uploads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Logo, 540 | 3,164 | 3,260 | 2,283 | 397 | 2,680 |
+| Routes, 540 | 3,968 | 3,967 | 1,576 | 460 | 2,036 |
+| Dispatch, 561 | 3,343 | 3,418 | 2,125 | 367 | 2,492 |
+| Warehouse, 561 | 3,359 | 3,412 | 2,131 | 364 | 2,495 |
+| Routes, 561 | 3,964 | 3,962 | 1,581 | 465 | 2,046 |
+| City list, 128 | 5,456 | 5,433 | 110 | 86 | 196 |
+
+Counts were identical across six trials per arm. All probe experts were
+resident before every preceding request. Its prefill caused most of the
+loss. For example, logo decode evicted another 180 probe experts while
+bringing back 276. All 36 immediate replays had zero uploads. Expert
+sets and greedy IDs matched per forward across repetitions of each input.
+
+The following diagnostic timings exclude the first block because Linux
+CPU checks overlapped it. Values are medians in milliseconds over the
+remaining five trials per arm. Total sums timed worker calls within a
+trial. The penalty shows the median and range of paired differences.
+These are descriptive timings without a production speed claim.
+
+| Preceding request | Probe prefill | Probe decode | Probe total | Replay total | Paired penalty |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Logo | 1,368 | 1,107 | 2,477 | 874 | 1,604 (1,580–1,624) |
+| Routes, 540 | 1,094 | 1,026 | 2,114 | 873 | 1,240 (1,232–1,278) |
+| Dispatch | 1,278 | 1,099 | 2,381 | 874 | 1,505 (1,491–1,515) |
+| Warehouse | 1,282 | 1,096 | 2,377 | 873 | 1,505 (1,495–1,521) |
+| Routes, 561 | 1,103 | 1,007 | 2,099 | 873 | 1,226 (1,215–1,269) |
+| City list | 349 | 658 | 1,006 | 878 | 132 (121–133) |
+
+For these images, 85–86% of probe uploads were required at entry. Even
+eliminating all additional replacements during the probe would leave that
+traffic. This fraction measures upload counts, not time saved. The next
+experiment should test bounded retention during the preceding prefill
+against the existing policy at fixed capacity. Measure both requests and
+include unrelated follow-up prompts to detect costs shifted to other work.
+No change to the pilot is recommended from a single repeated probe.
+
+All 110 requests retired cleanly. The guards passed before and after the
+run. The two devices returned to 2 and 26 MiB with no compute processes
+and all four service states unchanged. Evidence on rtx-85b4 is under
+`/data/scratch/ifn-sv6.btvakpo9/runa`.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Diagnostic provider | `33a7f7883433dc146e97cab3b04e141d90e39c2d1bb8d2771c029519b7db2838` |
+| server.log | `1150bfc6571f24b8487c547addf7f00b35eb64de181a9dda23a507ef51c4df00` |
+| retention.json | `afbd78a818d5fd3ae9774a6485b73fd6204ef26090eb4370b1e72570e67d67b0` |

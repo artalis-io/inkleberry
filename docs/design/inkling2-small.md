@@ -6938,3 +6938,11 @@ reproduced expert reloads in both prefill and decode on the first text
 probe after either prompt. The 512-cell logo produced more reloads than
 the length-matched route list. Production scheduling and kernels remain
 unchanged. The paired throughput pilot was outside this experiment.
+
+## S-V6 singleton retention experiment
+
+[Expert residency snapshots](small-vision-contract.md#s-v6-expert-retention)
+showed that the preceding prefill displaced most of the text probe's
+missing experts. The six workload arms kept production policy and
+budgets fixed. Further evaluation needs unrelated follow-up requests
+and accounting for the cost of the preceding prefill.

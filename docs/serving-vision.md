@@ -39,6 +39,8 @@ deployment, comparison, Pi and performance guidance on this page applies
 to Mini. Keep latency-sensitive text on a separate worker. The
 [first text request after an image](design/small-vision-contract.md#s-v5-transition-and-quality-measurements)
 reloaded expert weights in both prefill and decode on the pilot GPUs.
+[Retention measurements](design/small-vision-contract.md#s-v6-expert-retention)
+also show how the preceding text or image prompt affects the next request.
 See [Small HTTP evidence](design/small-vision-contract.md#s-v4-singleton-http).
 
 ## Explicit deployment profile
