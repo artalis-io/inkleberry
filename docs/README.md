@@ -4,6 +4,11 @@ Start with the [README](../README.md) for a first request. Check the
 [readiness matrix](release-readiness.md) before relying on a measured
 result. Each server process loads one model and one provider build.
 
+Using a source archive? It includes selected guides. For repository-only
+links such as the Small pilot runbook, experimental builds and model
+boundary notes, open the [repository](https://github.com/artalis-io/inkleberry)
+at the matching revision. See [release contents](releases.md).
+
 ## Choose a worker
 
 | Workload | Start here | Limits and evidence |

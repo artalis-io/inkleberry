@@ -22,6 +22,10 @@ Artifacts are written under `.build/releases/`. `config/package.json` is an expl
 source/header allowlist; unrelated local files cannot enter an archive by directory
 scanning. Inputs must be regular files, not symlinks to external data. Only controlled, local versioned host/provider links are created.
 
+The Linux binaries ship Mini. Building Small requires a full checkout
+with `experimental/small/`. Use that checkout for the pilot runbook,
+model boundary notes and other linked material outside the allowlist.
+
 Every archive includes LICENSE, NOTICE, THIRD_PARTY.md and a checksum manifest.
 Ordering, ownership, modes and compression timestamps are deterministic. Set
 `SOURCE_DATE_EPOCH` to control timestamps (default zero). The same source inputs
