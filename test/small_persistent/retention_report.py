@@ -2,6 +2,7 @@
 """Offline S-V6 evidence checks and attribution. Raw traces stay on the lab host."""
 import json
 from pathlib import Path
+from statistics import median
 import sys
 
 from http_retention import ORDER, require, schedule, validate
@@ -84,12 +85,40 @@ def analyze(lines):
                 row['lost'] = (demand & before & ~entry).bit_count()
                 row['gained'] = (demand & ~before & entry).bit_count()
                 row['before'] = (demand & before).bit_count()
+                row['after_prefill'] = (demand & middle).bit_count()
+                row['decode_lost'] = (demand & middle & ~entry).bit_count()
+                row['decode_gained'] = (demand & ~middle & entry).bit_count()
             if slot == 0:
-                before = entry
+                before, middle = entry, group[0][1]
             rows.append(row)
         entry = live
     require(next(stream, None) is None, 'trailing trace')
     return rows
+
+
+def summarize(rows):
+    def distribution(seq):
+        values = list(seq)
+        return dict(median=median(values), low=min(values), high=max(values))
+
+    result = {}
+    for arm in sorted(set(ORDER)):
+        first, replay = ([r for r in rows if r['arm'] == arm and r['label'] == label]
+                         for label in ('first', 'repeat'))
+        require(len(first) == len(replay) == 6 and
+                all(x['trial'] == y['trial'] for x, y in zip(first, replay)), 'unpaired trial')
+        summary = {k: distribution(r[k] for r in first) for k in
+                   ('needed', 'before', 'after_prefill', 'retained', 'decode_lost', 'decode_gained')}
+        for phase in ('prefill', 'decode'):
+            summary[phase] = {k: distribution(r[phase][k] for r in first) for k in first[0][phase]}
+            summary[phase]['extra'] = distribution(r[phase]['uploads'] - r[phase]['missing']
+                                                   for r in first)
+            summary[phase]['replay_uploads'] = distribution(r[phase]['uploads'] for r in replay)
+            summary[phase]['replay_ns'] = distribution(r[phase]['ns'] for r in replay)
+            summary[phase]['penalty_ns'] = distribution(x[phase]['ns'] - y[phase]['ns']
+                                                        for x, y in zip(first, replay))
+        result[arm] = summary
+    return result
 
 
 if __name__ == '__main__':
@@ -99,4 +128,5 @@ if __name__ == '__main__':
     path = root/'server.log'
     validate(path)
     with path.open() as log:
-        print(json.dumps(analyze(log), indent=2))
+        rows = analyze(log)
+    print(json.dumps(dict(samples=rows, summary=summarize(rows)), indent=2))

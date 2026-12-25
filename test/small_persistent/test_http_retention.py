@@ -3,8 +3,8 @@
 from collections import Counter
 import unittest
 
-from http_retention import ARMS, ORDER
-from retention_report import NV_BYTES, WIDTH, attribute, steps
+from http_retention import ARMS, ORDER, schedule
+from retention_report import NV_BYTES, WIDTH, analyze, attribute, steps, summarize
 
 
 class Retention(unittest.TestCase):
@@ -36,6 +36,23 @@ class Retention(unittest.TestCase):
                     (1, 1, 25, 10, 1, NV_BYTES+1, 7)]:
             with self.assertRaises(ValueError):
                 attribute([bad], 0)
+
+    def test_balanced_replays(self):
+        def capture():
+            mask = format((1 << 384) - 1, f'0{WIDTH//4}x')
+            for _, n, m in schedule():
+                for step in range(m):
+                    yield f'sv6 {mask} {mask}'
+                    yield f'sv5 {1 if step else n} 17 0 0 7'
+
+        rows = analyze(capture())
+        summary = summarize(rows)
+        self.assertEqual(len(summary), 6)
+        self.assertEqual(summary['logo']['retained']['low'], 384)
+        self.assertEqual(summary['routes']['decode']['ns']['median'], 31*17)
+        self.assertEqual(summary['dispatch']['prefill']['penalty_ns']['high'], 0)
+        with self.assertRaises(ValueError):
+            summarize(rows[:-1])
 
     def test_incomplete_capture(self):
         mask = '0' * (WIDTH//4)
