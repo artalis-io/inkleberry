@@ -5,6 +5,7 @@ import heapq
 import json
 import math
 from pathlib import Path
+from statistics import median
 import sys
 
 import cap_report
@@ -178,6 +179,40 @@ def replay(root, baseline, holdout):
     return dict(log=displacement.digest(path/'server.log'), records=records)
 
 
+def summarize(records):
+    # The two warmups precede six primer / prefix / follow-up trials per arm.
+    arms = {}
+    for i in range(2, len(records), 3):
+        if records[i]['arm'] == 'stress':
+            break
+        primer, prefix, follow = records[i:i+3]
+        require(primer['arm'] == prefix['arm'] == follow['arm'], 'mixed trial')
+        arms.setdefault(prefix['arm'], []).append((prefix, follow))
+
+    def traffic(pair, policy):
+        a, b = [row['totals'][policy] for row in pair]
+        return dict(prefix_prefill=a[1], prefix_decode=a[3], follow_prefill=b[1],
+                    follow_decode=b[3], pair=a[1]+a[3]+b[1]+b[3])
+
+    result = {}
+    for arm, pairs in arms.items():
+        require(len(pairs) == 6, 'trial count')
+        baseline = [traffic(pair, 'default') for pair in pairs]
+        stats = {}
+        for policy in POLICIES:
+            totals = [traffic(pair, policy) for pair in pairs]
+            changes = {}
+            for phase in baseline[0]:
+                require(all(b[phase] > 0 for b in baseline), 'zero baseline traffic')
+                pct = [100*(t[phase]/b[phase]-1) for t, b in zip(totals, baseline)]
+                changes[phase] = [median(pct), min(pct), max(pct)]
+            stats[policy] = dict(prefix_decode_uploads=sum(a['totals'][policy][2] for a, _ in pairs),
+                                 pair_bytes=sum(t['pair'] for t in totals),
+                                 delta_bytes_pct=changes)
+        result[arm] = stats
+    return result
+
+
 def report(root, baseline):
     result = {}
     for name in ('charts', 'short'):
@@ -187,6 +222,7 @@ def report(root, baseline):
             require(result['charts']['providers'] == checked['providers'], 'provider drift')
         result[name] = replay(root/name, baseline/name, holdout)
         result[name]['providers'] = checked['providers']
+        result[name]['summary'] = summarize(result[name]['records'])
     return dict(columns=['prefill_uploads', 'prefill_bytes', 'decode_uploads', 'decode_bytes'],
                 policies=POLICIES, workloads=result)
 

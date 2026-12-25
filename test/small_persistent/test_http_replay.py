@@ -6,7 +6,7 @@ import random
 import unittest
 
 from retention_report import MX_BYTES, NV_BYTES
-from vision_replay import Cache, POLICIES, prime, routes
+from vision_replay import Cache, POLICIES, prime, routes, summarize
 
 
 class Replay(unittest.TestCase):
@@ -53,6 +53,18 @@ class Replay(unittest.TestCase):
         cache.layer(1, Counter({0: 1}), 128)
         self.assertEqual((cache.zero_victims, cache.with_three), (1, 1))
         self.assertEqual(set(cache.pools[0].live), {0, 384})
+
+    def test_summary_excludes_primers_and_stress(self):
+        def row(cost):
+            return dict(arm='repeat', totals={p: [2, 8, 1, cost if p == 'default' else 4]
+                                             for p in POLICIES})
+        rows = [{}, {}] + [r for _ in range(6) for r in (row(100), row(8), row(4))]
+        result = summarize(rows + [dict(arm='stress')])['repeat']['absent-cap-0']
+        self.assertEqual(result['prefix_decode_uploads'], 6)
+        self.assertEqual(result['pair_bytes'], 6*24)
+        self.assertEqual(result['delta_bytes_pct']['prefix_decode'], [-50]*3)
+        with self.assertRaises(ValueError):
+            summarize(rows[:-3])
 
     def test_against_slot_scan(self):
         for policy in POLICIES:
