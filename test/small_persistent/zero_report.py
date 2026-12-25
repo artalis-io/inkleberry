@@ -23,10 +23,10 @@ def verify_traffic(row, forecast, policy):
     require(traffic == forecast['totals'][policy], 'forecast traffic mismatch')
 
 
-def verify_replay(root, capture, forecast, order):
+def verify_replay(root, capture, forecast, order, policies=POLICIES, factory=vision_replay.Cache):
     log = capture/'server.log'
     require(displacement.digest(log) == forecast['log'], 'capture hash')
-    caches = {p: vision_replay.Cache(p) for p in set(POLICIES)}
+    caches = {p: factory(p) for p in set(policies)}
     calls = compared = 0
     with log.open() as stream:
         picks = (line for line in stream if line.startswith('sv11 '))
@@ -40,7 +40,7 @@ def verify_replay(root, capture, forecast, order):
             original = i < len(forecast['records'])
             if original:
                 ref, steps, _ = next(prior)
-                for (row, _, _), policy in zip(groups, POLICIES):
+                for (row, _, _), policy in zip(groups, policies, strict=True):
                     verify_traffic(row, forecast['records'][i], policy)
                     require(row['signature'] == ref['signature'], 'capture output drift')
             for j, (a, b, c) in enumerate(zip(*(g for _, g, _ in groups), strict=True)):
@@ -50,7 +50,7 @@ def verify_replay(root, capture, forecast, order):
                 if original:
                     layers = vision_replay.routes(picks, a[2])
                     require(a[:3] == steps[j][:3] and a[4:] == steps[j][4:], 'capture drift')
-                    for policy, event in zip(POLICIES[:2], (a, b)):
+                    for policy, event in zip(policies[:2], (a, b)):
                         require(caches[policy].forward(layers, a[2]) == (event[1], *event[4:6]),
                                 f'{policy} replay mismatch at {i}/{j}')
                     compared += 1
@@ -58,10 +58,10 @@ def verify_replay(root, capture, forecast, order):
     return dict(calls=calls, replayed=compared)
 
 
-def focus(root, order):
+def focus(root, order, arms=('focus1', 'focus3')):
     start = len(list(http_holdout.sequence()))
     return hot_report.load(root, lambda runs: hot_report.compare(
-        [rows[start:] for rows in runs], ('focus1', 'focus3'), order[start:], warmups=0))
+        [rows[start:] for rows in runs], arms, order[start:], warmups=0))
 
 
 def report(root, baseline):
