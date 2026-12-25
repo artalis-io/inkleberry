@@ -22,3 +22,24 @@ class Hot(unittest.TestCase):
         self.assertNotEqual(result, signature({}, [(mask+1, 1)]))
         self.assertNotEqual(result, signature({}, [(mask, 2)]))
         self.assertNotEqual(result, signature({'answer': 1}, [(mask, 1)]))
+
+    def test_paired_costs_and_output_drift(self):
+        from hot_report import compare
+
+        def run(multiplier):
+            rows = []
+            for arm, key, m in schedule():
+                phase = dict(ns=1000000 * (multiplier if key == 'logo' else 1), uploads=1, bytes=20)
+                rows.append(dict(arm=arm, key=key, n=25, m=m, signature=key, prefill=phase,
+                                 decode=phase, retained=1))
+            return rows
+
+        controls = [run(1), run(2), run(1)]
+        report = compare(controls)
+        self.assertEqual(report['logo']['pair_ms']['delta_pct_control1'], [50]*3)
+        self.assertEqual(report['routes']['pair_ms']['delta_pct_control2'], [0]*3)
+        controls[1][-1]['signature'] = 'mismatch'
+        with self.assertRaises(ValueError):
+            compare(controls)
+        with self.assertRaises(ValueError):
+            compare(controls[:2])
