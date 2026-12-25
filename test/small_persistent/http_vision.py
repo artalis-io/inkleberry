@@ -2,6 +2,7 @@
 """Authenticated S-V4 loopback comparison. Launch only via qualify-vision.sh."""
 # SPDX-License-Identifier: Apache-2.0
 import base64
+from contextlib import nullcontext
 import hashlib
 import http.client
 import json
@@ -130,7 +131,8 @@ def check_log(path):
         require(all(r['output_tokens'] == 32 for r in done[index+1:index+4]), 'control length')
 
 
-def main(server, provider, model, directory, *, exercise=compare, validate=check_log):
+def main(server, provider, model, directory, *, exercise=compare, validate=check_log,
+         monitor=None):
     key = secrets.token_hex(32)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('INKLEBERRY_', 'NOTIFY_SOCKET'))}
     env.update(INKLEBERRY_API_KEY=key, INKLEBERRY_SERVE_CONTEXT_TOKENS='8704',
@@ -141,10 +143,11 @@ def main(server, provider, model, directory, *, exercise=compare, validate=check
         proc = subprocess.Popen([server, model, provider, '0', 'small-vision'], env=env,
                                 stdout=subprocess.PIPE, stderr=log)
         try:
-            require(select.select([proc.stdout], [], [], 600)[0], 'startup timeout')
-            line = proc.stdout.readline()
-            require(line, 'startup failed, inspect server.log')
-            exercise(json.loads(line)['port'], key)
+            with monitor(proc) if monitor else nullcontext():
+                require(select.select([proc.stdout], [], [], 600)[0], 'startup timeout')
+                line = proc.stdout.readline()
+                require(line, 'startup failed, inspect server.log')
+                exercise(json.loads(line)['port'], key)
         finally:
             if proc.poll() is None:
                 proc.terminate()

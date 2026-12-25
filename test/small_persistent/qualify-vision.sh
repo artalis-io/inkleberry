@@ -9,7 +9,14 @@ ulimit -c 0
 bin=$(realpath "$1")
 out=$(realpath "$2")
 [[ ! -e $out/before && ! -e $out/complete ]]
-if [[ $# == 5 && $3 == --retention ]]; then
+if [[ $# == 5 && $3 == --hot-study ]]; then
+    server=$(realpath "$4")
+    hot=$(realpath "$5")
+    mkdir "$out"
+    sha256sum "$server" "$bin"/lib/*.so "$hot"/lib/*.so logo-small.png >"$out/build.sha256"
+    command=(python3 -B test/small_persistent/http_hot.py "$server" "$MODEL" "$out"
+             "$bin/lib/libinkleberry-small-retention.so" "$hot/lib/libinkleberry-small-hot.so")
+elif [[ $# == 5 && $3 == --retention ]]; then
     server=$(realpath "$4")
     [[ -f $5/suite.json ]]
     mkdir "$out"
