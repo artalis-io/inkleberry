@@ -11,18 +11,22 @@ from http_hot import HOT_RUNS, RUNS, require
 
 
 def verify_order(root, holdout):
+    return verify_workers(root, ('hot1', *RUNS, 'hot2'),
+                          ('half-score', 'default', 'absent-cap-3', 'default', 'half-score'),
+                          42 if holdout else 56)
+
+
+def verify_workers(root, names, policies, count):
     ledger = [json.loads(line) for line in (root/'ledger.jsonl').read_text().splitlines()]
-    names = ('hot1', *RUNS, 'hot2')
-    policies = ('half-score', 'default', 'absent-cap-3', 'default', 'half-score')
     require([row['name'] for row in ledger] == list(names), 'worker order')
     providers = {}
-    for row, name, policy in zip(ledger, names, policies):
+    for row, name, policy in zip(ledger, names, policies, strict=True):
         config = json.loads((root/name/'config.json').read_text())
         require(config == dict(name=name, policy=policy, context=8704, provider=row['provider'])
                 and all(row[k] == v for k, v in config.items())
-                and row['requests'] == (42 if holdout else 56), 'worker configuration')
+                and row['requests'] == count, 'worker configuration')
         require(providers.setdefault(policy, row['provider']) == row['provider'], 'control drift')
-    require(len(set(providers.values())) == 3, 'duplicate policies')
+    require(len(set(providers.values())) == len(set(policies)), 'duplicate policies')
     return providers
 
 

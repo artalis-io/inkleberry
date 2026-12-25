@@ -8,13 +8,13 @@ import sys
 from http_hot import ARMS, RUNS, require, schedule
 
 
-def summarize(rows, arms=ARMS, plan=None):
+def summarize(rows, arms=ARMS, plan=None, warmups=2):
     by_arm = {arm: [] for arm in arms}
     plan = list(schedule()) if plan is None else plan
-    require(len(rows) == len(plan) and (len(rows)-2) % 3 == 0, 'request count')
+    require(len(rows) == len(plan) and (len(rows)-warmups) % 3 == 0, 'request count')
     for row, (arm, key, budget) in zip(rows, plan):
         require((row['arm'], row['key'], row['m']) == (arm, key, budget), 'schedule drift')
-    for i in range(2, len(rows), 3):
+    for i in range(warmups, len(rows), 3):
         primer, prefix, follow = rows[i:i+3]
         metrics = {}
         for role, row in [('primer', primer), ('prefix', prefix), ('follow', follow)]:
@@ -34,11 +34,11 @@ def distribution(values):
     return [median(values), min(values), max(values)]
 
 
-def compare(runs, arms=ARMS, plan=None, names=RUNS):
+def compare(runs, arms=ARMS, plan=None, names=RUNS, warmups=2):
     require(len(runs) == 3, 'missing control')
     signatures = [[(r['n'], r['signature']) for r in run] for run in runs]
     require(signatures[0] == signatures[1] == signatures[2], 'inconsistent outputs or routing')
-    trials = [summarize(rows, arms, plan) for rows in runs]
+    trials = [summarize(rows, arms, plan, warmups) for rows in runs]
     report = {}
     for arm in arms:
         report[arm] = {}
