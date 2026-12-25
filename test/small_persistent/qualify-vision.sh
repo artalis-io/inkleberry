@@ -9,7 +9,18 @@ ulimit -c 0
 bin=$(realpath "$1")
 out=$(realpath "$2")
 [[ ! -e $out/before && ! -e $out/complete ]]
-if [[ $# == 4 && $3 == --http ]]; then
+if [[ $# == 5 && $3 == --transitions ]]; then
+    server=$(realpath "$4")
+    library=libinkleberry-small.so
+    if [[ $5 == --trace ]]; then
+        library=libinkleberry-small-trace.so
+    else
+        [[ -f $5/suite.json ]]
+    fi
+    mkdir "$out"
+    sha256sum "$server" "$bin"/lib/*.so logo-small.png >"$out/build.sha256"
+    command=(python3 -B test/small_persistent/http_transitions.py "$server" "$bin/lib/$library" "$MODEL" "$out" "$5")
+elif [[ $# == 4 && $3 == --http ]]; then
     server=$(realpath "$4")
     mkdir "$out"
     sha256sum "$server" "$bin"/lib/*.so logo-small.png >"$out/build.sha256"

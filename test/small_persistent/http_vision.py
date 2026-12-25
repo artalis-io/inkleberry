@@ -24,7 +24,7 @@ def body(content):
     return dict(model='inkling-small', messages=[dict(role='user', content=content)])
 
 
-def compare(port, key):
+def client(port, key):
     def call(path, payload, expected=200, disconnect=False):
         headers = {'Content-Type': 'application/json'}
         if expected != 401:
@@ -60,6 +60,11 @@ def compare(port, key):
         finally:
             conn.close()
 
+    return call
+
+
+def compare(port, key):
+    call = client(port, key)
     logo = Path('logo-small.png').read_bytes()
     require(hashlib.sha256(logo).hexdigest() ==
             '4215ce4b9a0d9154ae49feffb1ac5f7fad2cebda9187d0edf5abcfd01f97a8c9', 'fixture')
@@ -125,7 +130,7 @@ def check_log(path):
         require(all(r['output_tokens'] == 32 for r in done[index+1:index+4]), 'control length')
 
 
-def main(server, provider, model, directory):
+def main(server, provider, model, directory, *, exercise=compare, validate=check_log):
     key = secrets.token_hex(32)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('INKLEBERRY_', 'NOTIFY_SOCKET'))}
     env.update(INKLEBERRY_API_KEY=key, INKLEBERRY_SERVE_CONTEXT_TOKENS='8704',
@@ -139,7 +144,7 @@ def main(server, provider, model, directory):
             require(select.select([proc.stdout], [], [], 600)[0], 'startup timeout')
             line = proc.stdout.readline()
             require(line, 'startup failed, inspect server.log')
-            compare(json.loads(line)['port'], key)
+            exercise(json.loads(line)['port'], key)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -151,7 +156,7 @@ def main(server, provider, model, directory):
                 raise
             proc.stdout.close()
         require(proc.returncode == 0, 'shutdown failed')
-    check_log(out / 'server.log')
+    validate(out / 'server.log')
     (out / 'complete').touch(exist_ok=False)
 
 
