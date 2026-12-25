@@ -9,7 +9,13 @@ ulimit -c 0
 bin=$(realpath "$1")
 out=$(realpath "$2")
 [[ ! -e $out/before && ! -e $out/complete ]]
-if [[ $# == 5 && $3 == --transitions ]]; then
+if [[ $# == 5 && $3 == --retention ]]; then
+    server=$(realpath "$4")
+    [[ -f $5/suite.json ]]
+    mkdir "$out"
+    sha256sum "$server" "$bin"/lib/*.so logo-small.png "$5/suite.json" >"$out/build.sha256"
+    command=(python3 -B test/small_persistent/http_retention.py "$server" "$bin/lib/libinkleberry-small-retention.so" "$MODEL" "$out" "$5")
+elif [[ $# == 5 && $3 == --transitions ]]; then
     server=$(realpath "$4")
     library=libinkleberry-small.so
     if [[ $5 == --trace ]]; then
