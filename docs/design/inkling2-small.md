@@ -6983,3 +6983,11 @@ across builds and both five-worker comparisons completed under the guards.
 to experts absent from the prompt brought chart decode within 38 uploads
 of default across 12 trials. Keep the default until native comparisons
 resolve the two charts with more than 5% extra decode payload.
+
+## S-V12 native zero cap
+
+[Native timing](small-vision-retention.md#s-v12-results) confirmed the
+S-V11 transfer forecast. Follow-up prefill improved enough to shorten
+all measured pairs. Chart 1 and chart 3 decoded more slowly in every
+extra trial against both controls, exceeding the median regression
+limit. Keep zero cap diagnostic and the production default unchanged.

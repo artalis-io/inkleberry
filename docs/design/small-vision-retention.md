@@ -5,6 +5,8 @@ found a chart decode regression. [S-V9](#s-v9-decode-displacement)
 traced the extra transfers to prefill. [S-V10](#s-v10-cap-on-inherited-scores)
 tested a partial fix that still missed the decode gate. [S-V11](#s-v11-results)
 reproduced the native cache behavior offline and screened three alternatives.
+[S-V12](#s-v12-native-zero-cap) confirmed that zero inherited credit for
+absent experts improved pair time but slowed decode on both flagged charts.
 
 ## S-V7 question and decision rule
 
@@ -595,9 +597,8 @@ changes in bytes relative to default. For absent cap 0 the table shows these cha
 | Routes and repeat | −3.97% [−4.05, −3.91] | −11.65% [−11.65, −11.65] |
 | Logo and new topic | −3.22% [−3.73, −3.13] | −20.92% [−20.92, −20.92] |
 
-**Keep the production default.** Screen absent cap 0 next under native
-timing guards. Inspect chart1 (+5.15% decode traffic) and chart3
-(+7.05%) and retain the full-window replay. The apparent benefit depends on fixed
+S-V11 selected absent cap 0 for native timing with special attention
+to chart1 (+5.15% decode traffic), chart3 (+7.05%) and the full window. The apparent benefit depends on fixed
 routing. The replay has no timing model for DMA overlap, device skew,
 kernel execution or contention. It cannot establish a latency win,
 numerical agreement for a new build or production suitability.
@@ -613,3 +614,104 @@ to the original S-V10 evidence directory above.
 | Chart capture log | `ab4e6c7879ef3612db3c2efc5f2a89b1fb8ea7adc4bc903103045b0c1b7ccbf3` |
 | Short capture log | `ef7c871375bf677784b32ddce0ed068f8caa1fededfbc9e68d792009d9e06e9b` |
 | Final replay report (`final.json`) | `0e6db2bfa1599758dafdf54efae381c114e27302d0aee0b5de44d640b8d1b977` |
+
+## S-V12 native zero cap
+
+The diagnostic worker at `af82d28` keeps half the previous score only
+for resident experts used by the current prompt. An absent expert can
+stay resident with zero inherited credit. The 128-position threshold,
+victim selection, protection during the layer and slot counts are
+unchanged. Ordinary builds omit the experiment.
+
+S-V11 predicted 62.01 and 54.82 GiB less traffic over six pairs for
+repeat and new-topic charts respectively. At the historical 107.1 GiB/s
+that corresponds to about 96 and 85 ms of transfer per pair. This
+estimate excludes staging and overlap. The decision still requires
+improvement against both controls and no material phase regression
+(roughly 3%), including the two charts flagged by replay.
+
+On rtx-85b4 each workload ran default, candidate, default in three
+fresh singleton processes using the S-V7 control, S-V4 HTTP host and
+byte-identical companion libraries. Both RTX PRO 6000 Blackwell Max-Q
+GPUs used driver 620.70.10 and CUDA 13.5. The Small checkpoint
+`885d78bfca61` ran with an 8,704-token context and a 512-cell image
+limit. The chart run preserved the first
+42 requests including retrieval, the 8,192 + 512 window and warm replay.
+It then alternated chart 1 and chart 3 in six more blocks. Each chart
+had three same-topic and three new-topic follow-ups. The short run kept
+the original 56 requests. The extra blocks measure repeated fixtures
+after stress and do not expand independent task coverage.
+
+Use the S-V7 environment, approved idle devices, exclusive reservation
+and fresh output paths. Set `SV11` to the frozen replay directory above.
+Run from the source root with the reporter at `4f055f1`.
+
+```sh
+bash test/small_persistent/build-vision-trace.sh "$DEVICES" "$OUT/zero" --retain-zero
+for task in charts short; do
+    bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/$task" \
+        "--zero-$task" "$SERVER" "$OUT/zero" || exit 1
+done
+python3 -B test/small_persistent/zero_report.py "$OUT" "$SV11" >"$OUT/report.json"
+```
+
+### S-V12 results
+
+All 402 requests retired cleanly. The 6,900 forward calls per policy
+run matched on token IDs and expert sets, with identical response
+signatures across builds. Both controls agreed on residency. For the
+4,536 calls covered by S-V11, native residency, uploads and bytes
+matched replay for each policy. The 12 original chart decodes required
+3,798 uploads versus 3,760 on each control. All chart, logo, retrieval
+and long-generation checks passed. These checks cover fixed greedy
+fixtures only.
+
+Each row gives six trials. Times are medians of worker forward calls
+summed per phase. Percentages are medians of paired changes against
+control 1 / control 2. Negative means faster. Pair time excludes the
+primer and includes the prefix and follow-up. Prefill includes the
+first output token. The routes prefix is text only.
+
+| Prefix and follow-up | Pair ms, cap 0 | Pair change | Prefix prefill % | Prefix decode % | Follow-up prefill % | Follow-up decode % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chart and repeat | 11,162 | −2.95% / −2.84% | +0.39 / +0.31 | +2.62 / +4.02 | −19.41 / −19.44 | −1.24 / −0.93 |
+| Chart and new topic | 11,144 | −2.65% / −2.70% | +0.55 / +0.51 | +5.11 / +1.21 | −17.93 / −17.77 | −1.20 / −1.75 |
+| Chart 1 extra | 11,120 | −3.11% / −3.20% | +0.58 / +0.70 | +6.12 / +3.97 | −19.26 / −19.14 | −1.70 / −2.41 |
+| Chart 3 extra | 11,423 | −2.51% / −2.39% | +0.03 / −0.04 | +6.84 / +9.57 | −17.38 / −17.17 | −0.55 / −0.18 |
+| Logo and repeat | 8,606 | −3.45% / −3.02% | −0.08 / +0.07 | −13.35 / −13.06 | −16.76 / −16.83 | −2.25 / −0.40 |
+| Routes and repeat | 6,387 | −3.22% / −3.20% | −0.07 / −0.10 | −6.05 / −4.07 | −17.41 / −17.40 | −0.77 / +0.09 |
+| Logo and new topic | 9,078 | −2.68% / −2.91% | +0.01 / +0.04 | −12.91 / −11.88 | −12.61 / −12.58 | −0.58 / −1.43 |
+
+**Keep the default.** Every pair improved, including the two flagged
+charts, but both charts decoded more slowly in all six extra trials
+against each control. Chart 1 took 212.0 ms versus 201.4 and 203.8 ms
+(+0.85% to +9.09% across paired comparisons). Chart 3 took 218.3 ms
+versus 205.0 and 204.3 ms (+0.44% to +13.66%). Across the six extra
+trials cap 0 added 90 and 96 decode uploads respectively. Before
+testing another variant, use the saved ordered picks to identify which
+prompt-used experts displace the first decode working set on each chart.
+
+Single stress observations below are prefill / decode in milliseconds.
+The half-window decode also exceeded the first control by about 7%.
+One observation cannot establish a stable speed change.
+
+| Request | Control 1 | Cap 0 | Control 2 |
+| --- | ---: | ---: | ---: |
+| 4,096 retrieval | 6,727 / 228 | 6,763 / 243 | 6,728 / 241 |
+| 8,192 retrieval | 7,264 / 248 | 5,946 / 176 | 7,264 / 238 |
+| 8,192 + 512 | 8,319 / 17,614 | 7,655 / 17,598 | 8,379 / 17,406 |
+| Warm replay | 1,662 / 2,973 | 1,662 / 2,939 | 1,653 / 2,946 |
+
+Peak sampled GPU use was 93,482 / 93,250 MiB for all six workers.
+Peak process RSS reached 365.70 GiB with zero swap. Both guarded
+runs ended with no compute processes, 2 / 26 MiB idle and unchanged
+service states. Ordinary vision, throughput and interactive worker
+preprocessing matched S-V11 byte for byte with the same GCC flags.
+
+Evidence is under `/data/scratch/ifn-sv12.jU7sK2Jj` on rtx-85b4.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Cap 0 diagnostic provider | `d481803172d0c304f7dce929526af52f1aa14d7039c4974421b68dbcd0cea636` |
+| Chart inputs | `c5e5e00c093ae68cff9de417cf4989a983662dad688f2520d125a5a1b73dd789` |
+| Comparison (`report.json`) | `543d6ebafe015e06cc19fcc29b2041700fd094a98014ba8ff8b1327076c11992` |
