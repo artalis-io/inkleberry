@@ -159,21 +159,29 @@ def report(root):
         plans = [plan(root/name) for name in RUNS]
         inputs = [(root/name/'inputs.json').read_bytes() for name in RUNS]
         require(inputs[0] == inputs[1] == inputs[2] and plans[0] == plans[1] == plans[2], 'input drift')
-        failures = {}
+        manifest = json.loads(inputs[0])
+        require(set(manifest) == {key for _, key, _ in sequence()}, 'fixture set')
+        failures, stress, references = {}, {}, {}
         for name, run_rows, order in zip(RUNS, runs, plans):
             require(len(order) == len(run_rows), 'incomplete run')
             answers = json.loads((root/name/'answers.json').read_text())
             failures[name] = [row['key'] for row in answers if not row['passed']]
+            stress[name] = {}
             for row, (arm, key, m) in zip(run_rows, order):
+                n, digest = manifest[key]
+                require(n == row['n'] and len(bytes.fromhex(digest)) == 32, 'input manifest')
+                require(references.setdefault(key, row['signature']) == row['signature'],
+                        'routing or output drift')
+                if arm == 'stress':
+                    stress[name][key] = dict(prefill_ms=row['prefill']['ns']/1e6,
+                                             decode_ms=row['decode']['ns']/1e6)
                 require((row['arm'], row['key'], row['m']) == (arm, key, m), 'schedule drift')
                 if key.startswith('chart'):
                     require(row['n'] == 1024, 'image count')
                 if key in NEEDLES or key == 'window':
                     require(row['n'] == (8192 if key == 'window' else NEEDLES[key][0]), 'context')
-        signatures = [[(r['n'], r['signature']) for r in rows] for rows in runs]
-        require(signatures[0] == signatures[1] == signatures[2], 'routing or output drift')
         end = next(i for i, row in enumerate(order) if row[0] == 'stress')
-        return dict(failures=failures, timing=hot_report.compare(
+        return dict(failures=failures, stress=stress, timing=hot_report.compare(
             [rows[:end] for rows in runs], ARMS, order[:end]))
     return hot_report.load(root, compare)
 

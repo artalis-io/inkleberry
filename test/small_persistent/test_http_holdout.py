@@ -83,6 +83,7 @@ class Holdout(unittest.TestCase):
             result = study.report(root)
             self.assertEqual(result['failures']['candidate'], ['full'])
             self.assertEqual(result['timing']['repeat']['pair_ms']['candidate'], [4]*3)
+            self.assertEqual(result['stress']['control2']['window']['decode_ms'], 1)
             for field, value in [('signature', 'changed'), ('n', 8191)]:
                 old = samples[-2][field]
                 samples[-2][field] = value
