@@ -2,6 +2,40 @@
  * Diagnostic translation unit only. Wrap the synchronous worker entry points
  * without adding timers or instrumentation flags to the pilot library. */
 #define _POSIX_C_SOURCE 200809L
+#ifdef IFN_SMALL_CACHE_CAPTURE
+#include <stdbool.h>
+#include <stdio.h>
+
+/* One private log record per layer. Capture the full pick order before
+ * deduplication. Never use this build for timing or ordinary serving. */
+static int ifn_record_picks(int layer, const int *ids, int count, bool prompt) {
+    static const char digits[] = "0123456789abcdef";
+    char block[3 * 256];
+    if (count < 1 || count > 8192 * 8)
+        return -1;
+    flockfile(stderr);
+    bool failed = fprintf(stderr, "sv11 %d %d ", layer, prompt) < 0;
+    for (int i = 0; !failed && i < count;) {
+        size_t used = 0;
+        while (i < count && used < sizeof block) {
+            unsigned id = (unsigned)ids[i++];
+            if (id >= 384) {
+                failed = true;
+                break;
+            }
+            block[used++] = digits[id >> 8];
+            block[used++] = digits[(id >> 4) & 15];
+            block[used++] = digits[id & 15];
+        }
+        if (fwrite(block, 1, used, stderr) != used)
+            failed = true;
+    }
+    if (fputc('\n', stderr) == EOF)
+        failed = true;
+    funlockfile(stderr);
+    return failed ? -1 : 0;
+}
+#endif
 #define ifn_small_worker_step ifn_untraced_step
 #define ifn_small_worker_image ifn_untraced_image
 #include "../../experimental/small/host/worker.c"

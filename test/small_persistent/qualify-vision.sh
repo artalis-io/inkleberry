@@ -9,7 +9,13 @@ ulimit -c 0
 bin=$(realpath "$1")
 out=$(realpath "$2")
 [[ ! -e $out/before && ! -e $out/complete ]]
-if [[ ( $# == 5 || $# == 6 ) && ( $3 == --hot-study || $3 == --holdout ) ]]; then
+if [[ $# == 4 && ( $3 == --capture-charts || $3 == --capture-short ) ]]; then
+    server=$(realpath "$4")
+    mkdir "$out"
+    sha256sum "$server" "$bin"/lib/*.so logo-small.png >"$out/build.sha256"
+    command=(python3 -B test/small_persistent/http_hot.py "$server" "$MODEL" "$out"
+             "$bin/lib/libinkleberry-small-picks.so" "$3")
+elif [[ ( $# == 5 || $# == 6 ) && ( $3 == --hot-study || $3 == --holdout ) ]]; then
     driver=http_hot.py
     if [[ $3 == --holdout ]]; then
         driver=http_holdout.py

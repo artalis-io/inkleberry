@@ -143,6 +143,8 @@ def run(server, model, directory, control, candidate, capped=None, *, study=None
     root = Path(directory)
     reference = None
     order = RUNS if capped is None else ('hot1', *RUNS, 'hot2')
+    if candidate is None:
+        order = ('capture',)
     for name in order:
         out = root/name
         out.mkdir()
@@ -185,4 +187,8 @@ def run(server, model, directory, control, candidate, capped=None, *, study=None
 
 
 if __name__ == '__main__':
-    run(*sys.argv[1:])
+    if sys.argv[-1] in ('--capture-charts', '--capture-short'):
+        import http_holdout
+        run(*sys.argv[1:-1], None, study=http_holdout if sys.argv[-1] == '--capture-charts' else None)
+    else:
+        run(*sys.argv[1:])
