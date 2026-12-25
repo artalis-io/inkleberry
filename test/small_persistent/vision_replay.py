@@ -113,6 +113,15 @@ class Cache:
         return self.live, uploads, size
 
 
+def prime(picks, caches):
+    # worker.c prepares the greedy lane with a 2-token, 2-output probe.
+    # History resets before HTTP, while expert residency survives.
+    for n in (2, 1):
+        layers = routes(picks, n)
+        for cache in caches.values():
+            cache.forward(layers, n)
+
+
 def validate_capture(root, baseline, holdout):
     path = root/'capture'
     require((root/'complete').is_file() and (path/'complete').is_file()
@@ -135,6 +144,7 @@ def replay(root, baseline, holdout):
     records = []
     with (path/'server.log').open() as log:
         picks = (line for line in log if line.startswith('sv11 '))
+        prime(picks, caches)
         streams = [displacement.groups(p) for p in (path, *(baseline/k for k in NATIVE))]
         for i, batch in enumerate(zip(*streams, plan, strict=True)):
             (row, group, _), *native, expected = batch

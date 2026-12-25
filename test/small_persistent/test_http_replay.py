@@ -6,7 +6,7 @@ import random
 import unittest
 
 from retention_report import MX_BYTES, NV_BYTES
-from vision_replay import Cache, POLICIES, routes
+from vision_replay import Cache, POLICIES, prime, routes
 
 
 class Replay(unittest.TestCase):
@@ -21,6 +21,18 @@ class Replay(unittest.TestCase):
                     records[0].replace('007', '00x'), records[0][:-2]+'\n'):
             with self.assertRaises(ValueError):
                 routes(iter([bad, *records[1:]]), 2)
+
+    def test_startup_residency(self):
+        def record(layer, n):
+            return f'sv11 {layer} {int(n > 1)} ' + '000001002003004005006007'*n + '\n'
+        rows = [record(l, n) for n in (2, 1) for l in range(48)]
+        cache = Cache('default')
+        prime(iter(rows), {'default': cache})
+        self.assertEqual(cache.live.bit_count(), 48*8)
+        self.assertEqual(cache.score[0], 4)
+        self.assertEqual(cache.layer(0, Counter(range(8)), 1), (0, 0))
+        with self.assertRaises(ValueError):
+            prime(iter(rows[:-1]), {'default': Cache('default')})
 
     def test_threshold_and_stale_score(self):
         cache = Cache('absent-cap-3')
