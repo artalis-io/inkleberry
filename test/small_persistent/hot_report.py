@@ -8,10 +8,11 @@ import sys
 from http_hot import ARMS, RUNS, require, schedule
 
 
-def summarize(rows):
-    by_arm = {arm: [] for arm in ARMS}
-    require(len(rows) == len(list(schedule())), 'request count')
-    for row, (arm, key, budget) in zip(rows, schedule()):
+def summarize(rows, arms=ARMS, plan=None):
+    by_arm = {arm: [] for arm in arms}
+    plan = list(schedule()) if plan is None else plan
+    require(len(rows) == len(plan) and (len(rows)-2) % 3 == 0, 'request count')
+    for row, (arm, key, budget) in zip(rows, plan):
         require((row['arm'], row['key'], row['m']) == (arm, key, budget), 'schedule drift')
     for i in range(2, len(rows), 3):
         primer, prefix, follow = rows[i:i+3]
@@ -33,16 +34,17 @@ def distribution(values):
     return [median(values), min(values), max(values)]
 
 
-def compare(runs):
+def compare(runs, arms=ARMS, plan=None):
     require(len(runs) == 3, 'missing control')
     signatures = [[(r['n'], r['signature']) for r in run] for run in runs]
     require(signatures[0] == signatures[1] == signatures[2], 'inconsistent outputs or routing')
-    trials = [summarize(rows) for rows in runs]
+    trials = [summarize(rows, arms, plan) for rows in runs]
     report = {}
-    for arm in ARMS:
+    for arm in arms:
         report[arm] = {}
         for key in trials[0][arm][0]:
             values = [[r[key] for r in t[arm]] for t in trials]
+            require(all(len(v) == 6 for v in values), 'incomplete trials')
             stats = {name: distribution(v) for name, v in zip(RUNS, values)}
             if key.endswith('_ms'):
                 require(all(x > 0 for sample in values for x in sample), 'missing timing')
@@ -53,7 +55,7 @@ def compare(runs):
     return report
 
 
-def load(root):
+def load(root, comparator=compare):
     require((root/'complete').is_file() and (root/'exit-status').read_text().strip() == '0',
             'unsuccessful bracket')
     require((root/'services.before').read_bytes() == (root/'services.after').read_bytes(),
@@ -66,7 +68,7 @@ def load(root):
         configs.append(config['provider'])
         runs.append(json.loads((path/'samples.json').read_text()))
     require(configs[0] == configs[2] != configs[1], 'mismatched provider controls')
-    return compare(runs)
+    return comparator(runs)
 
 
 if __name__ == '__main__':

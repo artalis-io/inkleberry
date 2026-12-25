@@ -112,16 +112,17 @@ def signature(choice, group):
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-def analyze(path, responses):
+def analyze(path, responses, plan=None):
+    plan = list(schedule()) if plan is None else plan
     with path.open() as log:
         done = [r for r in (json.loads(line) for line in log if line.startswith('{'))
                 if r.get('event') == 'finished']
-    require(len(responses) == len(done) == len(list(schedule())), 'request count')
+    require(len(responses) == len(done) == len(plan), 'request count')
     entry = None
     samples = []
     with path.open() as log:
         stream = steps(log)
-        for i, ((arm, key, m), (n, choice), row) in enumerate(zip(schedule(), responses, done)):
+        for i, ((arm, key, m), (n, choice), row) in enumerate(zip(plan, responses, done)):
             require(row['cleanup_complete'] and row['outcome'] in ('completed', 'output_limit')
                     and (row['input_tokens'], row['output_tokens']) == (n, m), 'retirement')
             group = [next(stream, None) for _ in range(m)]
@@ -137,7 +138,7 @@ def analyze(path, responses):
     return samples
 
 
-def run(server, model, directory, control, candidate):
+def run(server, model, directory, control, candidate, *, study=None):
     root = Path(directory)
     reference = None
     for name in RUNS:
@@ -149,12 +150,20 @@ def run(server, model, directory, control, candidate):
         (out/'config.json').write_text(json.dumps(config))
         responses = []
 
+        def perform(port, key):
+            call = client(port, key)
+            if study is None:
+                responses.extend(exercise(call))
+            else:
+                responses.extend(study.exercise(call, out))
+
         def validate(path):
-            rows = analyze(path, responses)
+            plan = study.plan(out) if study is not None else None
+            rows = analyze(path, responses, plan)
             (out/'samples.json').write_text(json.dumps(rows, indent=2))
 
         main(server, provider, model, out, monitor=lambda p: watchdog(p, out), validate=validate,
-             exercise=lambda port, key: responses.extend(exercise(client(port, key))))
+             exercise=perform)
         rows = json.loads((out/'samples.json').read_text())
         signatures = [(r['n'], r['signature']) for r in rows]
         if reference is None:
