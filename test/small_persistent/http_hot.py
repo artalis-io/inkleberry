@@ -139,7 +139,7 @@ def analyze(path, responses, plan=None):
     return samples
 
 
-def run(server, model, directory, control, candidate, capped=None, *, study=None):
+def run(server, model, directory, control, candidate, capped=None, *, study=None, candidate_policy='half-score'):
     root = Path(directory)
     reference = None
     order = RUNS if capped is None else ('hot1', *RUNS, 'hot2')
@@ -150,7 +150,7 @@ def run(server, model, directory, control, candidate, capped=None, *, study=None
         out.mkdir()
         provider, policy = control, 'default'
         if name.startswith('hot') or (name == 'candidate' and capped is None):
-            provider, policy = candidate, 'half-score'
+            provider, policy = candidate, candidate_policy
         elif name == 'candidate':
             provider, policy = capped, 'absent-cap-3'
         config = dict(name=name, provider=hashlib.sha256(Path(provider).read_bytes()).hexdigest(),

@@ -113,18 +113,18 @@ def fixtures(count):
     return requests, expected
 
 
-def plan(out):
+def plan(out, schedule=sequence):
     evidence = json.loads((out/'answers.json').read_text())
-    require(len(evidence) == len(list(sequence())), 'missing responses')
+    require(len(evidence) == len(list(schedule())), 'missing responses')
     result = []
-    for (arm, key, budget), row in zip(sequence(), evidence):
+    for (arm, key, budget), row in zip(schedule(), evidence):
         require((row['arm'], row['key']) == (arm, key) and 3 <= row['generated'] <= budget,
                 'unexpected answer')
         result.append((arm, key, row['generated']))
     return result
 
 
-def exercise(call, out):
+def exercise(call, out, schedule=sequence):
     def count(request):
         return call('/tokenize', request)['count']
 
@@ -133,7 +133,7 @@ def exercise(call, out):
               for k, v in requests.items()}
     (out/'inputs.json').write_text(json.dumps(inputs, sort_keys=True))
     answers, refs, responses = [], {}, []
-    for arm, key, budget in sequence():
+    for arm, key, budget in schedule():
         print(arm, key, flush=True)
         result = call(CHAT, dict(requests[key], temperature=0, max_tokens=budget))
         choice, usage = result['choices'][0], result['usage']
@@ -154,13 +154,13 @@ def exercise(call, out):
     return responses
 
 
-def report(root, names=RUNS):
+def report(root, names=RUNS, schedule=sequence):
     def compare(runs):
-        plans = [plan(root/name) for name in names]
+        plans = [plan(root/name, schedule) for name in names]
         inputs = [(root/name/'inputs.json').read_bytes() for name in names]
         require(inputs[0] == inputs[1] == inputs[2] and plans[0] == plans[1] == plans[2], 'input drift')
         manifest = json.loads(inputs[0])
-        require(set(manifest) == {key for _, key, _ in sequence()}, 'fixture set')
+        require(set(manifest) == {key for _, key, _ in schedule()}, 'fixture set')
         failures, stress, references = {}, {}, {}
         for name, run_rows, order in zip(names, runs, plans):
             require(len(order) == len(run_rows), 'incomplete run')

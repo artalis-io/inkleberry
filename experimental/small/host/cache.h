@@ -167,7 +167,10 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
         }
     }
 #endif
-#if defined(IFN_SMALL_TEST_CAP) && !defined(IFN_SMALL_TEST_RETAIN)
+#if defined(IFN_SMALL_TEST_ZERO) && defined(IFN_SMALL_TEST_CAP)
+#error "Select one diagnostic score cap"
+#endif
+#if (defined(IFN_SMALL_TEST_CAP) || defined(IFN_SMALL_TEST_ZERO)) && !defined(IFN_SMALL_TEST_RETAIN)
 #error "Capped scores require the singleton retention experiment"
 #endif
 #ifdef IFN_SMALL_TEST_RETAIN
@@ -204,6 +207,10 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
              * prompt seed (4), but can still outrank a cold zero-score slot. */
             if (!d[g].uses[e] && prior[e] > 3)
                 prior[e] = 3;
+#elif defined(IFN_SMALL_TEST_ZERO)
+            /* Keep inherited credit only for experts used by this prompt. */
+            if (!d[g].uses[e])
+                prior[e] = 0;
 #endif
             if (prior[e] > seed)
                 seed = prior[e];
