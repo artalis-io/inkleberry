@@ -6968,3 +6968,10 @@ retention policy failed the phase regression gate.
 attributed 91.7% of the extra chart decode uploads to experts missing
 at prefill exit. Many primer entries unused by the chart were needed by
 the next essay. Keep the default policy and test any change in isolation.
+
+## S-V10 inherited score cap
+
+[The capped diagnostic](small-vision-retention.md#s-v10-results) preserved
+the text follow-up gains but left chart decode 18–19% slower than default
+in the paired medians. Keep the existing policy. All 490 requests matched
+across builds and both five-worker comparisons completed under the guards.

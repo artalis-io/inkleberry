@@ -1,8 +1,9 @@
 # Small singleton expert retention experiments
 
 **Decision** — Keep the default policy. The [S-V8 replication](#s-v8-result)
-found a chart decode regression. The S-V7 measurements below explain
-why the candidate advanced to replication.
+found a chart decode regression. [S-V9](#s-v9-decode-displacement)
+traced the extra transfers to prefill. [S-V10](#s-v10-cap-on-inherited-scores)
+tested a partial fix that still missed the decode gate.
 
 ## S-V7 question and decision rule
 
@@ -371,3 +372,113 @@ prompt seed fixed. Compare against both existing policies on both workloads.
 Require chart decode recovery, preserved follow-up gains, matching outputs
 and routing, the existing phase limits and full-window checks. Future
 demand is available only to offline analysis.
+
+## S-V10 cap on inherited scores
+
+**Keep the default policy.** Capping inherited scores recovered only
+178 of the 1,450 excess chart decode uploads identified in S-V9.
+
+### Hypothesis and controls
+
+For experts absent from the current prompt, limit the inherited half
+score to 3. The first nonzero score from current prompt use is 4.
+A capped expert can still outrank a zero-score expert. The diagnostic
+uses the same 128-position threshold, slot pools, victim selection and
+decode updates. The production builds leave both test switches off.
+At the S-V9 workload ceiling the initial deficit accounted for 2.10 GiB
+of additional traffic per chart, about 20 ms of ideal copy time at
+107.1 GiB/s. The cap targets this portion of the chart decode time.
+Keep the S-V7 phase limit and require preserved follow-up gains.
+
+Use the S-V7 environment, verified device objects and original control
+and half-score installations. Use fresh external directories. Each
+invocation reserves both GPUs throughout five independent processes
+starting with half score, then default, capped, default and half score. Each
+comparison pairs six trial positions per arm against both measurements
+of the same policy. The two comparisons share the same capped worker.
+
+```sh
+bash test/small_persistent/build-vision-trace.sh "$DEVICES" "$CAP" --retain-cap
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$CHARTS" --holdout "$SERVER" "$HOT" "$CAP"
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$SHORT" --hot-study "$SERVER" "$HOT" "$CAP"
+python3 -B test/small_persistent/cap_report.py "$CHARTS" "$SHORT" > "$OUT/all.json"
+```
+
+The reporter requires Python 3.11 or later. It checks worker identities,
+order, exit status, service snapshots, output signatures, prompt counts,
+routing and replay of control residency. Inspect resource samples and
+compare build checksums separately. `default` compares the cap with
+the original policy. `half` compares the cap with S-V7's uncapped score.
+
+### S-V10 results
+
+On 25 December 2026, rtx-85b4 ran both brackets with the S-V7 server,
+control binaries, device objects, checkpoint and hardware settings.
+The candidate used `ddace7d` with the harness at `c8dcc05` and the
+reporter at `4d517c7`. All 490 requests retired cleanly with matching
+choices, token IDs and routing sets across builds. All five chart workers
+passed both retrieval checks and full-window replay. Per worker, the
+charts took 3,176 forward calls and the shorter suite took 1,360.
+Sampled VRAM peaked at 93,482 and 93,250 MiB. Peak sampled RSS was
+365.70 GiB with zero worker swap. Both guards passed at teardown with
+2 and 26 MiB idle and unchanged service states. GCC preprocessing of
+the ordinary vision, throughput and interactive workers matched S-V8.
+
+Each row shows the candidate median in milliseconds and median paired
+time changes against the first and second worker of each policy. The
+pair includes the preceding request and follow-up. Negative is faster.
+
+| Pair | Cap ms | vs default 1 / 2 | vs half score 1 / 2 |
+| --- | ---: | ---: | ---: |
+| Chart and repeat | 11,069 | −3.74% / −3.94% | −0.33% / −0.39% |
+| Chart and new topic | 11,143 | −2.88% / −2.73% | −0.46% / −0.37% |
+| Logo and repeat | 8,452 | −4.86% / −4.94% | +0.18% / +0.18% |
+| Routes and repeat | 6,389 | −3.03% / −3.02% | +0.35% / +0.04% |
+| Logo and new topic | 9,132 | −1.87% / −2.14% | +0.36% / +0.40% |
+
+| Phase | Cap ms | vs default 1 / 2 | vs half score 1 / 2 |
+| --- | ---: | ---: | ---: |
+| Chart prefill before repeat | 6,281 | +0.51% / +0.41% | −0.50% / −0.54% |
+| Chart decode before repeat | 252 | +18.75% / +18.72% | −2.81% / −3.91% |
+| Repeat prefill | 1,385 | −20.70% / −20.64% | +0.35% / −0.20% |
+| Repeat decode | 3,115 | −4.06% / −4.68% | −0.25% / +0.55% |
+| Chart prefill before new topic | 6,269 | +0.25% / +0.19% | −0.54% / −0.49% |
+| Chart decode before new topic | 249 | +19.13% / +18.01% | −3.75% / −3.15% |
+| New topic prefill | 1,437 | −16.55% / −17.16% | −1.05% / −0.89% |
+| New topic decode | 3,202 | −2.82% / −1.53% | +0.37% / +0.56% |
+
+Every paired chart decode was slower than default, ranging from +10.71%
+to +30.23%. The combined chart pairs improved by 1.81–4.85% across
+individual comparisons. Differences below 0.5% between combined times
+for the two experimental builds are too small to support promotion.
+The 8,192 + 512 window took 7,623 ms prefill and 17,400 ms decode
+versus 8,364 / 17,394 and 8,365 / 17,585 ms for the defaults. The
+4,096 retrieval decode took 252 ms versus 232 ms in both defaults.
+These stress timings are single observations per worker.
+
+| Chart decode uploads | Initial | Later | Within | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 3,652 | 60 | 48 | 3,760 |
+| Half score | 4,982 | 132 | 96 | 5,210 |
+| Cap at 3 | 4,816 | 124 | 92 | 5,032 |
+
+The cap recovered 166 chart decode experts missing at prefill exit.
+Compared with default, 18,318 additional primer-only entries still
+survived prefill without any use by chart decode, down from 19,222.
+The following essays needed 16,626 of those entries at request start.
+Logo and route decode upload totals matched half score exactly.
+
+Before another GPU trial, replay the score and victim decisions offline.
+Check how often a score of 3 still displaces prompt experts with scores
+of zero. Validate replay against the recorded upload counts and resident
+sets before using it to select another policy. The masks alone omit
+ordered picks and per-expert frequencies.
+
+The isolated evidence directory on rtx-85b4 is
+`/data/scratch/ifn-sv10.c8ZLbbZF`. The two run directories are
+`charts` and `short`. The common input manifest matches S-V8.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Capped diagnostic provider | `0c70ce931cf68f1799bfc0778cdbc4890b74cea1403b66a2c6902ed531520b5b` |
+| Combined report | `601c2620393b7d30bc5557e0999be9cebf6d85469747f4a9e8a12e1ab99fe183` |
