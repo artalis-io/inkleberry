@@ -18,7 +18,7 @@ from retention_report import steps, attribute
 TOPICS = ('volcanoes', 'medieval trade', 'database indexes', 'photosynthesis',
           'orchestral music', 'the history of navigation')
 ARMS = ('logo', 'routes', 'unrelated')
-RUNS = ('before', 'candidate', 'after')
+RUNS = ('control1', 'candidate', 'control2')
 
 
 def schedule():
