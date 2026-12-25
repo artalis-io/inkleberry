@@ -73,7 +73,7 @@ def padded(count, target, question, *, image=None, needle=None):
         content = [f'{i:03d} {(37*i+17)%997:03d} {(53*i+29)%991:03d}\n' for i in range(rows)]
         if needle:
             content.insert(rows//2, f'The archive verification code is {needle}.\n')
-        return render('Archive records follow.\n' + ''.join(content) + ' ok'*pad + '\n' + question)
+        return render('Archive records follow.\n' + ''.join(content) + 'End of records.' + ' ok'*pad + '\n' + question)
 
     # A row typically costs six tokens. Recount instead of assuming a fixed segmentation.
     rows = target//7
