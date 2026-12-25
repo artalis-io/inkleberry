@@ -8,7 +8,7 @@ from vision_screen import POLICIES, Screen, ZERO, chart_delta
 
 class Screening(unittest.TestCase):
     def test_used_credit_limits(self):
-        for name, scores in zip(POLICIES, [(0, 4), (8, 8), (3, 4), (0, 8), (8, 8)], strict=True):
+        for name, scores in zip(POLICIES, [(0, 4), (8, 8), (3, 4), (0, 8), (8, 8), (0, 8)], strict=True):
             with self.subTest(name=name):
                 cache = Screen(name)
                 cache.forward([Counter({0: 256, 1: 256, 2: 256})], 128)
@@ -16,6 +16,12 @@ class Screening(unittest.TestCase):
                 self.assertEqual(cache.score[:3], [*scores, 0])
                 cache.forward([Counter({0: 1, 1: 1})], 127)
                 self.assertEqual(cache.score[:3], [0, 0, 0])
+
+    def test_four_use_boundary(self):
+        cache = Screen('four-uses')
+        cache.forward([Counter({0: 256, 1: 256})], 128)
+        cache.forward([Counter({0: 3, 1: 4})], 128)
+        self.assertEqual(cache.score[:2], [0, 8])
 
     def test_delay_changes_victim_and_keeps_survivor(self):
         def run(name):

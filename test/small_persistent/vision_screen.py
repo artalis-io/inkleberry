@@ -14,7 +14,7 @@ from vision_replay import Cache, prime, routes, summarize
 from zero_report import FORECAST, verify_traffic
 
 ZERO = 'absent-cap-0'
-POLICIES = ('default', ZERO, 'used-cap-3', 'positive-seed', 'after-prefill')
+POLICIES = ('default', ZERO, 'used-cap-3', 'positive-seed', 'after-prefill', 'four-uses')
 NATIVE = '543d6ebafe015e06cc19fcc29b2041700fd094a98014ba8ff8b1327076c11992'
 
 
@@ -31,6 +31,8 @@ class Screen(Cache):
         if self.policy == 'used-cap-3':
             value = min(3, value)
         if self.policy == 'positive-seed' and not seed:
+            value = 0
+        if self.policy == 'four-uses' and count < 4:
             value = 0
         if value > seed:
             self.boosts[key] = (count, seed, value)
