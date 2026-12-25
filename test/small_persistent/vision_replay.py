@@ -49,6 +49,9 @@ class Cache:
         self.zero_victims = self.with_three = 0
         self.used = set()
 
+    def credit(self, key, count, seed, prior):
+        return min(prior, self.caps[count > 0])
+
     def layer(self, layer, uses, n):
         base = 384*layer
         pools = self.pools[2:] if layer >= 40 else self.pools[:2]
@@ -62,7 +65,7 @@ class Cache:
                 resident = key in pool.live
                 prior = score[key]//2 if n >= 128 and resident else 0
                 seed = 4*(math.isqrt(uses[e])//4)
-                score[key] = min(28, max(seed, min(prior, self.caps[e in uses])))
+                score[key] = min(28, max(seed, self.credit(key, uses[e], seed, prior)))
                 if resident and e not in uses:
                     heapq.heappush(pool.heap, (score[key], pool.live[key], key))
         else:
@@ -179,7 +182,7 @@ def replay(root, baseline, holdout):
     return dict(log=displacement.digest(path/'server.log'), records=records)
 
 
-def summarize(records):
+def summarize(records, policies=POLICIES):
     # The two warmups precede six primer / prefix / follow-up trials per arm.
     arms = {}
     for i in range(2, len(records), 3):
@@ -199,7 +202,7 @@ def summarize(records):
         require(len(pairs) == 6, 'trial count')
         baseline = [traffic(pair, 'default') for pair in pairs]
         stats = {}
-        for policy in POLICIES:
+        for policy in policies:
             totals = [traffic(pair, policy) for pair in pairs]
             changes = {}
             for phase in baseline[0]:
