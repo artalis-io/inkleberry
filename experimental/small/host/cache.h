@@ -167,6 +167,19 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
         }
     }
 #endif
+#ifdef IFN_SMALL_TEST_RETAIN
+#if !defined(IFN_SMALL_RETENTION_TRACE) || defined(IFN_SMALL_PAIR_ROWS)
+#error "Retention experiment requires the diagnostic singleton worker"
+#endif
+    /* Capture this layer only before refill overwrites the scores. Never
+     * inherit a stale score from a nonresident expert. */
+    uint8_t prior[IFN_SMALL_EXPERTS] = {0};
+    if (prompt && count >= 128 * 8) {
+        for (int e = 0; e < IFN_SMALL_EXPERTS; ++e)
+            if (s[e & 1].live[l][e])
+                prior[e] = s[e & 1].score[l][e] / 2;
+    }
+#endif
     int errors[2] = {0};
     if (misses == 3) {
 #pragma omp parallel for num_threads(2)
@@ -182,6 +195,10 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
             unsigned n = (unsigned)sqrt(d[g].uses[e]) / 4;
             /* Seed decode independently of the prompt scan retention rank. */
             unsigned seed = 4 * n;
+#ifdef IFN_SMALL_TEST_RETAIN
+            if (prior[e] > seed)
+                seed = prior[e];
+#endif
 #ifdef IFN_SMALL_PAIR_ROWS
             /* The current layer is eviction-ineligible during its entire scan. */
             if (s[g].retain_peer) {
