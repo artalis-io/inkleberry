@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Existing verified device build directory, fresh diagnostic prefix.
 set -euo pipefail
-[[ ( $# == 2 || ( $# == 3 && ( $3 == --retention || $3 == --retain-hot ) ) ) && ! -e $2 ]]
+[[ ( $# == 2 || ( $# == 3 && ( $3 == --retention || $3 == --retain-hot || $3 == --retain-cap ) ) ) && ! -e $2 ]]
 library=libinkleberry-small-trace.so
 export CUDA_VISIBLE_DEVICES=
 source experimental/small/profile.sh
@@ -12,6 +12,9 @@ if [[ $# == 3 ]]; then
     if [[ $3 == --retain-hot ]]; then
         cpu+=(TEST_RETAIN)
         library=libinkleberry-small-hot.so
+    elif [[ $3 == --retain-cap ]]; then
+        cpu+=(TEST_RETAIN TEST_CAP)
+        library=libinkleberry-small-cap.so
     fi
 fi
 make .build/small_checkpoint_pins.inc

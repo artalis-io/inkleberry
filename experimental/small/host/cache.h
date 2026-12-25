@@ -167,6 +167,9 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
         }
     }
 #endif
+#if defined(IFN_SMALL_TEST_CAP) && !defined(IFN_SMALL_TEST_RETAIN)
+#error "Capped scores require the singleton retention experiment"
+#endif
 #ifdef IFN_SMALL_TEST_RETAIN
 #if !defined(IFN_SMALL_RETENTION_TRACE) || defined(IFN_SMALL_PAIR_ROWS)
 #error "Retention experiment requires the diagnostic singleton worker"
@@ -196,6 +199,12 @@ static int ifn_stage_picks(ifn_stripe *s, const ifn_small_mapped *m, int l, cons
             /* Seed decode independently of the prompt scan retention rank. */
             unsigned seed = 4 * n;
 #ifdef IFN_SMALL_TEST_RETAIN
+#ifdef IFN_SMALL_TEST_CAP
+            /* An expert absent from this prompt ranks below the first nonzero
+             * prompt seed (4), but can still outrank a cold zero-score slot. */
+            if (!d[g].uses[e] && prior[e] > 3)
+                prior[e] = 3;
+#endif
             if (prior[e] > seed)
                 seed = prior[e];
 #endif
