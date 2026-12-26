@@ -55,6 +55,25 @@ class Photos(unittest.TestCase):
         self.assertEqual(len(selected), 60)
         self.assertTrue(all('/val/' in s for s in selected))
 
+    def test_budget_and_strict_outcomes(self):
+        from photos_report import outcome
+        from prompts_report import verify_case
+        block = [200001, 200004, 7, 200010]
+        for text, ids, result in [('Tench', block*5+[200006], 'exact'),
+                                  ('tench', block*64, 'limited'),
+                                  ('fish: tench', block*5+[200006], 'non_label'),
+                                  ('chainsaw', block*5+[200006], 'wrong_label')]:
+            answer = dict(answer=text, passed=result == 'exact')
+            grade = verify_case(answer, ids, 'tench', 256)
+            steps = [(1, token) for token in ids]
+            self.assertEqual(outcome(steps[:16], steps, text, grade), result)
+            for changed in [(1, 9), (2, 200001)]:
+                with self.assertRaisesRegex(ValueError, 'prefix'):
+                    outcome([changed]+steps[1:16], steps, text, grade)
+        for ids in [block*4, block*64+[200006]]:
+            with self.assertRaisesRegex(ValueError, 'length'):
+                verify_case(dict(answer='tench', passed=False), ids, 'tench', 256)
+
     def test_quality_separate_from_timing(self):
         from photos_report import summarize
         grades = {}

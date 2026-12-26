@@ -49,9 +49,9 @@ def summarize(runs, grades, arms=study.ARMS):
     return result
 
 
-def verify_case(answer, ids, target):
+def verify_case(answer, ids, target, budget=16):
     _, complete = vision_channels.sections(ids)
-    require(complete or len(ids) == 16, 'early cutoff')
+    require(len(ids) <= budget and (complete or len(ids) == budget), 'invalid output length')
     passed = complete and answer['answer'].strip().lower() == target
     require(passed == answer['passed'], 'strict grade drift')
     return dict(passed=passed, complete=complete)
