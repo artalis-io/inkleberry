@@ -19,6 +19,3 @@ SERVING_TOOLS_HEADERS = include/serving/ifn_tools_images.h include/serving/ifn_t
 SERVING_HTTP_HEADERS = include/serving/ifn_tools.h include/serving/ifn_http.h include/serving/ifn_transport.h
 SERVING_KEEL = src/serving/transports/keel/transport.c
 SERVING_KEEL_HEADERS = include/serving/ifn_transport_keel.h
-
-# Private CPU qualification only.
-NANO_MODEL = src/model/nemochonk/checkpoint.c

@@ -1114,6 +1114,7 @@ ordered-shard-check: $(BUILD_DIR)/ordered-shards$(EXE)
 $(BUILD_DIR)/ordered-shards$(EXE): test/ordered_shards.c $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
+NANO_MODEL = src/model/nemochonk/checkpoint.c
 .PHONY: nano-check
 check: nano-check
 nano-check: $(BUILD_DIR)/nano-checkpoint$(EXE)
