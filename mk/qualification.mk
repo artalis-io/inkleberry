@@ -1149,3 +1149,11 @@ $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc: test/nano_admission.py | $(BUILD_D
 	$(PYTHON) -B $< --emit $@
 $(BUILD_DIR)/nano-fixture$(EXE): test/nano_checkpoint.c $(NANO_MODEL) src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR)/nano-fixture-pins $(CFLAGS) $(WARNFLAGS),$< $(NANO_MODEL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_ROUTED = $(NANO_MODEL) src/model/nemochonk/experts.c src/cpu/nemochonk/routed.c src/cpu/mxfp4.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
+.PHONY: nano-routed-check
+nano-check: nano-routed-check
+nano-routed-check: $(BUILD_DIR)/nano-routed$(EXE)
+	$(PYTHON) -B test/nano_routed.py $<
+$(BUILD_DIR)/nano-routed$(EXE): test/nano_routed.c $(NANO_ROUTED) src/model/nemochonk/experts.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/routed.h src/cpu/mxfp4.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_ROUTED) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
