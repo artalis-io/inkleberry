@@ -1172,3 +1172,10 @@ nano-real-check: $(BUILD_DIR)/nano-real$(EXE)
 	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $(PYTHON) -B test/nano_real.py $< "$(NANO_CHECKPOINT)"
 $(BUILD_DIR)/nano-real$(EXE): test/nano_real.c $(NANO_MIXER) $(NANO_ROUTED) $(wildcard src/model/nemochonk/*.h src/cpu/nemochonk/*.h src/cpu/*.h) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(sort $(NANO_MIXER) $(NANO_ROUTED)) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+.PHONY: mxfp8-pack-check
+nano-check: mxfp8-pack-check
+mxfp8-pack-check: $(BUILD_DIR)/mxfp8-pack$(EXE)
+	$<
+$(BUILD_DIR)/mxfp8-pack$(EXE): test/mxfp8_pack.c src/cpu/mxfp8_encode.c src/cpu/mxfp8_encode.h src/cpu/weight_decode.c src/cpu/weight_decode.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/mxfp8_encode.c src/cpu/weight_decode.c,$(LDFLAGS) $(LDLIBS),$@)

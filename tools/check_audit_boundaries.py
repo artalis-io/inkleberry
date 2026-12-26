@@ -145,7 +145,7 @@ def model_edges(root):
             if path.name == 'engine_vision_patch.h':
                 forbidden.add('weights_internal.h')
             shared_cpu = path.parent == Path('src/cpu') and path.stem in {
-                'attention', 'operators', 'weights', 'weight_decode', 'mxfp4', 'simd', 'neon', 'avx2'}
+                'attention', 'operators', 'weights', 'weight_decode', 'mxfp4', 'mxfp8_encode', 'simd', 'neon', 'avx2'}
             if shared_cpu:
                 forbidden.update(('model', 'mini', 'small', 'engine', 'infer',
                                   'decoder.h', 'small_attention.h', 'forward.h', 'inkling.h'))
