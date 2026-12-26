@@ -13,8 +13,10 @@ native testing based on offline transfer estimates.
 [S-V15](#s-v15-results) replicated the pair gains with a small
 full-window decode cost. [S-V16](#s-v16-mixed-workload-and-answer-quality)
 found shared answer-format failures. [S-V17](#s-v17-image-answer-channels)
-traced the extra content to ordinary model text sections. Four uses
-remains diagnostic.
+traced the extra content to ordinary model text sections.
+[S-V18](#s-v18-prompt-comparison) passed three synthetic tasks with
+task-specific prompts. [S-V19](#s-v19-results) found identical failures
+on padded photo prompts across both policies. Four uses remains diagnostic.
 [S-V18](#s-v18-task-specific-follow-up) passed the strict gate with
 task-specific questions on two sets of synthetic images.
 
@@ -1353,8 +1355,8 @@ against both controls. The primary metric sums worker forward time
 for the image and follow-up. Apply the S-V7 timing gate separately
 to each context, including the roughly 3% phase limit. Check identical
 choices, expert sets and token IDs, control residency, both GPU budgets
-and service state. Direct prompts may fall below the 128-position
-inheritance threshold. S-V18 timings do not predict this workload.
+and service state. Record whether direct prompts reach the 128-position
+inheritance threshold.
 
 ```sh
 umask 077
@@ -1365,3 +1367,65 @@ bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/photos" \
 python3 -B test/small_persistent/photos_report.py "$OUT/photos" \
     "$INKLEBERRY_TEST_PHOTOS" >"$OUT/photos.json"
 ```
+
+### S-V19 results
+
+On 2026-12-26 the three workers completed all 726 HTTP requests on
+`rtx-85b4` with two RTX PRO 6000 Blackwell Max-Q GPUs, driver 620.70.10,
+CUDA 13.5 and Small revision `885d78bfca61`. Each worker made 12,564
+forward calls. Greedy choices, token IDs and expert sets matched across
+workers. Both controls reproduced the same cache residency. Direct inputs
+spanned 129–241 positions, so every photo reached the inheritance threshold.
+
+**The exact-label gate failed on all three workers.** Each scored 60/60
+direct and 47/60 padded. Twelve padded responses reached the 16-token
+limit without EOS. The remaining miss completed with “chainsaw” for a
+tench. The reporter wrote the results and returned failure as intended.
+The truncated responses cannot establish which class the model would
+have supplied with a larger budget.
+
+| Class (six photos each) | Padded exact | Padded without EOS |
+| --- | ---: | ---: |
+| tench | 3 | 2 |
+| English springer | 4 | 2 |
+| cassette player | 5 | 1 |
+| chainsaw | 5 | 1 |
+| church | 4 | 2 |
+| French horn | 6 | 0 |
+| garbage truck | 4 | 2 |
+| gas pump | 4 | 2 |
+| golf ball | 6 | 0 |
+| parachute | 6 | 0 |
+
+Worker forward times include every miss. Each time is a median in ms.
+Changes are medians of 60 per-photo percentage changes against each
+control. Negative values mean faster execution.
+
+| Input and phase | Default 1 | Four uses | Default 2 | Change vs 1 / 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Direct image prefill | 4300.89 | 4271.67 | 4279.07 | −1.06% / −0.04% |
+| Direct image decode | 225.56 | 213.74 | 222.52 | −5.27% / −2.22% |
+| Direct follow-up prefill | 1518.71 | 1448.01 | 1523.84 | −5.12% / −4.71% |
+| Direct follow-up decode | 3232.74 | 3175.21 | 3191.25 | −2.40% / −0.92% |
+| **Direct pair** | 9328.96 | 9102.52 | 9214.72 | **−2.27% / −1.06%** |
+| Padded image prefill | 6118.33 | 6085.70 | 6095.25 | −0.43% / −0.05% |
+| Padded image decode | 277.23 | 244.11 | 265.54 | −10.40% / −6.89% |
+| Padded follow-up prefill | 1823.84 | 1530.16 | 1808.15 | −15.46% / −15.01% |
+| Padded follow-up decode | 3267.23 | 3198.98 | 3208.92 | −2.33% / −0.27% |
+| **Padded pair** | 11516.62 | 11095.15 | 11428.31 | **−3.85% / −2.63%** |
+
+Four uses passed the median timing gate in both contexts. The largest
+padded saving came from prefill of the subsequent essay. Individual
+pairs could still slow down. Sampled GPU memory peaked at 93,482 and
+93,250 MiB. Both devices returned to idle at 2 and 26 MiB with no
+compute processes. Service state matched the initial snapshot.
+
+Keep the default. Next, repeat the same photo prompts with a larger
+output budget, check the original token prefixes and score the entire
+response under the same exact-label rule. Separate truncation, extra
+text and completed wrong labels.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Shared `inputs.json` | `2668a57682b280e0b88023208ebfc70f9f0c91f11a11a79a261af8fa82604518` |
+| `photos.json` | `c354a56574650debdca532f2ea7253a18bfc3befdfd27ceacb245ba15abaec83` |

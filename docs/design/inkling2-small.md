@@ -7040,3 +7040,12 @@ scored 22/36, 31/36 and 16/36. A separate task-specific comparison
 passed all 72 cases per worker with the same strict scoring and
 16-token limit. The new layouts still cover only three synthetic
 tasks. Keep the four-use policy diagnostic.
+
+## S-V19 real photographs
+
+[All three workers](small-vision-retention.md#s-v19-results) scored
+60/60 on direct photo prompts and 47/60 with padding to 1,024 positions.
+Twelve responses ran out of tokens and one gave the wrong label.
+Four uses reduced median paired forward time by 1.06–2.27% directly
+and 2.63–3.85% with padding. Keep the default while investigating the
+shared failures.
