@@ -39,3 +39,11 @@ class Stability(unittest.TestCase):
         for bad in ([1]*11, [0]*12):
             with self.assertRaises(ValueError):
                 compare([[1]*12, bad, [1]*12])
+
+    def test_follow_up_preserves_padded_cases(self):
+        import http_answers
+        original = {key for _, key, _ in study.sequence() if key.startswith('visual_')}
+        self.assertEqual(len(original), 18)
+        plan = list(http_answers.sequence())
+        self.assertCountEqual(plan[::2], [('extended', k, 256) for k in original])
+        self.assertEqual(plan[1::2], [('direct', k+'_direct', 256) for _, k, _ in plan[::2]])
