@@ -5,6 +5,7 @@
 #include <math.h>
 #if defined(__linux__)
 #include <pthread.h>
+#include <unistd.h>
 #endif
 #include <stdio.h>
 #include <string.h>
@@ -133,11 +134,14 @@ int main(int argc, char **argv) {
         pthread_attr_t attr;
         pthread_t thread;
         assert(!pthread_attr_init(&attr));
-        assert(!pthread_attr_setstacksize(&attr, 64 * 1024));
+        long minimum = sysconf(_SC_THREAD_STACK_MIN);
+        assert(minimum > 0);
+        size_t stack_bytes = minimum > 64 * 1024 ? (size_t)minimum : 64 * 1024;
+        assert(!pthread_attr_setstacksize(&attr, stack_bytes));
         assert(!pthread_create(&thread, &attr, ifn_test_mini_stack, NULL));
         assert(!pthread_attr_destroy(&attr));
         assert(!pthread_join(thread, NULL));
-        puts("Mini attention passed on a 64 KiB thread stack");
+        printf("Mini attention passed on a %zu-byte thread stack\n", stack_bytes);
 #else
         ifn_test_mini_stack(NULL);
 #endif

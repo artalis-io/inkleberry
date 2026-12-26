@@ -175,6 +175,9 @@ class RunnerDispatch(unittest.TestCase):
                         executions.append(kwargs['env'])
                         kwargs['stdout'].write(''.join(json.dumps(row)+'\n' for row in rows))
                     return SimpleNamespace(returncode=0)
+                def open_lock(path, mode):
+                    self.assertEqual(path, '/tmp/inference-hillclimb.lock')
+                    return (root/'dispatch.lock').open(mode)
                 argv=['runner',str(root/'model'),'--gpu','fake','--baseline',str(root/'baseline'),
                       '--out',str(root/'output')]+(['--incremental'] if incremental else [])+(['--provider'] if provider else [])+(['--lifecycle'] if lifecycle else [])+(['--refill'] if refill else [])+(['--sliced-prefill'] if mode=='provider-prefill' else [])
                 with mock.patch.multiple(runner,ROOT=root,digest=lambda _: 'same',
@@ -183,9 +186,10 @@ class RunnerDispatch(unittest.TestCase):
                      mock.patch.object(runner.subprocess,'run',side_effect=execute), \
                      mock.patch.object(runner.subprocess,'check_output',return_value='999999'), \
                      mock.patch.dict(os.environ,INKLEBERRY_PROVIDER_REFILL='inherited',INKLEBERRY_BATCH_REFILL='inherited',INKLEBERRY_BATCH_INCREMENTAL='inherited',INKLEBERRY_PROVIDER_LIFECYCLE='inherited'), \
-                     mock.patch('fcntl.flock'), \
+                     mock.patch.object(runner, 'open', create=True, side_effect=open_lock), \
                      contextlib.redirect_stdout(io.StringIO()):
                     runner.main()
+                self.assertTrue((root/'dispatch.lock').is_file())
                 self.assertEqual(len(executions),1)
                 self.assertEqual(executions[0].get('INKLEBERRY_PROVIDER_PREFILL'),'1' if mode=='provider-prefill' else None)
                 self.assertEqual(executions[0].get('INKLEBERRY_PROVIDER_REFILL'),'1' if refill and provider else None)
