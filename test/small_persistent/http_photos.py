@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import sys
+from functools import partial
+from types import SimpleNamespace
 
 import http_holdout as holdout
 from http_hot import body, require, run
@@ -37,11 +39,14 @@ def pairs():
                 yield context, name, i
 
 
-def sequence():
+EXTENDED = 256
+
+
+def sequence(budget=16):
     for _ in range(2):
         yield 'warm', 'essay', 96
     for context, name, i in pairs():
-        yield context, f'visual_{name}-{i}_{context}', 16
+        yield context, f'visual_{name}-{i}_{context}', budget
         yield context, 'essay', 96
 
 
@@ -56,15 +61,19 @@ def prepare(count, directory):
     return requests, expected
 
 
-def plan(out):
-    return holdout.plan(out, sequence)
+def plan(out, budget=16):
+    return holdout.plan(out, partial(sequence, budget))
 
 
-def exercise(call, out):
+def exercise(call, out, budget=16):
     directory = Path(os.environ['INKLEBERRY_TEST_PHOTOS'])
-    return holdout.exercise(call, out, sequence, prepare=lambda count: prepare(count, directory))
+    return holdout.exercise(call, out, partial(sequence, budget),
+                            prepare=lambda count: prepare(count, directory))
 
 
 if __name__ == '__main__':
-    require(sys.argv[-1] == '--four-photos', 'unknown workload')
-    run(*sys.argv[1:-1], study=sys.modules[__name__], candidate_policy='four-uses')
+    budgets = {'--four-photos': 16, '--four-photo-budget': EXTENDED}
+    require(sys.argv[-1] in budgets, 'unknown workload')
+    limit = budgets[sys.argv[-1]]
+    trial = SimpleNamespace(plan=partial(plan, budget=limit), exercise=partial(exercise, budget=limit))
+    run(*sys.argv[1:-1], study=trial, candidate_policy='four-uses')

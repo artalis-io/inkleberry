@@ -12,7 +12,7 @@ out=$(realpath "$2")
 if [[ $# == 5 && ( $3 == --zero-charts || $3 == --zero-short ||
     $3 == --four-charts || $3 == --four-short || $3 == --four-replica ||
     $3 == --four-stability || $3 == --four-answers || $3 == --four-prompts || $3 == --four-transfer ||
-    $3 == --four-photos ) ]]; then
+    $3 == --four-photos || $3 == --four-photo-budget ) ]]; then
     variant=zero
     if [[ $3 == --four-* ]]; then variant=four; fi
     driver=http_${variant}.py
@@ -21,7 +21,7 @@ if [[ $# == 5 && ( $3 == --zero-charts || $3 == --zero-short ||
     if [[ $3 == --four-answers ]]; then driver=http_answers.py; fi
     if [[ $3 == --four-prompts ]]; then driver=http_prompts.py; fi
     if [[ $3 == --four-transfer ]]; then driver=http_transfer.py; fi
-    if [[ $3 == --four-photos ]]; then driver=http_photos.py; fi
+    if [[ $3 == --four-photos || $3 == --four-photo-budget ]]; then driver=http_photos.py; fi
     server=$(realpath "$4")
     candidate=$(realpath "$5")
     mkdir "$out"

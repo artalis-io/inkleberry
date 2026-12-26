@@ -24,6 +24,12 @@ class Photos(unittest.TestCase):
         self.assertEqual(len(plan), 242)
         self.assertEqual(plan[3::2], [(a, 'essay', 96) for a, _, _ in pairs])
 
+    def test_extended_changes_only_image_budget(self):
+        for short, long in zip(study.sequence(), study.sequence(study.EXTENDED), strict=True):
+            arm, key, budget = short
+            self.assertEqual(long, (arm, key, 96 if key == 'essay' else 256))
+            self.assertEqual(budget, 96 if key == 'essay' else 16)
+
     def test_manifest_and_asset_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
