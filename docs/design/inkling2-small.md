@@ -6930,3 +6930,130 @@ when completion cannot be proved. Inject device loss during copies, failures
 of each stage and host commit, synchronization and cleanup failures under load.
 Verify that no stale result can publish and no slot can be reused after failure.
 The standalone Python failure tests cover the driver boundary only.
+
+## S-V5 singleton transition experiment
+
+[Matched text and image trials](small-vision-contract.md#s-v5-transition-and-quality-measurements)
+reproduced expert reloads in both prefill and decode on the first text
+probe after either prompt. The 512-cell logo produced more reloads than
+the length-matched route list. Production scheduling and kernels remain
+unchanged. The paired throughput pilot was outside this experiment.
+
+## S-V6 singleton retention experiment
+
+[Expert residency snapshots](small-vision-contract.md#s-v6-expert-retention)
+showed that the preceding prefill displaced most of the text probe's
+missing experts. The six workload arms kept production policy and
+budgets fixed. Further evaluation needs unrelated follow-up requests
+and accounting for the cost of the preceding prefill.
+
+## S-V7 singleton retention policy
+
+[The fixed-capacity comparison](small-vision-retention.md) tested a
+decayed resident expert score during long prefill. All three combined
+workloads improved against both controls with identical greedy IDs
+and routing sets. Keep this policy in diagnostic builds pending
+independent replication, wider inputs and full-context qualification.
+
+## S-V8 held-out singleton replication
+
+[Chart and full-window results](small-vision-retention.md#s-v8-result)
+showed matching output and routing but a median chart decode slowdown
+of 18–33% across comparisons. Keep the existing default. The diagnostic
+retention policy failed the phase regression gate.
+
+## S-V9 decode displacement
+
+[Offline trace analysis](small-vision-retention.md#s-v9-decode-displacement)
+attributed 91.7% of the extra chart decode uploads to experts missing
+at prefill exit. Many primer entries unused by the chart were needed by
+the next essay. Keep the default policy and test any change in isolation.
+
+## S-V10 inherited score cap
+
+[The capped diagnostic](small-vision-retention.md#s-v10-results) preserved
+the text follow-up gains but left chart decode 18–19% slower than default
+in the paired medians. Keep the existing policy. All 490 requests matched
+across builds and both five-worker comparisons completed under the guards.
+
+## S-V11 offline cache replay
+
+[Ordered expert replay](small-vision-retention.md#s-v11-results) matched
+4,536 HTTP forward calls per native policy. Giving no inherited credit
+to experts absent from the prompt brought chart decode within 38 uploads
+of default across 12 trials. Keep the default until native comparisons
+resolve the two charts with more than 5% extra decode payload.
+
+## S-V12 native zero cap
+
+[Native timing](small-vision-retention.md#s-v12-results) confirmed the
+S-V11 transfer forecast. Follow-up prefill improved enough to shorten
+all measured pairs. Chart 1 and chart 3 decoded more slowly in every
+extra trial against both controls, exceeding the median regression
+limit. Keep zero cap diagnostic and the production default unchanged.
+
+## S-V13 selective inheritance
+
+[Offline replay](small-vision-retention.md#s-v13-selective-inheritance)
+identified zero-seed experts occupying slots needed at chart decode.
+Requiring four prompt picks for inherited credit reduced predicted
+chart decode uploads from 3,760 to 3,404 across 12 trials. Full-window
+decode payload increased 1.17%. Keep the default pending matched native
+timings, quality checks and independent image fixtures.
+
+## S-V14 native four-use minimum
+
+[Guarded timing](small-vision-retention.md#s-v14-results) confirmed
+the predicted 3,404 chart decode uploads. Median request pairs were
+0.93–4.36% faster across eight workloads and two controls. All 456
+requests passed. Chart 6 decoded more slowly on its single trial, and
+chart 3 timings varied. Keep the default until independent replication.
+
+## S-V15 native replication
+
+[Fresh S-V14 controls](small-vision-retention.md#s-v15-results)
+confirmed faster pairs on all 66 matched trials with exact greedy
+agreement across 618 requests. Full-window prefill improved 6.46–6.66%
+and decode slowed 0.19–0.56%. Keep four uses diagnostic pending wider
+quality and sustained stability checks.
+
+## S-V16 stability and visual answers
+
+[Two mixed passes and a separate prompt comparison](small-vision-retention.md#s-v16-mixed-workload-and-answer-quality)
+showed exact output parity between policies and 3.51–3.63% faster
+median cycles with four uses. Half-context decode increased 0.66–1.01%.
+Both policies failed the same strict visual answer checks even with a
+larger token budget. Keep the default and investigate answer formatting.
+
+## S-V17 image answer channels
+
+[Offline prompt and channel replay](small-vision-retention.md#s-v17-image-answer-channels)
+matched the pinned template and native rendering across S-V16. Thirteen
+extended-budget misses contained two text sections. None had explicit
+thinking markers. Preserve all text parts and keep the exact-answer
+gate. Test prompt wording separately before changing serving behavior.
+
+## S-V18 prompt comparison
+
+[Three formulations](small-vision-retention.md#s-v18-prompt-comparison)
+scored 22/36, 31/36 and 16/36. A separate task-specific comparison
+passed all 72 cases per worker with the same strict scoring and
+16-token limit. The new layouts still cover only three synthetic
+tasks. Keep the four-use policy diagnostic.
+
+## S-V19 real photographs
+
+[All three workers](small-vision-retention.md#s-v19-results) scored
+60/60 on direct photo prompts and 47/60 with padding to 1,024 positions.
+Twelve responses ran out of tokens and one gave the wrong label.
+Four uses reduced median paired forward time by 1.06–2.27% directly
+and 2.63–3.85% with padding. Keep the default while investigating the
+shared failures.
+
+## S-V20 retention decision
+
+[Increasing the photo output limit to 256](small-vision-retention.md#s-v20-photo-answer-budget)
+recovered ten padded answers. Both policies scored 60/60 direct and
+57/60 padded. Four uses improved padded pair time against both controls
+but effectively tied the second direct control. Close the experiment
+with the standard cache policy unchanged.

@@ -47,6 +47,7 @@ class Service(unittest.TestCase):
             "fixed": "inkling-mini - nvfp4-mtp 4 0",
             "adaptive": "inkling-mini - nvfp4-mtp 7 1",
             "mtp1": "inkling-mini grouped-mma-mtp1-v1 nvfp4-mtp 0 0",
+            "small-vision": "inkling-small - - 0 0",
             "small": "inkling-small small-bf16-nvfp4x4-review-v1 - 0 0",
         }
         for name, description in expected.items():
@@ -111,6 +112,28 @@ class Service(unittest.TestCase):
                 result=self.check(**env)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(tuple(map(int,result.stdout.split()[-3:])),expected)
+
+    def test_singleton_vision_cli(self):
+        self.assertEqual(self.check(INKLEBERRY_SERVE_PROFILE="small-vision").returncode, 2)
+        env = dict(self.env, INKLEBERRY_API_KEY="fixture-key")
+        env.pop("INKLEBERRY_API_KEY_FILE")
+        def run(**extra):
+            return subprocess.run([SERVER, self.model, self.root / "missing.so", "0", "small-vision"],
+                                  env={**env, **extra}, capture_output=True, timeout=5)
+
+        for extra in ({}, dict(INKLEBERRY_SERVE_VISION_CELLS="1",
+                               INKLEBERRY_SERVE_CONTEXT_TOKENS="8704")):
+            result = run(**extra)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"Cannot load provider library", result.stderr)
+        for key, value in (("POLICY", "throughput"), ("REFILL", "1"), ("PREFILL_SLICES", "1"),
+                           ("VISION", "0"), ("VISION_CELLS", "0"), ("VISION_CELLS", "513"),
+                           ("VISION_HISTORY", "compare"), ("VISION_HISTORY", "latest"),
+                           ("CONTEXT_TOKENS", "8705"), ("TOOLS", "1"), ("PREFIX_CACHE", "1")):
+            with self.subTest(key=key, value=value):
+                self.assertEqual(run(**{"INKLEBERRY_SERVE_" + key: value}).returncode, 2)
+        del env["INKLEBERRY_API_KEY"]
+        self.assertEqual(run().returncode, 2)
 
     def test_small_requires_explicit_development_host(self):
         config=dict(INKLEBERRY_SERVE_POLICY="throughput", INKLEBERRY_SERVE_REFILL="1",

@@ -1,16 +1,10 @@
 # Serving contract
 
-Status: contract revision 3, updated 30 November 2026.
-The POSIX lifecycle and replaceable HTTP transport are implemented separately;
-see [transport implementation and limits](serving-transport.md).
-
-Build a reusable C serving layer that consumes `ifn_infer_api_v1`. Inkleberry Finn
-remains the model provider: weights, tokenization/templates, GPU execution,
-speculative verification, prefix-state validity and numerical behavior stay there.
-HTTP, authentication, admission, scheduling and network delivery belong to the
-serving layer. No Keel or HTTP types enter the inference ABI. Implementation
-repository/name is a packaging decision, not a reason to couple transport to the
-model library; this document is the contract for that separate layer.
+The serving layer consumes the public `ifn_infer_api_v1` table. It owns
+authentication, admission, scheduling and network delivery. Providers own
+model artifacts, GPU execution, prefix state and numerical behavior.
+[Transport](serving-transport.md) and [lifecycle](serving-lifecycle.md)
+are independent of model-specific input policies.
 
 The implementation must consume installed public headers and a negotiated provider
 table. It must not include `src/`, copy a model forward pass or change sampling to
@@ -47,32 +41,36 @@ model and session capabilities. One provider instance is loaded per process and
 kept loaded until every worker and handle is retired. No duplicate loads to bypass
 resource limits. The current backend supports one prepared session and one active
 run per process; independent request streams are not parallel GPU execution.
-The first server owns one loaded model and one prepared session. Aliases may name
-that same verified instance; hot reload and routing between loaded models are
-separate work, not implicit features of the job queue.
+Choose [one provider at startup](../README.md#switch-models-at-startup).
+The HTTP alias identifies that loaded instance. For concurrent requests
+see [Mini cohorts](fixed-cohort-serving.md) and [Small refill](performance/small-decode/provider-refill.md).
 Keep model artifacts external and require the operator's verified artifact manifest
 for production configuration. Default precision, templates, sampling and drafting
 remain the provider's; transport must not silently substitute another algorithm.
 
-## First public protocol
+## HTTP endpoints
 
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /health/live` | Event loop/control plane alive; no assertion that the GPU is making progress. |
 | `GET /health/ready` | Model/session prepared, worker healthy and accepting lifecycle work; 503 while warming, poisoned or draining (`{"status":"draining"}` while a stop finishes admitted work, otherwise `{"status":"unready"}`). Ordinary queue saturation is reported by admission, not a readiness flap. |
 | `GET /v1/models` | Configured aliases and model identity; an alias never selects an arbitrary file, device or provider. |
-| `POST /v1/chat/completions` | Text chat, collected JSON or SSE, single candidate. |
+| `GET /metrics` | Operational counters. |
+| `POST /v1/chat/completions` | OpenAI chat subset, collected JSON or SSE, one candidate. |
+| `POST /tokenize` | Count the rendered chat prompt. |
+| `POST /v1/messages` | [Anthropic Messages subset](anthropic-messages.md), collected JSON or named streaming events. |
+| `POST /v1/messages/count_tokens` | Count the Messages prompt. |
 
-Advertise an OpenAI-compatible **text subset**, not universal harness support.
+The following parameters describe Chat Completions for compatible profiles.
 Support typed system/developer/user/assistant messages and names, `stream`,
 `stream_options.include_usage`, temperature, top-p, seed, stops and output-token
 limits through their actual ABI mappings. If both token-limit spellings are
 provided they must agree. `n` must be 1. Neutral disabled options may be accepted
 only when their semantics are exactly represented; unsupported non-neutral
-penalties, logprobs, structured-output guarantees, multimodal parts and
-unknown options get actionable 400 errors. Function tools are an opt-in adapter
-using the raw-token ABI; see [its contract](design/streaming-tool-calls.md). Anthropic Messages/Responses APIs and
-harnesses requiring tool execution are separate milestones, not implied support.
+penalties, logprobs, structured-output guarantees and unknown options
+receive 400 errors. [Image inputs](serving-vision.md) require an enabled
+vision profile. [Function tools](design/streaming-tool-calls.md) require
+the corresponding adapter and execute on the client.
 Backend extensions use an explicit provider-qualified configuration namespace;
 never pass arbitrary request JSON into the provider.
 
@@ -86,7 +84,7 @@ response and subsequently discover an invalid prompt.
 
 Use one transport loop and one explicit caller-owned GPU worker. The composition
 root creates the worker; transport replacement does not change its implementation.
-Submit only one job at a time; the bounded application queue owns waiting work.
+For singleton serving, submit one job at a time; the bounded application queue owns waiting work.
 Do not derive GPU worker concurrency from the host CPU count.
 
 | Resource | Owner and lifetime |

@@ -61,12 +61,22 @@ int main(int argc, char **argv) {
     fclose(f);
     assert(bytes < sizeof body);
     ifn_tool_test_fail = argc > 3 && !strcmp(argv[3], "oom");
-    const ifn_tool_api *a = ifn_inkling_tools_api();
+    const char *mode = argc > 3 ? argv[3] : "";
+    bool image = !strcmp(mode, "image") || !strcmp(mode, "image-limit") ||
+                 !strcmp(mode, "image-reasoning") || !strcmp(mode, "image-limit-reasoning");
+    bool limit = !strcmp(mode, "limit") || !strcmp(mode, "image-limit") ||
+                 !strcmp(mode, "image-limit-reasoning");
+    uint32_t flags = !strcmp(mode, "image-reasoning") || !strcmp(mode, "image-limit-reasoning")
+                         ? IFN_INFER_OUTPUT_REASONING
+                         : 0;
+    const ifn_tool_image_api *images = ifn_inkling_images_api();
+    const ifn_tool_api *a = image ? images->base : ifn_inkling_tools_api();
     ifn_tool_turn *t = NULL;
     size_t owned = 0;
-    ifn_status status =
-        a->create(&codec, (ifn_infer_allocator){NULL, ifn_tool_test_alloc, ifn_tool_test_free},
-                  (ifn_infer_bytes){body, bytes}, 0, &t, &owned);
+    ifn_infer_allocator allocator = {NULL, ifn_tool_test_alloc, ifn_tool_test_free};
+    ifn_infer_bytes request = {body, bytes};
+    ifn_status status = image ? images->create(&codec, allocator, request, flags, 512, &t, &owned)
+                              : a->create(&codec, allocator, request, flags, &t, &owned);
     if (!status)
         status = a->prepare(t);
     printf("{\"prepared_status\":%u,\"prompt_tokens\":[", status);
@@ -93,8 +103,7 @@ int main(int argc, char **argv) {
     }
     fclose(f);
     if (!status)
-        status = a->finish(t, argc > 3 && !strcmp(argv[3], "limit") ? IFN_FINISH_OUTPUT_LIMIT_V1
-                                                                    : IFN_FINISH_EOS_V1);
+        status = a->finish(t, limit ? IFN_FINISH_OUTPUT_LIMIT_V1 : IFN_FINISH_EOS_V1);
     while (!status) {
         ifn_infer_bytes delta;
         status = a->next(t, 42, &delta);

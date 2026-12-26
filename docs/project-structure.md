@@ -4,6 +4,13 @@ The library, execution provider, serving stack and qualification harnesses have
 different responsibilities. Keep these axes separate; organizing files must not
 change kernel mathematics, model policy or public ownership contracts.
 
+Start with [model boundaries](design/model-boundaries.md#provider-owned-handles-after-c20)
+for shared handle ownership. The [startup profile table](../apps/serve/serve_profiles.c)
+maps each CLI profile to an alias and supported policies. Small splits
+[paired text](performance/small-decode/provider-refill.md) and
+[singleton vision](design/small-vision-contract.md#s-v3-singleton-provider)
+across separate provider builds.
+
 ## Repository map
 
 | Path | Owns | Boundary |
@@ -20,6 +27,7 @@ change kernel mathematics, model policy or public ownership contracts.
 | `experimental/small/` | Linux dual-GPU worker, staging and device implementations | [Explicit pilot builds](../experimental/small/README.md) stay outside Mini packages. |
 | `src/serving/core.c` | Admission, queueing, cancellation, copied output and retirement | Uses the public inference vtable, not private engine/CUDA internals. |
 | `src/serving/http/` | HTTP validation, protocol, JSON/SSE and lifecycle coordination | Uses generic transport/model-tool interfaces. |
+| `src/serving/media/` | Inline image validation and decoding | Provider requests receive typed pixels and spans. |
 | `src/serving/tools/` | Inkling-specific tool templating/projection adapter | Not the repository's developer `tools/`; no network or scheduling ownership. |
 | `src/serving/transports/keel/` | Concrete network implementation | Keel concepts stop at this adapter. |
 | `cli/` | Thin host/native command-line clients | No second inference implementation. |

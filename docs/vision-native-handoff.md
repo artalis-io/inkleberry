@@ -92,3 +92,16 @@ are later milestones; this private native test does not qualify those contracts.
 See the [10 December native qualification](validation/vision-native-handoff-2026-12-10.md)
 for exact replay, task results, cancellation/recovery, sanitizer evidence and
 remaining public-integration gates.
+
+## C22 feature ownership
+
+The decoder-independent feature attachment owns a contiguous array of FP32
+rows. A synchronous encoder callback writes each image in prompt order.
+Mini performs its existing BF16 rounding at that boundary. The attachment
+checks the consumer width, computes chunk overlaps and accounts for each
+injected row once. The decoder owns the destination and stream. A failed
+copy may have enqueued work, so Mini still drains before release and keeps
+the attachment for close retry on an uncertain drain.
+
+The CPU fixture uses a 4608-wide synthetic source with two images across a
+chunk boundary. It exercises placement and rollback without loading a model.

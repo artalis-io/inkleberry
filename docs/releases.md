@@ -22,6 +22,10 @@ Artifacts are written under `.build/releases/`. `config/package.json` is an expl
 source/header allowlist; unrelated local files cannot enter an archive by directory
 scanning. Inputs must be regular files, not symlinks to external data. Only controlled, local versioned host/provider links are created.
 
+The Linux binaries ship Mini. Building Small requires a full checkout
+with `experimental/small/`. Use that checkout for the pilot runbook,
+model boundary notes and other linked material outside the allowlist.
+
 Every archive includes LICENSE, NOTICE, THIRD_PARTY.md and a checksum manifest.
 Ordering, ownership, modes and compression timestamps are deterministic. Set
 `SOURCE_DATE_EPOCH` to control timestamps (default zero). The same source inputs
@@ -58,9 +62,9 @@ Source-pinned serving artifacts and their acceptance records are described in
 [release candidates](release-candidates.md). The single-stream RTX baseline is
 recorded in [the dated candidate report](validation/rtx-release-candidate-2026-12-02.md).
 
-## v0.3.0 publication scope
+## Publication scope
 
-The [v0.3.0 notes](release-notes-v030.md), [changelog](../CHANGELOG.md) and
+The [v0.5.0 notes](release-notes-v050.md), [changelog](../CHANGELOG.md) and
 [qualification matrix](release-readiness.md) distinguish current build/package
 checks from older native receipts. Publication includes real source, embedding,
 Linux host and CUDA/serving artifacts where built. A CUDA archive's successful

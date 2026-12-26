@@ -11,6 +11,10 @@ gap objective remains open**. The authenticated runs measured 495.13 ms
 on throughput and 277.44 ms on interactive. Keep scheduling and kernels
 frozen during integration unless a reproducible defect requires a fix.
 
+The deployment instructions below apply to paired text. For images use
+the [separate singleton profile](../../serving-vision.md#small-singleton-pilot).
+Reserve both GPUs in either case.
+
 ## Deployment profile
 
 Use one worker, one prepared session and two independent greedy text

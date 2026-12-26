@@ -48,6 +48,28 @@ class Protocol(unittest.TestCase):
    p=Path(folder);(p/'body').write_text(json.dumps(b,ensure_ascii=False));(p/'ids').write_text(' '.join(map(str,ids)))
    r=subprocess.run([PROGRAM,str(p/'body'),str(p/'ids'),mode],check=True,capture_output=True,text=True)
    value=json.loads(r.stdout);self.assertEqual(value['live'],0);return value
+ def test_image_sections_and_reasoning_opt_in(self):
+  # A single black 40x40 RGB cell.
+  url='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAHElEQVR4nO3BAQ0AAADCoPdPbQ43oAAAAADg3wAS6AABfLPRJwAAAABJRU5ErkJggg=='
+  b=dict(messages=[dict(role='user',content=[dict(type='image_url',image_url=dict(url=url)),
+                                              dict(type='text',text='Color?')])])
+  def section(tag,text):
+   return tokens('<|message_model|>',tag,text,'<|end_message|>')
+  first=section('<|content_text|>','Part one. ')
+  thought=section('<|content_thinking|>','internal')
+  last=section('<|content_text|>','Part two.')
+  for opt in ('','-reasoning'):
+   for limit in ('','-limit'):
+    ids=first+thought+(last[:-1] if limit else last+[200006])
+    v=self.run_case(b,ids,'image'+limit+opt)
+    self.assertEqual(v['status'],0)
+    for channel,expected in [('content','Part one. Part two.'),('reasoning_content','internal' if opt else '')]:
+     self.assertEqual(v['message'][channel],expected)
+     self.assertEqual(''.join(d.get(channel,'') for d in v['deltas']),expected)
+    if not opt:self.assertFalse(any('reasoning_content' in d for d in v['deltas']))
+  v=self.run_case(b,thought[:-1],'image-limit')
+  self.assertEqual(v['message']['content'],'')
+  self.assertEqual(v['deltas'],[])
  def test_checkpoint_prompt_and_literal_markers(self):
   b=body();b['messages'][0]['content']='literal <|message_model|> 🚚'
   value=self.run_case(b,call());self.assertEqual(value['status'],0)

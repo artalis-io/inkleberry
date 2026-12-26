@@ -97,6 +97,13 @@ def model_edges(root):
     # A model adapter must be able to use opaque requests without importing
     # a native session layout, tokenizer, or model-specific extension.
     for path, allowed in (('src/infer/infer_executor.h', {'ifn_infer.h', 'stdbool.h'}),
+                          ('src/model/vision_geometry.h', {'internal.h'}),
+                          ('src/model/vision_input.c', {'vision_input.h', 'internal.h', 'string.h'}),
+                          ('src/engine/vision_features.h', {'vision_geometry.h', 'vision_input.h'}),
+                          ('src/engine/vision_features.c', {'vision_features.h', 'string.h'}),
+                          ('src/infer/infer_vision_input.h', {'infer_handles.h', 'ifn_infer_vision.h',
+                                                             'vision_input.h', 'vision_geometry.h'}),
+                          ('src/infer/infer_vision_input.c', {'infer_vision_input.h'}),
                           ('src/infer/infer_handles.h', {'infer_executor.h', 'ifn_infer_batch.h',
                                                       'stdatomic.h', 'string.h'}),
                           ('src/infer/infer_lifecycle.h', {'infer_handles.h'}),

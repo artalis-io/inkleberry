@@ -82,3 +82,15 @@ kernels, text-only goldens and default serving configuration throughout.
 The [native patch-stage increment](vision-patch.md) now implements a separate
 first-stage owner and operator probes. Its same-input operator checks passed;
 the composed end-to-end element-wise gate remains failed and blocks promotion.
+
+## C21 projection geometry
+
+The Inkling schema now takes the output row width from its caller. The shared
+pixel plan ends at canonical cells. Projected bytes belong to the geometry
+and encoder plans. The media adapter charges one FP32 row per cell using
+the serving provider's width. Mini still supplies its pinned width of 2304.
+
+A 4608-wide host fixture checks the alternate BF16 inventory of 655,386,624
+bytes, the FP32 weight and activation deltas, and rejection of a Mini
+projector. The native CUDA projector remains fixed to Mini. These calculations
+do not qualify another checkpoint, decoder, or device configuration.

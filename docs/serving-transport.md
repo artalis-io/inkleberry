@@ -4,7 +4,7 @@ The serving stack has three independent layers:
 
 1. `src/serving/core.c`: admission, leases of the execution slot, cancellation,
    copied output and native-handle lifetime. Only the public provider ABI.
-2. HTTP protocol/coordinator: request validation, OpenAI text subset, JSON/SSE,
+2. HTTP protocol/coordinator: request validation, Chat Completions and Messages, JSON/SSE,
    HTTP errors and bounded response assembly. Consumes the lifecycle API and the
    `ifn_transport_api_v1` table, never a concrete event loop or network object.
 3. `src/serving/transports/keel`: network implementation. All Keel includes,
@@ -121,7 +121,8 @@ The built-in single credential is not multi-tenant authentication. Prefix reuse
 is off by default. The opt-in [prefix policy](http-prefix-cache.md) derives scopes
 from verified principals; client/default cache scopes remain forbidden.
 
-The OpenAI-compatible text subset accepts string messages with system, developer,
+For [Messages](anthropic-messages.md) and [images](serving-vision.md), use the
+corresponding profile limits. The OpenAI-compatible text subset accepts string messages with system, developer,
 user and assistant roles, optional names, temperature, top-p, uint64 seed, string
 stops, one candidate, and matching `max_tokens`/`max_completion_tokens`. Unknown,
 duplicate or unsupported options fail with 400; non-JSON bodies fail with 415.

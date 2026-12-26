@@ -121,6 +121,7 @@ int main() {
         offsetof(ifn_cuda_c_vision_projector, activated),
         offsetof(ifn_cuda_c_vision_projector, output),
         offsetof(ifn_cuda_c_vision_projector, tokens),
+        offsetof(ifn_cuda_c_vision_projector, output_width),
     };
     const char *names[] = {
         "ifn_cuda_c_sample_config.size",
@@ -227,6 +228,7 @@ int main() {
         "ifn_cuda_c_vision_projector.activated",
         "ifn_cuda_c_vision_projector.output",
         "ifn_cuda_c_vision_projector.tokens",
+        "ifn_cuda_c_vision_projector.output_width",
     };
     size_t count = 0;
     const size_t *actual = ifn_test_c_layout(&count);

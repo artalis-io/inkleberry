@@ -120,6 +120,7 @@ class Tools(unittest.TestCase):
 
     def test_compiled_mutations(self):
         source=(ROOT/'src/serving/tools/inkling.c').read_text().replace('../media/image.h', str(ROOT/'src/serving/media/image.h'))
+        source=source.replace('../../model/mini_geometry.h', str(ROOT/'src/model/mini_geometry.h'))
         driver=(ROOT/'test/formal_tools.c').read_text()
         changes=[('correct',source,None)]
         for name,old,new,failure in [

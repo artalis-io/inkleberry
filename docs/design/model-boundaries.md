@@ -495,8 +495,9 @@ The [common handles](../../src/infer/infer_handles.h) contain lifecycle,
 budget, input ownership and output state. The synthetic provider builds
 without model or engine include directories. Mini and Small each own
 their tokenizer and fingerprint. They share the Inkling input policy and
-renderer. Small supplies a text-only attachment check and no longer links
-Mini's vision provider. Mini owns the native session, prefix scope and
+renderer. Small owns attachment validation. Its paired text builds reject
+images. The [singleton vision build](small-vision-contract.md#s-v3-singleton-provider)
+uses its own model and request records. Mini owns the native session, prefix scope and
 image request. Request construction reads current capabilities under
 the session lock and allocates the complete provider record once.
 

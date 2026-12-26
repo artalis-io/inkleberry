@@ -108,6 +108,7 @@ const size_t *ifn_test_c_layout(size_t *count) {
         offsetof(ifn_cuda_c_vision_projector, activated),
         offsetof(ifn_cuda_c_vision_projector, output),
         offsetof(ifn_cuda_c_vision_projector, tokens),
+        offsetof(ifn_cuda_c_vision_projector, output_width),
     };
     *count = sizeof values / sizeof values[0];
     return values;

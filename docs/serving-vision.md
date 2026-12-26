@@ -1,10 +1,60 @@
-# Inline image serving (V4)
+# Inline image serving
 
-The optional image adapter accepts an inline PNG/JPEG in a single user message.
-The explicit comparison policy accepts a pair under the same total cell budget.
+For Mini use the [latency AR profile](#explicit-deployment-profile).
+Mini can also compare two images within one cell budget. For Small use
+the [singleton build](#small-singleton-pilot) with one inline PNG or JPEG.
 The provider owns typed pixels and spans; codecs, Base64, MIME and chat rendering
 stay in serving. No network/image fetch, filesystem input, tool execution, extra
 HTTP worker or changes to Keel are introduced.
+
+## Small singleton pilot
+
+Use the source-built Linux host and the separate Small vision installation.
+Reserve both idle GPUs under the [pilot rules](performance/small-decode/small-pilot.md).
+The following assumes an approved reservation, the pinned Small checkpoint
+in `MODEL`, and an operator-supplied standalone key.
+
+```sh
+make -j4 serving-native
+bash experimental/small/build.sh resident-v s2-v vision
+export INKLEBERRY_TOKENIZER_SHA256=7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6
+export INKLEBERRY_WEIGHTS_SHA256=9d2a42b715975f6b595c0b9480f9648f571560fab1212a79e3589209f37a1d0b
+export INKLEBERRY_SERVE_CONTEXT_TOKENS=8704
+: "${INKLEBERRY_API_KEY:?export a standalone key}"
+CUDA_VISIBLE_DEVICES="$GPU0,$GPU1" .build/inkleberry-serve "$MODEL" "$PWD/s2-v/lib/libinkleberry-small.so" 8080 small-vision
+```
+
+The weights value identifies the complete vision checkpoint and processor
+profile. The CLI enables vision and checks the prepared session before
+listening. Start with a clean environment. Leave policy at latency and
+refill, slices, prefix caching and tools off. Use model `inkling-small`
+and temperature zero. Both Chat Completions and Messages accept a single
+user turn containing one inline PNG or JPEG and text. Count the same
+messages with `/tokenize` or `/v1/messages/count_tokens`. Image cells count
+toward the 8,192 input limit. Allow up to 512 output tokens within context
+(default 8,192, maximum 8,704). `INKLEBERRY_SERVE_VISION_CELLS` can lower
+the 512-cell cap. Only strict history is supported.
+
+The existing `small` throughput profile remains text only. The remaining
+deployment, comparison, Pi and performance guidance on this page applies
+to Mini. Keep latency-sensitive text on a separate worker. The
+[first text request after an image](design/small-vision-contract.md#s-v5-transition-and-quality-measurements)
+reloaded expert weights in both prefill and decode on the pilot GPUs.
+[Retention measurements](design/small-vision-contract.md#s-v6-expert-retention)
+also show how the preceding text or image prompt affects the next request.
+Keep the standard vision build for the pilot. The
+[four-use experiment](design/small-vision-retention.md#s-v20-photo-answer-budget)
+ended with mixed timing results. The policy remains diagnostic.
+
+For Small image requests, validate the entire returned content when
+an application requires an exact answer. The adapter concatenates
+model text sections in order. Disabling reasoning delivery suppresses
+explicit thinking sections only. An explanation can still appear in
+ordinary text. A response ending at the output limit may be incomplete.
+See the [S-V17 section audit](design/small-vision-retention.md#s-v17-image-answer-channels)
+and [tested one-word questions](design/small-vision-retention.md#s-v18-task-specific-follow-up)
+for the scope of the evidence.
+See [Small HTTP evidence](design/small-vision-contract.md#s-v4-singleton-http).
 
 ## Explicit deployment profile
 
@@ -46,15 +96,17 @@ cannot manufacture image spans.
 
 ## Bounds and lifecycle
 
-The provisional cap is 512 cells of 40x40 source pixels, with shared integer
-geometry and no implicit resize/crop. For example, 1280x640 uses 512 cells;
-1920x1080 exceeds this first milestone. This cap is separate from the model's
-text context and the privately qualified 2048-cell encoder case.
+Mini defaults to 512 cells of 40 × 40 pixels with no implicit resize or
+crop. A 1280 × 640 image fills the default budget. For 1920 × 1080
+or larger images, configure [a larger budget](#native-4k-uhd). Image
+cells also consume context tokens.
 
-Inline URLs are bounded to 4 MiB, request bodies to 5 MiB. The serving codec uses
-an injected 32 MiB arena with no fallback allocation. The retained envelope counts
-compressed input, turn storage, decode arena and provider attachment reservation;
-the vision composition ceiling is 256 MiB per admitted envelope. Existing retained,
+Inline URLs are bounded to 4 MiB and request bodies to 5 MiB. The codec
+reserves 32 MiB per image. For images above 512 cells it adds 24 KiB
+per cell across the whole image. The retained envelope includes compressed
+input, turn storage, decode arena and provider attachment reservation.
+The envelope limit is 256 MiB when configured for up to 512 cells and
+448 MiB for larger configurations. Existing retained,
 queued and per-principal limits still bound concurrent ownership. JSON metadata
 parsing is serialized on the loop; full decoding and native encoding run on the
 single inference worker after admission. Image work can delay queued text work;
@@ -187,7 +239,7 @@ cancellation followed by a successful text request.
 Set `INKLEBERRY_SERVE_VISION_HISTORY=compare` with vision enabled. Put both
 inline PNG or JPEG screenshots in one user message, surrounded by ordinary
 text identifying the before and after images. Inkleberry preserves their order.
-The pair shares the 512-cell limit. Two 640×640 screenshots use 256 cells each.
+The pair shares the configured cell budget, 512 by default. Two 640×640 screenshots use 256 cells each.
 `/tokenize` counts both images, and JSON and streaming completions report the
 same prompt usage. Pi's standard latest-screenshot workflow continues to use
 its separate latest policy.

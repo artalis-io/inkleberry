@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "mini_vision.h"
 #include "engine_vision_encoder.h"
 #include "vision_input.h"
 #include "host_clock.h"
@@ -31,7 +32,7 @@ typedef struct {
 
 typedef struct {
     unsigned case_index, captures;
-    size_t tokens, positions, element_bytes;
+    size_t tokens, positions, element_bytes, width;
     const char *folder;
     char hashes[28][65], input_hash[65], feature_hash[65];
     uint64_t elapsed[5];
@@ -84,7 +85,7 @@ static ifn_status ifn_vision_encoder_trace_write(void *context, unsigned boundar
     ifn_vision_test_case *c = context;
     size_t expected = boundary <= 23
                           ? c->positions * 1024 * c->element_bytes
-                          : c->tokens * (boundary == 27 ? 2304 : 4096) * c->element_bytes;
+                          : c->tokens * (boundary == 27 ? c->width : 4096) * c->element_bytes;
     if (boundary != c->captures || boundary >= 28 || bytes != expected)
         return IFN_FORMAT;
     char name[96];
@@ -115,9 +116,14 @@ int main(int argc, char **argv) {
     if (argc < 4 || argc > 7)
         return 2;
     bool memory_only = false, fp32 = false;
+    bool small = argc == 5 && !strcmp(argv[4], "--small");
+    const size_t limit = small ? IFN_VISION_SMALL_MAX_CELLS : 2048;
+    const ifn_vision_geometry geometry = {small ? IFN_VISION_SMALL_WIDTH : IFN_INKLING_HIDDEN};
     unsigned selected = 0;
     for (int i = 4; i < argc; ++i) {
-        if (!strcmp(argv[i], "--fp32") && !fp32) {
+        if (small) {
+            fp32 = true;
+        } else if (!strcmp(argv[i], "--fp32") && !fp32) {
             fp32 = true;
         } else if (!strcmp(argv[i], "--memory-only") && !memory_only && i + 1 < argc) {
             char *end = NULL;
@@ -142,46 +148,54 @@ int main(int argc, char **argv) {
     IFN_CHECK(weights);
     IFN_CHECK(ifn_safetensors_open(argv[1], NULL, &file) == IFN_OK);
     weights->file = file;
-    IFN_CHECK(ifn_vision_visit_specs(ifn_vision_encoder_weight, weights) == IFN_OK &&
+    IFN_CHECK(ifn_vision_visit_specs(geometry, ifn_vision_encoder_weight, weights) == IFN_OK &&
               weights->count == 422);
     ifn_vision_patch_backend backend =
         fp32 ? ifn_vision_fp32_cuda_backend() : ifn_vision_patch_cuda_backend();
-    IFN_CHECK(ifn_vision_patch_create_profile(2048, 0, NULL, &backend,
-                                              fp32 ? IFN_VISION_FP32 : IFN_VISION_BF16,
-                                              &owner) == IFN_OK);
+    IFN_CHECK(ifn_vision_patch_create_geometry(geometry, limit, 0, NULL, &backend,
+                                               fp32 ? IFN_VISION_FP32 : IFN_VISION_BF16,
+                                               &owner) == IFN_OK);
     IFN_CHECK(ifn_vision_patch_prepare(owner, file) == IFN_OK);
     IFN_CHECK(ifn_vision_encoder_prepare(owner, file, 64) == IFN_OK);
     ifn_safetensors_close(file);
     file = NULL;
     weights->file = NULL;
     for (unsigned k = 0; k < 13; ++k) {
-        if (memory_only && k != selected)
+        if ((memory_only && k != selected) || (small && k >= 6 && k != 12))
             continue;
         ifn_vision_test_case *test = &cases[k];
         test->case_index = k;
+        test->width = geometry.width;
         test->element_bytes = element_bytes;
         test->folder = argv[3];
         unsigned w = ifn_vision_encoder_cases[k][0], h = ifn_vision_encoder_cases[k][1],
                  channels = ifn_vision_encoder_cases[k][2];
-        size_t stride = w * channels + 7, input_bytes = h * stride;
+        size_t stride = w * channels + 7, input_bytes = h * stride - (small ? 7 : 0);
         pixels = malloc(input_bytes);
         IFN_CHECK(pixels);
-        char name[96];
-        (void)snprintf(name, sizeof name, "case-%02u.pixels", k);
+        char name[96], stem[64];
+        if (!small)
+            (void)snprintf(stem, sizeof stem, "case-%02u", k);
+        else if (k == 12)
+            (void)snprintf(stem, sizeof stem, "logo");
+        else
+            (void)snprintf(stem, sizeof stem, "%ux%u-c%u", w, h, channels);
+        (void)snprintf(name, sizeof name, "%s.pixels", stem);
         IFN_CHECK(ifn_vision_encoder_io(argv[2], name, pixels, input_bytes, false));
         IFN_CHECK(ifn_vision_encoder_hash(pixels, input_bytes, test->input_hash));
         ifn_vision_pixels input = {pixels, input_bytes, w, h, stride, channels};
         ifn_vision_plan plan;
-        IFN_CHECK(ifn_vision_plan_pixels(&input, 2048, &plan) == IFN_OK);
+        IFN_CHECK(ifn_vision_plan_pixels(&input, limit, &plan) == IFN_OK);
         test->tokens = plan.tokens;
         test->positions = plan.positions;
         canonical = malloc(plan.pixel_bytes);
         cpu_canonical = malloc(plan.pixel_bytes);
-        size_t feature_bytes = plan.tokens * 2304 * element_bytes;
+        size_t feature_bytes;
+        IFN_CHECK(ifn_vision_feature_bytes(geometry, plan.tokens, element_bytes, &feature_bytes));
         features = malloc(feature_bytes);
         IFN_CHECK(canonical && cpu_canonical && features);
-        IFN_CHECK(ifn_vision_preprocess(&input, 2048, canonical, plan.floats) == IFN_OK);
-        (void)snprintf(name, sizeof name, "case-%02u.canonical.f32", k);
+        IFN_CHECK(ifn_vision_preprocess(&input, limit, canonical, plan.floats) == IFN_OK);
+        (void)snprintf(name, sizeof name, "%s.canonical.f32", stem);
         IFN_CHECK(ifn_vision_encoder_io(argv[2], name, cpu_canonical, plan.pixel_bytes, false) &&
                   !memcmp(canonical, cpu_canonical, plan.pixel_bytes));
         free(cpu_canonical);
@@ -245,7 +259,9 @@ int main(int argc, char **argv) {
     IFN_CHECK(fprintf(receipt,
                       "{\"format_version\":1,\"profile\":\"%s\",\"mode\":\"%"
                       "s\",\"tile\":64,\"cleanup\":true,\"weight_sha256\":{",
-                      fp32 ? "inkling2-vision-fp32-v1" : "inkling2-vision-bf16-v1",
+                      small  ? "small-vision-native-fp32-v1"
+                      : fp32 ? "inkling2-vision-fp32-v1"
+                             : "inkling2-vision-bf16-v1",
                       memory_only ? "memory-only" : "complete-encoder") > 0);
     for (size_t i = 0; i < weights->count; ++i)
         IFN_CHECK(fprintf(receipt, "%s\"%s\":\"%s\"", i ? "," : "", weights->items[i].name,

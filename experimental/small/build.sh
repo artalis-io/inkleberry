@@ -5,9 +5,10 @@ set -euo pipefail
 [[ $# == 3 ]] || exit 2
 source experimental/small/profile.sh
 case $3 in
+    vision) flags=("${cpu[@]}" VISION) ;;
     throughput) flags=("${cpu[@]}" PAIR_ROWS INTERLEAVE=2) ;;
     interactive) flags=("${cpu[@]}" PAIR_ROWS INTERLEAVE=1 INTERLEAVE_START) ;;
-    *) echo "Choose throughput or interactive" >&2; exit 2 ;;
+    *) echo "Choose throughput, interactive or vision" >&2; exit 2 ;;
 esac
 [[ ! -e $1 && ! -e $2 ]] || { echo "Use fresh work and install directories" >&2; exit 2; }
 export CUDA_VISIBLE_DEVICES=

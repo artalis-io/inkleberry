@@ -25,6 +25,9 @@ typedef struct {
     ifn_small_mapped mapping;
     char devices[IFN_SMALL_DEVICE_NAMES];
     bool parallel;
+#ifdef IFN_SMALL_VISION
+    size_t cells;
+#endif
 } ifn_small_model;
 
 typedef struct {
@@ -38,11 +41,29 @@ static ifn_status ifn_reply(ifn_infer_error_v1 *err, ifn_status rc, uint32_t sta
     return ifn_infer_error(err, rc, stage, rc ? ifn_status_string(rc) : NULL);
 }
 
+#ifdef IFN_SMALL_VISION
+#include "small/vision.h"
+#define IFN_SMALL_COMPILED (IFN_SMALL_CAPS | IFN_INFER_CAP_IMAGE_INPUT)
+#else
+typedef ifn_infer_inkling_request ifn_small_request_owner;
+#define IFN_SMALL_COMPILED IFN_SMALL_CAPS
+#endif
+
+static uint64_t ifn_small_features(const ifn_infer_model *model) {
+#ifdef IFN_SMALL_VISION
+    if (((const ifn_small_model *)model)->cells)
+        return IFN_SMALL_COMPILED;
+#else
+    (void)model;
+#endif
+    return IFN_SMALL_CAPS;
+}
+
 static ifn_status ifn_backend(ifn_infer_backend_info_v1 *out, ifn_infer_error_v1 *e) {
     ifn_infer_backend_info_v1 v = {.backend_id =
                                        ifn_infer_text("artalis.inkleberry.small.experimental"),
                                    .engine_revision = ifn_infer_text(ifn_profile),
-                                   .compiled_features = IFN_SMALL_CAPS,
+                                   .compiled_features = IFN_SMALL_COMPILED,
                                    .pointer_bits = 64,
                                    .limit_scope = IFN_LIMIT_PROVIDER_PROCESS,
                                    .max_prepared_sessions = 1,
@@ -73,8 +94,18 @@ static ifn_status ifn_model_new(const ifn_infer_model_config_v1 *c, ifn_infer_mo
     ifn_status rc = ifn_infer_input(c, sizeof *c);
     if (!out || rc)
         return ifn_reply(e, rc ? rc : IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
-    if (ifn_infer_no_extensions(c->extensions) ||
-        !ifn_infer_equal(c->weight_profile, ifn_weights) || c->required_features & ~IFN_SMALL_CAPS)
+    uint64_t supported = IFN_SMALL_CAPS;
+#ifdef IFN_SMALL_VISION
+    size_t cells = 0;
+    rc = ifn_small_image_options(c->extensions, &cells);
+    if (cells)
+        supported = IFN_SMALL_COMPILED;
+#else
+    rc = ifn_infer_no_extensions(c->extensions);
+#endif
+    if (rc)
+        return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
+    if (!ifn_infer_equal(c->weight_profile, ifn_weights) || c->required_features & ~supported)
         return ifn_reply(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
     if (c->max_owned_host_bytes < sizeof(ifn_small_model))
         return ifn_reply(e, IFN_LIMIT, IFN_STAGE_VALIDATE);
@@ -91,6 +122,9 @@ static ifn_status ifn_model_new(const ifn_infer_model_config_v1 *c, ifn_infer_mo
     if (rc)
         return ifn_reply(e, rc, IFN_STAGE_LOAD);
     ifn_small_model *m = (ifn_small_model *)base;
+#ifdef IFN_SMALL_VISION
+    m->cells = cells;
+#endif
     memcpy(m->devices, devices, sizeof devices);
     m->parallel = !c->allocator.allocate && c->max_owned_host_bytes == UINT64_MAX;
     *out = base;
@@ -152,8 +186,14 @@ static ifn_status ifn_load_small(ifn_infer_model *m, const ifn_infer_source_v1 *
             ifn_sha256_init(&hash);
             for (size_t i = 0; i < n; ++i)
                 (void)ifn_sha256_update(&hash, pins[i].digest, 64);
-            ifn_sha256_final(&hash, digest);
-            ifn_sha256_hex(digest, owner->artifact_fingerprint);
+#ifdef IFN_SMALL_VISION
+            if (owner->cells)
+                rc = ifn_small_check_image(owner, root, &hash);
+#endif
+            if (!rc) {
+                ifn_sha256_final(&hash, digest);
+                ifn_sha256_hex(digest, owner->artifact_fingerprint);
+            }
         }
         m->state = rc ? IFN_HANDLE_FAILED : IFN_HANDLE_READY;
     }
@@ -170,8 +210,8 @@ static ifn_status ifn_info_small(ifn_infer_model *m, ifn_infer_model_info_v1 *ou
     ifn_infer_model_info_v1 v = {
         .state = m->state,
         .max_prepared_sessions = 1,
-        .supported_features = IFN_SMALL_CAPS,
-        .enabled_features = m->state == IFN_HANDLE_READY ? IFN_SMALL_CAPS : 0,
+        .supported_features = IFN_SMALL_COMPILED,
+        .enabled_features = m->state == IFN_HANDLE_READY ? ifn_small_features(m) : 0,
         .max_context_tokens = IFN_SMALL_INPUT_LIMIT + IFN_SMALL_OUTPUT_LIMIT,
         .max_messages = 1024,
         .max_input_bytes = IFN_INFER_MAX_INPUT,
@@ -216,6 +256,10 @@ static ifn_status ifn_new_lane(ifn_infer_model *m, const ifn_infer_session_confi
         return ifn_reply(e, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE);
     ifn_small_plan plan;
     rc = ifn_small_worker_plan(&plan);
+#ifdef IFN_SMALL_VISION
+    if (!rc)
+        rc = ifn_small_image_budget(((ifn_small_model *)m)->cells, &plan);
+#endif
     if (rc)
         return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
     size_t peak, host;
@@ -279,6 +323,11 @@ static ifn_status ifn_lane_prepare(ifn_infer_session *s, ifn_infer_error_v1 *e) 
         lane->reserved = true;
         rc = ifn_small_worker_open(&lane->worker, &((ifn_small_model *)s->model)->mapping,
                                    &lane->plan, &s->allocator);
+#ifdef IFN_SMALL_VISION
+        size_t cells = ((ifn_small_model *)s->model)->cells;
+        if (!rc && cells)
+            rc = ifn_small_worker_enable_vision(lane->worker, cells);
+#endif
         s->state = rc == IFN_GPU_ERROR ? IFN_HANDLE_POISONED
                    : rc                ? IFN_HANDLE_FAILED
                                        : IFN_HANDLE_READY;
@@ -293,12 +342,12 @@ static ifn_status ifn_lane_info(ifn_infer_session *s, ifn_infer_session_info_v1 
         return ifn_reply(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
     if (!ifn_infer_lock(&s->busy))
         return ifn_reply(e, IFN_BUSY, IFN_STAGE_VALIDATE);
-    ifn_infer_session_info_v1 v = {.state = s->state,
-                                   .max_active_runs = 1,
-                                   .context_tokens = s->context_tokens,
-                                   .enabled_features =
-                                       s->state == IFN_HANDLE_READY ? IFN_SMALL_CAPS : 0,
-                                   .resolved_execution_profile = ifn_infer_text(ifn_profile)};
+    ifn_infer_session_info_v1 v = {
+        .state = s->state,
+        .max_active_runs = 1,
+        .context_tokens = s->context_tokens,
+        .enabled_features = s->state == IFN_HANDLE_READY ? ifn_small_features(s->model) : 0,
+        .resolved_execution_profile = ifn_infer_text(ifn_profile)};
     ifn_status rc = ifn_infer_output(out, &v, sizeof v);
     ifn_infer_unlock(&s->busy);
     return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
@@ -327,6 +376,7 @@ static ifn_status ifn_lane_close(ifn_infer_session **p, ifn_infer_error_v1 *e) {
     return ifn_infer_release_session(p, e, ifn_small_session_cleanup);
 }
 
+#ifndef IFN_SMALL_VISION
 /* Extensions are rejected before admission. Keep Inkling's reserved
  * placeholder check without constructing a Mini vision owner. */
 static ifn_status ifn_small_text_only(ifn_infer_request *r, const ifn_infer_input_v1 *in,
@@ -337,33 +387,100 @@ static ifn_status ifn_small_text_only(ifn_infer_request *r, const ifn_infer_inpu
     return ifn_vision_validate_spans(r->tokens, r->token_count, NULL, 0, &zero, 0);
 }
 
+#endif
+
+static ifn_infer_inkling_policy ifn_small_io(ifn_infer_session *s) {
+    return (ifn_infer_inkling_policy){.vocabulary = IFN_SMALL_MODEL_VOCAB,
+                                      .tokenizer = ((ifn_small_model *)s->model)->tokenizer,
+                                      .features = ifn_small_features(s->model),
+#ifdef IFN_SMALL_VISION
+                                      .attach = ifn_small_image_attach
+#else
+                                      .attach = ifn_small_text_only
+#endif
+    };
+}
+
 static ifn_status ifn_small_prepare_input(ifn_infer_request *r, const ifn_infer_input_v1 *in,
                                           const ifn_infer_request_config_v1 *c,
                                           ifn_infer_input_limits limits) {
-    const ifn_infer_inkling_policy io = {.vocabulary = IFN_SMALL_MODEL_VOCAB,
-                                         .tokenizer =
-                                             ((ifn_small_model *)r->session->model)->tokenizer,
-                                         .features = IFN_SMALL_CAPS,
-                                         .attach = ifn_small_text_only};
+    const ifn_infer_inkling_policy io = ifn_small_io(r->session);
     return ifn_inkling_prepare_input(r, in, c, limits, &io);
 }
+
+static ifn_status ifn_small_config(const ifn_infer_request_config_v1 *c) {
+    ifn_status rc = ifn_infer_input(c, sizeof *c);
+    if (rc)
+        return rc;
+    if (c->temperature != 0 || c->cache_scope.bytes || (c->required_features & ~IFN_SMALL_COMPILED))
+        return IFN_UNSUPPORTED;
+    if (c->max_output_tokens > IFN_SMALL_OUTPUT_LIMIT)
+        return IFN_INFER_CONTEXT_LIMIT;
+#ifdef IFN_SMALL_VISION
+    if (c->extensions.count) {
+        ifn_infer_extension_v1 ext;
+        if (c->extensions.count != 1 || !c->extensions.data || c->extensions.reserved ||
+            c->extensions.stride < sizeof ext || c->extensions.stride > IFN_INFER_RECORD_MAX_BYTES)
+            return IFN_INVALID_ARGUMENT;
+        memcpy(&ext, c->extensions.data, sizeof ext);
+        return ext.id == IFN_INFER_EXT_IMAGE_INPUT ? IFN_OK : IFN_UNSUPPORTED;
+    }
+#endif
+    return ifn_infer_no_extensions(c->extensions);
+}
+
+#ifdef IFN_SMALL_VISION
+static ifn_status ifn_small_image_plan(ifn_infer_session *s, const ifn_infer_input_v1 *in,
+                                       const ifn_infer_request_config_v1 *c,
+                                       ifn_infer_vision_plan_v1 *out, ifn_infer_error_v1 *e) {
+    if (!s)
+        return ifn_reply(e, IFN_INVALID_ARGUMENT, IFN_STAGE_VALIDATE);
+    if (!ifn_infer_lock(&s->busy))
+        return ifn_reply(e, IFN_BUSY, IFN_STAGE_VALIDATE);
+    ifn_status rc = ifn_infer_input(in, sizeof *in);
+    if (!rc)
+        rc = ifn_small_config(c);
+    if (!rc && (in->reserved || c->stops.reserved ||
+                (!c->stops.count && (c->stops.data || c->stops.stride))))
+        rc = IFN_INVALID_ARGUMENT;
+    if (!rc && (c->history_policy || c->stops.count))
+        rc = IFN_UNSUPPORTED;
+    if (!rc && in->token_count > IFN_SMALL_INPUT_LIMIT)
+        rc = IFN_INFER_CONTEXT_LIMIT;
+    if (!rc) {
+        ifn_infer_inkling_request tmp = {0};
+        tmp.base.session = s;
+        ifn_chat_options chat;
+        ifn_infer_inkling_policy io = ifn_small_io(s);
+        rc = ifn_infer_request_options(&tmp.base, c, &chat, &io);
+    }
+    if (!rc) {
+        ifn_infer_vision_policy policy = ifn_small_image_policy(s);
+        rc = ifn_infer_vision_measure(&policy, in, c, out);
+    }
+    ifn_infer_unlock(&s->busy);
+    return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
+}
+
+static const ifn_infer_vision_api_v1 ifn_small_vision_api = {sizeof(ifn_infer_vision_api_v1),
+                                                             1,
+                                                             {0, 0},
+                                                             ifn_small_image_defaults,
+                                                             ifn_small_image_caps,
+                                                             ifn_small_image_plan};
+#endif
 
 static ifn_status ifn_new_request(ifn_infer_session *s, const ifn_infer_input_v1 *in,
                                   const ifn_infer_request_config_v1 *c, ifn_infer_request **out,
                                   ifn_infer_error_v1 *e) {
     if (out)
         *out = NULL;
-    ifn_status rc = ifn_infer_input(c, sizeof *c);
-    if (!rc && (c->temperature != 0 || c->cache_scope.bytes ||
-                ifn_infer_no_extensions(c->extensions) || (c->required_features & ~IFN_SMALL_CAPS)))
-        rc = IFN_UNSUPPORTED;
-    if (!rc && c->max_output_tokens > IFN_SMALL_OUTPUT_LIMIT)
-        rc = IFN_INFER_CONTEXT_LIMIT;
+    ifn_status rc = ifn_small_config(c);
     if (rc)
         return ifn_reply(e, rc, IFN_STAGE_VALIDATE);
     return ifn_infer_request_build(
         s, in, c, out, e, (ifn_infer_input_limits){IFN_SMALL_INPUT_LIMIT, IFN_SMALL_MODEL_VOCAB},
-        sizeof(ifn_infer_inkling_request), ifn_small_prepare_input);
+        sizeof(ifn_small_request_owner), ifn_small_prepare_input);
 }
 
 static ifn_status ifn_small_request_generate(ifn_infer_request *r, ifn_infer_generation *run) {
@@ -373,8 +490,19 @@ static ifn_status ifn_small_request_generate(ifn_infer_request *r, ifn_infer_gen
     bool advanced = false;
     for (size_t i = 0; i < run->max_output_tokens && !ifn_infer_request_cancelled(r); ++i) {
         int32_t id;
-        rc = ifn_small_worker_step(w, i ? &previous : run->tokens, i ? 1 : run->token_count, &id,
-                                   ifn_infer_request_cancelled, r);
+#ifdef IFN_SMALL_VISION
+        ifn_small_request_owner *owner = (ifn_small_request_owner *)r;
+        if (!i && owner->count) {
+            ifn_options staging = IFN_OPTIONS_INIT;
+            staging.context = owner;
+            staging.allocate = ifn_small_image_allocate;
+            staging.release = ifn_small_image_release;
+            rc = ifn_small_worker_image(w, run->tokens, run->token_count, owner->images, &staging,
+                                        &id, ifn_infer_request_cancelled, r);
+        } else
+#endif
+            rc = ifn_small_worker_step(w, i ? &previous : run->tokens, i ? 1 : run->token_count,
+                                       &id, ifn_infer_request_cancelled, r);
         if (rc)
             break;
         advanced = true;
@@ -408,6 +536,12 @@ static ifn_status ifn_run_small(ifn_infer_request *r, ifn_infer_emit_fn emit, vo
 
 static ifn_status ifn_query_small(uint64_t id, uint32_t version, const void **out,
                                   ifn_infer_error_v1 *e) {
+#ifdef IFN_SMALL_VISION
+    if (out && id == IFN_INFER_EXT_VISION_API && version <= 1) {
+        *out = &ifn_small_vision_api;
+        return ifn_reply(e, IFN_OK, 0);
+    }
+#endif
 #ifdef IFN_SMALL_PAIR_ROWS
     if (out && version <= 1) {
         if (id == IFN_INFER_EXT_BATCH_API)

@@ -15,6 +15,7 @@ typedef ifn_status (*ifn_vision_encoder_trace)(void *, unsigned, const void *, s
 ifn_status ifn_vision_encoder_run(ifn_vision_patch_owner *, size_t rows, size_t cols, const float *,
                                   size_t count, bool (*cancel)(void *), void *,
                                   ifn_vision_encoder_trace, void *);
-/* Exact N*2304*(profile element bytes); only a complete successful encoder run is readable. */
+/* Exact N*output_width*(profile element bytes); only a complete successful encoder run is readable.
+ */
 ifn_status ifn_vision_encoder_read(ifn_vision_patch_owner *, void *, size_t bytes);
 #endif

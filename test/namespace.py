@@ -64,6 +64,13 @@ for directory in ['src', 'cuda', 'include', 'cli', 'examples', 'test', 'fuzz', '
                 # The isolated terminal-failure fixture wraps exactly the real tick.
                 assert binding.strip() == 'ifn_small_real_tick', (path, binding)
                 continue
+            if path == root/'test/small_persistent/vision_trace.c':
+                # Only this diagnostic translation unit wraps the two singleton forwards.
+                forwards = {'ifn_small_worker_step': 'ifn_untraced_step',
+                            'ifn_small_worker_image': 'ifn_untraced_image'}
+                if name in forwards:
+                    assert binding.strip() == forwards[name], (path, binding)
+                    continue
             if path == root/'test/small_persistent/faults.c':
                 # Private fault injection seams in this test translation unit only.
                 seams = {'ifn_small_cuda_scan_overwrite': 'ifn_copy_fault',

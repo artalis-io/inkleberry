@@ -902,6 +902,7 @@ $(BUILD_DIR)/vision-model$(EXE): test/vision_model.c $(HOST_STATIC) $(BUILD_DIR)
 vision-model-check: $(BUILD_DIR)/vision-model$(EXE)
 	$(BUILD_DIR)/vision-model$(EXE)
 	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE)
+	$(PYTHON) -B test/small_vision_contract.py $(BUILD_DIR)/vision-model$(EXE)
 check: vision-model-check
 
 $(BUILD_DIR)/vision-patch-owner$(EXE): test/vision_patch_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_patch.o $(BUILD_DIR)/engine_vision_block.o $(HOST_STATIC) $(BUILD_DIR)/config
@@ -954,11 +955,11 @@ $(BUILD_DIR)/vision-encoder-native$(EXE): $(BUILD_DIR)/vision-encoder-native.o $
 	$(call ifn_program,$(CXX),,$^,$(CUDA_LIBS) $(LDFLAGS),$@)
 check: $(BUILD_DIR)/vision-encoder-native.o
 
-$(BUILD_DIR)/vision-encoder-owner$(EXE): test/vision_encoder_owner.c test/mock_gpu.h $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/vision-encoder-owner$(EXE): test/vision_encoder_owner.c test/mock_gpu.h $(BUILD_DIR)/vision_features.o $(BUILD_DIR)/engine_vision_session.o $(BUILD_DIR)/engine_vision_encoder.o $(BUILD_DIR)/engine_vision_block.o $(BUILD_DIR)/engine_vision_patch.o $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$(filter-out %.h $(BUILD_DIR)/config,$^),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 .PHONY: vision-encoder-owner-check
 vision-encoder-owner-check: $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE)
-	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE)
+	$(PYTHON) test/vision_model.py $(BUILD_DIR)/vision-model$(EXE) $(BUILD_DIR)/vision-encoder-owner$(EXE) --small-owner
 check: vision-encoder-owner-check
 .PHONY: vision-encoder-qualification-check
 vision-encoder-qualification-check:
@@ -1079,10 +1080,29 @@ $(BUILD_DIR)/small-preflight: test/small_preflight.c src/model/small/small_check
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_SMALL_OMP) -I$(BUILD_DIR) test/small_preflight.c src/model/small/small_checkpoint.c $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
 
 .PHONY: small-admission-check
-small-admission-check: $(BUILD_DIR)/small-admission $(BUILD_DIR)/small-cohort
+$(BUILD_DIR)/small-vision-host: test/small_persistent/vision_host.c experimental/small/host/vision.h experimental/small/host/inkling2_small_handoff.h $(BUILD_DIR)/vision_features.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -Iexperimental/small/host $< $(BUILD_DIR)/vision_features.o $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
+small-admission-check: $(BUILD_DIR)/small-admission $(BUILD_DIR)/small-cohort $(BUILD_DIR)/small-vision-host
+	$(BUILD_DIR)/small-vision-host
 	$<
 	$(BUILD_DIR)/small-cohort
 $(BUILD_DIR)/small-cohort: test/small_cohort.c src/engine/small/cohort.h include/ifn_core.h $(BUILD_DIR)/config
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
 $(BUILD_DIR)/small-admission: src/core/state_layout.h src/model/small/state.h src/model/small/geometry.h src/model/small/quant.h src/core/quant_blocks.h test/small_admission.c test/filesystem.h src/model/small/mapped.c src/model/small/mapped.h src/engine/small/greedy.c src/engine/small/greedy.h src/engine/small/plan.c src/engine/small/plan.h src/model/small/small_checkpoint.c src/model/small/small_checkpoint.h $(BUILD_DIR)/small_checkpoint_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) -I$(BUILD_DIR) test/small_admission.c src/model/small/mapped.c src/engine/small/greedy.c src/engine/small/plan.c src/model/small/small_checkpoint.c $(HOST_STATIC) $(LDFLAGS) $(LDLIBS) -o $@
+
+# Synthetic projected rows require neither a native decoder nor a GPU.
+$(BUILD_DIR)/vision-features$(EXE): test/vision_features.c $(BUILD_DIR)/vision_features.o $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(BUILD_DIR)/vision_features.o $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-features-check
+vision-features-check: $(BUILD_DIR)/vision-features$(EXE)
+	$(BUILD_DIR)/vision-features$(EXE)
+check: vision-features-check
+
+# No native engine headers, Mini provider objects or GPU library required.
+$(BUILD_DIR)/vision-policy$(EXE): test/vision_policy.c src/infer/infer_vision_input.c src/infer/infer.c $(HOST_STATIC) $(IFN_HEADER_DEPS) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(IFN_CONFORMANCE_FLAGS) -Isrc/model $(CFLAGS) $(WARNFLAGS),$< src/infer/infer_vision_input.c src/infer/infer.c $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+.PHONY: vision-policy-check
+vision-policy-check: $(BUILD_DIR)/vision-policy$(EXE)
+	$(BUILD_DIR)/vision-policy$(EXE)
+check: vision-policy-check

@@ -6,6 +6,9 @@ HTTP types, network stack or scheduler. Core ABI 1.x layouts remain unchanged.
 Image support requires explicit model configuration; existing text defaults and
 numerical profiles retain their behavior.
 
+The following configuration and qualification details describe Mini.
+For the source-built Small singleton, see the [S-V3 provider contract](design/small-vision-contract.md#s-v3-singleton-provider).
+
 ## Discovery and model configuration
 
 Query `IFN_INFER_EXT_VISION_API` (backend query ID8), version 1. Check the returned
@@ -85,9 +88,9 @@ raw token sequences, checks exact usage, pre-run/active cancellation, same-worke
 text goldens and verified model loading. Model/GPU evidence is required before
 claiming native qualification; host tests alone cannot establish that.
 
-HTTP PNG/JPEG decoding, prompt rendering/count parity, streaming/backpressure and
-isolated packaged serving are the next milestone; this extension does not enable
-an image HTTP endpoint by itself. Existing formal protocol models retain their
+The [HTTP adapter](serving-vision.md) handles PNG/JPEG decoding,
+prompt rendering, token counts, streaming and backpressure.
+Existing formal protocol models retain their
 prior scoped guarantees; their source mappings are reviewed without claiming new
 image numerical/DMA proofs.
 
@@ -110,3 +113,20 @@ original allocations. No provider failure or production deployment occurred.
 CI initially found a test assuming exactly ten public headers. It now validates
 membership against the canonical SDK manifest, including the new header. This
 follow-up changes tests only; the native implementation above is unchanged.
+
+## C23 provider boundary
+
+Mini owns the ID8 table, metadata hashes, native encoder, execution constraints
+and session lock. Under that lock it supplies an explicit image policy to
+the [private image input interface](../src/infer/infer_vision_input.h).
+Planning and creation use the same validation for cell and context limits,
+vocabulary, image descriptors, placement and host storage. Planning now
+rejects speculative image options just as creation does. Creation copies
+canonical pixels into request-owned storage. Image views borrow that allocation
+until the common request cleanup runs.
+
+The independent CPU test links without native engine headers or a Mini
+provider. It uses the Inkling processor and placeholder contract with a
+different vocabulary and projection width. Small's separate vision build uses
+the same input checks with its own pins, 4608-wide rows and session budgets.
+The throughput and interactive Small builds remain text-only.

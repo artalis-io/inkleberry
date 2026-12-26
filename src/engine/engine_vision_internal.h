@@ -34,7 +34,14 @@ ifn_status ifn_vision_patch_error(int);
 ifn_status ifn_vision_patch_leave(ifn_vision_patch_owner *, ifn_device_scope, ifn_status);
 ifn_status ifn_vision_patch_enter(ifn_vision_patch_owner *, ifn_device_scope *);
 ifn_status ifn_vision_patch_sync(ifn_vision_patch_owner *);
+
 /* Shared checked preparation/forward mechanisms; no new execution owner. */
+#if !defined(IFN_AMALGAMATION_INTERNAL) || defined(IFN_ENABLE_CUDA)
+static inline ifn_vision_geometry ifn_vision_owner_geometry(const ifn_vision_patch_owner *p) {
+    return (ifn_vision_geometry){(size_t)p->projector.output_width};
+}
+#endif
+
 ifn_status ifn_vision_blocks_prepare(ifn_vision_patch_owner *, const ifn_safetensors *, size_t,
                                      bool);
 ifn_status ifn_vision_block_forward(ifn_vision_patch_owner *, size_t, size_t, size_t, const void *,

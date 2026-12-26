@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "mini_vision.h"
 #include "infer_lifecycle.h"
 #include "infer_mini.h"
 #include "vision_model.h"
@@ -220,7 +221,8 @@ ifn_status ifn_infer_model_plan(ifn_infer_model *m, const ifn_infer_source_v1 *s
         rc = ifn_weights_plan(&owner->weights_config, &m->allocator, &plan);
     size_t vision_host = 0, vision_device = 0;
     if (!rc && owner->vision_tokens)
-        rc = ifn_vision_plan_encoder(owner->vision_tokens, &vision_host, &vision_device);
+        rc = ifn_vision_plan_encoder(IFN_MINI_VISION_GEOMETRY, owner->vision_tokens, &vision_host,
+                                     &vision_device);
     if (!rc && (plan.arena_bytes > UINT64_MAX - vision_device ||
                 plan.peak_device_bytes > UINT64_MAX - vision_device))
         rc = IFN_LIMIT;
@@ -254,7 +256,8 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
         rc = ifn_weights_plan(&owner->weights_config, &m->allocator, &plan);
     size_t vision_host = 0, vision_device = 0;
     if (!rc && owner->vision_tokens)
-        rc = ifn_vision_plan_encoder(owner->vision_tokens, &vision_host, &vision_device);
+        rc = ifn_vision_plan_encoder(IFN_MINI_VISION_GEOMETRY, owner->vision_tokens, &vision_host,
+                                     &vision_device);
     if (!rc && vision_host > m->budget.limit - atomic_load(&m->budget.live))
         rc = IFN_LIMIT;
     if (!rc && owner->vision_tokens)
@@ -295,7 +298,8 @@ ifn_status ifn_infer_model_load(ifn_infer_model *m, const ifn_infer_source_v1 *s
     }
     if (!rc && owner->vision_tokens) {
         ifn_vision_weights binding;
-        rc = ifn_vision_bind_weights(ifn_inkling_main_file(owner->checkpoint), &binding);
+        rc = ifn_vision_bind_weights(IFN_MINI_VISION_GEOMETRY,
+                                     ifn_inkling_main_file(owner->checkpoint), &binding);
     }
     if (!rc)
         rc = ifn_gpu_weights_create(&owner->weights_config, &m->allocator, &owner->weights);

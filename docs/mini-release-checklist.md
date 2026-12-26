@@ -1,11 +1,9 @@
 # Mini release checklist
 
-Reviewed **9 December 2026** for **v0.3.0**, based on merged runtime
-`37fdd8c3f2aaee113dc5cb8734d31acfda600171`. The release asset
-[qualification.json](https://github.com/artalis-io/inkleberry/releases/download/v0.3.0/qualification.json)
-records the final immutable revision, commands, artifacts, CI and executed checks.
-Publishing a release does not install it or authorize a production deployment.
-[Release notes](release-notes-v030.md) · [Evidence matrix](release-readiness.md).
+Use the [v0.5.0 notes](release-notes-v050.md), [qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.5.0/qualification.json)
+and [evidence matrix](release-readiness.md) for the published Mini packages.
+For a new revision, record fresh hashes and verify both HTTP protocols.
+Publishing a release does not install it or authorize deployment.
 
 ## Configuration and compatibility
 
@@ -20,6 +18,7 @@ Publishing a release does not install it or authorize a production deployment.
 | Prefix reuse | Default off; requires authenticated scope and explicit host budget. Not supported for MTP1 or anonymous gateway-managed serving. |
 | Standalone | Default packaged mode; private key file/LoadCredential required. Loopback listener unchanged. |
 | Gateway-managed | Explicit mode plus numeric `BIND_ADDRESS=127.0.0.1`, no backend key; HS owns client policy. Same-namespace processes must be trusted or isolated. |
+| Images | Opt in on latency AR. Check [cells and history](serving-vision.md#explicit-deployment-profile) and the pinned image artifacts. |
 | ABI | Major 1 retained; optional provider capabilities negotiated, never silently replaced. |
 
 See the [service guide](serving-package.md), [fixed-cohort contract](fixed-cohort-serving.md)
@@ -75,6 +74,6 @@ with compact immutable receipts in the repository.
   compatible configuration; never silently change request arithmetic.
 - The historical v0.2.0 upgrade/crash/rollback drill is preserved in its
   [qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json).
-  It is not a new drill of v0.3.0. Host reboot or GPU/driver failure is not qualified.
+  Repeat it for the target release. Host reboot and GPU/driver recovery remain open.
 - Interrupted streams are failures, not resumable durable jobs. No exactly-once
   tool execution or automatic production rollout is claimed.

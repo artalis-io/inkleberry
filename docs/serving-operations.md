@@ -1,11 +1,9 @@
 # Mini serving: operator quick guide
 
-Reviewed 7 December 2026 against runtime merge
-`bbc84e8b659a8cee31d60fb33ff205cc5737a681`. The corrected [mixed-cohort endurance passed](validation/cohort-endurance-2026-12-07.md)
-for its pinned configuration. Exact v0.2.0 archive/load/recovery acceptance is in
-the [release qualification record](https://github.com/artalis-io/inkleberry/releases/download/v0.2.0/qualification.json). Start with the
-[readiness matrix](release-readiness.md) and [release checklist](mini-release-checklist.md).
-Historical singleton results do not qualify the current batching candidate.
+Start with the [Mini package](serving-package.md) and [readiness matrix](release-readiness.md).
+Use the [Small pilot runbook](performance/small-decode/small-pilot.md)
+for source-built dual-GPU text workers and the [singleton guide](serving-vision.md#small-singleton-pilot)
+for Small images.
 
 ## Select the contract before starting
 
@@ -18,14 +16,14 @@ that worker's lifetime; it cannot switch arithmetic when another user joins.
 | `POLICY=latency`, `PROFILE=fixed` or `adaptive` | Explicit singleton speculation; requires verified compatible MTP assets. |
 | `POLICY=throughput`, `PROFILE=ar` | Greedy B=2 `grouped-mma-v1`; solo requests retain padded grouped arithmetic. Prefix reuse must be off. |
 | `POLICY=throughput`, `PROFILE=mtp1` | Explicit one-proposal B=2 `grouped-mma-mtp1-v1`; verified MTP assets, no refill, slices or prefix reuse. |
-| Throughput plus `REFILL=1` | FIFO admission into vacated lanes. Prompt slices default on; `PREFILL_SLICES=0` explicitly selects synchronous admission. |
+| Latency AR plus `VISION=1` | [Inline images](serving-vision.md#explicit-deployment-profile), eager decoder, prefix reuse off. |
+| AR throughput plus `REFILL=1` | FIFO admission into vacated lanes. Prompt slices default on; `PREFILL_SLICES=0` explicitly selects synchronous admission. |
 
-Names in this table use the `INKLEBERRY_SERVE_` prefix. Omit `REFILL` when off;
-the current numeric parser rejects explicit `REFILL=0`. Do not infer the same
-rule for `TOOLS`, `PREFIX_CACHE` or `PREFILL_SLICES`, which accept explicit zero.
-Use the [service example](../deploy/service.env.example) from the selected release.
-HTTP B=4/B=8, batched speculation, concurrent GPU prefill and mixed numerical
-profiles within one worker are not supported. See [policy details](fixed-cohort-serving.md).
+Names in this table use the `INKLEBERRY_SERVE_` prefix. Omit `REFILL` or
+set it to `0` to disable refill. Use the [service example](../deploy/service.env.example)
+from the selected release. HTTP throughput supports two lanes. MTP1 uses
+fixed membership. Each worker uses a single numerical profile.
+See [policy details](fixed-cohort-serving.md).
 
 ## Limits are configuration, not measured capacity
 
@@ -46,9 +44,11 @@ usage for the exact policy, context and workload, with headroom.
 | `SHUTDOWN_MS` | 30000 | 1..60000; after SIGTERM, how long admitted requests may run before the rest is cancelled (cancelled work then gets up to 5 s more); separate from supervisor escalation. |
 | `COHORT_WAIT_MS` | 2 | 1..100; throughput only, also subject to event-loop tick granularity. |
 
-The CLI also sets fixed bounds: 1 MiB request body, 1 MiB assembled answer,
-256 KiB transport output per response, and 64 x 4096-byte output-ring slots per
-retained job. Input envelope limits are 2 MiB (text) / 4 MiB (tool mode).
+The CLI accepts request bodies up to 1 MiB for text and 5 MiB for vision.
+Each assembled answer has a 1 MiB limit, transport output has 256 KiB per
+response and each retained job has 64 output slots of 4,096 bytes.
+Input envelope limits are 2 MiB for text and 4 MiB for tools. Vision
+uses [separate memory limits](serving-vision.md#bounds-and-lifecycle).
 These are separate budgets; none is a total RSS/VRAM cap. Context/KV reservations,
 weights, private histories, activations and CUDA workspaces add memory. Optional
 `HOST_BUDGET_MIB` bounds provider-owned host allocations for prefix reuse; it is
@@ -71,7 +71,7 @@ service to follow this guide without its owner's approval. Keep the listener on
 loopback; external TLS/access policy is separately managed. The built-in key is
 one trust domain, not user/tenant administration.
 
-For development, use the [README build/run commands](../README.md#run-the-http-server).
+For development, use the [source-built launch examples](../README.md#switch-models-at-startup).
 For supervised Linux operation, use the [package installation procedure](serving-package.md).
 Select a unique instance, free port and verified extracted release. Keep its
 external `.env` in systemd EnvironmentFile syntax; never source/eval it as shell.
@@ -221,8 +221,6 @@ never disable authentication implicitly just because a gateway is detected.
 Counting is bounded by the HTTP input and canonical encoder limits, but CPU work
 is synchronous on the loop: body-size limits are not a worst-case latency promise.
 
-The currently deployed HS gateway omits `tool_choice` when forwarding its count
-request. Its count can therefore overestimate a generation using
-`tool_choice=none`; Inkleberry's direct count endpoint supports that option.
-The gateway must forward every template-affecting field for exact parity.
-No HS source or deployment is changed by this endpoint.
+For exact parity, gateways must forward every template-affecting field.
+Omitting `tool_choice` from the count request can overestimate a generation
+using `tool_choice=none`. The direct count endpoint supports that option.

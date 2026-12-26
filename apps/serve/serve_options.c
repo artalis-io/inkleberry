@@ -147,6 +147,38 @@ static int ifn_serve_option_key(ifn_serve_options *o) {
     return 0;
 }
 
+static int ifn_serve_media_options(ifn_serve_options *o, bool required) {
+    const char *vision = getenv("INKLEBERRY_SERVE_VISION");
+    if (vision && strcmp(vision, "0") && strcmp(vision, "1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION");
+    o->vision = vision ? !strcmp(vision, "1") : required;
+    const char *vision_cells = getenv("INKLEBERRY_SERVE_VISION_CELLS");
+    if (vision_cells && (!o->vision ||
+                         ifn_serve_option_number("INKLEBERRY_SERVE_VISION_CELLS", &o->vision_cells,
+                                                 IFN_INFER_VISION_MAX_CELLS) ||
+                         !o->vision_cells))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION_CELLS");
+    const char *history = getenv("INKLEBERRY_SERVE_VISION_HISTORY");
+    if (history && strcmp(history, "strict") &&
+        (!o->vision || (strcmp(history, "latest") && strcmp(history, "compare"))))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION_HISTORY");
+    o->compare_images = history && !strcmp(history, "compare");
+    o->latest_image = history && !strcmp(history, "latest");
+    const char *tools = getenv("INKLEBERRY_SERVE_TOOLS");
+    if (tools && strcmp(tools, "0") && strcmp(tools, "1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_TOOLS");
+    o->tools = tools && !strcmp(tools, "1");
+    const char *cache = getenv("INKLEBERRY_SERVE_PREFIX_CACHE");
+    if (cache && strcmp(cache, "0") && strcmp(cache, "1"))
+        return ifn_serve_option_error("INKLEBERRY_SERVE_PREFIX_CACHE");
+    o->prefix_cache = cache && !strcmp(cache, "1");
+    if (required && (!o->vision || o->compare_images || o->latest_image ||
+                     o->vision_cells > o->profile->max_cells))
+        return ifn_serve_option_error(
+            "profile requires strict single-image vision within cell limit");
+    return 0;
+}
+
 int ifn_serve_options_policy(ifn_serve_options *o) {
     const char *policy = getenv("INKLEBERRY_SERVE_POLICY");
     if (policy && strcmp(policy, "latency") && strcmp(policy, "throughput"))
@@ -169,13 +201,16 @@ int ifn_serve_options_policy(ifn_serve_options *o) {
     const ifn_serve_profile *p = o->profile;
     if (!p)
         return ifn_serve_option_error("INKLEBERRY_SERVE_PROFILE");
+    if (p->required_vision_profile && ifn_serve_media_options(o, true))
+        return -1;
     if (o->throughput ? (!p->batch_profile || o->prefix_cache) : !p->latency)
         return ifn_serve_option_error("unsupported policy or prefix cache for profile");
     if ((o->refill && !p->refill) || (!o->refill && p->require_refill) ||
         (o->prefill_slices && !p->slices))
         return ifn_serve_option_error("unsupported refill or prefill slicing for profile");
     if (o->vision && (!p->vision || o->throughput || o->prefix_cache))
-        return ifn_serve_option_error("vision requires ar, latency, no prefix/refill");
+        return ifn_serve_option_error(
+            "vision requires a compatible profile, latency, no prefix/refill");
     if ((o->tools && !p->tools) || (o->prefix_cache && !p->prefix_cache))
         return ifn_serve_option_error("unsupported tools or prefix cache for profile");
     if (p->max_context && o->context_tokens > p->max_context)
@@ -247,30 +282,8 @@ int ifn_serve_options_environment(ifn_serve_options *o, const char *provider) {
                 return ifn_serve_option_error("INKLEBERRY_SERVE_BUILD_ID");
         }
     }
-    const char *vision = getenv("INKLEBERRY_SERVE_VISION");
-    if (vision && strcmp(vision, "0") && strcmp(vision, "1"))
-        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION");
-    o->vision = vision && !strcmp(vision, "1");
-    const char *vision_cells = getenv("INKLEBERRY_SERVE_VISION_CELLS");
-    if (vision_cells && (!o->vision ||
-                         ifn_serve_option_number("INKLEBERRY_SERVE_VISION_CELLS", &o->vision_cells,
-                                                 IFN_INFER_VISION_MAX_CELLS) ||
-                         !o->vision_cells))
-        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION_CELLS");
-    const char *history = getenv("INKLEBERRY_SERVE_VISION_HISTORY");
-    if (history && strcmp(history, "strict") &&
-        (!o->vision || (strcmp(history, "latest") && strcmp(history, "compare"))))
-        return ifn_serve_option_error("INKLEBERRY_SERVE_VISION_HISTORY");
-    o->compare_images = history && !strcmp(history, "compare");
-    o->latest_image = history && !strcmp(history, "latest");
-    const char *tools = getenv("INKLEBERRY_SERVE_TOOLS");
-    if (tools && strcmp(tools, "0") && strcmp(tools, "1"))
-        return ifn_serve_option_error("INKLEBERRY_SERVE_TOOLS");
-    o->tools = tools && !strcmp(tools, "1");
-    const char *cache = getenv("INKLEBERRY_SERVE_PREFIX_CACHE");
-    if (cache && strcmp(cache, "0") && strcmp(cache, "1"))
-        return ifn_serve_option_error("INKLEBERRY_SERVE_PREFIX_CACHE");
-    o->prefix_cache = cache && !strcmp(cache, "1");
+    if (ifn_serve_media_options(o, false))
+        return -1;
     if (ifn_serve_option_number("INKLEBERRY_SERVE_HOST_BUDGET_MIB", &o->host_budget_mib, 1048576))
         return -1;
     o->model = getenv("INKLEBERRY_SERVE_MODEL");

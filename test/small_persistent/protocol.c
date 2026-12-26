@@ -16,16 +16,18 @@
 static const ifn_infer_api_v1 *api;
 static ifn_infer_request *current, *old;
 static size_t steps, retired, emissions, plans;
+static size_t extra_device;
 static bool fail_drain, interrupt, fail_close, capacity_lost;
 
 typedef struct {
     size_t live;
     bool fail;
+    size_t reject;
 } ifn_test_allocator;
 
 static void *ifn_test_allocate(void *context, size_t bytes) {
     ifn_test_allocator *a = context;
-    if (a->fail)
+    if (a->fail || (a->reject && bytes >= a->reject))
         return NULL;
     void *p = malloc(bytes);
     if (p)
@@ -61,7 +63,7 @@ ifn_status ifn_small_worker_plan(ifn_small_plan *p) {
 
 ifn_status ifn_small_worker_open(ifn_small_worker **p, const ifn_small_mapped *m,
                                  const ifn_small_plan *plan, const ifn_options *a) {
-    IFN_CHECK(plan && plan->peak.device[0] == 10 && plan->peak.device[1] == 12);
+    IFN_CHECK(plan && plan->peak.device[0] == 10 + extra_device && plan->peak.device[1] == 12);
     (void)m;
     (void)a;
     *p = &worker;
@@ -115,6 +117,10 @@ static uint32_t ifn_emit(void *ctx, const ifn_infer_event_v1 *ev) {
 #include "protocol_pair.h"
 #endif
 
+#ifdef IFN_SMALL_VISION
+#include "protocol_vision.h"
+#endif
+
 int main(void) {
     const void *t = NULL;
     IFN_CHECK(!ifn_infer_get_api(1, 1, &t));
@@ -123,8 +129,16 @@ int main(void) {
     IFN_INFER_INIT(b);
     IFN_CHECK(!api->backend_info(&b, NULL) && b.max_prepared_sessions == 1 &&
               b.max_active_runs == 1);
-    IFN_CHECK(!(b.compiled_features & (IFN_INFER_CAP_SPECULATION | IFN_INFER_CAP_PREFIX_CACHE |
-                                       IFN_INFER_CAP_IMAGE_INPUT)));
+    IFN_CHECK(!(b.compiled_features & (IFN_INFER_CAP_SPECULATION | IFN_INFER_CAP_PREFIX_CACHE)));
+#ifdef IFN_SMALL_VISION
+    IFN_CHECK(b.compiled_features & IFN_INFER_CAP_IMAGE_INPUT);
+    ifn_check_images();
+#else
+    IFN_CHECK(!(b.compiled_features & IFN_INFER_CAP_IMAGE_INPUT));
+    const void *images = t;
+    IFN_CHECK(api->query_extension(IFN_INFER_EXT_VISION_API, 1, &images, NULL) == IFN_UNSUPPORTED &&
+              !images);
+#endif
 #ifndef IFN_SMALL_PAIR_ROWS
     const void *ext = t;
     IFN_CHECK(api->query_extension(IFN_INFER_EXT_BATCH_API, 1, &ext, NULL) == IFN_UNSUPPORTED &&

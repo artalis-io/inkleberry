@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_VISION_BLOCK_LAYOUT_H
 #define IFN_VISION_BLOCK_LAYOUT_H
-/* Private fixed Mini geometry/roles shared by C orchestration and CUDA. */
+/* Private geometry shared by C orchestration and CUDA. */
+#define IFN_VISION_MINI_WIDTH 2304
+#define IFN_VISION_SMALL_WIDTH 4608
+/* Standalone Small qualification corpus only. */
+#define IFN_VISION_SMALL_MAX_CELLS 512
 #define IFN_VISION_BLOCK_WIDTH 1024
 #define IFN_VISION_BLOCK_HEADS 16
 #define IFN_VISION_BLOCK_HEAD_DIM 64

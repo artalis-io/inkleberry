@@ -1,8 +1,10 @@
 # Anthropic Messages API
 
 The same Inkleberry server exposes Anthropic Messages alongside OpenAI chat
-completions. Both use the selected Inkling-2-Mini serving profile and share
-admission, per-principal limits, deadlines, cancellation, and readiness.
+completions. Both share admission, per-principal limits,
+deadlines, cancellation and readiness. The examples below use Mini.
+For Small image requests follow the [singleton restrictions](serving-vision.md#small-singleton-pilot)
+and use `inkling-small`.
 
 ## Quickstart
 

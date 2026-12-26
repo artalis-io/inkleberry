@@ -34,6 +34,16 @@ class Images(base.Http):
     def setUp(self):
         self.start(IFN_HTTP_TEST_IMAGES='1')
 
+    def test_images_without_function_tools(self):
+        self.stop()
+        self.start(IFN_HTTP_TEST_IMAGES='1', IFN_HTTP_TEST_IMAGES_ONLY='1')
+        tools = [dict(type='function', function=dict(name='weather', parameters=dict(type='object')))]
+        for request in (base.chat(tools=tools), image(tools=tools), image(tool_choice='auto')):
+            self.assertEqual(self.request(request)[0], 400)
+            self.assertEqual(self.request(request, '/tokenize')[0], 400)
+        self.assertEqual(self.request(image())[0], 200)
+        self.assertEqual(self.request(base.chat())[0], 200)
+
     def test_anthropic_image_count_and_stream(self):
         headers = {'x-api-key': 'test-key', 'anthropic-version': '2023-06-01'}
         body = base.chat([dict(type='image', source=dict(type='base64', media_type='image/png',

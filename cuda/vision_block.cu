@@ -213,7 +213,9 @@ extern "C" int32_t ifn_vision_block_stage(int32_t stage, const ifn_cuda_vision_b
  * These bias-free BF16 projections reuse the original exact GELU kernel above. */
 extern "C" int32_t ifn_vision_projector_stage(int32_t stage, const ifn_cuda_vision_projector *p,
                                               void *blas, void *raw_stream) {
-    if (!p || p->tokens <= 0 || p->tokens > INT32_MAX / 4096)
+    // S-V1: validate the projector dimensions before launch.
+    if (!p || p->tokens <= 0 || p->tokens > INT32_MAX / 4096 ||
+        p->output_width != IFN_VISION_MINI_WIDTH)
         return 1;
     if (stage == 1) {
         size_t count = (size_t)p->tokens * 4096;

@@ -45,7 +45,7 @@ class Pool:
         self.heap = []
         self.clock = 0
 
-    def visit(self, layer, experts, score):
+    def visit(self, layer, experts, score, *, on_evict=None):
         held = []
         traffic = 0
         for e in experts:
@@ -57,6 +57,8 @@ class Pool:
                         if self.live.get(old) != age or score[old] != rank:
                             continue
                         if old // 384 != layer:
+                            if on_evict is not None:
+                                on_evict(old, rank)
                             del self.live[old]
                             break
                         held.append((rank, age, old))
