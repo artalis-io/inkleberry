@@ -1297,3 +1297,69 @@ Evidence on rtx-85b4 is under `/data/scratch/ifn-sv18.wzAiE0rM`.
 | --- | --- |
 | First comparison (`charts.json`) | `1a74ba1b1c6aa3b1814a4d1fdd6701faa867068176f30f2ca91ebda0fc94fef5` |
 | Task-specific comparison (`alternate.json`) | `00536fa9c9c8edbf87f89d110b48fbad2085a87d5d1ca24b7614e4dd44fd0c6e` |
+
+## S-V19 real-photo protocol
+
+S-V18 used related synthetic layouts. This comparison uses external
+[Imagenette 320](https://github.com/fastai/imagenette#imagenette)
+validation photographs and their original ten class labels. Keep the
+[archive](https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-320.tgz),
+sample and generated evidence outside the checkout and distribution.
+This is a stratified diagnostic on 60 photographs. The sample is too
+small for a general benchmark claim, and training overlap is unknown.
+
+### Sample and scoring
+
+Use validation rows with the unmodified label column
+`noisy_labels_0`. Within each class rank paths by ascending SHA-256
+of UTF-8 `S-V19/` followed by the CSV path. Select the first six RGB
+JPEGs. Before inference, exclude the grayscale file
+`val/n03394916/n03394916_60810.JPEG` and take the next ranked file
+in that class. Preserve the published image bytes and dimensions.
+The staged manifest binds every filename and JPEG digest. Its SHA-256
+is `ec9cde209a4a836e25a1634ca9f26fabcbb0e349b7cbf2b615a8a7244a070396`.
+The original label file hash and ten fixed answer strings are in
+`test/small_persistent/photo_sample.py`.
+
+All 60 files passed local native JPEG preparation and decoding with
+64–176 cells. This used a temporary copy of the test driver with a
+128 KiB body buffer and the image decode call enabled. The ordinary
+64 KiB test driver could not hold the largest Base64 request. Production
+limits are unchanged. This check covers the codec only.
+
+Use one question for every photo. Ask for one category from the same
+ten labels, without providing the filename or class ID. Require EOS
+within 16 greedy outputs and an exact match to the whole stripped,
+lowercased label. No aliases, last-section selection or partial credit.
+Report correct and truncated counts per class and context. Retain every
+miss. The reporter writes its evidence and returns failure for any
+miss. Evaluate agreement between cache policies independently.
+
+### Matched transitions
+
+Use the S-V14 binaries, S-V7 exclusive reservation and watchdog,
+fresh output paths and a prepared 8,704-token singleton. Each worker
+starts with two 96-token text warm-ups. Each photo appears once
+directly and once with a 1,024-token padded input. The first pass
+assigns three images per class to each context and the second reverses
+the assignment. Separate presentations by 60 trial positions. Follow
+every image with the same 96-token essay. This yields 242 requests per
+worker, or 726 across default / four uses / default.
+
+Compare prefill and decode separately for each image and follow-up
+against both controls. The primary metric sums worker forward time
+for the image and follow-up. Apply the S-V7 timing gate separately
+to each context, including the roughly 3% phase limit. Check identical
+choices, expert sets and token IDs, control residency, both GPU budgets
+and service state. Direct prompts may fall below the 128-position
+inheritance threshold. S-V18 timings do not predict this workload.
+
+```sh
+umask 077
+export INKLEBERRY_TEST_PHOTOS="$OUT/rgb"
+python3 -B test/small_persistent/photo_sample.py "$ARCHIVE" "$INKLEBERRY_TEST_PHOTOS"
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/photos" \
+    --four-photos "$SERVER" "$FOUR" || exit 1
+python3 -B test/small_persistent/photos_report.py "$OUT/photos" \
+    "$INKLEBERRY_TEST_PHOTOS" >"$OUT/photos.json"
+```
