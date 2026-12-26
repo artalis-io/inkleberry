@@ -15,6 +15,8 @@ full-window decode cost. [S-V16](#s-v16-mixed-workload-and-answer-quality)
 found shared answer-format failures. [S-V17](#s-v17-image-answer-channels)
 traced the extra content to ordinary model text sections. Four uses
 remains diagnostic.
+[S-V18](#s-v18-task-specific-follow-up) passed the strict gate with
+task-specific questions on two sets of synthetic images.
 
 ## S-V7 question and decision rule
 
@@ -1173,3 +1175,125 @@ CUDA_VISIBLE_DEVICES="" python3 -B test/small_persistent/vision_channels.py \
 The aggregate report on rtx-85b4 is
 `/data/scratch/ifn-sv17.dHu1hWMW/channels.json`. Its SHA-256 is
 `bae60bbd51d117e9d0826aa40f1510528f114006c65d314c723e0b97b80c5d67`.
+
+## S-V18 prompt comparison
+
+The first comparison used all 18 S-V16 scenes at temperature zero,
+with a 16-token limit. Each of three formulations ran directly and
+with archive padding to 1,024 tokens. The original reproduced S-V16.
+The brief questions requested an answer by category without listing
+options. The label format requested one lowercase word, then gave
+the category and choices on a new line. See
+`test/small_persistent/http_prompts.py` for the exact text. Each
+task saw every condition once per round, with all ordered transitions
+between conditions represented across the six images. Two warm-ups
+preceded 108 measured requests per worker.
+
+All three workers agreed on all 972 generated IDs and expert sets
+per worker. Every original input hash and output prefix matched
+the corresponding S-V16 diagnostic. Scoring required a stop and the
+entire whitespace-trimmed, lowercased response to equal the target
+word. No partial responses, final-section substitutions or numeral
+aliases received credit. Each task column is out of six.
+
+| Context and wording | Position | Shape | Count | Total / 18 | Hit limit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct original | 6 | 0 | 5 | 11 | 6 |
+| Direct brief | 4 | 6 | 6 | 16 | 2 |
+| Direct label | 4 | 6 | 6 | 16 | 2 |
+| Padded original | 6 | 5 | 0 | 11 | 7 |
+| Padded brief | 6 | 6 | 3 | 15 | 3 |
+| Padded label | 0 | 0 | 0 | 0 | 18 |
+
+The strict 36-case gate failed for all three formulations. Brief
+wording improved the combined score to 31/36 from 22/36. It still
+missed two direct position cases and three padded counts. Every
+padded label response exhausted its budget.
+
+### Timing on the original scenes
+
+Medians in milliseconds exclude warm-ups. Prefill includes the first
+output token. Each percentage compares total worker forward time on
+matched images against original wording in the same context and
+worker. Different generated lengths, direct prompt sizes and prior
+cache history all affect these measurements.
+
+| Context and wording | Four uses prefill | Four uses decode | Total ms, default / four uses / default | Total change %, same order |
+| --- | ---: | ---: | ---: | ---: |
+| Direct original | 4,002 | 178 | 4,799 / 4,314 / 4,807 | — |
+| Direct brief | 3,954 | 179 | 4,460 / 4,137 / 4,466 | −6.53 / −3.95 / −6.50 |
+| Direct label | 4,544 | 178 | 5,342 / 4,737 / 5,367 | +6.54 / +6.96 / +7.30 |
+| Padded original | 6,226 | 184 | 7,159 / 6,443 / 7,178 | — |
+| Padded brief | 6,180 | 174 | 7,161 / 6,350 / 7,171 | −0.06 / −1.75 / −0.26 |
+| Padded label | 5,684 | 747 | 6,877 / 6,417 / 6,923 | −3.65 / +1.55 / −3.47 |
+
+### S-V18 task-specific follow-up
+
+After seeing the first control's misses, we fixed the following
+questions at `8eed1f9` before running the follow-up. This is exploratory
+on the original 18 pictures. The 18 new pictures use smaller shapes,
+shift the vertical center and reverse the color order. They test new
+layouts within the same three tasks. Each task still has three targets
+with two examples each. Both sets use identical wording per task.
+
+| Task | Exact question |
+| --- | --- |
+| Position | Which color is the leftmost disk? Answer only red, green or blue. |
+| Shape | What shape is in the image? Answer with only the shape name. |
+| Count | How many disks are in the image? Answer with only the number word. |
+
+Padded prompts prefix the question with “Ignore the records.” after
+the archive. All three workers passed all 72 scored requests, including
+the 36 direct and padded cases on new layouts. No output reached the
+16-token limit. The strict comparison uses the whole response as in
+the first run. All 378 forward calls per worker agreed on generated
+IDs and expert sets, including two warm-up requests.
+
+| Context and layout | Total ms, default / four uses / default | Four uses vs controls, prefill % | Decode % | Total % |
+| --- | ---: | ---: | ---: | ---: |
+| Direct original | 4,834 / 4,372 / 4,821 | −9.38 / −9.19 | −8.69 / −6.41 | −9.21 / −8.83 |
+| Direct new | 5,340 / 4,800 / 5,348 | −9.23 / −8.48 | −5.89 / −5.75 | −9.04 / −8.38 |
+| Padded original | 6,992 / 6,302 / 6,992 | −6.89 / −6.62 | −17.14 / −13.51 | −7.38 / −6.96 |
+| Padded new | 6,213 / 5,787 / 6,225 | −8.43 / −8.06 | −17.27 / −16.28 | −8.59 / −8.20 |
+
+Each percentage is a median of 18 paired changes against the first
+and second controls respectively. Timing covers worker forwards only.
+The images and cache histories differ between comparisons, so these
+figures cannot isolate a speed gain from the new wording itself.
+Keep the production default. This workload used repeatable synthetic
+images and does not qualify unrestricted user prompts or other models.
+Do not rewrite user questions or discard earlier text sections.
+
+### S-V18 reproduction
+
+The two runs on 26 December 2026 used the S-V14 binaries, pinned Small
+checkpoint, 8,704-token context and 512 cells on rtx-85b4. Both used
+fresh default / four uses / default singleton processes on two RTX PRO
+6000 Blackwell Max-Q GPUs, driver 620.70.10. Peak sampled GPU usage
+was 93,482 / 93,250 MiB on every worker, with no swap. Both guarded
+runs ended at 2 / 26 MiB idle without compute processes or changes in
+monitored services. All 552 requests retired cleanly, including the
+first comparison's strict answer failures.
+
+Use the S-V7 environment, exclusive reservation and fresh output
+paths. Set `SV16` to the evidence root above and `FOUR` to the S-V14
+diagnostic prefix. The first run used `99a0ab6`. The final reporter
+at `2ba929f` reproduced the first report byte for byte. Its `prompts`
+invocation returns nonzero after writing the first report because
+none of the three original formulations met the gate.
+
+```sh
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/charts" \
+    --four-prompts "$SERVER" "$FOUR" || exit 1
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/alternate" \
+    --four-transfer "$SERVER" "$FOUR" || exit 1
+python3 -B test/small_persistent/prompts_report.py "$OUT/alternate" "$SV16" transfer >"$OUT/alternate.json"
+python3 -B test/small_persistent/prompts_report.py "$OUT/charts" "$SV16" prompts >"$OUT/charts.json"
+```
+
+Evidence on rtx-85b4 is under `/data/scratch/ifn-sv18.wzAiE0rM`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| First comparison (`charts.json`) | `1a74ba1b1c6aa3b1814a4d1fdd6701faa867068176f30f2ca91ebda0fc94fef5` |
+| Task-specific comparison (`alternate.json`) | `00536fa9c9c8edbf87f89d110b48fbad2085a87d5d1ca24b7614e4dd44fd0c6e` |

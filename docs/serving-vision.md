@@ -51,7 +51,9 @@ an application requires an exact answer. The adapter concatenates
 model text sections in order. Disabling reasoning delivery suppresses
 explicit thinking sections only. An explanation can still appear in
 ordinary text. A response ending at the output limit may be incomplete.
-See the [S-V17 section audit](design/small-vision-retention.md#s-v17-image-answer-channels).
+See the [S-V17 section audit](design/small-vision-retention.md#s-v17-image-answer-channels)
+and [tested one-word questions](design/small-vision-retention.md#s-v18-task-specific-follow-up)
+for the scope of the evidence.
 See [Small HTTP evidence](design/small-vision-contract.md#s-v4-singleton-http).
 
 ## Explicit deployment profile

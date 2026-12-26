@@ -7032,3 +7032,11 @@ matched the pinned template and native rendering across S-V16. Thirteen
 extended-budget misses contained two text sections. None had explicit
 thinking markers. Preserve all text parts and keep the exact-answer
 gate. Test prompt wording separately before changing serving behavior.
+
+## S-V18 prompt comparison
+
+[Three formulations](small-vision-retention.md#s-v18-prompt-comparison)
+scored 22/36, 31/36 and 16/36. A separate task-specific comparison
+passed all 72 cases per worker with the same strict scoring and
+16-token limit. The new layouts still cover only three synthetic
+tasks. Keep the four-use policy diagnostic.
