@@ -7016,3 +7016,11 @@ confirmed faster pairs on all 66 matched trials with exact greedy
 agreement across 618 requests. Full-window prefill improved 6.46–6.66%
 and decode slowed 0.19–0.56%. Keep four uses diagnostic pending wider
 quality and sustained stability checks.
+
+## S-V16 stability and visual answers
+
+[Two mixed passes and a separate prompt comparison](small-vision-retention.md#s-v16-mixed-workload-and-answer-quality)
+showed exact output parity between policies and 3.51–3.63% faster
+median cycles with four uses. Half-context decode increased 0.66–1.01%.
+Both policies failed the same strict visual answer checks even with a
+larger token budget. Keep the default and investigate answer formatting.

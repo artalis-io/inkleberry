@@ -11,7 +11,8 @@ absent experts improved pair time but slowed decode on both flagged charts.
 native testing based on offline transfer estimates.
 [S-V14](#s-v14-results) improved all median pair times.
 [S-V15](#s-v15-results) replicated the pair gains with a small
-full-window decode cost. Four uses remains diagnostic.
+full-window decode cost. [S-V16](#s-v16-mixed-workload-and-answer-quality)
+found shared answer-format failures. Four uses remains diagnostic.
 
 ## S-V7 question and decision rule
 
@@ -1009,3 +1010,102 @@ before and after service states. Evidence is under
 `/data/scratch/ifn-sv15.lLLDo2nl` on rtx-85b4. The chart input
 manifest matched S-V14. The SHA-256 of `report.json` is
 `c737c0d7e45d3c14f0a32275622b1bac150396139ea4ac494e420fefef0e985f`.
+
+## S-V16 mixed workload and answer quality
+
+**Keep the default.** The timing and stability checks were encouraging
+but the strict image-answer gate failed on both policies. S-V15 had
+one slower 4,096-token decode against one control. Here twelve matched
+trials per worker showed a smaller 0.66–1.01% median increase. S-V13's
+historical transfer estimate applies to the chart pairs it studied.
+There was no ordered-pick forecast for the new pictures.
+
+The 26 December 2026 run on rtx-85b4 reused the S-V14 binaries, pinned
+Small checkpoint and two RTX PRO 6000 Blackwell Max-Q GPUs with driver
+620.70.10. Three fresh singleton workers ran default, four uses,
+default under the S-V7 guards. Each received two warm-ups and two
+identical passes of six ten-request cycles without a worker restart.
+Each cycle asked about the leftmost disk color, a shape and a disk
+count, then ran essay 5, chart 5, essay 5, 4,096 and 8,192 retrieval,
+the 8,192 + 512 image window and essay 0. Each new task had six
+distinct synthetic pictures and three balanced target words. The
+padded prompts had 1,024 tokens and a 16-token answer limit.
+
+All 366 requests retired cleanly. The 10,330 forward calls per worker
+matched on token IDs and expert demand. The controls matched on
+residency and transfers. Reused fixtures matched S-V15 output
+signatures. Both passes on all three workers returned exact answers
+on 6/6 position, 5/6 shape and 0/6 count pictures. The remaining
+seven responses hit the token limit. The strict gate therefore
+reports 14 failures per worker. Retrieval, chart, long-generation
+and warm replay checks passed.
+
+| Worker forward time | Four uses, median ms | Paired change vs control 1 / 2 |
+| --- | ---: | ---: |
+| 4,096 retrieval prefill | 6,718 | 0.00% / +0.02% |
+| 4,096 retrieval decode | 232 | +1.01% / +0.66% |
+| 8,192 retrieval prefill | 6,611 | −8.80% / −8.85% |
+| 8,192 retrieval decode | 211 | −10.55% / −12.00% |
+| Full image window prefill | 7,919 | −5.37% / −5.37% |
+| Full image window decode | 17,516 | −0.01% / +0.07% |
+| Chart and repeat | 11,261 | −2.39% / −2.09% |
+| Full window and replay | 30,043 | −1.54% / −1.43% |
+| Ten-request cycle | 78,052 | −3.63% / −3.51% |
+
+The cycle includes the failed visual answers. Percentages are medians
+of matched changes over twelve cycles. The second pass changed cycle
+time by −0.21%, −0.09% and −0.02% respectively against the first pass
+at matching positions. Worker observation lasted 1,078 / 1,046 / 1,076
+seconds including startup. In samples from 25–33% and 67–75% of each
+run, median GPU memory stayed at 93,482 / 93,250 MiB. Median process
+RSS increased by at most 3 MiB between those intervals. Peak RSS was
+365.70 GiB with zero swap. This bounded run cannot establish long-term
+stability under production load.
+
+### S-V16 answer diagnostic
+
+After the first default worker hit the output limit, a separate
+default / four uses / default comparison repeated all 18 padded
+pictures with a 256-token limit and added the same pictures and
+questions without archive padding or the instruction to ignore it.
+The direct requests used 541–544 prompt tokens. No answer in this
+comparison reached the new limit. The original padded output prefixes
+matched exactly, including expert demand and greedy IDs. All three
+workers agreed on the 36 responses and 862 forward calls each.
+
+| Exact answers per policy | Padded, 16 tokens | Padded, 256 tokens | Direct, 256 tokens |
+| --- | ---: | ---: | ---: |
+| Leftmost color | 6/6 | 6/6 | 6/6 |
+| Shape | 5/6 | 5/6 | 0/6 |
+| Count | 0/6 | 0/6 | 5/6 |
+
+More output tokens alone did not improve exact answers. The padded
+misses and direct shape misses included additional text. The direct
+count miss returned the correct quantity as `2` instead of `two`.
+These are strict response-contract failures. They do not establish
+seven visual recognition errors. Both report commands write evidence
+and return failure on this gate. Keep the scores and inspect the
+provider's answer formatting and final-answer handling before changing
+policy. The second comparison tests quality only.
+
+Both guarded runs verified identical service states and ended with
+no compute processes and 2 / 26 MiB idle. Use the S-V15 environment,
+verified S-V14 binaries, reservation guards and fresh output paths.
+The original schedule ran at `c74ed2e`, the follow-up and both
+reporters at `56d6e85`.
+
+```sh
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/charts" \
+    --four-stability "$SERVER" "$FOUR" || exit 1
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/answers" \
+    --four-answers "$SERVER" "$FOUR" || exit 1
+python3 -B test/small_persistent/stability_report.py "$OUT/charts" "$SV15" >"$OUT/charts.json"
+python3 -B test/small_persistent/answers_report.py "$OUT/answers" "$OUT/charts" >"$OUT/answers.json"
+```
+
+Evidence on rtx-85b4 is under `/data/scratch/ifn-sv16.GiuHIND4`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Stability (`charts.json`) | `c4049f84ea59b057821e021074e159734658c21af3d7876b376b39418c168883` |
+| Diagnostic (`answers.json`) | `735fa98108ba092b21251149082ca01c5302497a0d57aedf0c4eb1b3fef233e6` |
