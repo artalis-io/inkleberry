@@ -12,7 +12,7 @@ import re
 
 from mistral_layout import PATTERN, layout
 
-PINS = Path(__file__).resolve().parents[1] / 'docs/design/mistral-nano-pins.json'
+PINS = Path(__file__).resolve().parents[1] / 'config/mistral-nano-pins.json'
 
 
 def checked(path, size, digest):

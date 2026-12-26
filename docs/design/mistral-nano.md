@@ -8,7 +8,7 @@ target is greedy text on a single 96 GB RTX PRO 6000, one request and an
 ## Checkpoint evidence
 
 The [preview revision](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/tree/001e8a39c5a0559a4da5683056bcc5547f0a2a18)
-contains four consolidated safetensors shards. [Pins](mistral-nano-pins.json)
+contains four consolidated safetensors shards. [Pins](../../config/mistral-nano-pins.json)
 record file sizes and SHA-256 digests. The complete shard digests come from
 the publisher's LFS metadata. Only the metadata files, tokenizer and four
 length-prefixed headers were independently hashed here. Bounded range reads
@@ -85,7 +85,7 @@ set -eu
 mkdir -p "$OUT"
 python3 - "$OUT" <<'PY'
 import json, pathlib, subprocess, sys
-pins = json.loads(pathlib.Path("docs/design/mistral-nano-pins.json").read_text())
+pins = json.loads(pathlib.Path("config/mistral-nano-pins.json").read_text())
 base = "https://huggingface.co/{repository}/resolve/{revision}/".format(**pins)
 for name, spec in pins["files"].items():
     url = base + name
