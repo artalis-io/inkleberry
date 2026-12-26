@@ -119,9 +119,9 @@ and pinned params. Neither engine has produced an oracle run here.
 | --- | --- | --- | --- |
 | Identity, schedule and roles | src/model/nemochonk via ifn_safetensors and ifn_tensor_bind | pinned index, header, dtype, scale and extent exact | private admission first |
 | MXFP4 | src/core block contract and src/cpu decoder, no model names | every code and exponent vs binary64, exact finite results | new format required |
-| GDP and residuals | src/engine/nemochonk composes src/cpu operators, inspect ifn_cpu_static_conv and ifn_cpu_rmsnorm before reuse | stepwise state and intermediate vectors vs scalar and Mistral | new operators needed |
-| DSA | engine owns causal positions, CPU score/select and attention operators | compare ordered indices and softmax at 2047/8/9 | pending |
-| MoE | engine composes ifn_cpu_route_sigmoid where compatible, new latent projection and expert math | logits, ranks, weights, each expert and sum vs independent loops | pending |
+| GDP and residuals | src/cpu/nemochonk composes CPU operators, inspect ifn_cpu_static_conv and ifn_cpu_rmsnorm before reuse | stepwise state and intermediate vectors vs scalar and Mistral | new operators needed |
+| DSA | CPU reference owns causal positions, CPU score/select and attention operators | compare ordered indices and softmax at 2047/8/9 | pending |
+| MoE | CPU reference can compose ifn_cpu_route_sigmoid where compatible, new latent projection and expert math | logits, ranks, weights, each expert and sum vs independent loops | pending |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | no backend yet |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
 | Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | deferred |

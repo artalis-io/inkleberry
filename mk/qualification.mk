@@ -1131,3 +1131,11 @@ mxfp4-check: $(BUILD_DIR)/mxfp4$(EXE)
 	$<
 $(BUILD_DIR)/mxfp4$(EXE): test/mxfp4.c src/cpu/mxfp4.c src/cpu/mxfp4.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/mxfp4.c,$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_MIXER = $(NANO_MODEL) src/model/nemochonk/gdp.c src/cpu/nemochonk/mixer.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
+.PHONY: nano-mixer-check
+nano-check: nano-mixer-check
+nano-mixer-check: $(BUILD_DIR)/nano-mixer$(EXE)
+	$(PYTHON) -B test/nano_mixer.py $<
+$(BUILD_DIR)/nano-mixer$(EXE): test/nano_mixer.c $(NANO_MIXER) src/model/nemochonk/gdp.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/mixer.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_MIXER) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
