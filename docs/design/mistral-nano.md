@@ -1,4 +1,4 @@
-# Mistral 5 Nano preview investigation (M0)
+# Mistral 5 Nano preview inventory and offline preflight
 
 21 December 2026. This is a feasibility study for a new family. There is no
 Mistral loader, serving profile or native inference result. The first proposed
@@ -78,7 +78,7 @@ Use a private directory outside the checkout. Obtain the five non-shard files
 listed in the pins from the exact revision. For each shard save only bytes
 0 through `header_bytes - 1` inclusive as `<shard filename>.header`.
 The following example uses curl with bounded responses from the pinned repo.
-The offline tool reads only those files and never initializes a GPU.
+The default mode reads only those files. Neither mode initializes a GPU.
 
 ```sh
 set -eu
@@ -99,12 +99,36 @@ PY
 python3 tools/mistral_inventory.py "$OUT" > "$OUT/inventory.json"
 ```
 
+## M1 offline preflight
+
+The [physical layout](../../tools/mistral_layout.py) enumerates keys,
+storage types and shapes independently of the checkpoint index. The
+72 schedule positions use two different conventions for feed-forward
+weights. Dense sublayers keep their own indices (1, 3, 69 and 71).
+Each routed sublayer shares the preceding mixer index. For example,
+the sparse mixer at position 5 and the routed sublayer at position 6
+both use `layers.5`. The four headers matched all 60,861 roles, including
+the vision and MTP tensors excluded from text execution.
+
+To check a local full checkpoint, put the five pinned metadata files
+and four complete shards in the same private directory. Keep all files
+immutable throughout the check. The tool hashes each shard in bounded
+chunks, checks its embedded header and ignores any sidecar headers.
+
+```sh
+python3 -B tools/mistral_inventory.py --full "$CHECKPOINT"
+```
+
+Only a successful full run reports `full_shards_verified` as true.
+The [CPU regression tests](../../test/mistral_preflight.py) exercise
+payload verification with synthetic files. Header verification alone
+cannot establish the identity of the weights.
+
 ## Next gates
 
-1. M1 must validate full shard identities and an independent per-sublayer
-   role and shape specification before upload. Reject missing, duplicate,
-   misplaced or unexpected keys, incompatible layouts and bad extents.
-   The inventory is a description of one revision, never a runtime validator.
+1. Before device upload, enforce the same checks in the native loader
+   against the actual immutable mappings. A previous offline report
+   cannot qualify a later mapping.
 2. M2 needs independent Tekken and chat fixtures. Use the existing provider
    ABI and test raw tokens before adding any model-specific extensions.
 3. For M3 capture reference states after GDP, sparse attention, residual

@@ -101,6 +101,8 @@
     "docs/design/nano-port.md",
     "docs/design/mistral-nano-pins.json",
     "tools/mistral_inventory.py",
+    "tools/mistral_layout.py",
+    "test/mistral_preflight.py",
     "test/serve_log.c",
     "apps/serve/serve_options.c",
     "apps/serve/serve_options.h",
