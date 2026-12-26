@@ -33,7 +33,7 @@ at the matching revision. See [release contents](releases.md).
 
 ## Validate and release
 
-- [Release procedure](releases.md), [Mini checklist](mini-release-checklist.md), [runtime package](runtime-package.md), [v0.5.0 notes](release-notes-v050.md), [changelog](../CHANGELOG.md).
+- [Release procedure](releases.md), [Mini checklist](mini-release-checklist.md), [runtime package](runtime-package.md), [v0.6.0 notes](release-notes-v060.md), [changelog](../CHANGELOG.md).
 - [Semantic acceptance](semantic-acceptance.md), [worker lifetime](worker-lifetime-qualification.md), [prefill cancellation](prefill-cancellation.md), [task evaluation](https://github.com/artalis-io/inkleberry/blob/main/eval/README.md).
 - [AR endurance](validation/cohort-endurance-2026-12-07.md), [MTP1 endurance](validation/mtp-fixed-soak-2026-12-08.md), [recovery](serving-endurance.md).
 - [Formal verification by protocol](formal-verification.md), [continuous batching](formal-continuous-lifecycle.md), [logger](formal-logger.md), [deadline ordering](deadline-timer-ordering.md), [audits](audits/README.md).

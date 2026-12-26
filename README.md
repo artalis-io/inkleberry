@@ -15,7 +15,7 @@ engine that fits your hardware and application.
 | **Inkling-2-Mini** | [Packaged Linux server](#quickstart) or [embedded C provider](#embed-in-your-application). Text, tools and image input. | RTX PRO 6000 Blackwell Max-Q or DGX Spark GB10 |
 | **Inkling-2-Small** | [Two text streams](#small-text-pilot) or [one image request at a time](#small-vision-pilot). Separate experimental builds from source. | Two 96 GB RTX PRO 6000 Blackwell Max-Q GPUs and 512 GB host RAM on Linux x86-64 |
 
-[Download Mini v0.5.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0) ·
+[Download Mini v0.6.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.6.0) ·
 [Switch models](#switch-models-at-startup) · [Mini vision](#ask-about-a-screenshot) · [Benchmarks](#measured-performance) ·
 [Small pilot runbook](docs/performance/small-decode/small-pilot.md) ·
 [C SDK](#embed-in-your-application)
@@ -39,7 +39,7 @@ Herding Sparks deployments. [HTTP endpoints](docs/serving-contract.md#http-endpo
 ## Quickstart
 
 Pick the packaged Mini CUDA server for your hardware from the
-[v0.5.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.5.0).
+[v0.6.0 release](https://github.com/artalis-io/inkleberry/releases/tag/v0.6.0).
 
 | Hardware | Linux serving archive |
 | --- | --- |
@@ -151,7 +151,7 @@ Small uses the versioned C provider API through a separate
 `libinkleberry-small.so` build. The [pilot runbook](docs/performance/small-decode/small-pilot.md)
 covers the pinned checkpoint, GPU reservation and private listener.
 Use the [Small build instructions](experimental/small/README.md) to create
-the provider and its companion libraries. The v0.5.0 downloads contain Mini.
+the provider and its companion libraries. The v0.6.0 downloads contain Mini.
 
 We tested two schedules through an isolated, authenticated Herding Sparks
 gateway on the same workstation. Each ran for eight hours.
@@ -255,11 +255,11 @@ processed fresh 21,800-token prompts at **2,344 tok/s** with a median
   deadlines, and zero dropped observations. Separate runs cover AR lane refill
   and bounded prompt slicing. [MTP1 soak](docs/validation/mtp-fixed-soak-2026-12-08.md) ·
   [AR serving qualification](docs/validation/http-prefill-2026-12-06.md)
-- **Mini release artifacts.** v0.5.0 packages target Linux AMD64 and ARM64. The
+- **Mini release artifacts.** See the v0.6.0 downloads for available Linux targets. The
   release qualification records native CUDA build, linkage, extracted package,
   and configuration checks. The dated model-backed results identify their own
   builds and profiles.
-  [Release qualification](https://github.com/artalis-io/inkleberry/releases/download/v0.5.0/qualification.json)
+  [Release qualification](https://github.com/artalis-io/inkleberry/releases/download/v0.6.0/qualification.json)
 - **Host and lifecycle.** Linux CI covers GCC, Clang, sanitizers, fuzzing,
   and TLA+/Lean lifecycle checks. Windows MSVC and clang-cl have host/SDK checks,
   with experimental Ampere inference on RTX 3090 Ti. macOS ARM64 has host-library
@@ -314,7 +314,7 @@ reference/        Historical design and evidence
 </details>
 
 [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) ·
-[Engineering guide](AGENTS.md) · [Release notes](docs/release-notes-v050.md)
+[Engineering guide](AGENTS.md) · [Release notes](docs/release-notes-v060.md)
 
 ## License
 

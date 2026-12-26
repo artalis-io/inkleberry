@@ -48,3 +48,4 @@ leak-*
 # Root library outputs made by the Linux shared-library target.
 /libinkleberry.so.1
 /libinkleberry.so.0.5.0
+/libinkleberry.so.0.6.0
