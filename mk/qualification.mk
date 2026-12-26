@@ -1124,3 +1124,10 @@ $(BUILD_DIR)/nano_pins.inc: tools/nano_pins.py tools/mistral_layout.py tools/mis
 	$(PYTHON) -B tools/nano_pins.py $@
 $(BUILD_DIR)/nano-checkpoint$(EXE): test/nano_checkpoint.c $(NANO_MODEL) src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_MODEL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+.PHONY: mxfp4-check
+nano-check: mxfp4-check
+mxfp4-check: $(BUILD_DIR)/mxfp4$(EXE)
+	$<
+$(BUILD_DIR)/mxfp4$(EXE): test/mxfp4.c src/cpu/mxfp4.c src/cpu/mxfp4.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/mxfp4.c,$(LDFLAGS) $(LDLIBS),$@)
