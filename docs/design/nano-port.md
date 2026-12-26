@@ -184,7 +184,7 @@ No model weights or derived artifacts are included.
   visible keys. The index and attention oracles take already scaled inputs.
   The lower-ID tie convention is provisional. Compare against pinned
   official execution before extending it to a production contract.
-* M3. test/mxfp4.c exhausts all 65536 byte/scale pairs against exponent
+* M3. test/mxfp4_decode.c exhausts all 65536 byte/scale pairs against exponent
   and fraction arithmetic, including signed zeros, E8M0 code zero, reserved
   255 and FP32 overflow. Exact finite lanes and unchanged failure outputs
   required. These are storage tests. Dynamic FP8 execution and actual scale

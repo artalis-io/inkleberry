@@ -21,7 +21,8 @@ int main(void) {
             int invalid = s == 255 || fabs(lo) > FLT_MAX || fabs(hi) > FLT_MAX;
             for (size_t i = 0; i < 32; ++i)
                 actual[i] = 77;
-            if (ifn_cpu_decode_mxfp4(packed, (uint8_t)s, actual) != (invalid ? IFN_FORMAT : IFN_OK))
+            if (ifn_cpu_decode_mxfp4(packed, (uint8_t)s, actual) !=
+                (ifn_status)(invalid ? IFN_FORMAT : IFN_OK))
                 return 1;
             for (size_t i = 0; i < 32; ++i) {
                 double expected = invalid ? 77 : (i % 2 ? hi : lo);

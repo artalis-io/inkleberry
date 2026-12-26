@@ -1129,7 +1129,7 @@ $(BUILD_DIR)/nano-checkpoint$(EXE): test/nano_checkpoint.c $(NANO_MODEL) src/mod
 nano-check: mxfp4-check
 mxfp4-check: $(BUILD_DIR)/mxfp4$(EXE)
 	$<
-$(BUILD_DIR)/mxfp4$(EXE): test/mxfp4.c src/cpu/mxfp4.c src/cpu/mxfp4.h $(BUILD_DIR)/config
+$(BUILD_DIR)/mxfp4$(EXE): test/mxfp4_decode.c src/cpu/mxfp4.c src/cpu/mxfp4.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/mxfp4.c,$(LDFLAGS) $(LDLIBS),$@)
 
 NANO_MIXER = $(NANO_MODEL) src/model/nemochonk/gdp.c src/cpu/nemochonk/mixer.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c

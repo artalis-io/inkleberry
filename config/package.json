@@ -224,7 +224,7 @@
     "test/nano_reference.py",
     "src/cpu/mxfp4.c",
     "src/cpu/mxfp4.h",
-    "test/mxfp4.c",
+    "test/mxfp4_decode.c",
     "src/model/nemochonk/gdp.h",
     "src/model/nemochonk/gdp.c",
     "src/cpu/nemochonk/mixer.h",

@@ -44,13 +44,15 @@ static int ifn_trial(unsigned char *buf, size_t count, int reverse) {
     ifn_safetensors *file = NULL;
     ifn_status status = ifn_safetensors_open_memory(buf, len + count, NULL, &file);
     ifn_safetensors_close(file);
-    if (status != (count > IFN_MAX_TENSORS ? IFN_FORMAT : IFN_OK))
+    if (status != (ifn_status)(count > IFN_MAX_TENSORS ? IFN_FORMAT : IFN_OK))
         return 1;
     for (size_t i = 0; i <= 3; i++) {
         ifn_budget b = {i, 0};
         ifn_options options = {sizeof options, IFN_API_VERSION, &b, ifn_take, ifn_drop};
         status = ifn_safetensors_open_ordered(buf, len + count, &options, &file);
-        if (status != (i < 3 ? IFN_OUT_OF_MEMORY : reverse || count > 32768 ? IFN_FORMAT : IFN_OK))
+        if (status != (ifn_status)(i < 3                      ? IFN_OUT_OF_MEMORY
+                                   : reverse || count > 32768 ? IFN_FORMAT
+                                                              : IFN_OK))
             return 1;
         if (!status) {
             ifn_tensor_binding view;
