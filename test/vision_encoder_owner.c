@@ -117,9 +117,9 @@ static bool ifn_encoder_test_poll(void *context) {
 }
 
 int main(int argc, char **argv) {
-    bool small = argc == 3 && !strcmp(argv[2], "--small");
-    IFN_CHECK(argc == 2 || small);
-    ifn_encoder_test_width = small ? 4608 : 2304;
+    bool small_model = argc == 3 && !strcmp(argv[2], "--small");
+    IFN_CHECK(argc == 2 || small_model);
+    ifn_encoder_test_width = small_model ? 4608 : 2304;
     ifn_vision_geometry geometry = {ifn_encoder_test_width};
     ifn_safetensors *file = NULL;
     IFN_CHECK(ifn_safetensors_open(argv[1], NULL, &file) == IFN_OK);
@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
     const unsigned char nonfinite[] = {0x80, 0x7f};
     IFN_CHECK(ifn_vision_weights_copy(&conversion, lifted, nonfinite, sizeof nonfinite) ==
               IFN_FORMAT);
-    for (unsigned profile_index = small ? 1u : 0u; profile_index < 2; ++profile_index) {
+    for (unsigned profile_index = small_model ? 1u : 0u; profile_index < 2; ++profile_index) {
         ifn_vision_profile profile = profile_index ? IFN_VISION_FP32 : IFN_VISION_BF16;
         size_t element_bytes = profile_index ? sizeof(float) : 2;
         for (int fault = -1; fault < 3; ++fault) {
@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
                                                        profile_index ? 513 : 1, 0, NULL, &backend,
                                                        profile, &owner) == IFN_INVALID_ARGUMENT &&
                       !owner);
-            if (small) {
+            if (small_model) {
                 IFN_CHECK(ifn_vision_patch_create_profile(1, 0, NULL, &backend, profile, &owner) ==
                           IFN_OK);
                 IFN_CHECK(ifn_vision_patch_prepare(owner, file) != IFN_OK && !m.live && !m.stream);
@@ -212,7 +212,7 @@ int main(int argc, char **argv) {
                 for (unsigned j = 0; j < i; ++j)
                     IFN_CHECK(ifn_encoder_test_qweights[i] != ifn_encoder_test_qweights[j]);
             if (fault < 0) {
-                if (small)
+                if (small_model)
                     IFN_CHECK(ifn_vision_encoder_read(owner, features, 2304 * element_bytes) ==
                               IFN_INVALID_ARGUMENT);
                 IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) == IFN_OK);
@@ -241,7 +241,7 @@ int main(int argc, char **argv) {
                                                  NULL) == IFN_INVALID_ARGUMENT);
                 IFN_CHECK(ifn_vision_encoder_read(owner, features, feature_bytes) ==
                           IFN_INVALID_ARGUMENT);
-                if (small) {
+                if (small_model) {
                     ifn_session session = {0};
                     ifn_vision_request request = {owner, 1, {{pixels, 1, 1, 4800, {1, 1, 0}}}};
                     const int32_t tokens[] = {40, IFN_VISION_PLACEHOLDER, 40};
