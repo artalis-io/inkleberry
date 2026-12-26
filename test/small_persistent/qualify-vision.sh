@@ -10,11 +10,13 @@ bin=$(realpath "$1")
 out=$(realpath "$2")
 [[ ! -e $out/before && ! -e $out/complete ]]
 if [[ $# == 5 && ( $3 == --zero-charts || $3 == --zero-short ||
-    $3 == --four-charts || $3 == --four-short || $3 == --four-replica ) ]]; then
+    $3 == --four-charts || $3 == --four-short || $3 == --four-replica ||
+    $3 == --four-stability ) ]]; then
     variant=zero
     if [[ $3 == --four-* ]]; then variant=four; fi
     driver=http_${variant}.py
     if [[ $3 == --four-replica ]]; then driver=http_replica.py; fi
+    if [[ $3 == --four-stability ]]; then driver=http_stability.py; fi
     server=$(realpath "$4")
     candidate=$(realpath "$5")
     mkdir "$out"

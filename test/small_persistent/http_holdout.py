@@ -46,11 +46,15 @@ def chart(index):
         pixels.append(0)
         pixels.extend(line)
 
+    return encode_png(pixels), order[tallest]
+
+
+def encode_png(pixels):
     def chunk(tag, data):
         return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag+data))
     header = struct.pack('>IIBBBBB', 1280, 640, 8, 2, 0, 0, 0)
     png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b'')
-    return 'data:image/png;base64,' + base64.b64encode(png).decode(), order[tallest]
+    return 'data:image/png;base64,' + base64.b64encode(png).decode()
 
 
 def sequence():
@@ -129,11 +133,11 @@ def plan(out, schedule=sequence):
     return result
 
 
-def exercise(call, out, schedule=sequence, chart_count=6):
+def exercise(call, out, schedule=sequence, chart_count=6, prepare=None):
     def count(request):
         return call('/tokenize', request)['count']
 
-    requests, expected = fixtures(count, chart_count)
+    requests, expected = fixtures(count, chart_count) if prepare is None else prepare(count)
     inputs = {k: (count(v), hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest())
               for k, v in requests.items()}
     (out/'inputs.json').write_text(json.dumps(inputs, sort_keys=True))
@@ -147,7 +151,7 @@ def exercise(call, out, schedule=sequence, chart_count=6):
         require(choice == refs.setdefault(key, choice), 'replay drift')
         answer = choice['message']['content'].strip()
         if key in expected:
-            value = answer.lower() if key.startswith('chart') else answer
+            value = answer.lower() if key.startswith(('chart', 'visual_')) else answer
             passed = choice['finish_reason'] == 'stop' and value == expected[key]
             print(key, repr(answer), passed, flush=True)
         else:
