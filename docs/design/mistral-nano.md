@@ -1,9 +1,10 @@
 # Mistral 5 Nano preview inventory and offline preflight
 
-21 December 2026. This is a feasibility study for a new family. There is no
-Mistral loader, serving profile or native inference result. The first proposed
-target is greedy text on a single 96 GB RTX PRO 6000, one request and an
-8,192-token context. Device fit and numerical parity remain untested.
+26 December 2026. A [private CPU qualification path](nano-port.md)
+now checks checkpoint identity and exercises three synthetic text slices.
+There is no runnable model provider. The initial target remains greedy
+text on a single 96 GB RTX PRO 6000, one request and an 8,192-token
+context. Device fit and numerical parity remain untested.
 
 ## Checkpoint evidence
 
@@ -124,17 +125,16 @@ The [CPU regression tests](../../test/mistral_preflight.py) exercise
 payload verification with synthetic files. Header verification alone
 cannot establish the identity of the weights.
 
-## Next gates
+## Native qualification
 
-1. Before device upload, enforce the same checks in the native loader
-   against the actual immutable mappings. A previous offline report
-   cannot qualify a later mapping.
-2. M2 needs independent Tekken and chat fixtures. Use the existing provider
-   ABI and test raw tokens before adding any model-specific extensions.
-3. For M3 capture reference states after GDP, sparse attention, residual
-   updates, routing, expert reduction and final projection. Compare exact
-   token IDs and routing choices. Establish per-operator error budgets from
-   measured controls before accepting any optimized implementation.
+Run `make nano-check ordered-shard-check` for synthetic coverage.
+With an immutable local checkpoint on a qualified host, run
+`.build/nano-checkpoint "$CHECKPOINT"` for native digest admission.
+The separate `.build/nano-mixer --checkpoint "$CHECKPOINT"` verifies
+the same files again and emits a layer-zero diagnostic trace on synthetic
+normalized inputs. It does not tokenize, run a whole block or verify the
+trace against Mistral. See the [integration record](nano-port.md)
+for reference methods, gaps and next gates.
 
 ## License scope
 

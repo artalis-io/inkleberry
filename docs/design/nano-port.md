@@ -53,10 +53,15 @@ and pinned params. Neither engine has produced an oracle run here.
   and FMA complicate bit comparisons. Reduced state is approximate.
 * model.cu:7043–7351, kernels_dsa.cuh:137,255,723 vs indexer.py,
   sparse_mqa.py and sparse_mqa_fp8_cache.py. No rotary dimensions.
-  Score causal keys by weighted sum of four rectified 128-wide dots.
+  Score causal keys by weighted sum of four rectified 128-wide dots
+  with factor 1/sqrt(4×128) (indexer.py:625).
   Full selection through 2048 then top 2048. Sixteen 256-wide heads
   share one KV pair, softmax only over selected positions. Preserve index
-  history independently. Check FP8 index and KV scales against official
+  history independently. kernels_dsa.cuh:26–51 stores a 16-byte-aligned
+  528-byte row with K and V plus four FP32 scales, one per 128 values,
+  rounded upward to powers of two after division by 448. The official
+  sparse_mqa.py:14–20 describes the same row size and group width.
+  Check FP8 index and KV scales against official
   flags before choosing storage. Spark also allows BF16 KV. Tiled
   selection is equivalent with identical scores, tie order and exhaustive
   merge. At kernels_dsa.cuh:2091–2236 the count check requires enough
@@ -117,11 +122,11 @@ and pinned params. Neither engine has produced an oracle run here.
 
 | Component | Owner and allowed interface | Independent check and gate | Production and performance |
 | --- | --- | --- | --- |
-| Identity, schedule and roles | src/model/nemochonk via ifn_safetensors and ifn_tensor_bind | pinned index, header, dtype, scale and extent exact | private admission first |
-| MXFP4 | src/core block contract and src/cpu decoder, no model names | every code and exponent vs binary64, exact finite results | new format required |
-| GDP and residuals | src/cpu/nemochonk composes CPU operators, inspect ifn_cpu_static_conv and ifn_cpu_rmsnorm before reuse | stepwise state and intermediate vectors vs scalar and Mistral | new operators needed |
-| DSA | CPU reference owns causal positions, CPU score/select and attention operators | compare ordered indices and softmax at 2047/8/9 | pending |
-| MoE | CPU reference can compose ifn_cpu_route_sigmoid where compatible, new latent projection and expert math | logits, ranks, weights, each expert and sum vs independent loops | pending |
+| Identity, schedule and roles | src/model/nemochonk via ifn_safetensors and ifn_tensor_bind | pinned index, header, dtype, scale and extent exact | native private owner tested on synthetic shards |
+| MXFP4 | src/cpu/mxfp4.h and .c, no model names | every code and exponent vs binary64, exact finite results | scalar CPU decode and projection tested |
+| GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state and intermediate vectors vs scalar and Mistral | mixer tested, residuals scalar only |
+| DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047/8/9 | FP32 core tested, cache and projections pending |
+| MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | routed core tested, shortcut and shared path pending |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | no backend yet |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
 | Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | deferred |
@@ -129,8 +134,10 @@ and pinned params. Neither engine has produced an oracle run here.
 No model dependency on CUDA, runtime lookup by checkpoint key, private
 Inkling access or new scheduler. include/ifn_core.h limits files to 2048
 entries. src/model/safetensors.c uses 4096 slots and pairwise overlap
-checks. Pinned counts are 19285, 22578, 16962 and 2036. Add a private
-opt-in larger directory, preserving public limits and ownership.
+checks. Pinned counts are 19285, 22578, 16962 and 2036. ifn_safetensors_open_ordered
+opts into 32768 entries and 65536 slots privately. Ordered offsets must
+equal the running total. The public reader retains its original limits and
+permits unordered headers. No public registration or ABI change.
 
 Before graph admission freeze per-operator bounds against both independent
 arithmetic and FP64. Record max absolute, relative away from zero, mean
@@ -145,4 +152,104 @@ token IDs, lengths, greedy batch one, no speculation. Record compiler,
 flags, driver, GPU UUID, actual precision, cold load, peak, persistent and
 scratch bytes, cold/warm prefill, TTFT, decode, inter-token p50/p95/p99,
 task latency, accepted tasks/node-hour and failures. Separate speculative
-and approximate cohorts. No measurements or production qualification yet.
+and approximate cohorts. No throughput measurements or production qualification yet.
+
+## Milestone evidence
+
+Run `make nano-check ordered-shard-check audit-check`. Source membership
+for the private binaries lives in mk/qualification.mk alongside the Small
+preflight. The installed libraries contain no Nano provider or CPU mixer.
+No model weights or derived artifacts are included.
+
+* M1. tools/mistral_layout.py independently enumerates every expected
+  physical role. All 60861 matched the pinned metadata, including excluded
+  heads. Native ifn_nano_configure selects one fixed revision, one lane
+  and 1–8192 positions. ifn_nano_open checks exact params, index, Tekken,
+  every header and complete shard digest under the same immutable mapping.
+  This stricter byte identity pins shape, dtype, grouping and ownership
+  even for roles with no executable consumer. GDP and expert binders also
+  check typed shapes at use. The separate synthetic executable checks all
+  four counts and rejects metadata, header, payload and missing-file faults.
+  The real executable rejects the synthetic identities. Tests inject all
+  three private reader allocation failures. No real payload admission yet.
+* The FP32 reference budget at 8192 is 25165824 bytes of recurrence,
+  6488064 history, 134217728 KV, 33554432 index keys and 40960 score/ID
+  scratch. These figures exclude weights, projections, temporary state,
+  residuals, backend packing and reserves. The mixer test caller owns two
+  ifn_nano_history buffers and one ifn_nano_workspace. Publish the next
+  history only after success. No device allocator or session added.
+* M2. test/nano_reference.py uses Python binary64 and an explicit affine
+  matrix product for GDP. It exercises residuals, latent projection,
+  normalized routing, expert reduction and causal selection on supplied
+  visible keys. The index and attention oracles take already scaled inputs.
+  The lower-ID tie convention is provisional. Compare against pinned
+  official execution before extending it to a production contract.
+* M3. test/mxfp4.c exhausts all 65536 byte/scale pairs against exponent
+  and fraction arithmetic, including signed zeros, E8M0 code zero, reserved
+  255 and FP32 overflow. Exact finite lanes and unchanged failure outputs
+  required. These are storage tests. Dynamic FP8 execution and actual scale
+  distribution remain unverified. The existing ifn_cpu_expert_view encodes
+  a binary NVFP4/MXFP8 choice. Keep its behavior intact and pass checked
+  packed spans to the new scalar projection.
+* M4a. test/nano_mixer.py builds 13 real-shape sparse BF16 matrices and
+  vectors. From a normalized row, execute projections, four taps and SiLU,
+  three ordered corrections, gated RMS and output projection, all 24 heads.
+  Existing ifn_cpu_static_conv adds a scaled skip and ifn_cpu_rmsnorm fixes
+  epsilon at 1e-6. Neither matches this mixer. Five consecutive steps cross
+  the ring wrap. A sixth checks reset. Compare two state entries and four
+  BF16 intermediates per head per step. Corrupt state, reset and output,
+  reject transposed WK and check cancellation before each step. This tests
+  a scalar FP32 accumulation profile with explicit BF16 boundaries,
+  no contraction or fast math. Sampled BF16 values matched exactly.
+  Maximum state absolute error was 6.012e-08, mean 1.448e-08 across 288
+  values against a preselected 2e-6 absolute gate.
+* M4b. test/nano_routed.py starts at supplied logits and latent input.
+  It binds ten full-size sparse expert pairs, exercises two scale groups,
+  low and high nibbles, a negative activation, score correction, tied
+  ranks and order rejection. All ten choices matched in order, weights
+  within 2e-7 absolute. Individual and aggregate active outputs must pass
+  2e-6 absolute or relative. Aggregate absolute error was
+  5.122e-07 with Apple Clang 17 and 1.462e-06 on Linux with GCC 13.3
+  and Clang 18.1.3. No change to the gate.
+  FP32 activation and accumulation here are a mathematical control.
+  No claim of agreement with the official low-precision execution.
+* M4c. test/nano_sparse.py compares all visible IDs selected by the
+  exhaustive FP32 CPU path against independent sorting at lengths
+  1, 2047, 2048 and 2049. One high-value row loses a cutoff tie at 2049.
+  The fixture checks all sixteen output heads and rejects nonfinite
+  index dots. On macOS and Linux every index matched, maximum absolute output
+  error was 1.92e-05 and mean 6.833e-06 against a 5e-5 absolute bound.
+  These are dequantized inputs. src/cpu/attention.h specializes eight
+  KV heads and a 1024 window, incompatible with this single KV head.
+  The private operator reuses ifn_cpu_dot and ifn_cpu_route_select.
+  All three CPU slices are qualification code. No provider dispatch,
+  scheduling or sampling changed.
+
+Next qualify these slices on real weights with independent intermediate
+captures. Validate conversion order and rounding, then join the shortcut,
+residual and shared paths. Bind index projections and verify FP8
+KV and index state before constructing the ordinary graph. Chunked evaluation,
+full restoration, independent concurrent sessions, real routing margins,
+Tekken, final logits and M5–M7 remain open. No speed inference follows
+from sparse fixtures. Keep Flash, vision and speculation disabled.
+
+## Check history
+
+The source pin review is in formal/extents/source-map.json. The unchanged
+extent domain and mutation checks passed. No new Lean or TLC proof is
+claimed. The first build with a private source group failed the production
+manifest checker. Moving qualification membership to mk/qualification.mk
+kept the checker intact. A subsequent reference-free build lacked the
+documentation-only pins. The identical JSON now lives in config.
+
+On rtx-85b4, 88d7a45 passed the M0 Linux CPU controls, reference-free and
+release checks, full ASan/UBSan and both fuzz smoke targets. Clang 18
+selected an incomplete GCC 14 C++ installation initially. The rerun used
+the existing GCC 13 include and library paths for those commands only.
+With M4c at a50bc5f, Linux passed audit, generated, ordered directory and
+Nano tests, including the latter two under Clang ASan/UBSan. Local macOS
+passed check and both install checks at ab09384, then lint, audit and
+focused tests at a50bc5f. The earlier macOS sanitizer archive predates the
+manifest correction and cannot serve as a passing gate. Hosted Linux CI,
+Windows, CUDA and model-backed Inkling and Nano comparisons remain
+separate gates. No deployment, device reservation or service change.
