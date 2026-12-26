@@ -242,6 +242,8 @@
     "src/cpu/nemochonk/sparse.h",
     "test/nano_sparse.c",
     "test/nano_sparse.py",
+    "test/nano_real.c",
+    "test/nano_real.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

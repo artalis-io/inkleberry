@@ -55,7 +55,11 @@ def shard_header(path, info, full):
     return data
 
 
-def inventory(root, full=False):
+def inventory(root, full=False, *, locations=None):
+    """Optionally publish validated payload locations after full verification."""
+    if locations is not None and (not full or locations):
+        raise ValueError('locations require full verification and an empty destination')
+    spans = {}
     pins = json.loads(PINS.read_text())
     files = pins['files']
     index = 'consolidated.safetensors.index.json'
@@ -88,6 +92,8 @@ def inventory(root, full=False):
             if (any(type(n) is not int for n in tensor['data_offsets'])
                     or tensor['data_offsets'] != [end, end + size]):
                 raise ValueError(f'noncontiguous or inconsistent extent for {key}')
+            if locations is not None:
+                spans[key] = (name, len(data) + end, dtype, shape)
             end += size
             group = 'text'
             if key.startswith('mtp_'):
@@ -100,6 +106,8 @@ def inventory(root, full=False):
             raise ValueError(f'inconsistent shard size for {name}')
     if expected or remaining or sum(totals.values()) != mapping['metadata']['total_size']:
         raise ValueError('incomplete inventory')
+    if locations is not None:
+        locations.update(spans)
     return {'revision': pins['revision'], 'full_shards_verified': full, 'tensor_count': sum(roles.values()),
             'payload_bytes': dict(totals),
             'roles': [{'pattern': key, 'dtype': dtype, 'shape': shape, 'count': count}

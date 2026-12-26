@@ -49,10 +49,22 @@ class Preflight(unittest.TestCase):
             **identity(payload), header_bytes=len(prefix), header_sha256=identity(prefix)['sha256'])}
         self.pins.write_text(json.dumps(dict(files=files, revision='fixture')))
 
-    def verify(self, full=True):
+    def verify(self, full=True, **kwargs):
         with patch.object(check, 'PINS', self.pins), patch.object(
                 check, 'layout', return_value={'x': ('U8', (2, 4))}):
-            return check.inventory(self.root, full)
+            return check.inventory(self.root, full, **kwargs)
+
+    def test_locations_only_after_verification(self):
+        locations = {}
+        with self.assertRaises(ValueError):
+            self.verify(False, locations=locations)
+        self.verify(locations=locations)
+        self.assertEqual(locations['x'], (self.shard.name, self.shard.stat().st_size-8, 'U8', (2, 4)))
+        locations.clear()
+        self.shard.write_bytes(self.shard.read_bytes()[:-1])
+        with self.assertRaises(ValueError):
+            self.verify(locations=locations)
+        self.assertFalse(locations)
 
     def test_payload_identity(self):
         self.assertTrue(self.verify()['full_shards_verified'])
