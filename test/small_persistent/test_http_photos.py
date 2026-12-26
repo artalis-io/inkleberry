@@ -48,3 +48,23 @@ class Photos(unittest.TestCase):
             selected = photo_sample.select(csv.encode())
         self.assertEqual(len(selected), 60)
         self.assertTrue(all('/val/' in s for s in selected))
+
+    def test_quality_separate_from_timing(self):
+        from photos_report import summarize
+        grades = {}
+        runs = []
+        for factor in (4, 3, 2):
+            rows = []
+            for arm, key, _ in study.sequence():
+                if key != 'essay':
+                    grades[key] = dict(passed=arm == 'direct', complete=arm == 'direct')
+                phase = dict(ns=factor*(2 if key == 'essay' else 1)*1000000)
+                rows.append(dict(arm=arm, key=key, prefill=phase, decode=phase))
+            runs.append(rows)
+        report = summarize(runs, grades)
+        self.assertEqual(report['direct']['correct'], 60)
+        self.assertEqual(report['padded']['limited'], 60)
+        pair = report['padded']['timing']['pair']
+        self.assertEqual(pair['ms']['candidate'], [18]*3)
+        self.assertEqual(pair['delta_pct']['control1'], [-25]*3)
+        self.assertEqual(pair['delta_pct']['control2'], [50]*3)
