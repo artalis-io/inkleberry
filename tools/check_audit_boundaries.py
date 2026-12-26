@@ -145,7 +145,7 @@ def model_edges(root):
             if path.name == 'engine_vision_patch.h':
                 forbidden.add('weights_internal.h')
             shared_cpu = path.parent == Path('src/cpu') and path.stem in {
-                'attention', 'operators', 'weights', 'weight_decode', 'simd', 'neon', 'avx2'}
+                'attention', 'operators', 'weights', 'weight_decode', 'mxfp4', 'simd', 'neon', 'avx2'}
             if shared_cpu:
                 forbidden.update(('model', 'mini', 'small', 'engine', 'infer',
                                   'decoder.h', 'small_attention.h', 'forward.h', 'inkling.h'))
@@ -157,6 +157,12 @@ def model_edges(root):
                 forbidden.update(('mini', 'decoder.h', 'forward.h'))
             if 'quant' in path.parts or path.name in ('quant_blocks.h', 'state_layout.h'):
                 forbidden.update(('model', 'mini', 'small', 'serving', 'cuda', 'engine', 'infer'))
+            if 'nemochonk' in path.parts:
+                forbidden.update(('mini', 'small', 'cuda', 'checked_cuda.h', 'device_cuda.h', 'inkling.h'))
+                if path.parts[1] == 'model':
+                    forbidden.update(('engine', 'cpu', 'infer'))
+            if shared_cpu or path.name in ('quant_blocks.h', 'tensor_binding.h', 'safetensors.c'):
+                forbidden.add('nemochonk')
             if 'mini' in path.parts or path.name.startswith('mini_'):
                 forbidden.add('small')
             if 'small' in path.parts:
