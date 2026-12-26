@@ -1157,3 +1157,11 @@ nano-routed-check: $(BUILD_DIR)/nano-routed$(EXE)
 	$(PYTHON) -B test/nano_routed.py $<
 $(BUILD_DIR)/nano-routed$(EXE): test/nano_routed.c $(NANO_ROUTED) src/model/nemochonk/experts.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/routed.h src/cpu/mxfp4.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_ROUTED) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_SPARSE = src/cpu/nemochonk/sparse.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
+.PHONY: nano-sparse-check
+nano-check: nano-sparse-check
+nano-sparse-check: $(BUILD_DIR)/nano-sparse$(EXE)
+	$(PYTHON) -B test/nano_sparse.py $<
+$(BUILD_DIR)/nano-sparse$(EXE): test/nano_sparse.c $(NANO_SPARSE) src/cpu/nemochonk/sparse.h $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_SPARSE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
