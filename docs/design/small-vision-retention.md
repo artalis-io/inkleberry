@@ -1305,6 +1305,8 @@ S-V18 used related synthetic layouts. This comparison uses external
 validation photographs and their original ten class labels. Keep the
 [archive](https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-320.tgz),
 sample and generated evidence outside the checkout and distribution.
+The complete archive passed gzip verification with SHA-256
+`569b4497c98db6dd29f335d1f109cf315fe127053cedf69010d047f0188e158c`.
 This is a stratified diagnostic on 60 photographs. The sample is too
 small for a general benchmark claim, and training overlap is unknown.
 
