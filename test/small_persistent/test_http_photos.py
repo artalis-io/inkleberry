@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+"""S-V19. Check image isolation, class balance and paired scoring."""
+from collections import Counter
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import http_photos as study
+import photo_sample
+
+
+class Photos(unittest.TestCase):
+    def test_schedule(self):
+        pairs = list(study.pairs())
+        self.assertEqual(len(set(pairs)), 120)
+        for half in (pairs[:60], pairs[60:]):
+            self.assertEqual(set(Counter((a, k) for a, k, _ in half).values()), {3})
+        for (a, k, i), (b, l, j) in zip(pairs[:60], pairs[60:]):
+            self.assertEqual((k, i), (l, j))
+            self.assertNotEqual(a, b)
+        plan = list(study.sequence())
+        self.assertEqual(len(plan), 242)
+        self.assertEqual(plan[3::2], [(a, 'essay', 96) for a, _, _ in pairs])
+
+    def test_manifest_and_asset_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = json.dumps({'n01440764-0': ['external', study.digest(b'original')]}).encode()
+            (root/'manifest.json').write_bytes(data)
+            with self.assertRaisesRegex(ValueError, 'manifest'):
+                next(study.assets(root))
+            (root/'n01440764-0.jpg').write_bytes(b'changed')
+            with patch.object(study, 'SAMPLE', study.digest(data)):
+                with self.assertRaisesRegex(ValueError, 'JPEG'):
+                    next(study.assets(root))
+
+    def test_validation_only(self):
+        with self.assertRaisesRegex(ValueError, 'label file'):
+            photo_sample.select(b'')
+        csv = 'path,noisy_labels_0,is_valid\n'
+        for name in study.CLASSES:
+            csv += f'train/{name}/ignore.JPEG,{name},False\n'
+            for i in range(8):
+                csv += f'val/{name}/{i}.JPEG,{name},True\n'
+        with patch.object(photo_sample, 'CSV', study.digest(csv.encode())):
+            selected = photo_sample.select(csv.encode())
+        self.assertEqual(len(selected), 60)
+        self.assertTrue(all('/val/' in s for s in selected))
