@@ -1118,6 +1118,7 @@ NANO_MODEL = src/model/nemochonk/checkpoint.c
 .PHONY: nano-check
 check: nano-check
 nano-check: $(BUILD_DIR)/nano-checkpoint$(EXE)
+	$(PYTHON) -B test/nano_reference.py
 	$<
 $(BUILD_DIR)/nano_pins.inc: tools/nano_pins.py tools/mistral_layout.py tools/mistral_inventory.py docs/design/mistral-nano-pins.json | $(BUILD_DIR)
 	$(PYTHON) -B tools/nano_pins.py $@
