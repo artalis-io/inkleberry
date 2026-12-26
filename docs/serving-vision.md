@@ -42,8 +42,16 @@ to Mini. Keep latency-sensitive text on a separate worker. The
 reloaded expert weights in both prefill and decode on the pilot GPUs.
 [Retention measurements](design/small-vision-contract.md#s-v6-expert-retention)
 also show how the preceding text or image prompt affects the next request.
-The [S-V8 experiment](design/small-vision-retention.md#s-v8-result)
-slowed chart decode. Keep the standard vision build for the pilot.
+Keep the standard vision build for the pilot. The
+[four-use experiment](design/small-vision-retention.md#s-v15-results)
+improved paired timings but remains diagnostic.
+
+For Small image requests, validate the entire returned content when
+an application requires an exact answer. The adapter concatenates
+model text sections in order. Disabling reasoning delivery suppresses
+explicit thinking sections only. An explanation can still appear in
+ordinary text. A response ending at the output limit may be incomplete.
+See the [S-V17 section audit](design/small-vision-retention.md#s-v17-image-answer-channels).
 See [Small HTTP evidence](design/small-vision-contract.md#s-v4-singleton-http).
 
 ## Explicit deployment profile

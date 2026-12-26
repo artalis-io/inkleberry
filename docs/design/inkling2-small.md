@@ -7024,3 +7024,11 @@ showed exact output parity between policies and 3.51–3.63% faster
 median cycles with four uses. Half-context decode increased 0.66–1.01%.
 Both policies failed the same strict visual answer checks even with a
 larger token budget. Keep the default and investigate answer formatting.
+
+## S-V17 image answer channels
+
+[Offline prompt and channel replay](small-vision-retention.md#s-v17-image-answer-channels)
+matched the pinned template and native rendering across S-V16. Thirteen
+extended-budget misses contained two text sections. None had explicit
+thinking markers. Preserve all text parts and keep the exact-answer
+gate. Test prompt wording separately before changing serving behavior.

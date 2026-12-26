@@ -12,7 +12,9 @@ native testing based on offline transfer estimates.
 [S-V14](#s-v14-results) improved all median pair times.
 [S-V15](#s-v15-results) replicated the pair gains with a small
 full-window decode cost. [S-V16](#s-v16-mixed-workload-and-answer-quality)
-found shared answer-format failures. Four uses remains diagnostic.
+found shared answer-format failures. [S-V17](#s-v17-image-answer-channels)
+traced the extra content to ordinary model text sections. Four uses
+remains diagnostic.
 
 ## S-V7 question and decision rule
 
@@ -1109,3 +1111,65 @@ Evidence on rtx-85b4 is under `/data/scratch/ifn-sv16.GiuHIND4`.
 | --- | --- |
 | Stability (`charts.json`) | `c4049f84ea59b057821e021074e159734658c21af3d7876b376b39418c168883` |
 | Diagnostic (`answers.json`) | `735fa98108ba092b21251149082ca01c5302497a0d57aedf0c4eb1b3fef233e6` |
+
+## S-V17 image answer channels
+
+**Preserve the adapter and strict scores.** The extra text came from
+model-generated text sections. No sampled visual response in S-V16
+contained a thinking marker. The template permits multiple text parts,
+so discarding every part except the last could remove valid content.
+The last-section results below are an offline diagnostic only.
+
+On 26 December 2026 the CPU audit on rtx-85b4 checked 216 recorded
+visual responses across both S-V16 comparisons. They cover 54 distinct
+fixture and budget combinations. Identical repetitions were checked
+against the same token IDs and stored answer. The 36 extended and
+direct cases reuse the original 18 pictures.
+
+| Case | Strict exact | Last text at EOS | Multiple text sections | Incomplete |
+| --- | ---: | ---: | ---: | ---: |
+| Padded, 16 tokens | 11/18 | 11/18 | 0 | 7 |
+| Padded, 256 tokens | 11/18 | 18/18 | 7 | 0 |
+| Direct, 256 tokens | 11/18 | 17/18 | 6 | 0 |
+
+All 13 multi-section responses ended with the expected word. The
+single-section direct count miss returned the numeral `2`. A token
+limit alone does not establish a final answer. The diagnostic requires
+the end-of-sampling marker and keeps the original word targets.
+
+### Checks and limits
+
+- Small image serving requests raw generated IDs. The image adapter
+  in `src/serving/tools/inkling.c` renders the prompt and handles both
+  streamed deltas and the buffered message. The provider text-chat
+  renderer is a separate path.
+- Rebuilt input hashes matched the frozen manifests. Native prompt
+  tokens matched the checkpoint Jinja template with
+  `reasoning_effort='none'`, including expansion of the image slot to
+  512 cells. The driver uses the pinned tokenizer.
+- An independent marker scan distinguished text (200004), thinking
+  (200008), section end (200010) and sampling end (200006). Each
+  distinct generation was replayed twice through the C adapter, with
+  reasoning delivery disabled and enabled. Concatenated deltas and
+  buffered content matched the decoded sections and the saved HTTP
+  answer after the original whitespace trimming. Synthetic tests
+  separately exercise explicit thinking, multiple text sections and
+  truncation because the saved generations never emitted thinking.
+- No new GPU inference or live network streaming was needed. This
+  test does not determine why the model emitted multiple text parts
+  or whether other prompts will behave the same way.
+
+Use the S-V16 private evidence root as `SV16` and the S-V2 offline
+Transformers environment with the pinned Small checkpoint. Build
+the driver at `585ac2f` or later and run the audit at `b7c083c`.
+
+```sh
+umask 077
+make .build/tools-driver
+CUDA_VISIBLE_DEVICES="" python3 -B test/small_persistent/vision_channels.py \
+    "$SV16" "$MODEL" .build/tools-driver >"$OUT/channels.json"
+```
+
+The aggregate report on rtx-85b4 is
+`/data/scratch/ifn-sv17.dHu1hWMW/channels.json`. Its SHA-256 is
+`bae60bbd51d117e9d0826aa40f1510528f114006c65d314c723e0b97b80c5d67`.
