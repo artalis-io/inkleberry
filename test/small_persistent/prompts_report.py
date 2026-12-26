@@ -22,10 +22,10 @@ def timing(rows):
     return stages
 
 
-def summarize(runs, grades):
+def summarize(runs, grades, arms=study.ARMS):
     indexed = [{r['key']: r for r in rows[2:]} for rows in runs]
     result = {}
-    for context, style in study.ARMS:
+    for context, style in arms:
         def names(s):
             return [study.key(task, i, context, s) for task in study.TASKS for i in range(6)]
         keys = names(style)
@@ -57,7 +57,7 @@ def verify_case(answer, ids, target):
     return dict(passed=passed, complete=complete)
 
 
-def report(root, previous):
+def report(root, previous, trial=study):
     path = previous/'answers.json'
     require(displacement.digest(path) == vision_channels.REPORTS['answers'], 'S-V16 report drift')
     baseline = previous/'answers/control1'
@@ -65,15 +65,16 @@ def report(root, previous):
             'S-V16 inputs')
     original = json.loads((baseline/'inputs.json').read_text())
     prefixes = {r['key']: output(steps[:16]) for r, steps, _ in displacement.groups(baseline)}
-    plans = [study.plan(root/name) for name in RUNS]
+    plans = [trial.plan(root/name) for name in RUNS]
     require(plans[0] == plans[1] == plans[2], 'length drift')
     providers = verify_workers(root, RUNS, POLICIES, len(plans[0]))
     require(providers == json.loads(path.read_text())['providers'], 'binary drift')
     manifest = json.loads((root/'control1/inputs.json').read_text())
-    cases = {study.key(*case): case for case in study.cases()}
-    require(set(manifest) == set(cases) and len({v[1] for v in manifest.values()}) == 108,
+    cases = {study.key(*case): case for case in trial.cases()}
+    require(set(manifest) == set(cases) and len({v[1] for v in manifest.values()}) == len(cases),
             'fixture set')
-    targets = {(task, i): http_stability.scene(task, i)[1] for task in study.TASKS for i in range(6)}
+    targets = {k: http_stability.scene(task, i, alternate=style == 'alternate')[1]
+               for k, (task, i, _, style) in cases.items()}
     grades, signatures = {}, {}
     for name in RUNS:
         worker = root/name
@@ -87,14 +88,15 @@ def report(root, previous):
                     'request drift')
             require(row['n'] == 1024 if context == 'padded' else 512 < row['n'] < 1024, 'context')
             require(signatures.setdefault(key, row['signature']) == row['signature'], 'choice drift')
-            if style == 'original':
+            if style == 'original' and (trial is study or task == 'position'):
                 old = f'visual_{task}{i}' + ('_direct' if context == 'direct' else '')
                 require(original[old] == manifest[key] and prefixes[old] == output(steps),
                         'original input or output drift')
-            grade = verify_case(answer, [s[-1] for s in steps], targets[task, i])
+            grade = verify_case(answer, [s[-1] for s in steps], targets[key])
             require(grades.setdefault(key, grade) == grade, 'grade drift')
-    arms = hot_report.load(root, lambda runs: summarize(runs, grades))
-    qualified = [style for style in study.STYLES if all(
+    arms = hot_report.load(root, lambda runs: summarize(runs, grades, trial.ARMS))
+    styles = study.STYLES if trial is study else trial.SETS
+    qualified = [style for style in styles if all(
         grades[study.key(task, i, context, style)]['passed']
         for task in study.TASKS for i in range(6) for context in study.CONTEXTS)]
     return dict(calls=check_steps(root), providers=providers, arms=arms, qualified=qualified,
@@ -102,7 +104,12 @@ def report(root, previous):
 
 
 if __name__ == '__main__':
-    _, root, previous = sys.argv
-    evidence = report(Path(root), Path(previous))
+    import http_transfer
+    _, root, previous, mode = sys.argv
+    require(mode in ('prompts', 'transfer'), 'unknown experiment')
+    evidence = report(Path(root), Path(previous), study if mode == 'prompts' else http_transfer)
     print(json.dumps(evidence, indent=2))
-    require(evidence['qualified'], 'no formulation passed all 36 cases')
+    if mode == 'prompts':
+        require(evidence['qualified'], 'no formulation passed all 36 cases')
+    else:
+        require(len(evidence['qualified']) == 2, 'task wording failed transfer')
