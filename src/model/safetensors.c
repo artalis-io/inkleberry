@@ -14,9 +14,13 @@ struct ifn_safetensors {
     ifn_options allocator;
     const unsigned char *data;
     size_t size, base, count;
-    bool mapped;
+    bool mapped, ordered;
     ifn_tensor_info *tensors;
-    uint16_t table[4096];
+
+    union {
+        uint16_t standard[4096];
+        uint16_t *large;
+    } directory;
 };
 
 static uint64_t ifn_safetensors_local_hash_name(const char *name, size_t length) {
@@ -28,9 +32,11 @@ static uint64_t ifn_safetensors_local_hash_name(const char *name, size_t length)
 
 static size_t ifn_safetensors_local_lookup(const ifn_safetensors *file, const char *name,
                                            size_t length) {
-    size_t slot = (size_t)(ifn_safetensors_local_hash_name(name, length) & 4095u);
-    for (size_t probe = 0; probe < 4096; probe++, slot = (slot + 1) & 4095u) {
-        uint16_t index = file->table[slot];
+    const uint16_t *table = file->ordered ? file->directory.large : file->directory.standard;
+    size_t mask = file->ordered ? UINT16_MAX : 4095u;
+    size_t slot = (size_t)(ifn_safetensors_local_hash_name(name, length) & mask);
+    for (size_t probe = 0; probe <= mask; probe++, slot = (slot + 1) & 4095u) {
+        uint16_t index = table[slot];
         if (index == UINT16_MAX)
             break;
         if (strlen(file->tensors[index].name) == length &&
@@ -118,6 +124,8 @@ static ifn_status ifn_safetensors_local_parse(ifn_safetensors *file) {
     ifn_json j = {file->data + 8, (size_t)header, 0};
     if (!ifn_json_take(&j, '{'))
         return ifn_error(IFN_FORMAT, "expected tensor directory");
+    uint16_t *table = file->ordered ? file->directory.large : file->directory.standard;
+    size_t mask = file->ordered ? UINT16_MAX : 4095u;
     bool seen_metadata = false;
     if (!ifn_json_take(&j, '}')) {
         do {
@@ -130,7 +138,7 @@ static ifn_status ifn_safetensors_local_parse(ifn_safetensors *file) {
                 seen_metadata = true;
                 continue;
             }
-            if (file->count == IFN_MAX_TENSORS ||
+            if (file->count == (file->ordered ? 32768u : IFN_MAX_TENSORS) ||
                 ifn_safetensors_local_lookup(file, name, strlen(name)) != SIZE_MAX)
                 return ifn_error(IFN_FORMAT, "duplicate tensor or tensor limit exceeded");
             ifn_tensor_info *info = &file->tensors[file->count];
@@ -150,10 +158,10 @@ static ifn_status ifn_safetensors_local_parse(ifn_safetensors *file) {
                 info->offset > file->size - file->base ||
                 info->bytes > file->size - file->base - info->offset)
                 return ifn_error(IFN_FORMAT, "tensor size/offset mismatch");
-            size_t slot = (size_t)(ifn_safetensors_local_hash_name(name, strlen(name)) & 4095u);
-            while (file->table[slot] != UINT16_MAX)
-                slot = (slot + 1) & 4095u;
-            file->table[slot] = (uint16_t)file->count++;
+            size_t slot = (size_t)(ifn_safetensors_local_hash_name(name, strlen(name)) & mask);
+            while (table[slot] != UINT16_MAX)
+                slot = (slot + 1) & mask;
+            table[slot] = (uint16_t)file->count++;
         } while (ifn_json_take(&j, ','));
         if (!ifn_json_take(&j, '}'))
             return ifn_error(IFN_FORMAT, "unterminated tensor directory");
@@ -166,7 +174,11 @@ static ifn_status ifn_safetensors_local_parse(ifn_safetensors *file) {
         const ifn_tensor_info *a = &file->tensors[i];
         if (a->bytes > payload - total)
             return ifn_error(IFN_FORMAT, "overlapping tensor payload");
+        if (file->ordered && a->offset != total)
+            return ifn_error(IFN_FORMAT, "expected contiguous ordered payload");
         total += a->bytes;
+        if (file->ordered)
+            continue;
         for (size_t k = 0; k < i; k++) {
             const ifn_tensor_info *b = &file->tensors[k];
             if (a->bytes && b->bytes && a->offset < b->offset + b->bytes &&
@@ -179,7 +191,8 @@ static ifn_status ifn_safetensors_local_parse(ifn_safetensors *file) {
     return ifn_error(IFN_OK, "");
 }
 
-static ifn_status ifn_safetensors_local_create(const ifn_options *options, ifn_safetensors **out) {
+static ifn_status ifn_safetensors_local_create(const ifn_options *options, bool ordered,
+                                               ifn_safetensors **out) {
     ifn_options allocator;
     ifn_status status = ifn_options_resolve(options, &allocator);
     if (status != IFN_OK)
@@ -189,9 +202,23 @@ static ifn_status ifn_safetensors_local_create(const ifn_options *options, ifn_s
         return ifn_error(IFN_OUT_OF_MEMORY, "allocate tensor file");
     memset(file, 0, sizeof *file);
     file->allocator = allocator;
-    memset(file->table, 0xff, sizeof file->table);
-    file->tensors = allocator.allocate(allocator.context, IFN_MAX_TENSORS * sizeof *file->tensors);
+    file->ordered = ordered;
+    if (ordered) {
+        size_t bytes = 65536u * sizeof(uint16_t);
+        file->directory.large = allocator.allocate(allocator.context, bytes);
+        if (!file->directory.large) {
+            allocator.release(allocator.context, file);
+            return ifn_error(IFN_OUT_OF_MEMORY, "allocate ordered directory");
+        }
+        memset(file->directory.large, 0xff, bytes);
+    } else {
+        memset(file->directory.standard, 0xff, sizeof file->directory.standard);
+    }
+    file->tensors = allocator.allocate(allocator.context, (ordered ? 32768u : IFN_MAX_TENSORS) *
+                                                              sizeof *file->tensors);
     if (!file->tensors) {
+        if (ordered)
+            allocator.release(allocator.context, file->directory.large);
         allocator.release(allocator.context, file);
         return ifn_error(IFN_OUT_OF_MEMORY, "allocate tensor directory");
     }
@@ -203,20 +230,22 @@ void ifn_safetensors_close(ifn_safetensors *file) {
     if (!file)
         return;
     ifn_options allocator = file->allocator;
+    if (file->ordered)
+        allocator.release(allocator.context, file->directory.large);
     if (file->mapped)
         ifn_file_map_close(&(ifn_file_map){file->data, file->size});
     allocator.release(allocator.context, file->tensors);
     allocator.release(allocator.context, file);
 }
 
-ifn_status ifn_safetensors_open_memory(const void *data, size_t bytes, const ifn_options *options,
-                                       ifn_safetensors **out) {
+static ifn_status ifn_safetensors_local_memory(bool ordered, const void *data, size_t bytes,
+                                               const ifn_options *options, ifn_safetensors **out) {
     if (out)
         *out = NULL;
     if (!out || !data)
         return ifn_error(IFN_INVALID_ARGUMENT, "missing input/output");
     ifn_safetensors *file = NULL;
-    ifn_status status = ifn_safetensors_local_create(options, &file);
+    ifn_status status = ifn_safetensors_local_create(options, ordered, &file);
     if (status != IFN_OK)
         return status;
     file->data = data;
@@ -228,6 +257,16 @@ ifn_status ifn_safetensors_open_memory(const void *data, size_t bytes, const ifn
     }
     *out = file;
     return IFN_OK;
+}
+
+ifn_status ifn_safetensors_open_ordered(const void *data, size_t bytes, const ifn_options *options,
+                                        ifn_safetensors **out) {
+    return ifn_safetensors_local_memory(true, data, bytes, options, out);
+}
+
+ifn_status ifn_safetensors_open_memory(const void *data, size_t bytes, const ifn_options *options,
+                                       ifn_safetensors **out) {
+    return ifn_safetensors_local_memory(false, data, bytes, options, out);
 }
 
 ifn_status ifn_safetensors_open(const char *path, const ifn_options *options,
@@ -245,7 +284,7 @@ ifn_status ifn_safetensors_open(const char *path, const ifn_options *options,
     if (status != IFN_OK)
         return status;
     ifn_safetensors *file = NULL;
-    status = ifn_safetensors_local_create(&checked, &file);
+    status = ifn_safetensors_local_create(&checked, false, &file);
     if (status != IFN_OK) {
         ifn_file_map_close(&map);
         return status;

@@ -217,6 +217,7 @@
     "src/model/weights_recipe.c",
     "src/model/weights_runtime.c",
     "test/abi_contract.c",
+    "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
     "test/amalgamate_generator.py",

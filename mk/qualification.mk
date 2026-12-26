@@ -1106,3 +1106,10 @@ $(BUILD_DIR)/vision-policy$(EXE): test/vision_policy.c src/infer/infer_vision_in
 vision-policy-check: $(BUILD_DIR)/vision-policy$(EXE)
 	$(BUILD_DIR)/vision-policy$(EXE)
 check: vision-policy-check
+
+.PHONY: ordered-shard-check
+check: ordered-shard-check
+ordered-shard-check: $(BUILD_DIR)/ordered-shards$(EXE)
+	$<
+$(BUILD_DIR)/ordered-shards$(EXE): test/ordered_shards.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
