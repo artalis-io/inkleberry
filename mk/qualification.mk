@@ -1170,8 +1170,9 @@ $(BUILD_DIR)/nano-sparse$(EXE): test/nano_sparse.c $(NANO_SPARSE) src/cpu/nemoch
 .PHONY: nano-real-check
 nano-real-check: $(BUILD_DIR)/nano-real$(EXE)
 	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $(PYTHON) -B test/nano_real.py $< "$(NANO_CHECKPOINT)"
-$(BUILD_DIR)/nano-real$(EXE): test/nano_real.c $(NANO_MIXER) $(NANO_ROUTED) $(wildcard src/model/nemochonk/*.h src/cpu/nemochonk/*.h src/cpu/*.h) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(sort $(NANO_MIXER) $(NANO_ROUTED)) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+NANO_REAL = $(sort $(NANO_MIXER) $(NANO_ROUTED) $(NANO_SPARSE) src/cpu/mxfp8_encode.c)
+$(BUILD_DIR)/nano-real$(EXE): test/nano_real.c $(NANO_REAL) $(wildcard src/model/nemochonk/*.h src/cpu/nemochonk/*.h src/cpu/*.h) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_REAL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
 .PHONY: mxfp8-pack-check
 nano-check: mxfp8-pack-check

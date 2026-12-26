@@ -2,6 +2,8 @@
 /* Private host-only probe. Binary stdout is consumed by nano_real.py. */
 #include "cpu/nemochonk/mixer.h"
 #include "cpu/nemochonk/routed.h"
+#include "cpu/nemochonk/sparse.h"
+#include "cpu/mxfp8_encode.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +12,9 @@ typedef struct {
     ifn_nano_history lanes[2];
     ifn_nano_workspace mixer;
     ifn_nano_routed routed;
+    float keys[2049 * 256], values[2049 * 256], index[2049 * 128];
+    float q[4096], iq[512], coeff[4], scores[2049], out[4096];
+    uint32_t ids[2048];
     float input[3072], logits[512], latent[768];
 } ifn_nano_probe;
 
@@ -68,6 +73,62 @@ static int ifn_trace_experts(ifn_nano_checkpoint *owner, ifn_nano_probe *p) {
              ifn_write(w->individual, sizeof w->individual) && ifn_write(w->sum, sizeof w->sum));
 }
 
+/* Basis inputs at the projection boundaries. This isolates checkpoint
+ * conversion and sparse arithmetic from indexer norms and cache casts. */
+static int ifn_columns(ifn_nano_checkpoint *owner, const char *prefix, size_t rows, bool scaled,
+                       size_t first, size_t count, float *out) {
+    if (first % 32 || first >= 3072 || count > 3072 - first)
+        return 1;
+    char key[128];
+    uint64_t shape[] = {rows, 3072};
+    ifn_tensor_binding w, scales = {0};
+    int n = snprintf(key, sizeof key, "%s.weight", prefix);
+    if (n < 0 || (size_t)n >= sizeof key ||
+        ifn_tensor_bind(owner->shards, 4, key, IFN_BF16, 2, shape, &w))
+        return 1;
+    if (scaled) {
+        shape[1] = 96;
+        n = snprintf(key, sizeof key, "%s.qscale_weight", prefix);
+        if (n < 0 || (size_t)n >= sizeof key ||
+            ifn_tensor_bind(owner->shards, 4, key, IFN_F32, 2, shape, &scales))
+            return 1;
+    }
+    for (size_t r = 0; r < rows; r++) {
+        for (size_t col = first; col < first + count; col += 32) {
+            size_t block = 96 * r + col / 32;
+            const uint8_t *src = w.data + 64 * block;
+            float decoded[32];
+            if (scaled) {
+                uint8_t codes[32], scale;
+                if (ifn_cpu_pack_mxfp8(src, scales.data + 4 * block, codes, &scale) ||
+                    ifn_cpu_decode_mxfp8(codes, scale, decoded))
+                    return 1;
+            } else {
+                for (size_t j = 0; j < 32; j++)
+                    if (ifn_cpu_decode_bf16(src + 2 * j, decoded + j))
+                        return 1;
+            }
+            for (size_t j = 0; j < 32 && col + j < first + count; j++)
+                out[(col + j - first) * rows + r] = decoded[j];
+        }
+    }
+    return !ifn_write(out, count * rows * sizeof *out);
+}
+
+static int ifn_trace_sparse(ifn_nano_checkpoint *owner, ifn_nano_probe *p) {
+    if (ifn_columns(owner, "layers.5.attention.wk", 256, true, 0, 2049, p->keys) ||
+        ifn_columns(owner, "layers.5.attention.wv", 256, true, 0, 2049, p->values) ||
+        ifn_columns(owner, "layers.5.attention.indexer.wk", 128, false, 0, 2049, p->index) ||
+        ifn_columns(owner, "layers.5.attention.wq", 4096, true, 2048, 1, p->q) ||
+        ifn_columns(owner, "layers.5.attention.indexer.wq_b", 512, true, 2048, 1, p->iq) ||
+        ifn_columns(owner, "layers.5.attention.indexer.weights_proj", 4, false, 2048, 1, p->coeff))
+        return 1;
+    if (ifn_nano_sparse(2049, p->index, p->iq, p->coeff, p->keys, p->values, p->q, p->scores,
+                        p->ids, p->out))
+        return 1;
+    return !(ifn_write(p->ids, sizeof p->ids) && ifn_write(p->out, sizeof p->out));
+}
+
 int main(int argc, char **argv) {
     if (argc != 2)
         return 1;
@@ -79,7 +140,7 @@ int main(int argc, char **argv) {
     }
     ifn_nano_probe *probe = calloc(1, sizeof *probe);
     int failed = !probe || ifn_trace_gdp(&owner, probe) || ifn_trace_experts(&owner, probe) ||
-                 fflush(stdout);
+                 ifn_trace_sparse(&owner, probe) || fflush(stdout);
     free(probe);
     ifn_nano_close(&owner);
     return failed;

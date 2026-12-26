@@ -253,3 +253,40 @@ focused tests at a50bc5f. The earlier macOS sanitizer archive predates the
 manifest correction and cannot serve as a passing gate. Hosted Linux CI,
 Windows, CUDA and model-backed Inkling and Nano comparisons remain
 separate gates. No deployment, device reservation or service change.
+
+## M4d real-weight protocol
+
+Run `make nano-real-check NANO_CHECKPOINT=/absolute/private/checkpoint`
+on an isolated Linux CPU host with NumPy. Keep all nine inputs immutable
+throughout. Python validates the complete inventory before releasing any
+offsets. The C probe hashes the four mapped shards again before using them.
+The runner consumes binary traces in memory. Do not publish raw traces.
+This diagnostic uses basis inputs and a deterministic ramp, without
+tokenization, a provider or GPU execution.
+
+- Layer 0 GDP gets five distinct basis rows and a reset. Require exact
+  projected columns and BF16 output rounding against ordered FP32 dot
+  products. Compare four-tap SiLU and gated RMS against FP64 within
+  half a BF16 spacing (relative envelope 1/256 plus 1e-12 and 1e-10
+  respectively). Isolate each rounded boundary. Propagate the independent
+  affine FP64 recurrence across steps using observed convolution values.
+  Every state entry must agree within 2e-6 absolute.
+- Layer 5 gets a 17-value repeating ramp at the normalized shortcut input.
+  Gate and latent projection must match ordered FP32 sums. Compare picks
+  against FP64 with score bias, report the tenth/eleventh margin, require
+  exact order and at most 2e-7 absolute weight error. All 768 outputs
+  of each expert and their sum use the prior 2e-6 absolute or relative
+  gate against FP64, including independently unpacked MXFP4 weights.
+- The layer 5 sparse diagnostic takes 2049 basis inputs at the projection
+  boundaries. Require exact equality after conversion of actual BF16
+  columns using their F32 scales and after reading unscaled BF16 columns.
+  Check all 2048 IDs against a stable sort of ordered FP32 scores and
+  separately report FP64 overlap. Compare all 4096 MQA outputs against
+  FP64 with the existing 5e-5 absolute bound. This isolates the operator
+  from indexer LayerNorm, activation casts and cache encoding.
+- src/cpu/mxfp8_encode.c implements the weight conversion described by
+  Mistral model.py:133–182 and spark kernels_fp8.cuh:1218–1245.
+  Reject nonpositive, subnormal and non-power-of-two scales. Use nearest
+  even and finite E4M3FN saturation. The standalone mxfp8-pack-check
+  compares every finite BF16 encoding at unit scale with a codebook
+  midpoint search, then exercises all normal scale exponents.

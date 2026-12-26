@@ -159,6 +159,52 @@ def experts(read, trace):
     trace.check('expert.sum', trace.take(768), total, 2e-6*np.maximum(1, abs(total)))
 
 
+def fp8(values, scales):
+    # Independent nearest-neighbour search over the finite E4M3FN codebook.
+    mantissa, _ = np.frexp(scales)
+    if np.any(mantissa != 0.5):
+        raise ValueError('invalid scale')
+    codes = np.arange(127)
+    grid = np.where(codes < 8, codes/512, (1+(codes % 8)/8)*np.exp2(codes//8-7))
+    midpoints = (grid[1:]+grid[:-1])/2
+    raw = abs(values/scales)
+    left = np.searchsorted(midpoints, raw)
+    right = np.searchsorted(midpoints, raw, side='right')
+    return np.copysign(grid[np.where(left % 2, right, left)]*scales, values)
+
+
+def sparse(read, trace):
+    def columns(name, count=1, scaled=True):
+        base = 'layers.5.attention.'+name
+        first = 2048 if count == 1 else 0
+        data = read(base+'.weight')[:, first:first+count]
+        if scaled:
+            scale = read(base+'.qscale_weight')[:, np.arange(first, first+count)//32]
+            data = fp8(data, scale)
+        trace.check('dsa.'+name, trace.take(*data.T.shape), data.T)
+        return data.T
+
+    keys = columns('wk', 2049)
+    values = columns('wv', 2049)
+    index_keys = columns('indexer.wk', 2049, False)
+    q = columns('wq').reshape(16, 256)
+    iq = columns('indexer.wq_b').reshape(4, 128)
+    coeff = columns('indexer.weights_proj', scaled=False).ravel()
+    # Test ordered FP32 decisions, reporting FP64 disagreements separately.
+    dots = np.cumsum(index_keys[:, None, :]*iq, axis=-1, dtype=np.float32)[:, :, -1]
+    terms = np.maximum(0, dots)*coeff.astype(np.float32)
+    scores = np.cumsum(terms, axis=1, dtype=np.float32)[:, -1]/np.sqrt(np.float32(512))
+    ids = np.argsort(-scores, kind='stable')[:2048]
+    trace.check('dsa.ids', trace.take(2048, dtype='=u4'), ids)
+    ref = np.maximum(0, index_keys @ iq.T) @ coeff
+    ref_ids = np.argsort(-ref, kind='stable')[:2048]
+    print('FP64 index overlap', len(set(ids) & set(ref_ids)), 'ordered', int((ids == ref_ids).sum()))
+    logits = q @ keys[ids].T/16
+    mass = np.exp(logits-logits.max(axis=1, keepdims=True))
+    expected = (mass/mass.sum(axis=1, keepdims=True)) @ values[ids]
+    trace.check('dsa.output', trace.take(16, 256), expected, 5e-5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('driver', type=Path)
@@ -168,6 +214,7 @@ def main():
     trace = Trace(subprocess.check_output([args.driver.resolve(), args.checkpoint]))
     gdp(read, trace)
     experts(read, trace)
+    sparse(read, trace)
     trace.finish()
 
 
