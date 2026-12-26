@@ -43,3 +43,14 @@ class Prompts(unittest.TestCase):
         self.assertEqual(report['generated'], 90)
         self.assertAlmostEqual(report['total']['vs_original_pct']['candidate'][1], 200)
         self.assertEqual(report['decode']['vs_default_pct']['control2'], [-50]*3)
+
+    def test_follow_up(self):
+        import http_transfer as follow
+        self.assertEqual(len(set(follow.cases())), 72)
+        images = set()
+        for task in study.TASKS:
+            for alternate in (False, True):
+                cases = [follow.study.scene(task, i, alternate=alternate) for i in range(6)]
+                images.update(url for url, _ in cases)
+                self.assertEqual(sorted(Counter(a for _, a in cases).values()), [2, 2, 2])
+        self.assertEqual(len(images), 36)

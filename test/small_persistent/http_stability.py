@@ -15,9 +15,11 @@ QUESTIONS = {
 }
 
 
-def scene(task, i):
+def scene(task, i, *, alternate=False):
     require(task in TASKS and 0 <= i < 6, 'invalid scene')
     colors = holdout.CHARTS[i]
+    if alternate:
+        colors = colors[::-1]
     if task == 'position':
         shapes = [('circle', color) for color in colors]
         answer = colors[0]
@@ -28,10 +30,12 @@ def scene(task, i):
         answer = ('two', 'three', 'four')[i % 3]
         shapes = [('circle', colors[2])]*(2+i % 3)
     radius = (195 if task == 'shape' else 105) + 3*i
+    if alternate:
+        radius -= 32
     pixels = bytearray()
     for y in range(640):
         line = bytearray(b'\xff'*(1280*3))
-        dy = y-320
+        dy = y-(320 if not alternate else 250+26*i)
         if abs(dy) <= radius:
             for j, (kind, color) in enumerate(shapes):
                 x = (2*j+1)*640//len(shapes)

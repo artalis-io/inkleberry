@@ -52,6 +52,14 @@ def sequence():
         yield case[2]+'_'+case[3], key(*case), 16
 
 
+def request(count, image, prompt, context):
+    if context == 'direct':
+        return body([dict(type='image_url', image_url=dict(url=image)),
+                     dict(type='text', text=prompt)])
+    require(context == 'padded', 'unknown context')
+    return holdout.padded(count, 1024, 'Ignore the records. '+prompt, image=image)
+
+
 def fixtures(count):
     requests, expected = {}, {}
     for task in TASKS:
@@ -60,12 +68,7 @@ def fixtures(count):
             for context, style in ARMS:
                 name = key(task, i, context, style)
                 prompt = question(task, style)
-                if context == 'direct':
-                    requests[name] = body([dict(type='image_url', image_url=dict(url=image)),
-                                           dict(type='text', text=prompt)])
-                else:
-                    requests[name] = holdout.padded(count, 1024, 'Ignore the records. '+prompt,
-                                                    image=image)
+                requests[name] = request(count, image, prompt, context)
                 expected[name] = answer
     return requests, expected
 
