@@ -231,6 +231,7 @@
     "src/cpu/nemochonk/mixer.c",
     "test/nano_mixer.c",
     "test/nano_mixer.py",
+    "test/nano_admission.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
