@@ -22,3 +22,32 @@ ifn_status ifn_cpu_decode_mxfp4(const uint8_t input[IFN_MXFP4_BLOCK_BYTES], uint
     memcpy(out, block, sizeof block);
     return IFN_OK;
 }
+
+ifn_status ifn_cpu_mxfp4_linear(const uint8_t *weights, size_t bytes, const uint8_t *scales,
+                                size_t scale_bytes, const float *input, size_t cols, float *out,
+                                size_t rows) {
+    if (!weights || !scales || !input || !out || !cols || !rows || cols % IFN_MXFP4_BLOCK_VALUES)
+        return IFN_INVALID_ARGUMENT;
+    if (rows > SIZE_MAX / cols || cols > SIZE_MAX / sizeof *input || rows > SIZE_MAX / sizeof *out)
+        return IFN_LIMIT;
+    size_t blocks = cols / IFN_MXFP4_BLOCK_VALUES;
+    if (scale_bytes != rows * blocks || bytes != scale_bytes * IFN_MXFP4_BLOCK_BYTES)
+        return IFN_FORMAT;
+    for (size_t r = 0; r < rows; r++) {
+        float sum = 0;
+        for (size_t b = 0; b < blocks; b++) {
+            float decoded[IFN_MXFP4_BLOCK_VALUES];
+            size_t i = r * blocks + b;
+            ifn_status status =
+                ifn_cpu_decode_mxfp4(weights + i * IFN_MXFP4_BLOCK_BYTES, scales[i], decoded);
+            if (status)
+                return status;
+            for (size_t j = 0; j < IFN_MXFP4_BLOCK_VALUES; j++)
+                sum += decoded[j] * input[b * IFN_MXFP4_BLOCK_VALUES + j];
+        }
+        if (!isfinite(sum))
+            return IFN_FORMAT;
+        out[r] = sum;
+    }
+    return IFN_OK;
+}

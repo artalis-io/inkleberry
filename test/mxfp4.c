@@ -37,5 +37,14 @@ int main(void) {
     for (unsigned i = 0; i < 16; ++i)
         if (actual[2 * i] != ifn_value(i, 127) || actual[2 * i + 1] != 0)
             return 1;
+    uint8_t scales[2] = {127, 128};
+    float x[32] = {0};
+    x[2] = 1;
+    if (ifn_cpu_mxfp4_linear(packed, 16, scales, 1, x, 32, actual, 1) || actual[0] != 0.5f ||
+        ifn_cpu_mxfp4_linear(packed, 16, scales + 1, 1, x, 32, actual, 1) || actual[0] != 1 ||
+        ifn_cpu_mxfp4_linear(packed, 16, scales, 2, x, 32, actual, 1) != IFN_FORMAT ||
+        ifn_cpu_mxfp4_linear(packed, 16, scales, 1, x, 16, actual, 1) != IFN_INVALID_ARGUMENT ||
+        ifn_cpu_mxfp4_linear(packed, 16, scales, 1, x, 32, actual, SIZE_MAX) != IFN_LIMIT)
+        return 1;
     return 0;
 }
