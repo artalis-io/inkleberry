@@ -1,6 +1,6 @@
 # Mini release checklist
 
-Use the [v0.5.0 notes](release-notes-v050.md), [qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.5.0/qualification.json)
+Use the [v0.6.0 notes](release-notes-v060.md), [qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.6.0/qualification.json)
 and [evidence matrix](release-readiness.md) for the published Mini packages.
 For a new revision, record fresh hashes and verify both HTTP protocols.
 Publishing a release does not install it or authorize deployment.

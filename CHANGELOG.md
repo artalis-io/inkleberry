@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.0
+
+- Separate provider state, checkpoint storage and image preparation while retaining inference ABI major 1.
+- Add CPU reference inference and experimental Small text and singleton vision builds in the repository.
+- Update Keel to 3.6.9 and rebuild its archive when the backend changes.
+- Allow the serving adapter to set the Messages sampling ceiling.
+
+See [release notes](docs/release-notes-v060.md).
+
 ## v0.5.0 — 12 December 2026
 
 - Add Anthropic Messages and token counting alongside the OpenAI API.

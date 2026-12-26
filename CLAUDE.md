@@ -7,7 +7,7 @@ canonical headers and build rules before editing.
 ## Choose the model first
 
 The [source-built server](README.md#switch-models-at-startup) loads one
-provider per process. Mini ships in v0.5.0. Small is available as an
+provider per process. Mini ships in v0.6.0. Small is available as an
 experimental source build. Change models by draining, reclaiming GPU
 resources and restarting with the matching checkpoint, provider and
 profile. An HTTP request cannot switch weights.
@@ -87,7 +87,7 @@ Record the exact revision, checkpoint, numerical profile, platform and
 package. Check the [readiness matrix](docs/release-readiness.md) for
 dated results and open limits. Keep [Small text gateway evidence](docs/performance/small-decode/provider-gateway.md)
 separate from [singleton vision](docs/design/small-vision-contract.md)
-and [Mini package checks](docs/release-notes-v050.md).
+and [Mini package checks](docs/release-notes-v060.md).
 
 Run relevant checks from AGENTS.md, including installed C/C++ consumers when
 changing public contracts. Host tests and compiler checks cover their stated

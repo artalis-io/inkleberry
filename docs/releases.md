@@ -64,7 +64,7 @@ recorded in [the dated candidate report](validation/rtx-release-candidate-2026-1
 
 ## Publication scope
 
-The [v0.5.0 notes](release-notes-v050.md), [changelog](../CHANGELOG.md) and
+The [v0.6.0 notes](release-notes-v060.md), [changelog](../CHANGELOG.md) and
 [qualification matrix](release-readiness.md) distinguish current build/package
 checks from older native receipts. Publication includes real source, embedding,
 Linux host and CUDA/serving artifacts where built. A CUDA archive's successful

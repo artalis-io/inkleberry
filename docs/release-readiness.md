@@ -1,6 +1,6 @@
 # Release readiness and qualification matrix
 
-Reviewed 25 December 2026. Match the revision, artifacts, platform,
+Reviewed 26 December 2026. Match the revision, artifacts, platform,
 checkpoint and execution profile to the linked results. A build check
 establishes packaging and linkage. Native output, latency and recovery
 each require their own measurements.
@@ -9,6 +9,7 @@ each require their own measurements.
 
 | Configuration | Evidence and limits |
 | --- | --- |
+| Mini v0.6.0 | [Release notes](release-notes-v060.md) and [qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.6.0/qualification.json) describe available Linux targets and the exact checks for each archive. The default Linux transport uses Keel 3.6.9 and epoll. |
 | Mini v0.5.0 | [Release notes](release-notes-v050.md) and [qualification asset](https://github.com/artalis-io/inkleberry/releases/download/v0.5.0/qualification.json) cover the Linux packages. The release includes Messages and Chat Completions. The [source tree transport](serving-transport.md) has since advanced to Keel 3.6.9. |
 | Mini text | Default latency AR. Use the dated RTX batching and endurance results below for the corresponding profiles. Windows/Ampere remains experimental. |
 | Mini images | [Native 4K screenshots](serving-vision.md#native-4k-uhd) on RTX and GB10 use an explicit cell budget. Review [mixed-worker latency](serving-vision.md#keep-interactive-text-responsive) before sharing a worker. |
