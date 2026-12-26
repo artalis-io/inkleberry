@@ -43,8 +43,8 @@ reloaded expert weights in both prefill and decode on the pilot GPUs.
 [Retention measurements](design/small-vision-contract.md#s-v6-expert-retention)
 also show how the preceding text or image prompt affects the next request.
 Keep the standard vision build for the pilot. The
-[four-use experiment](design/small-vision-retention.md#s-v15-results)
-improved paired timings but remains diagnostic.
+[four-use experiment](design/small-vision-retention.md#s-v20-photo-answer-budget)
+ended with mixed timing results. The policy remains diagnostic.
 
 For Small image requests, validate the entire returned content when
 an application requires an exact answer. The adapter concatenates

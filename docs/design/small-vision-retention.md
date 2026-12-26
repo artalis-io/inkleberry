@@ -14,11 +14,12 @@ native testing based on offline transfer estimates.
 full-window decode cost. [S-V16](#s-v16-mixed-workload-and-answer-quality)
 found shared answer-format failures. [S-V17](#s-v17-image-answer-channels)
 traced the extra content to ordinary model text sections.
-[S-V18](#s-v18-prompt-comparison) passed three synthetic tasks with
-task-specific prompts. [S-V19](#s-v19-results) found identical failures
-on padded photo prompts across both policies. Four uses remains diagnostic.
-[S-V18](#s-v18-task-specific-follow-up) passed the strict gate with
-task-specific questions on two sets of synthetic images.
+[S-V18](#s-v18-task-specific-follow-up) passed three synthetic tasks
+with task-specific prompts. [S-V19](#s-v19-results) found identical
+failures on padded photo prompts across both policies.
+[S-V20](#s-v20-photo-answer-budget) recovered ten answers but missed
+the direct timing and strict answer gates. The experiment is closed.
+Four uses remains diagnostic.
 
 ## S-V7 question and decision rule
 
@@ -1429,3 +1430,74 @@ text and completed wrong labels.
 | --- | --- |
 | Shared `inputs.json` | `2668a57682b280e0b88023208ebfc70f9f0c91f11a11a79a261af8fa82604518` |
 | `photos.json` | `c354a56574650debdca532f2ea7253a18bfc3befdfd27ceacb245ba15abaec83` |
+
+## S-V20 photo answer budget
+
+Repeat the [S-V19 schedule](#matched-transitions) with the same binaries,
+images, questions and text requests. Raise only the photo output limit
+from 16 to 256 greedy tokens. Use the same exclusive reservation and
+watchdog. Keep the S-V19 evidence directory intact and use a fresh OUT.
+
+```sh
+umask 077
+export INKLEBERRY_TEST_PHOTOS="$SV19/rgb"
+bash test/small_persistent/qualify-vision.sh "$CONTROL" "$OUT/photos" \
+    --four-photo-budget "$SERVER" "$FOUR" || exit 1
+python3 -B test/small_persistent/photos_report.py "$OUT/photos" \
+    "$INKLEBERRY_TEST_PHOTOS" "$SV19" >"$OUT/photos.json"
+```
+
+The reporter verifies the S-V19 report and input digests and provider
+identities. It compares tokens and selected expert sets through the
+original cutoff or EOS, including every text replay. It checks all three
+new workers through the full generation. A correct answer requires EOS
+and the exact label across the entire returned content after trimming
+and lowercasing. The report distinguishes a missing EOS, an incorrect
+listed label and other text. Any miss still produces a nonzero exit
+after the report is written.
+
+### S-V20 results and decision
+
+On 2026-12-26 all three fresh workers completed 242 requests each on
+the same two GPUs on `rtx-85b4` as S-V19. All original prefixes matched.
+The three workers agreed on choices, tokens and expert sets across
+13,635 forward calls each. Both controls reproduced cache residency.
+
+| Input | Exact at 16 | Exact at 256 | Still limited | Other text | Wrong label |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct | 60/60 | 60/60 | 0 | 0 | 0 |
+| Padded | 47/60 | 57/60 | 1 | 1 | 1 |
+
+Ten of the twelve previously truncated answers passed at 59–155 tokens.
+One gas pump response used all 256 tokens without EOS. One tench
+response completed after 119 tokens with two ordinary text sections.
+Another tench still returned “chainsaw” after six tokens. The strict
+reporter returned failure as intended. No previously correct case failed.
+
+Each time below is the four-use median in ms. Changes are medians of
+60 paired percentage changes against the first and second defaults.
+Negative changes mean faster execution. All failures are included.
+
+| Phase | Direct ms | Direct change vs 1 / 2 | Padded ms | Padded change vs 1 / 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Image prefill | 4439.57 | −2.77% / +1.22% | 6327.91 | −2.56% / +1.42% |
+| Image decode | 233.08 | −1.13% / −0.22% | 260.91 | −4.36% / −5.33% |
+| Follow-up prefill | 1499.89 | −6.80% / −3.72% | 1582.59 | −16.39% / −13.16% |
+| Follow-up decode | 3344.82 | −0.71% / +1.79% | 3367.67 | −1.19% / +0.54% |
+| **Pair** | **9530.29** | **−2.96% / +0.04%** | **11587.54** | **−3.95% / −1.10%** |
+
+The largest phase slowdown was 1.79%, within the roughly 3% limit.
+Direct pairs effectively tied the second control, missing the requirement
+to improve against both. Padded pairs improved against both. Peak sampled
+GPU memory stayed at 93,482 and 93,250 MiB. No worker swapped. Both
+devices returned to idle at 2 and 26 MiB with no compute processes.
+Service state was unchanged.
+
+**Close the retention experiment and keep the standard build.** The
+direct speed gain did not replicate consistently. The remaining answer
+failures were identical across policies. Applications requiring a single
+label must still validate the full response. A larger budget alone cannot
+correct a completed wrong label.
+
+The external S-V20 `photos.json` SHA-256 is
+`2ee4703745ad8c1f3173eabef04b826b1c120b92f93cfec802ac6800d25f07e0`.

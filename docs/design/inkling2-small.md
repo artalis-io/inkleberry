@@ -7049,3 +7049,11 @@ Twelve responses ran out of tokens and one gave the wrong label.
 Four uses reduced median paired forward time by 1.06–2.27% directly
 and 2.63–3.85% with padding. Keep the default while investigating the
 shared failures.
+
+## S-V20 retention decision
+
+[Increasing the photo output limit to 256](small-vision-retention.md#s-v20-photo-answer-budget)
+recovered ten padded answers. Both policies scored 60/60 direct and
+57/60 padded. Four uses improved padded pair time against both controls
+but effectively tied the second direct control. Close the experiment
+with the standard cache policy unchanged.
