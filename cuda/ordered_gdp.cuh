@@ -35,15 +35,41 @@ static __global__ void ifn_gdp_convolve(const ifn_gdp_coefficients *w, const ifn
     result->conv[i] = ifn_gdp_round(sum * ifn_gdp_sigmoid(sum));
 }
 
-static __device__ float ifn_gdp_dot(const float *a, const float *b) {
-    float sum = 0;
+/* Only the diagnostic image widens local arithmetic. Both images store
+ * the recurrent state in the original FP32 banks after the three writes. */
+#ifdef IFN_GDP_WIDE_CONTROL
+using ifn_gdp_acc = double;
+#else
+using ifn_gdp_acc = float;
+#endif
+
+static __device__ ifn_gdp_acc ifn_gdp_gate(float x) {
+    if constexpr (sizeof(ifn_gdp_acc) == sizeof(float))
+        return ifn_gdp_sigmoid(x);
+    double e = exp(-fabs((double)x));
+    return (x < 0 ? e : 1.0) / (1 + e);
+}
+
+static __device__ ifn_gdp_acc ifn_gdp_decay(float decay, float bias, float a) {
+    if constexpr (sizeof(ifn_gdp_acc) == sizeof(float)) {
+        float d = decay + bias;
+        return ifn_ordered_exp(
+            -ifn_ordered_exp(a) *
+            (fmaxf(d, 0) + __double2float_rn(log1p((double)ifn_ordered_exp(-fabsf(d))))));
+    }
+    double d = (double)decay + bias;
+    return exp(-exp((double)a) * (fmax(d, 0.) + log1p(exp(-fabs(d)))));
+}
+
+template <class T> static __device__ ifn_gdp_acc ifn_gdp_dot(const T *a, const T *b) {
+    ifn_gdp_acc sum = 0;
     for (unsigned i = 0; i < 128; i++)
-        sum += a[i] * b[i];
+        sum += (ifn_gdp_acc)a[i] * b[i];
     return sum;
 }
 
-static __device__ void ifn_gdp_unit(const float *src, float *dst) {
-    float inv = 1 / sqrtf(ifn_gdp_dot(src, src) + 1e-6f);
+static __device__ void ifn_gdp_unit(const float *src, ifn_gdp_acc *dst) {
+    ifn_gdp_acc inv = 1 / sqrt(ifn_gdp_dot(src, src) + ifn_gdp_acc(1e-6));
     for (unsigned i = 0; i < 128; i++)
         dst[i] = src[i] * inv;
 }
@@ -52,38 +78,44 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
                                       const ifn_gdp_state *current, ifn_gdp_state *next,
                                       ifn_gdp_result *result) {
     unsigned h = blockIdx.x, r = threadIdx.x;
-    __shared__ float q[128], k[3][128], beta[3], decay, u[64], inv;
+    __shared__ ifn_gdp_acc q[128], k[3][128], beta[3], decay, u[64], inv;
     if (r == 0) {
-        float d = x->decay[h] + w->bias[h];
-        decay = ifn_ordered_exp(
-            -ifn_ordered_exp(w->a_log[h]) *
-            (fmaxf(d, 0) + __double2float_rn(log1p((double)ifn_ordered_exp(-fabsf(d))))));
+        decay = ifn_gdp_decay(x->decay[h], w->bias[h], w->a_log[h]);
         ifn_gdp_unit(result->conv + 128 * h, q);
     }
     if (r < 3) {
         unsigned group = 3 * h + r;
         ifn_gdp_unit(result->conv + 3072 + 128 * group, k[r]);
-        beta[r] = ifn_gdp_sigmoid(x->beta[group]);
+        beta[r] = ifn_gdp_gate(x->beta[group]);
     }
     __syncthreads();
+#ifdef IFN_GDP_WIDE_CONTROL
+    double row[128];
+#else
     float *row = next->state[h][r];
+#endif
     for (unsigned i = 0; i < 128; i++)
         row[i] = decay * current->state[h][r][i];
     for (unsigned j = 0; j < 3; j++) {
         float target = result->conv[12288 + (3 * h + j) * 64 + r];
-        float diff = beta[j] * (target - ifn_gdp_dot(row, k[j]));
+        ifn_gdp_acc diff = beta[j] * (target - ifn_gdp_dot(row, k[j]));
         for (unsigned i = 0; i < 128; i++)
             row[i] += k[j][i] * diff;
     }
+#ifdef IFN_GDP_WIDE_CONTROL
+    for (unsigned i = 0; i < 128; i++)
+        next->state[h][r][i] = (float)row[i];
+#endif
     unsigned index = 64 * h + r;
     float gate = x->gate[index];
-    u[r] = ifn_gdp_round(ifn_gdp_dot(row, q) / sqrtf(128.0f)) * (gate * ifn_gdp_sigmoid(gate));
+    u[r] =
+        ifn_gdp_round(ifn_gdp_dot(row, q) / sqrt(ifn_gdp_acc(128))) * (gate * ifn_gdp_gate(gate));
     __syncthreads();
     if (r == 0) {
-        float sum = 0;
+        ifn_gdp_acc sum = 0;
         for (unsigned i = 0; i < 64; i++)
             sum += u[i] * u[i];
-        inv = 1 / sqrtf(sum / 64 + 1e-5f);
+        inv = 1 / sqrt(sum / 64 + ifn_gdp_acc(1e-5));
     }
     __syncthreads();
     result->output[index] = ifn_gdp_round(u[r] * inv * w->gain[index]);
