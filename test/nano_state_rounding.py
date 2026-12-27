@@ -13,6 +13,25 @@ def dec(value):
     return value if isinstance(value, Decimal) else Decimal.from_float(float(value))
 
 
+def nearest_bf16(value):
+    """Round a finite Decimal readout once, including ties and subnormals."""
+    n, d = value.copy_abs().as_integer_ratio()
+    if not n:
+        return float(value)
+    exponent = n.bit_length() - d.bit_length()
+    if n << max(-exponent, 0) < d << max(exponent, 0):
+        exponent -= 1
+    # Seven fractional bits. The smallest subnormal has weight 2**-133.
+    shift = max(exponent, -126) - 7
+    unit = d << max(shift, 0)
+    q, remainder = divmod(n << max(-shift, 0), unit)
+    if remainder*2 > unit or (remainder*2 == unit and q & 1):
+        q += 1
+    if shift > 120 or (shift == 120 and q == 256):
+        raise ValueError('readout outside BF16')
+    return (-q if value.is_signed() else q)*2.0**shift
+
+
 def nearest(value):
     # Compare distances directly. Converting through binary64 alone can
     # incorrectly round an entry just to one side of an FP32 midpoint.

@@ -15,8 +15,7 @@ import triton.language as tl
 from nano_compare_device import PATTERN
 from nano_connected import bf, ordered, reader
 from nano_profile_delta import capture
-from nano_state_rounding import decimal_readout, dec
-from nano_gate_rounding import bracket
+from nano_state_rounding import decimal_readout, dec, nearest_bf16
 from nano_ordered import device_profile, dot, ordered_read, tree128
 
 
@@ -72,18 +71,10 @@ def adjudicate(steps, native, other, pos, layer):
         if abs(hi-lo) > dec(1e-50):
             raise ValueError('unstable decimal read')
         a, b = native[i], other[i]
-        try:
-            left, right = bracket(a, b)
-        except ValueError:
-            verdict = 'nonadjacent'
-        else:
-            midpoint = (left+right)/2
-            if hi < left-(right-left)/2 or hi > right+(right-left)/2:
-                verdict = 'outside'
-            elif hi == midpoint:
-                verdict = 'tie'
-            else:
-                verdict = 'native' if abs(hi-dec(a)) < abs(hi-dec(b)) else 'fallback'
+        rounded = nearest_bf16(hi)
+        if nearest_bf16(lo) != rounded:
+            raise ValueError('decimal precisions disagree on BF16 rounding')
+        verdict = 'native' if rounded == a else 'fallback' if rounded == b else 'neither'
         print('decimal', pos, layer, i, float(a), float(b), float(hi), verdict, flush=True)
 
 

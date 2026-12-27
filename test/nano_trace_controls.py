@@ -14,7 +14,7 @@ from nano_connected import norm, pairwise_norm
 from nano_gate_intervention import first_gate
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
-from nano_state_rounding import decimal_readout, evolve, nearest
+from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16
 from nano_profile_delta import route
 from nano_ordered import dot, tree128
 from nano_logits import block_deltas, describe, rows
@@ -33,6 +33,16 @@ class CaptureControls(unittest.TestCase):
         np.testing.assert_array_equal(tree128(a, b), [3, 3])
         with self.assertRaises(ValueError):
             tree128(a[:, :64], b[:64])
+
+    def test_decimal_bf16(self):
+        for value, expected in [('0.998046875', 1), ('0.99804687499999999999', 255/256),
+                                ('1.00390625', 1), ('1.00390625000000000001', 129/128),
+                                ('-1.01171875', -130/128)]:
+            self.assertEqual(nearest_bf16(Decimal(value)), expected)
+        self.assertEqual(nearest_bf16(Decimal.from_float(2.0**-134)), 0)
+        self.assertEqual(nearest_bf16(Decimal.from_float(3*2.0**-134)), 2.0**-132)
+        with self.assertRaises(ValueError):
+            nearest_bf16(Decimal(2**128))
 
     def test_decimal_readout(self):
         conv = np.zeros(16896)
