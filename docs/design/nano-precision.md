@@ -381,3 +381,44 @@ decoder. Both guarded launches released GPU 0 and left services unchanged.
 At 4e3b474 the ordinary and wide lanes, executor and chat linked on
 x86-64 with CUDA 13.5. Each executable contained ten sm_121a device
 images verified by cuobjdump. GB10 execution remains pending.
+
+### Mistral fallback recurrence
+
+At bfedddf on core-1 the same guarded PyTorch and Triton environment
+also executed the Mistral fallback recurrence with FP32 state and the
+official grouped RMS kernel. Supply the pinned fork's NVIDIA `gdp.py`
+and [FLA operators](https://github.com/mistral/Mistral5-NemoChonk-Preview/tree/16916ca8d880553d3fa46e40715654c1b6d2f2c3/vllm/third_party/flash_linear_attention/ops)
+`fused_recurrent.py` and `layernorm_guard.py` together in a private
+directory. Preserve the upstream notices on these external files,
+including vLLM's Apache-2.0 and the retained MIT attribution to Songlin
+Yang and Yu Zhang. No source was vendored. The test verifies file
+digests and loads just the reviewed functions. It binds the default
+`tl.exp` from `op.py`, with fast ops disabled.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_mistral_gdp.py "$ROOT" "$MISTRAL_OPS" "$ORDERED" "$WIDE"
+```
+
+The test holds each trace's convolution input to the recurrence fixed.
+It reconstructs gate and decay projections with the ordered NumPy
+profile. The Mistral functions expand the three updates, apply decay
+once and read on the last update. For every GDP mixer, slot one evolves
+for all five positions and slot zero must remain empty. This tests the
+FLA fallback explicitly, independent of automatic backend selection.
+It does not execute the FlashInfer Cake kernel, an official full-model
+prefill or the packed expert backend.
+
+| Inputs | Max state error | Mean state error | Entries above 2e−6 | Unequal gated values | Max gated error |
+|---|---:|---:|---:|---:|---:|
+| Ordered |1.907349e−6|7.90517e−10|0 / 31457280|47 / 245760|0.00390625|
+| Wide |1.430511e−6|4.93587e−10|0 / 31457280|27 / 245760|0.001953125|
+
+The exact differential **failed**. At the position zero, sublayer 38
+boundary the official fallback produced −0.181640625 for channel 43
+on both input sets. This agrees with wide there, whereas the NeMo CPU
+loop agrees with ordered. The Mistral residual writer separately agrees
+with ordered at the R-only split at 52. Different rounding decisions
+at different boundaries make either wholesale promotion unjustified.
+The GPU process exited, both cards returned to idle and service state
+was unchanged.
