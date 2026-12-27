@@ -110,18 +110,18 @@ def compare(read, ops, trace):
             new = torch.empty_like(streams)
             logit = param(base+'reader.read_logit', index)
             gain = param(branch+'_norm.weight', index, torch.bfloat16)
+            # Read captured streams before any branch write. Compare
+            # independently of the fused writer below.
+            ops['_fused_wide_read_rms_norm_kernel'][(1,)](
+                streams, logit, gain, out, streams, streams, logit, gain, out, streams, streams,
+                update, update, logit, logit, new, 1, 9216, 3072, 3072, 3072, 0,
+                1e-5, 1e-5, 0.1, NUM_STREAMS=3, HIDDEN_SIZE=3072, BLOCK_SIZE=4096,
+                STORE_NORMED=True, QUANTIZE=False, READ2=False, STORE_NORMED2=False,
+                QUANTIZE2=False, WRITE=False, EXTRA_UPDATE=False, launch_pdl=False,
+                num_warps=16, enable_fp_fusion=False)
+            actual = host(out)
+            record('feed read' if feed else 'read', actual, x['feed' if feed else 'input'])
             if not feed:
-                # Read captured streams before any branch write. Compare
-                # independently of the fused writer below.
-                ops['_fused_wide_read_rms_norm_kernel'][(1,)](
-                    streams, logit, gain, out, streams, streams, logit, gain, out, streams, streams,
-                    update, update, logit, logit, new, 1, 9216, 3072, 3072, 3072, 0,
-                    1e-5, 1e-5, 0.1, NUM_STREAMS=3, HIDDEN_SIZE=3072, BLOCK_SIZE=4096,
-                    STORE_NORMED=True, QUANTIZE=False, READ2=False, STORE_NORMED2=False,
-                    QUANTIZE2=False, WRITE=False, EXTRA_UPDATE=False, launch_pdl=False,
-                    num_warps=16, enable_fp_fusion=False)
-                actual = host(out)
-                record('read', actual, x['input'])
                 # Change only the order of the FP32 sum, keeping the
                 # captured residuals, BF16 mix, sqrt and products fixed.
                 mixed = mix(host(streams).reshape(3, 3072).astype(np.float64),

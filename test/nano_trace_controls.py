@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from nano_connected import norm, pairwise_norm
+from nano_mistral_ops import packed_sum
 from nano_state_rounding import evolve, nearest
 from nano_profile_delta import route
 from nano_logits import describe, rows
@@ -19,6 +21,21 @@ from nano_trace_summary import summarize
 
 
 class CaptureControls(unittest.TestCase):
+    def test_residual_reductions(self):
+        # Each small square is half an ulp at one. Serial ties round
+        # back to one while the complete tree retains the other pairs.
+        x = np.full(768, 2.**-12)
+        x[0] = 1.
+        gain = np.full(768, 244./128)
+        self.assertEqual(norm(x, gain)[0], 52.75)
+        self.assertEqual(pairwise_norm(x, gain)[0], 52.5)
+        # Exact squares at both ends of vector, warp and tile boundaries.
+        row = np.zeros(3072)
+        row[[0, 1, 7, 8, 255, 256, 2047, 2048, 3071]] = np.arange(1, 10)
+        self.assertEqual(packed_sum(row), 285.)
+        with self.assertRaises(ValueError):
+            packed_sum(row[:-1])
+
     def test_decisions_and_arithmetic(self):
         offsets = {}
         size = 0
