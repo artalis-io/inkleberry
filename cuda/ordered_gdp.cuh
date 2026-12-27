@@ -73,8 +73,11 @@ static __device__ ifn_gdp_acc ifn_gdp_decay(float decay, float bias, float a) {
     return exp(-exp((double)a) * (fmax(d, 0.) + log1p(exp(-fabs(d)))));
 }
 
-template <class T> static __device__ ifn_gdp_acc ifn_gdp_dot(const T *a, const T *b) {
-#ifdef IFN_GDP_TREE_CONTROL
+#if defined(IFN_GDP_TREE_CONTROL) || defined(IFN_GDP_KEY_TREE_CONTROL)
+#ifdef IFN_GDP_WIDE_CONTROL
+#error "GDP tree controls require FP32 contractions"
+#endif
+static __device__ float ifn_gdp_tree(const float *a, const float *b) {
     // Isolate summation order for 128-wide FP32 contractions. Four
     // consecutive elements per partial, even and odd pairs first.
     float partial[32];
@@ -90,6 +93,12 @@ template <class T> static __device__ ifn_gdp_acc ifn_gdp_dot(const T *a, const T
         for (unsigned i = 0; i < stride; ++i)
             partial[i] += partial[i + stride];
     return partial[0];
+}
+#endif
+
+template <class T> static __device__ ifn_gdp_acc ifn_gdp_dot(const T *a, const T *b) {
+#ifdef IFN_GDP_TREE_CONTROL
+    return ifn_gdp_tree(a, b);
 #else
     ifn_gdp_acc sum = 0;
     for (unsigned i = 0; i < 128; i++)
@@ -98,8 +107,13 @@ template <class T> static __device__ ifn_gdp_acc ifn_gdp_dot(const T *a, const T
 #endif
 }
 
-static __device__ void ifn_gdp_unit(const float *src, ifn_gdp_acc *dst) {
-    ifn_gdp_acc inv = 1 / sqrt(ifn_gdp_dot(src, src) + ifn_gdp_acc(1e-6));
+template <bool Key> static __device__ void ifn_gdp_unit(const float *src, ifn_gdp_acc *dst) {
+#ifdef IFN_GDP_KEY_TREE_CONTROL
+    float norm2 = Key ? ifn_gdp_tree(src, src) : ifn_gdp_dot(src, src);
+#else
+    ifn_gdp_acc norm2 = ifn_gdp_dot(src, src);
+#endif
+    ifn_gdp_acc inv = 1 / sqrt(norm2 + ifn_gdp_acc(1e-6));
     for (unsigned i = 0; i < 128; i++)
         dst[i] = src[i] * inv;
 }
@@ -111,11 +125,11 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
     __shared__ ifn_gdp_acc q[128], k[3][128], beta[3], decay, u[64], inv;
     if (r == 0) {
         decay = ifn_gdp_decay(x->decay[h], w->bias[h], w->a_log[h]);
-        ifn_gdp_unit(result->conv + 128 * h, q);
+        ifn_gdp_unit<false>(result->conv + 128 * h, q);
     }
     if (r < 3) {
         unsigned group = 3 * h + r;
-        ifn_gdp_unit(result->conv + 3072 + 128 * group, k[r]);
+        ifn_gdp_unit<true>(result->conv + 3072 + 128 * group, k[r]);
         beta[r] = ifn_gdp_gate(x->beta[group]);
     }
     __syncthreads();
