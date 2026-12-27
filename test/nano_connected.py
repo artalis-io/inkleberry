@@ -157,7 +157,7 @@ def attention(read, check, x, history, scalar):
     return scaled(read, 'attention.wo', check('attended', bf(out.ravel())))
 
 
-def routed(read, check, streams, scalar):
+def routed(read, check, streams, scalar, expert_a8=False):
     shortcut = mix(streams, read('shortcut_moe_reader.read_logit'))
     x = check('shortcut', norm(shortcut, read('shortcut_moe_pre_norm.weight')))
     logits = check('logits', ordered(read('gate.weight'), x))
@@ -173,12 +173,16 @@ def routed(read, check, streams, scalar):
     else:
         weights = check('weights', 3.16*scores[ids]/scores[ids].sum(), 2e-7)
     latent = check('latent', bf(ordered(read('routed_expert_down_proj.weight'), x)))
+    if expert_a8:
+        latent = dynamic(latent)
     outputs = []
     for i in ids:
         base = f'experts.{i}.'
         first = bf(ordered(mxfp4(read, base+'w1'), latent))
         hidden = (scalar.activate(first, routed=True) if scalar else
                   bf(np.maximum(bf(16*np.tanh(first/16)), 0)**2))
+        if expert_a8:
+            hidden = dynamic(hidden)
         outputs.append(bf(ordered(mxfp4(read, base+'w2'), hidden)))
     individual = check('individual', np.stack(outputs))
     total = check('sum', bf(ordered(individual.T, weights)))
@@ -192,7 +196,7 @@ class History(list):
         self.state = np.zeros((24, 64, 128))
 
 
-def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False):
+def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False, expert_a8=False):
     writer = scalar.writer if scalar and not wide else write
     histories = [History() for _ in pattern]
     tokens = (1, 42, 17, 42, 2047) if five else (1, 42)
@@ -233,7 +237,7 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
                 hidden = check('activation', activation)
                 shared = check('shared', scaled(feed, base+'w2', hidden))
                 if moe:
-                    shared = shared + routed(get, check, streams, scalar)
+                    shared = shared + routed(get, check, streams, scalar, expert_a8)
                 mixed = writer(feed, 'ffn', mixed, shared)
             streams = check('streams', mixed)
             misses = [k for k, v in trace.results.items() if k.startswith(prefix) and v['misses']]
@@ -267,10 +271,14 @@ if __name__ == '__main__':
     profiles.add_argument('--device-diagnostic', action='store_true')
     profiles.add_argument('--wide-diagnostic', action='store_true',
                           help='exact BF16 and stored FP32 comparison for the separate wide image')
+    parser.add_argument('--expert-a8', action='store_true',
+                        help='dynamic groups of 32 at both routed expert inputs')
     parser.add_argument('--free-running', action='store_true',
                         help='propagate reference outputs only, including through all tokens')
     parser.add_argument('--five', action='store_true', help='exercise four-tap eviction')
     args = parser.parse_args()
+    if args.expert_a8 and (args.scalar_diagnostic or args.wide_diagnostic or not args.trace):
+        parser.error('expert A8 requires a separate device trace and compatible profile')
     if args.free_running and not (args.scalar_diagnostic or args.device_diagnostic or args.wide_diagnostic):
         parser.error('free-running requires the rounded arithmetic profile')
     scalar = None
@@ -285,4 +293,5 @@ if __name__ == '__main__':
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
     command = [args.probe, args.root] + (['--five'] if args.five else [])
     data = args.trace.read_bytes() if args.trace else subprocess.check_output(command)
-    run(weights, pattern, Trace(data), scalar, args.free_running, args.wide_diagnostic, args.five)
+    run(weights, pattern, Trace(data), scalar, args.free_running, args.wide_diagnostic, args.five,
+        args.expert_a8)

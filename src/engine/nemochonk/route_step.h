@@ -17,6 +17,10 @@ typedef struct {
     uint16_t gate[512][3072], down[768][3072];
     float latent[768], hidden[4096], rows[10 * 768], sum[768];
     uint8_t weights[4096 * 768 / 2], scales[4096 * 768 / 32];
+#ifdef IFN_EXPERT_A8_CONTROL
+    float rounded_latent[768];
+    uint8_t activation_scales[4096 / 32];
+#endif
 } ifn_nano_route_scratch;
 
 ifn_status ifn_nano_route_step(const ifn_device_backend *, void *stream,

@@ -1384,3 +1384,10 @@ $(BUILD_DIR)/nano-wide-lane: test/nano_device_lane.c test/nano_trace_input.h $(N
 .PHONY: nano-wide-lane-check
 nano-wide-lane-check: $(BUILD_DIR)/nano-wide-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Change only the two routed expert activation conversions.
+$(BUILD_DIR)/nano-a8-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-a8-lane-check
+nano-a8-lane-check: $(BUILD_DIR)/nano-a8-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)

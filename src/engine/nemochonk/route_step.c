@@ -2,6 +2,9 @@
 #include "route_step.h"
 #include "engine/ordered/checked.h"
 #include "engine/ordered/experts.h"
+#ifdef IFN_EXPERT_A8_CONTROL
+#include "engine/ordered/scaled.h"
+#endif
 
 static ifn_status ifn_nano_expert_product(const ifn_device_backend *b, void *s,
                                           ifn_nano_route_scratch *d, const ifn_tensor_binding *w,
@@ -42,16 +45,28 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
     if (b->copy(b->context, d->down, r->down, sizeof d->down, IFN_COPY_H2D, s) ||
         ifn_checked_bf16_project(d->down, sizeof d->down, input, 3072, d->latent, 768, s))
         return IFN_GPU_ERROR;
+    const float *latent = d->latent;
+#ifdef IFN_EXPERT_A8_CONTROL
+    /* Keep the pre-conversion projection available to the observer. */
+    if (b->copy(b->context, d->rounded_latent, latent, sizeof d->latent, IFN_COPY_D2D, s) ||
+        ifn_checked_fp8_groups(d->rounded_latent, 768, 32, 0, d->activation_scales, 768 / 32, s))
+        return IFN_GPU_ERROR;
+    latent = d->rounded_latent;
+#endif
     for (unsigned j = 0; j < 10; j++) {
         if (cancel && cancel(context))
             return IFN_CANCELLED;
         ifn_nano_expert e;
         ifn_status status = ifn_nano_bind_expert(owner->shards, 4, block->layer, host->ids[j], &e);
         if (!status)
-            status =
-                ifn_nano_expert_product(b, s, d, &e.w1, &e.s1, d->latent, 768, d->hidden, 4096);
+            status = ifn_nano_expert_product(b, s, d, &e.w1, &e.s1, latent, 768, d->hidden, 4096);
         if (!status && ifn_checked_capped_square(d->hidden, 4096, 16, s))
             status = IFN_GPU_ERROR;
+#ifdef IFN_EXPERT_A8_CONTROL
+        if (!status &&
+            ifn_checked_fp8_groups(d->hidden, 4096, 32, 0, d->activation_scales, 4096 / 32, s))
+            status = IFN_GPU_ERROR;
+#endif
         if (!status)
             status = ifn_nano_expert_product(b, s, d, &e.w2, &e.s2, d->hidden, 4096,
                                              d->rows + j * 768, 768);
