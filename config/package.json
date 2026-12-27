@@ -271,6 +271,7 @@
     "src/model/nemochonk/tekken.h",
     "src/model/nemochonk/tekken.c",
     "test/nano_tekken.c",
+    "test/nano_ordered.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

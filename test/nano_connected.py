@@ -72,7 +72,7 @@ def write(read, name, streams, update):
     return bf((streams*keep[:, None]).astype(np.float32)+gain[:, None]*update)
 
 
-def recurrence(read, check, x, history):
+def recurrence(read, check, x, history, scalar):
     def weight(name):
         return read('attention.'+name)
 
@@ -103,6 +103,10 @@ def recurrence(read, check, x, history):
         transform = np.eye(128)-b*key[:, :, None]*key[:, None, :]
         state = state @ transform+b*v[:, j, :, None]*key[:, None, :]
     history.state = state
+    if scalar:
+        exact, gate = scalar.gated(conv, project, weight, history)
+        check('state', exact)
+        return bf(ordered(weight('wo.weight'), check('gated', gate)))
     check('state', state, 2e-6)
     y = bf((state @ q[:, :, None]).ravel()/np.sqrt(128))
     z = project('o_gate')
@@ -113,7 +117,7 @@ def recurrence(read, check, x, history):
     return bf(ordered(weight('wo.weight'), gated))
 
 
-def attention(read, check, x, history):
+def attention(read, check, x, history, scalar):
     idx = 'attention.indexer.'
 
     def ln(name, vector):
@@ -140,7 +144,7 @@ def attention(read, check, x, history):
     return scaled(read, 'attention.wo', check('attended', bf(out.ravel())))
 
 
-def routed(read, check, streams):
+def routed(read, check, streams, scalar):
     shortcut = mix(streams, read('shortcut_moe_reader.read_logit'))
     x = check('shortcut', norm(shortcut, read('shortcut_moe_pre_norm.weight')))
     logits = check('logits', ordered(read('gate.weight'), x))
@@ -155,7 +159,8 @@ def routed(read, check, streams):
     for i in ids:
         base = f'experts.{i}.'
         first = bf(ordered(mxfp4(read, base+'w1'), latent))
-        hidden = bf(np.maximum(bf(16*np.tanh(first/16)), 0)**2)
+        hidden = (scalar.activate(first, routed=True) if scalar else
+                  bf(np.maximum(bf(16*np.tanh(first/16)), 0)**2))
         outputs.append(bf(ordered(mxfp4(read, base+'w2'), hidden)))
     individual = check('individual', np.stack(outputs))
     total = check('sum', bf(ordered(individual.T, weights)))
@@ -169,7 +174,8 @@ class History(list):
         self.state = np.zeros((24, 64, 128))
 
 
-def run(read, pattern, trace):
+def run(read, pattern, trace, scalar=None):
+    writer = scalar.writer if scalar else write
     histories = [History() for _ in pattern]
     for pos, token in enumerate((1, 42)):
         streams = np.tile(read('tok_embeddings.weight', token), (3, 1))
@@ -188,8 +194,8 @@ def run(read, pattern, trace):
 
             x = check('input', receive(get, 'attention', streams))
             mixer = recurrence if kind == 'M' else attention
-            update = check('update', mixer(get, check, x, histories[layer]))
-            mixed = write(get, 'attention', streams, update)
+            update = check('update', mixer(get, check, x, histories[layer], scalar))
+            mixed = writer(get, 'attention', streams, update)
             following = pattern[layer+1]
             if following in '-E':
                 moe = following == 'E'
@@ -200,11 +206,13 @@ def run(read, pattern, trace):
                 y = check('feed', receive(feed, 'ffn', mixed))
                 base = 'shared_experts.' if moe else 'ffn.ffn.'
                 hidden = scaled(feed, base+'w1', y)
-                hidden = check('activation', bf(np.maximum(0, 16*np.tanh(hidden/16))**2))
+                activation = (scalar.activate(hidden) if scalar else
+                              bf(np.maximum(0, 16*np.tanh(hidden/16))**2))
+                hidden = check('activation', activation)
                 shared = check('shared', scaled(feed, base+'w2', hidden))
                 if moe:
                     shared += routed(get, check, streams)
-                mixed = write(feed, 'ffn', mixed, shared)
+                mixed = writer(feed, 'ffn', mixed, shared)
             streams = check('streams', mixed)
             misses = [k for k, v in trace.results.items() if k.startswith(prefix) and v['misses']]
             if misses:
@@ -225,8 +233,13 @@ if __name__ == '__main__':
     parser.add_argument('probe')
     parser.add_argument('root', type=Path)
     parser.add_argument('--trace', type=Path)
+    parser.add_argument('--scalar-diagnostic', action='store_true')
     args = parser.parse_args()
+    scalar = None
+    if args.scalar_diagnostic:
+        import nano_ordered as scalar
+        print('Linux FP32 arithmetic diagnostic only', flush=True)
     weights = reader(args.root)
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
     data = args.trace.read_bytes() if args.trace else subprocess.check_output([args.probe, args.root])
-    run(weights, pattern, Trace(data))
+    run(weights, pattern, Trace(data), scalar)
