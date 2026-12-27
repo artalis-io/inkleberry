@@ -422,3 +422,149 @@ with ordered at the R-only split at 52. Different rounding decisions
 at different boundaries make either wholesale promotion unjustified.
 The GPU process exited, both cards returned to idle and service state
 was unchanged.
+
+## Routed expert precision on SM120a
+
+The earlier 42 changes compare two **BF16-input** expert profiles.
+Their independent replays cannot answer whether MXFP8 expert inputs
+would leave decisions unchanged. They do not. This is a separate
+experiment using the same checkpoint and teacher-forced tokens.
+
+### Which boundaries does the pinned implementation use?
+
+The Mistral fork above pins `flashinfer-python==0.7.6.post1` in
+`requirements/cuda.txt`. Its NVIDIA `flashinfer_cutedsl_mxfp4_moe.py`
+lines 103–110, 214–246 and 322–337 use unit weight multipliers, dynamic
+MXFP8 inputs, W4A8, swap-AB, routing after W2 and fused finalization
+for one token. The routing weights are FP32 (`moe.py:121–123`).
+`vllm/model_executor/layers/fused_moe/utils.py:412–425` selects
+32-element groups.
+
+Source review used the [PyPI archive](https://pypi.org/project/flashinfer-python/0.7.6.post1/#files),
+SHA256 `17ba456befb092d4a20a23c2ac52a9b11335ab5c024b15476d69c06c20541f79`.
+The reviewed swap-AB kernel carries NVIDIA's BSD-3-Clause notice.
+No FlashInfer code was installed, run or copied into the project.
+
+* Under `flashinfer/fused_moe/cute_dsl`, `fused_moe.py:992–1008,1425–1464`
+  selects the swap-AB functions. In `blackwell/moe_swap_ab_kernel.py:632–655`
+  the clamp and square operate on FP32 accumulator pairs.
+  `common/kernel_utils.py:176–179,215–221` uses twice a sigmoid minus
+  one with approximate reciprocal. The FP32 diagnostic below uses
+  binary64 tanh rounded to FP32 instead. No fast math was enabled.
+* The same kernel at 736–743 chooses an E8M0 scale from the peak
+  times the FP32 reciprocal of 448. In
+  `flashinfer/quantization/quantization_cute_dsl_utils.py:159–238`
+  a scale byte of zero gives an inverse multiplier of zero. The
+  separate Torch reference treats zero as exponent −127.
+* `blackwell/moe_swap_ab_kernel.py:509–515,783–804,1113–1138`
+  weights the W2 accumulator before BF16 conversion and adds BF16
+  pairs atomically. This does not specify a unique serial order.
+  Our controls keep W2 rounding and selection-order FP32 reduction
+  unchanged. Neither simulates a complete FlashInfer execution.
+
+### Matched input conversions
+
+`nano-a8-lane-check` at a9dd769 converts the projected latent and the
+squared activation separately with the existing ordered MXFP8 codec.
+`nano-a8-f32-lane-check` at 1b5b305 also removes BF16 rounding of W1,
+the clamp and square. Each target has its own binary. Both use the
+original model mapping, stream and history owner. Neither changes the
+ordinary provider. On core-1 with CUDA 13.5 both passed cancellation,
+retry, context bounds, reset and bitwise last-logit agreement between
+prefill/decode and token steps. Each used 254934288 workspace bytes
+and 63410176 history bytes. Both SM121a images were cross-compiled
+and inspected only.
+
+| Left → right | First changed membership (position, layer) | Changed groups / 140 | Exchanges | Reordered sparse slots / 120 | Fifth KL (left ‖ right) | Top-10 overlap |
+|---|---|---:|---:|---:|---:|---:|
+| Ordered → A8 | 0, 16 | 79 | 155 | 8 | 0.08205397 | 6 |
+| Ordered → A8 FP32 | 0, 14 | 83 | 158 | 12 | 0.05663864 | 8 |
+| A8 → A8 FP32 | 0, 14 | 80 | 124 | 4 | 0.05024626 | 8 |
+
+A8 chose 1468, 1010, 1032, 1010, 1682. A8 FP32 chose 1035, 1010,
+1032, 1010, 33852. Its first margin was 0.00125313. Fifth margins
+were 0.00199127 and 0.09749603 respectively. Agreement with wide
+on the last token does not resolve the first-token disagreement.
+
+| Rank | A8 ID | Logit | A8 FP32 ID | Logit |
+|---:|---:|---:|---:|---:|
+|1|1682|8.062805|33852|8.196003|
+|2|1266|8.060814|1049|8.098507|
+|3|1050|8.008087|1097|8.082375|
+|4|1115|7.988119|3704|8.071486|
+|5|1097|7.972291|1050|8.014763|
+|6|1049|7.884769|2104|7.959187|
+|7|3704|7.830146|3980|7.917891|
+|8|3980|7.715946|1115|7.752381|
+|9|2104|7.681271|1065|7.690169|
+|10|33852|7.557627|1110|7.689148|
+
+At 60d7c11 `test/nano_expert_boundaries.py` verified identical inputs
+through the first routed latent (position zero, layer 5) and exactly
+reconstructed all ten expert rows and their weighted sum for each
+capture. Changing just W1 input conversion changed 640/768 sum entries.
+Changing just W2 input conversion changed 764. Both together changed
+765. Removing intermediate BF16 rounding on A8 changed 766 more
+relative to A8. Thus the earliest change precedes routing divergence.
+
+For that A8 FP32 block, the probe also held unrounded W2 products fixed,
+weighted them before BF16 rounding and bounded every serial order of
+ten BF16 additions. For each subset and possible last term it propagates
+the two endpoints, since rounded addition is monotone. A four-term
+cancellation fixture checks this against exhaustive permutations.
+All 768 channels had a nonzero range, maximum width 0.0029296875.
+Reversing the ten terms changed 444 channels. Thirteen FP32-control
+sums fell outside the corresponding per-channel ranges. These bounds
+do not assert that every combination is realizable by a GPU schedule.
+
+### Independent quantization check
+
+At f1412b2, CPU Torch 2.12.1 replayed the pinned fork's
+`vllm/model_executor/layers/quantization/utils/mxfp8_utils.py:40–87`.
+The harness verifies the module digest and executes only
+`_mxfp8_e4m3_quantize_torch` without swizzling. It keeps the captured
+latent, ordered weights and dot products, recomputes the clamp with
+Torch and feeds the reconstructed Torch values into both products.
+Across 5841920 inputs, seven differed from the device zero-group rule
+(maximum 2.63311e−36, first at position 0, layer 7, slot 0, W2 input
+1776). One differed from the unbounded mathematical scale
+(maximum 2.86986e−42, layer 23, slot 4, input 3344). The exact
+conversion comparison **failed**. All 1400 final expert rows matched
+the A8 FP32 capture exactly. This distinguishes a real scale-policy
+difference from the much larger effect of introducing A8.
+
+Use the same guarded launch procedure as the original lane, with
+`NANO_FIVE=1` and separate new private trace paths. Replay offline
+with the reviewed source and read-only checkpoint.
+
+```sh
+python3 -B test/nano_expert_boundaries.py "$ROOT" "$ORDERED" "$A8" "$A8_F32"
+python3 -B test/nano_mistral_mx.py "$MX_SOURCE" "$ROOT" "$A8_F32"
+python3 -B test/nano_connected.py unused "$ROOT" --trace "$A8" --five --expert-a8
+python3 -B test/nano_connected.py unused "$ROOT" --trace "$A8_F32" --five --expert-a8-f32
+```
+
+Append `--device-diagnostic --free-running` to each connected replay
+for independent propagation of rounded arithmetic. Keep raw logs private.
+
+Both rounded replays matched all 46001210 comparisons exactly, including
+the five logit vectors and top tens. KL was zero at each position.
+The higher-precision gates **failed** on both images.
+
+| Field | A8 misses | A8 FP32 misses |
+|---|---:|---:|
+| Convolution | 1 | 1 |
+| Recurrent state | 1 | 0 |
+| Gated | 43 | 39 |
+| Feed input | 4 | 3 |
+| Dense activation | 26 | 26 |
+| Residual streams | 25 | 25 |
+| Attention | 17 | 18 |
+| Router weights | 1 | 1 |
+| Total | 118 | 113 |
+
+A8 peak state error was 2.00714e−6 against 2e−6. Maximum weight
+errors were 2.22021e−7 and 2.16449e−7 against 2e−7. Neither profile
+passes by rounding a metric for display. These replays keep captured
+block inputs at the specified comparison boundaries. Zero KL on the
+rounded replay cannot qualify an official arithmetic profile.
