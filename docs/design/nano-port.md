@@ -729,3 +729,93 @@ vLLM and were left alone. Official execution parity, long prompts,
 matched Inkling GPU regressions and performance remain open. No M6
 optimizations, production registration or deployment are authorized
 by these measurements.
+
+### M5 arithmetic diagnostics and four-tap history
+
+The separate `nano-wide-lane-check` executable isolates sensitivity to
+precision. Its private object flags do not apply to the ordinary GPU
+lane, CPU lane, chat or installed products. The model, parameter bytes,
+FP32 state storage, ten-expert count, sparse selection algorithm, stream
+ownership and projection order stay fixed. These builds do not estimate
+throughput.
+
+* At 50c4bc7 binary64 within the GDP update removed all eleven gated
+  misses on the two-token comparison. The stored-state maximum absolute
+  error fell to 2.05513e-7. The changed inputs exposed 13 index query
+  differences at sublayer 57. Seven activation, seven residual and one
+  attention value also missed. The local row uses 128 doubles per lane.
+  Check spills and occupancy before considering any production use.
+* At f8ada01, also widening the dense activation, residual factors and
+  selected attention left the same 13 index query misses. The selected
+  attention diagnostic uses 16 KiB of shared probability storage per head
+  and block. Neither the score ranking nor causal cutoff changed.
+* At 6240ef2, widening layer norm in the diagnostic cleared those
+  differences. The unchanged higher-precision comparison passed all
+  18,400,460 checks. State maximum absolute error was 2.19534e-7 and
+  router weight maximum absolute error was 1.48844e-7. Independent
+  free-running replay via `--wide-diagnostic --free-running` matched all
+  values exactly. This uses matrix recurrence, then FP32 storage at each
+  token boundary. It does not establish Mistral runtime parity.
+
+Set `NANO_FIVE=1` on either guarded lane target, or append `--five`
+to the CPU capture and each Python comparison. The sequence is 1, 42,
+17, 42, 2047. The fifth position evicts the first projection from each
+four-tap history. Both GPU builds passed reset and prefill replay. Their
+respective original two-token prefixes matched byte for byte. Preserve
+the full private log to run `python3 -B test/nano_trace_summary.py LOG --five`.
+It verifies the field inventory and weights mean errors by sample count.
+A comparison miss still yields nonzero status.
+
+At 80c349b the five-token ordered GPU capture passed against the CPU
+lane across 46,001,210 entries. Maximum absolute differences were
+4.47035e-8 for state and 1.19209e-7 for expert weights. Mean absolute
+state error was 3.57076e-12 and max relative error 0.12247 using the
+1e-12 denominator floor. Every other field matched exactly. All five
+logit vectors and top tens matched with KL zero. Free-running device
+replay at 370cafc was exact across every entry.
+
+The wider build gives **different decisions**. Against ordered GPU,
+the first unequal expert slot was at position zero, sublayer 50.
+Across five positions, 295 of 1,400 ordered expert slots and 8 of 120
+sparse slots differed. Top-ten sets overlapped by 10, 9, 9, 9 and 8.
+At position four the same two IDs exchanged ranks. The ordered winner
+3980 had margin 0.0115662 and the wider winner 33852 had margin 0.230281.
+KL from ordered to wider was 0.0125044 there. Preserve both traces and
+obtain independent official evidence before selecting a precision
+profile. The diagnostic remains opt-in.
+
+### Matched Inkling controls
+
+The Linux builds compare clean archives of release base 8d7f3ee and
+6d9d9c3 on core-1 with GCC 13, CUDA 13.5.37 and SM120a. At 84316de
+Linux sanitize and both modular and amalgamated fuzz smoke passed.
+
+Mini used the pinned c9d028302cd0 weights and tokenizer. The guarded
+`tools/precision_tradeoff.py` copy-8192 spot check verified source
+manifests, input IDs, model hashes and outputs. Order was base, branch,
+branch, base, with one warmup and five measured runs per process.
+The 8,194-token prompt generated 361 tokens with NVFP4, FP8 KV,
+graphs, greedy AR and a 65,536-token session. All 24 runs retrieved the
+exact target, ended at EOS and shared one output digest. No sampled
+thermal slowdown. Sampled peak was 17,184 MiB for all four processes.
+
+| Median over ten measured runs per arm | Base | Branch |
+| --- | ---: | ---: |
+| Prefill tokens/s | 10407.495 | 10403.820 |
+| Post-first-token decode tokens/s | 218.660 | 218.760 |
+| TTFT ms | 787.634 | 787.924 |
+| Total ms | 2433.653 | 2433.848 |
+| Pooled inter-token ms p50 / p95 / p99 | 4.572 / 4.583 / 4.589 | 4.571 / 4.582 / 4.587 |
+
+Prefill sample standard deviations were 43.588 and 17.661 tokens/s.
+Decode standard deviations were 0.117 and 0.128 tokens/s. The observed
+differences fit that variation. This single case cannot bound all
+workloads. No baselines or acceptance criteria changed.
+
+Small passed admission and both throughput builds linked the native
+provider, companions, boundary probe and client. CUDA disassembly of
+frame and persistent differed only on function name lines. The staging
+library matched byte for byte. Host text changed in the checkpoint load
+and safetensors routines. The archived fixtures and shared lock were
+inaccessible to the lab account. Dual-GPU execution and timing remain
+pending. No substitute lock or alternate golden was used.
