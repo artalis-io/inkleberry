@@ -11,16 +11,26 @@
 #include <stdio.h>
 #include <string.h>
 
+typedef struct {
+    ifn_nano_vocab *vocab;
+    size_t count;
+    bool eos;
+} ifn_chat_events;
+
 static uint32_t IFN_INFER_CALL ifn_reply(void *ctx, const ifn_infer_event_v1 *event) {
-    if (event->kind != IFN_EVENT_TOKENS || event->token_count != 1 || !event->tokens ||
-        event->tokens[0] < 0)
+    ifn_chat_events *events = ctx;
+    if (events->eos || event->sequence != events->count ||
+        event->generated_tokens_so_far != events->count + 1 || event->kind != IFN_EVENT_TOKENS ||
+        event->token_count != 1 || !event->tokens || event->tokens[0] < 0)
         return IFN_CALLBACK_CANCEL;
     uint32_t id = (uint32_t)event->tokens[0];
+    events->count++;
+    events->eos = id == 2;
     printf("token %u", (unsigned)id);
     if (id >= 1000) {
         const void *bytes;
         size_t length;
-        if (ifn_nano_decode(ctx, id, &bytes, &length))
+        if (ifn_nano_decode(events->vocab, id, &bytes, &length))
             return IFN_CALLBACK_CANCEL;
         printf(" bytes ");
         for (size_t j = 0; j < length; j++)
@@ -30,7 +40,8 @@ static uint32_t IFN_INFER_CALL ifn_reply(void *ctx, const ifn_infer_event_v1 *ev
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3)
+    bool require_eos = argc == 4 && !strcmp(argv[3], "--until-eos");
+    if (argc != 3 && !require_eos)
         return 1;
     ifn_nano_vocab *v = NULL;
     ifn_tokenizer_scratch *s = NULL;
@@ -40,11 +51,12 @@ int main(int argc, char **argv) {
     uint32_t tokens[8192];
     int32_t ids[8192];
     size_t n = 0;
+    const size_t limit = require_eos ? 128 : 8;
     ifn_status status = ifn_nano_vocab_open(argv[1], NULL, &v);
     if (!status)
         status = ifn_tokenizer_scratch_create(NULL, &s);
     if (!status)
-        status = ifn_nano_prompt(v, s, argv[2], strlen(argv[2]), tokens, 8192 - 8, &n);
+        status = ifn_nano_prompt(v, s, argv[2], strlen(argv[2]), tokens, 8192 - limit, &n);
     ifn_tokenizer_scratch_destroy(s);
     ifn_infer_input_v1 input;
     IFN_INFER_INIT(input);
@@ -58,10 +70,10 @@ int main(int argc, char **argv) {
     if (!status)
         status = ifn_infer_defaults(IFN_DEFAULT_REQUEST, &cfg, NULL);
     cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
-    cfg.max_output_tokens = 8;
+    cfg.max_output_tokens = limit;
     ifn_infer_allocator allocator = {0};
     if (!status)
-        status = ifn_nano_model_open(argv[1], n + 8, allocator, UINT64_MAX, &model);
+        status = ifn_nano_model_open(argv[1], n + limit, allocator, UINT64_MAX, &model);
 #ifdef IFN_NANO_DEVICE_CHAT
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, NULL};
@@ -81,8 +93,21 @@ int main(int argc, char **argv) {
 #endif
     if (!status)
         status = ifn_nano_request_create(session, &input, &cfg, &request, NULL);
+    ifn_chat_events events = {v, 0, false};
     if (!status)
-        status = ifn_nano_request_run(request, ifn_reply, v, NULL);
+        status = ifn_nano_request_run(request, ifn_reply, &events, NULL);
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    if (!status)
+        status = ifn_infer_request_result(request, &result, NULL);
+    const uint32_t finish = events.eos ? IFN_FINISH_EOS_V1 : IFN_FINISH_OUTPUT_LIMIT_V1;
+    if (!status &&
+        (result.status || result.cancel_requested || result.input_tokens != n ||
+         result.generated_tokens != events.count || result.finish_reason != finish ||
+         !events.count || events.count > limit || (!events.eos && events.count != limit)))
+        status = IFN_FORMAT;
+    if (!status && require_eos && !events.eos)
+        status = IFN_LIMIT;
     if (status)
         fprintf(stderr, "Nano chat status %u\n", (unsigned)status);
     int failed = ifn_infer_request_close(&request, NULL) != IFN_OK;
