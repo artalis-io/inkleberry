@@ -1683,3 +1683,34 @@ The final CPU controls at 2713fc9 passed nine binding and eleven trace
 cases, including sentinel sibling outputs and a partial final row tile.
 RTX teardown left no compute processes, 2/26 MiB used and services
 unchanged. No thresholds, production paths or Inkling files changed.
+
+### Residual discrepancies after first-layer QKV replay
+
+Run `nano_mistral_first.py` with `--intervene-qkv` and the matching
+counterfactual blocks file. At b01395d all 84480 projection values
+matched native. The first convolution discrepancy was at position 3,
+channel 6713. It cannot explain the earlier gate discrepancy at
+position 1, channel 50. Across five positions, one convolution value,
+14 gated outputs, 229 mixer updates, 79 feed inputs, 734 activations
+and 722 stream entries differed. At position zero all observed values
+through the activation agreed, including the projected mixer update.
+
+At 3db842b replaying the dense down projection and Mistral writer
+reproduced the saved mixed block. The equality gate still failed.
+Of 673 differing dense outputs, three occurred at position zero,
+before the final residual write. Integer sums below use the independently
+decoded MXFP8 operands with a single final BF16 rounding. Both nearest
+and sequential FP32 replay agreed with native on all three rows.
+
+| Row | Dot (approximate) | Native | Torch |
+|---:|---:|---:|---:|
+|45|1.535149094998|1.53125|1.5390625|
+|1901|-15.468771687476|-15.5|-15.4375|
+|2002|25.062524666602|25.125|25.0|
+
+The first differing stream index 6189 is channel 45 in stream 2.
+This establishes a discrepancy upstream of the writer. It does
+not isolate the writer on equal inputs or establish that those three
+values alone determine the fifth token. The next comparison needs
+identical dense updates and separate observation of the gate inputs
+and recurrent readout at position one.
