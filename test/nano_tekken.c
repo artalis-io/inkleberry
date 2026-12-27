@@ -2,6 +2,28 @@
 #include "nemochonk/tekken.h"
 #include <string.h>
 
+static int ifn_reply_check(void) {
+    ifn_nano_reply a = {0}, b = {0};
+    bool visible = true;
+    if (ifn_nano_reply_push(NULL, 2, &visible) != IFN_INVALID_ARGUMENT || visible ||
+        ifn_nano_reply_push(&a, 34, NULL) != IFN_INVALID_ARGUMENT || a.count ||
+        ifn_nano_reply_push(&a, 34, &visible) || visible ||
+        ifn_nano_reply_push(&b, 1000, &visible) || !visible ||
+        ifn_nano_reply_push(&a, 1000, &visible) || visible ||
+        ifn_nano_reply_push(&b, 34, &visible) != IFN_FORMAT || visible ||
+        ifn_nano_reply_push(&b, 1000, &visible) != IFN_FORMAT || visible ||
+        ifn_nano_reply_push(&a, 35, &visible) || visible ||
+        ifn_nano_reply_push(&a, 262143, &visible) || !visible || a.done ||
+        ifn_nano_reply_push(&a, 2, &visible) || visible || !a.done || a.count != 5 ||
+        ifn_nano_reply_push(&a, 1000, &visible) != IFN_FORMAT || visible)
+        return 1;
+    ifn_nano_reply limit = {0};
+    for (size_t i = 0; i < 8192; ++i)
+        if (ifn_nano_reply_push(&limit, 1000, &visible) || !visible)
+            return 1;
+    return ifn_nano_reply_push(&limit, 2, &visible) != IFN_LIMIT || visible || limit.done;
+}
+
 static int ifn_answer_check(void) {
     const struct {
         uint32_t tokens[6];
@@ -33,7 +55,8 @@ static int ifn_answer_check(void) {
 
 int main(int argc, char **argv) {
     ifn_nano_vocab *v = NULL;
-    if (ifn_answer_check() || ifn_nano_vocab_open(NULL, NULL, &v) != IFN_INVALID_ARGUMENT || v ||
+    if (ifn_reply_check() || ifn_answer_check() ||
+        ifn_nano_vocab_open(NULL, NULL, &v) != IFN_INVALID_ARGUMENT || v ||
         ifn_nano_rank(NULL, "x", 1) != -1)
         return 1;
     if (argc == 1)

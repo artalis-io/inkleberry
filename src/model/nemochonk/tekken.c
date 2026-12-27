@@ -133,6 +133,35 @@ int32_t ifn_nano_rank(const ifn_nano_vocab *v, const void *p, size_t n) {
     return v && p && n && n <= 1024 ? ifn_vocab_lookup(&v->table, p, n) : -1;
 }
 
+ifn_status ifn_nano_reply_push(ifn_nano_reply *reply, uint32_t id, bool *visible) {
+    if (!visible)
+        return IFN_INVALID_ARGUMENT;
+    *visible = false;
+    if (!reply)
+        return IFN_INVALID_ARGUMENT;
+    if (reply->failure)
+        return reply->failure;
+    if (reply->done)
+        reply->failure = IFN_FORMAT;
+    else if (reply->count >= 8192)
+        reply->failure = IFN_LIMIT;
+    else if (id == 2 && !reply->thinking)
+        reply->done = true;
+    else if (id == 34 && !reply->count)
+        reply->thinking = true;
+    else if (id == 35 && reply->thinking)
+        reply->thinking = false;
+    else if (id >= 262144 || id == 2 || id == 34 || id == 35)
+        reply->failure = IFN_FORMAT;
+    else if (id < 1000)
+        reply->failure = IFN_UNSUPPORTED;
+    else
+        *visible = !reply->thinking;
+    if (!reply->failure)
+        ++reply->count;
+    return reply->failure;
+}
+
 ifn_status ifn_nano_answer(const uint32_t *tokens, size_t count, size_t *start) {
     if (!start)
         return IFN_INVALID_ARGUMENT;
@@ -143,20 +172,16 @@ ifn_status ifn_nano_answer(const uint32_t *tokens, size_t count, size_t *start) 
         return IFN_LIMIT;
     if (tokens[count - 1] != 2)
         return IFN_FORMAT;
-    size_t first = 0;
-    bool thinking = tokens[0] == 34;
-    for (size_t i = thinking ? 1u : 0u; i + 1 < count; i++) {
-        uint32_t id = tokens[i];
-        if (id == 35 && thinking) {
-            first = i + 1;
-            thinking = false;
-        } else if (id >= 262144 || id == 2 || id == 34 || id == 35)
-            return IFN_FORMAT;
-        else if (id < 1000)
-            return IFN_UNSUPPORTED;
+    ifn_nano_reply reply = {0};
+    size_t first = count - 1;
+    for (size_t i = 0; i < count; ++i) {
+        bool visible;
+        ifn_status status = ifn_nano_reply_push(&reply, tokens[i], &visible);
+        if (status)
+            return status;
+        if (visible && first == count - 1)
+            first = i;
     }
-    if (thinking)
-        return IFN_FORMAT;
     *start = first;
     return IFN_OK;
 }
