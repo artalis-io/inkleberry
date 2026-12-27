@@ -1362,3 +1362,10 @@ $(BUILD_DIR)/nano-device-lane: test/nano_device_lane.c $(NANO_DEVICE_LANE) $(NAN
 .PHONY: nano-device-lane-check
 nano-device-lane-check: $(BUILD_DIR)/nano-device-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)"
+
+NANO_DEVICE_CHAT = $(sort $(NANO_TEXT) $(NANO_ENCODE) $(NANO_REQUEST) $(NANO_DEVICE_LANE)) src/infer/nemochonk/device_session.c
+$(BUILD_DIR)/nano-device-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-device-chat-check
+nano-device-chat-check: $(BUILD_DIR)/nano-device-chat
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" Hi

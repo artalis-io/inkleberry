@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_NANO_DEVICE_SESSION_H
+#define IFN_NANO_DEVICE_SESSION_H
+#include "request.h"
+#include "engine/device_backend.h"
+
+/* Exclusive qualification session. Caller holds the active device scope
+ * on one execution thread. Borrow stream and backend context through the
+ * last close retry. One session per model while the device is attached. */
+ifn_status ifn_nano_device_session_open(ifn_infer_model *, uint64_t host_limit, size_t device_limit,
+                                        const ifn_device_backend *, void *stream,
+                                        int32_t (*fill)(void *, int32_t, size_t, void *),
+                                        ifn_infer_session **);
+#endif

@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* Private single-turn qualification consumer. Never print raw model bytes. */
+#ifdef IFN_NANO_DEVICE_CHAT
+#include "infer/nemochonk/device_session.h"
+#include "engine/device_cuda.h"
+#include "cuda_abi.h"
+#else
 #include "infer/cpu/nemochonk/executor.h"
+#endif
 #include "nemochonk/tekken.h"
 #include <stdio.h>
 #include <string.h>
@@ -56,8 +62,23 @@ int main(int argc, char **argv) {
     ifn_infer_allocator allocator = {0};
     if (!status)
         status = ifn_nano_model_open(argv[1], n + 8, allocator, UINT64_MAX, &model);
+#ifdef IFN_NANO_DEVICE_CHAT
+    ifn_device_backend b = ifn_cuda_device_backend();
+    ifn_device_scope scope = {-1, NULL};
+    void *stream = NULL;
+    if (!status && (b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream)))
+        status = IFN_GPU_ERROR;
+    if (!status && (ifn_nano_device_session_open(model, UINT64_MAX, 1, &b, stream,
+                                                 ifn_cuda_memset_async, &session) != IFN_LIMIT ||
+                    session))
+        status = IFN_FORMAT;
+    if (!status)
+        status = ifn_nano_device_session_open(model, UINT64_MAX, 512u << 20, &b, stream,
+                                              ifn_cuda_memset_async, &session);
+#else
     if (!status)
         status = ifn_nano_session_open(model, UINT64_MAX, &session);
+#endif
     if (!status)
         status = ifn_nano_request_create(session, &input, &cfg, &request, NULL);
     if (!status)
@@ -66,6 +87,14 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Nano chat status %u\n", (unsigned)status);
     int failed = ifn_infer_request_close(&request, NULL) != IFN_OK;
     failed |= ifn_nano_session_close(&session) != IFN_OK;
+#ifdef IFN_NANO_DEVICE_CHAT
+    if (session)
+        return 1;
+    if (stream && b.stream_destroy(b.context, stream))
+        failed = 1;
+    if (scope.device >= 0 && b.leave(b.context, &scope))
+        failed = 1;
+#endif
     failed |= ifn_nano_model_close(&model) != IFN_OK;
     ifn_nano_vocab_close(v);
     return status || failed;

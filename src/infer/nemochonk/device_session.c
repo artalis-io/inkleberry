@@ -1,0 +1,84 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "device_session.h"
+#include "engine/nemochonk/device_lane.h"
+
+typedef struct {
+    ifn_nano_session session;
+    ifn_nano_text text;
+    ifn_nano_device_lane lane;
+    ifn_device_backend backend;
+    void *stream;
+    int32_t (*fill)(void *, int32_t, size_t, void *);
+} ifn_nano_device_owner;
+
+static ifn_status ifn_nano_device_release(ifn_infer_session *s, uint32_t previous) {
+    (void)previous;
+    return ifn_nano_device_close(&((ifn_nano_device_owner *)s)->lane);
+}
+
+static ifn_status ifn_nano_device_begin(ifn_infer_request *r) {
+    ifn_nano_device_owner *o = (ifn_nano_device_owner *)r->session;
+    if (o->lane.text)
+        return IFN_OK;
+    ifn_status status = ifn_nano_bind_text(ifn_nano_admitted(r->session->model), &o->text);
+    if (!status)
+        status = ifn_nano_device_prepare(&o->lane, &o->text, &o->backend, o->stream,
+                                         (size_t)r->session->device_budget, o->fill);
+    return status;
+}
+
+static ifn_status ifn_nano_device_reset(ifn_infer_session *s) {
+    ifn_nano_device_lane *lane = &((ifn_nano_device_owner *)s)->lane;
+    if (!lane->text)
+        return ifn_nano_device_close(lane);
+    return ifn_nano_history_reset(&lane->history);
+}
+
+static ifn_status ifn_nano_device_token(ifn_infer_request *r, uint32_t token, float *logits) {
+    ifn_nano_device_owner *o = (ifn_nano_device_owner *)r->session;
+    return ifn_nano_device_step(&o->lane, token, logits, logits ? 262144u : 0,
+                                ifn_infer_request_cancelled, r, NULL, NULL);
+}
+
+ifn_status ifn_nano_device_session_open(ifn_infer_model *model, uint64_t host_limit,
+                                        size_t device_limit, const ifn_device_backend *backend,
+                                        void *stream,
+                                        int32_t (*fill)(void *, int32_t, size_t, void *),
+                                        ifn_infer_session **out) {
+    if (!out)
+        return IFN_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!model || !backend || !backend->available || !backend->allocate || !backend->release ||
+        !backend->sync || !backend->copy || !stream || !fill)
+        return IFN_INVALID_ARGUMENT;
+    if (!ifn_infer_lock(&model->busy))
+        return IFN_BUSY;
+    ifn_infer_session_config_v1 cfg = {0};
+    cfg.context_tokens = ifn_nano_admitted(model)->config.context;
+    cfg.max_owned_host_bytes = host_limit;
+    cfg.max_owned_device_bytes = device_limit;
+    ifn_nano_history_plan plan;
+    size_t work = sizeof(ifn_nano_device_work);
+    ifn_status status = model->children       ? IFN_BUSY
+                        : device_limit < work ? IFN_LIMIT
+                                              : ifn_nano_plan_history((size_t)cfg.context_tokens,
+                                                                      device_limit - work, &plan);
+    ifn_infer_session *s = NULL;
+    if (!status)
+        status = ifn_infer_attach_session_locked(model, &cfg, sizeof(ifn_nano_device_owner), &s);
+    if (!status) {
+        ifn_nano_device_owner *o = (ifn_nano_device_owner *)s;
+        o->backend = *backend;
+        o->stream = stream;
+        o->fill = fill;
+        o->session.cleanup = ifn_nano_device_release;
+        o->session.step = ifn_nano_device_token;
+        o->session.executor = (ifn_infer_executor){ifn_nano_device_begin, ifn_nano_generate,
+                                                   ifn_nano_device_reset, true};
+        s->profile = "nano-device-ordered-v1";
+        s->state = IFN_HANDLE_READY;
+        *out = s;
+    }
+    ifn_infer_unlock(&model->busy);
+    return status;
+}
