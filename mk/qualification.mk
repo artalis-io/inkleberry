@@ -1300,8 +1300,8 @@ $(BUILD_DIR)/nano-gdp-cuda: $(BUILD_DIR)/nano-gdp-cuda.o $(BUILD_DIR)/checked-or
 nano-gdp-cuda-check: $(BUILD_DIR)/nano-gdp-cuda
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
 
-$(BUILD_DIR)/checked-sparse.o: src/cuda/checked_sparse.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-sparse.o: src/cuda/checked_sparse.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-sparse.o,$(@F)),-DIFN_SPARSE_WIDE_CONTROL) -Iinclude -c $< -o $@
 NANO_HISTORY = $(NANO_MODEL) src/engine/nemochonk/history.c
 NANO_DEVICE_SPARSE = $(NANO_SPARSE) $(NANO_HISTORY) src/engine/nemochonk/sparse_step.c
 $(BUILD_DIR)/nano-sparse-cuda.o: test/nano_sparse_cuda.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/engine/nemochonk/history.h src/engine/nemochonk/sparse_step.h src/cuda_abi.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
@@ -1378,7 +1378,7 @@ nano-device-executor-check: $(BUILD_DIR)/nano-device-executor
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
 
 # Independent diagnostic image. The ordinary lane always uses the original objects.
-NANO_WIDE_OBJECTS = $(BUILD_DIR)/checked-sparse.o $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/wide-scaled.o
+NANO_WIDE_OBJECTS = $(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/wide-scaled.o
 $(BUILD_DIR)/nano-wide-lane: test/nano_device_lane.c $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WIDE_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_WIDE_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-wide-lane-check

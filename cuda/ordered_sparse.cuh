@@ -47,6 +47,43 @@ static __global__ void ifn_index_select(unsigned visible, unsigned count, ifn_sp
     }
 }
 
+#ifdef IFN_SPARSE_WIDE_CONTROL
+/* Preserve index scoring, ordering and the public FP32 scratch layout.
+ * One diagnostic block per head holds the selected probabilities locally. */
+static __global__ void ifn_sparse_wide(const float *keys, const float *values, const float *q,
+                                       unsigned count, ifn_sparse_work *work, float *out) {
+    unsigned h = blockIdx.x, d = threadIdx.x;
+    __shared__ double prob[2048];
+    for (unsigned j = d; j < count; j += blockDim.x) {
+        const float *k = keys + work->ids[j] * 256;
+        double score = 0;
+        for (unsigned i = 0; i < 256; ++i)
+            score += (double)q[h * 256 + i] * k[i];
+        if (!isfinite(score))
+            atomicOr(&work->invalid, 2u);
+        prob[j] = score / 16;
+    }
+    __syncthreads();
+    if (!d) {
+        double peak = prob[0], mass = 0;
+        for (unsigned j = 1; j < count; ++j)
+            peak = fmax(peak, prob[j]);
+        for (unsigned j = 0; j < count; ++j) {
+            prob[j] = exp(prob[j] - peak);
+            mass += prob[j];
+        }
+        for (unsigned j = 0; j < count; ++j)
+            prob[j] /= mass;
+    }
+    __syncthreads();
+    double sum = 0;
+    for (unsigned j = 0; j < count; ++j)
+        sum += prob[j] * values[work->ids[j] * 256 + d];
+    if (!isfinite((float)sum))
+        atomicOr(&work->invalid, 4u);
+    out[h * 256 + d] = (float)sum;
+}
+#else
 static __global__ void ifn_sparse_softmax(const float *keys, const float *q, unsigned count,
                                           ifn_sparse_work *work) {
     unsigned h = threadIdx.x;
@@ -77,5 +114,6 @@ static __global__ void ifn_sparse_values(const float *values, unsigned count, if
         atomicOr(&work->invalid, 4u);
     out[h * 256 + d] = sum / work->mass[h];
 }
+#endif
 } // namespace ifn_cuda
 #endif
