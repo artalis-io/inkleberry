@@ -91,7 +91,7 @@ static int ifn_minimum_scale_trial(const ifn_device_backend &b, void *stream, if
     expected.x[288] = 448 * 0x1p-127f;
     expected.scales[9] = 1;
     auto run = [&](size_t n) {
-        return ifn_cuda::ifn_ordered_dynamic_fp8<true>(d->x, n, 32, 0, d->scales, 11, stream);
+        return ifn_checked_mxfp8_groups(d->x, n, d->scales, 11, stream);
     };
     if (run(351) != cudaErrorInvalidValue ||
         b.copy(b.context, d, &host, sizeof host, IFN_COPY_H2D, stream) ||
@@ -119,8 +119,7 @@ static int ifn_group_replay(const ifn_device_backend &b, void *stream, ifn_dynam
                 return 1;
         }
         if (b.copy(b.context, d, &host, sizeof host, IFN_COPY_H2D, stream) ||
-            ifn_cuda::ifn_ordered_dynamic_fp8<true>(d->x, rows * 32, 32, 0, d->scales, rows,
-                                                     stream) != cudaSuccess ||
+            ifn_checked_mxfp8_groups(d->x, rows * 32, d->scales, rows, stream) != cudaSuccess ||
             b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, stream) ||
             b.sync(b.context, stream))
             return 1;

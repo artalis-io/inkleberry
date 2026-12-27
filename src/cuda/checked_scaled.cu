@@ -53,6 +53,11 @@ extern "C" int ifn_checked_fp8_groups(float *x, size_t count, unsigned width, fl
     return (int)ifn_cuda::ifn_ordered_dynamic_fp8(x, count, width, floor_amax, scales, groups, s);
 }
 
+extern "C" int ifn_checked_mxfp8_groups(float *x, size_t count, uint8_t *scales, size_t groups,
+                                        void *s) {
+    return (int)ifn_cuda::ifn_ordered_dynamic_fp8<true>(x, count, 32, 0, scales, groups, s);
+}
+
 extern "C" int ifn_checked_round_row(float *x, unsigned width, void *s) {
     if (!x || !width || width > INT_MAX || !s)
         return cudaErrorInvalidValue;
