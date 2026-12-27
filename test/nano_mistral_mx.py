@@ -29,11 +29,18 @@ def reference(path):
     return env[name]
 
 
-def convert(ref, x, report, key):
+def convert(ref, x, report, key, fixture=None):
     x = x.float().reshape(1, -1)
     codes, scales = ref(x)
     restored = torch.ldexp(codes.float().reshape(-1, 32),
                            scales.int().reshape(-1, 1)-127).flatten().double().numpy()
+    if fixture is not None:
+        # Fixed 257-byte records, little-endian inputs, restored values and scale.
+        pairs = np.stack((x.numpy().reshape(-1, 32), restored.reshape(-1, 32)), axis=1)
+        if not np.isfinite(pairs).all():
+            raise ValueError('nonfinite fixture')
+        raw_bytes = pairs.astype('<f4').view(np.uint8).reshape(-1, 256)
+        fixture.write(np.column_stack((raw_bytes, scales.numpy().ravel())).tobytes())
     # Compare three distinct policies without replacing the Torch result.
     # The mathematical replay allows unbounded exponents. The device
     # dynamic codec clears groups whose biased exponent would be zero.
@@ -57,7 +64,7 @@ def convert(ref, x, report, key):
     return restored
 
 
-def probe(read, ref, trace, bf16_sum=False):
+def probe(read, ref, trace, bf16_sum=False, fixture=None):
     blocks, digest = capture(trace)
     print(torch.__version__, digest, flush=True)
     report = {name: dict(count=0, misses=0, maximum=0.)
@@ -70,14 +77,14 @@ def probe(read, ref, trace, bf16_sum=False):
         def get(name):
             return read(f'layers.{layer}.'+name)
 
-        latent = convert(ref, torch.tensor(block['latent']), report, (pos, layer, 'w1'))
+        latent = convert(ref, torch.tensor(block['latent']), report, (pos, layer, 'w1'), fixture)
         aggregate = torch.zeros(768, dtype=torch.bfloat16)
         for i, expert in enumerate(block['ids']):
             prefix = f'experts.{expert}.'
             first = torch.from_numpy(ordered(mxfp4(get, prefix+'w1'), latent))
             # The FP32 diagnostic computes tanh in binary64 before casting.
             active = torch.relu(16*torch.tanh(first/16).float()).square()
-            hidden = convert(ref, active, report, (pos, layer, 'w2', i))
+            hidden = convert(ref, active, report, (pos, layer, 'w2', i), fixture)
             result = torch.from_numpy(ordered(mxfp4(get, prefix+'w2'), hidden))
             if bf16_sum:
                 term = result.float()*float(block['weights'][i])
@@ -104,6 +111,14 @@ if __name__ == '__main__':
         parser.add_argument(name, type=Path)
     parser.add_argument('--bf16-sum', action='store_true',
                         help='verify pre-rounding weights and ordered BF16 accumulation')
+    parser.add_argument('--export-groups', type=Path,
+                        help='write private Torch operands for CUDA replay, retaining all checks')
     args = parser.parse_args()
     ref = reference(args.source)
-    probe(reader(args.root), ref, args.trace, args.bf16_sum)
+    if args.export_groups:
+        import os
+        fd = os.open(args.export_groups, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, 'wb') as fixture:
+            probe(reader(args.root), ref, args.trace, args.bf16_sum, fixture)
+    else:
+        probe(reader(args.root), ref, args.trace, args.bf16_sum)
