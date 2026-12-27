@@ -133,6 +133,8 @@ def intervene_query(obj, row):
 
 
 def serial_linear(x, weight):
+    if x.ndim == 2:
+        return serial_linear(x[None], weight)[0]
     if x.ndim != 3 or x.shape[0] != 1 or weight.ndim != 2 or x.shape[-1] != weight.shape[1]:
         raise ValueError('incompatible short projection')
     weights = weight.float().cpu().numpy()
@@ -172,6 +174,8 @@ def intervene_qkv(obj):
 
 
 def block(ref, read, i, streams, scaled, routes, fixed):
+    serial = getattr(ref, 'serial_mixers', False) or (i < 2 and getattr(ref, 'serial_first', False))
+
     def get(name):
         return read(f'layers.{i}.'+name)
 
@@ -180,7 +184,7 @@ def block(ref, read, i, streams, scaled, routes, fixed):
         if not scaled:
             return partial(F.linear, weight=weight)
         w = fp8(weight, get(stem+'.qscale_weight'))
-        if i == 1 and getattr(ref, 'serial_first', False):
+        if serial:
             return lambda x: serial_linear(fp8(x), w)
         return lambda x: F.linear(fp8(x), w)
 
@@ -209,7 +213,7 @@ def block(ref, read, i, streams, scaled, routes, fixed):
             return ref.sparse(get, linear, x)
     else:
         mix = attention(ref, linear) if kind == '*' else mixer(ref, get)
-    if i == 0 and getattr(ref, 'serial_first', False):
+    if serial and kind == 'M':
         obj = mix.args[0]
         obj.in_proj = partial(serial_linear, weight=obj.in_proj.keywords['weight'])
         obj.out_proj = partial(serial_linear, weight=obj.out_proj.keywords['weight'])
@@ -239,6 +243,8 @@ def decode(ref, read, tokens, scaled=False, fixed=False):
     blocks, routes = [], []
 
     def step(i, streams, mask, padding, rows):
+        if getattr(ref, 'serial_mixers', False) and i % 10 == 0:
+            print('serial layer', i, flush=True)
         result = block(ref, read, i, streams, scaled, routes, fixed)
         if not torch.isfinite(result).all():
             raise ValueError(f'nonfinite layer {i}')
@@ -277,6 +283,8 @@ if __name__ == '__main__':
     parser.add_argument('--sparse', action='store_true', help='FP8 cache and Triton sparse MQA')
     parser.add_argument('--wide', action='store_true', help='Mistral residual reads and writes')
     intervention = parser.add_mutually_exclusive_group()
+    intervention.add_argument('--serial-mixers', action='store_true',
+                              help='sequential GDP and scaled projections across all blocks')
     intervention.add_argument('--serial-first', action='store_true',
                               help='sequential FP32 projections and taps in block zero')
     intervention.add_argument('--intervene-qkv', action='store_true',
@@ -284,7 +292,7 @@ if __name__ == '__main__':
     intervention.add_argument('--intervene-query', action='store_true',
                         help='replace one disputed Q value in the mixed reference')
     args = parser.parse_args()
-    if (args.serial_first or args.intervene_query or args.intervene_qkv) and not all((
+    if (args.serial_mixers or args.serial_first or args.intervene_query or args.intervene_qkv) and not all((
             args.w4a8, args.fla, args.sparse, args.wide,
             args.rounded_read, args.fp32_conv)):
         parser.error('query intervention requires the full mixed reference')
@@ -305,6 +313,7 @@ if __name__ == '__main__':
     with torch.inference_mode():
         ref = methods(args.source, args.rounded_read, args.fp32_conv)
         ref.serial_first = args.serial_first
+        ref.serial_mixers = args.serial_mixers
         ref.intervene = args.intervene_query
         ref.intervene_qkv = args.intervene_qkv
         if args.mistral:

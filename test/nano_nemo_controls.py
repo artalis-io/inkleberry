@@ -59,6 +59,10 @@ class Controls(unittest.TestCase):
         x = torch.tensor([[[2**30, 1, -2**30], [0, 3, 0]]], dtype=torch.bfloat16)
         y = serial_linear(x, torch.ones((1, 3), dtype=x.dtype))
         self.assertEqual(y.flatten().tolist(), [0., 3.])
+        flat = serial_linear(x[0], torch.ones((1, 3), dtype=x.dtype))
+        self.assertTrue(torch.equal(y[0], flat))
+        with self.assertRaises(ValueError):
+            serial_linear(x.expand(2, -1, -1), torch.ones(1, 3))
         with self.assertRaises(ValueError):
             serial_linear(x, torch.ones(3, 2))
         taps = torch.tensor([[[1., 2., 3., 4.]]])
