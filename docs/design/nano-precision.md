@@ -2253,3 +2253,72 @@ The original independent binary64 replay had no gated misses. These
 changes show that widening only local arithmetic cannot reproduce
 that carry profile. They do not measure free propagation or justify
 changing the official FP32 state contract.
+
+## Conversation GDP differential on core-1
+
+Use the [26-token capture](nano-port.md#teacher-forced-conversation-control)
+from 70c3eb0. The ordered CUDA 13.5 SM120a trace has SHA-256
+`c6c728a205f74bce54eacfe5e34f4e447964a3403a550361d415c2779eeed6c0`.
+It passed assistant EOS cancellation before commit, retry, context bound,
+reset and exact prefill/decode logits at four positions. Workspace was
+254931088 bytes and history 63840256 bytes. This is a private validation
+binary. No performance inference follows from instrumented execution.
+
+Run with the pinned NeMo file and PyTorch 2.12.1 CPU. The first command
+at 2329fe9 exits nonzero on this capture. The second at c0bf4bd requires
+bitwise reproduction of the native and NeMo state trajectories before
+printing counterfactual results.
+
+```sh
+python3 -B test/nano_nemo_gdp.py "$ROOT" "$GDP" device.bin --turns --restore
+python3 -B test/nano_gdp_factors.py "$ROOT" "$GDP" device.bin 66
+```
+
+All 832 GDP steps passed NeMo's internal chunk comparisons. With fixed
+native convolution and mixer inputs, 45 of 163577856 state entries
+exceeded 2e-6 (peak 3.4570694e-6, mean absolute error 1.50204e-9).
+All were in sublayer 66. Gated BF16 samples differed at 318 of 1277952
+locations (peak 0.015625), first at position 0, sublayer 4.
+
+The additional `restored` rows give position, sublayer, state max and
+mean absolute error, failing state count, changed gated count, gated
+max absolute error, flat index of the original peak state difference,
+restored error there, and overlaps with original state and gated failures.
+With the preceding native state supplied in contiguous value-major
+storage, 245 gated samples differed, 176 in common with the uninterrupted
+comparison. At the first state breach (5, 66), index 38978 changed from
+an error of 2.1457672e-6 to 7.1525574e-7. One state breach remained,
+at (24, 66), index 38976, error 2.861023e-6.
+
+### Fixed-input rounding controls
+
+The second command holds sublayer 66 inputs fixed. Mask bits 1, 2, 4
+and 8 switch respectively to NeMo key normalization, prediction dot
+reduction, decay and beta. Preserve the internal key-major stride for
+the Torch reduction even with the preceding native state supplied.
+The physical stride affects summation order. Verify this restored
+endpoint separately against NeMo. Each printed triple gives count
+above 2e-6, max and mean absolute error. Compare the trajectory to
+native, each individual step from native history to native, then the
+trajectory to a separate binary64 rank-one calculation on the same
+inputs. The latter is a diagnostic, independent of the full affine
+acceptance test.
+
+| Mask | Trajectory vs native | Single step vs native | Trajectory vs binary64 |
+|---:|---:|---:|---:|
+|0|0|0|46|
+|1|12|0|8|
+|2|23|1|5|
+|3|31|1|11|
+|8|0|0|48|
+|9|14|0|8|
+|10|24|1|13|
+|11|45|1|13|
+
+Setting bit 4 leaves these counts unchanged for every row. Only masks
+using the Torch prediction reduction produce the single-step breach.
+Key normalization alone also changes accumulated state beyond the
+limit. Neither endpoint meets the binary64 bound for all entries.
+These comparisons identify rounding sensitivity at fixed inputs.
+They cannot assign later routing or greedy changes to this layer.
+Keep ordinary arithmetic, the FP32 state contract and all gates unchanged.
