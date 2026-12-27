@@ -41,6 +41,22 @@ def load(directory):
     return env
 
 
+def packed_sum(mixed):
+    # Reconstruct the observed SM120a PTX reduction, not a portable Triton
+    # promise. Each thread loads eight adjacent BF16 values. Packed FP32
+    # additions combine even and odd squares separately before the shuffles.
+    if mixed.shape != (3072,):
+        raise ValueError('unexpected residual width')
+    lanes = np.pad(np.square(mixed, dtype=np.float32), (0, 1024)).reshape(16, 32, 4, 2)
+    pairs = lanes[:, :, 0]+lanes[:, :, 1]+(lanes[:, :, 2]+lanes[:, :, 3])
+    sums = pairs[:, :, 0]+pairs[:, :, 1]
+    for width in (16, 8, 4, 2, 1):
+        sums = sums[:, :width]+sums[:, width:]
+    for width in (8, 4, 2, 1):
+        sums = sums[:width]+sums[width:]
+    return sums[0, 0]
+
+
 def compare(read, ops, trace):
     import torch
 
@@ -117,6 +133,11 @@ def compare(read, ops, trace):
                 precise = bf(mixed*weight/np.sqrt(np.mean(mixed**2)+1e-5))
                 record('pairwise vs official', pairwise, actual)
                 record('FP64 vs official', precise, actual)
+                variance = packed_sum(mixed)/np.float32(mixed.size)+np.float32(1e-5)
+                for mode, inv in [('sqrt then divide', np.float32(1)/np.sqrt(variance)),
+                                  ('rsqrt', host(torch.rsqrt(gpu([variance])))[0])]:
+                    candidate = bf((mixed*inv).astype(np.float32)*weight)
+                    record('packed '+mode, candidate, actual)
                 if pos == 0 and layer == 0:
                     squares = np.square(mixed, dtype=np.float32)
                     print('first sums serial, FP64', float(np.cumsum(squares)[-1]),
