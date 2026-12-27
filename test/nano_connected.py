@@ -72,7 +72,7 @@ def write(read, name, streams, update):
     return bf((streams*keep[:, None]).astype(np.float32)+gain[:, None]*update)
 
 
-def recurrence(read, check, x, history, scalar):
+def recurrence(read, check, x, history, scalar, wide=False):
     def weight(name):
         return read('attention.'+name)
 
@@ -106,18 +106,22 @@ def recurrence(read, check, x, history, scalar):
         b = beta[:, j, None, None]
         transform = np.eye(128)-b*key[:, :, None]*key[:, None, :]
         state = state @ transform+b*v[:, j, :, None]*key[:, None, :]
-    history.state = state
-    if scalar:
+    # The diagnostic image rounds only persistent state between tokens.
+    history.state = state.astype(np.float32).astype(np.float64) if wide else state
+    if scalar and not wide:
         exact, gate = scalar.gated(conv, project, weight, history)
         check('state', exact)
         return bf(ordered(weight('wo.weight'), check('gated', gate)))
-    check('state', state, 2e-6)
+    if wide:
+        check('state', history.state)
+    else:
+        check('state', state, 2e-6)
     y = bf((state @ q[:, :, None]).ravel()/np.sqrt(128))
     z = project('o_gate')
     value = (y*z*sigmoid(z)).reshape(24, 64)
     value /= np.sqrt((value*value).mean(axis=1, keepdims=True)+1e-5)
     raw = value.ravel()*weight('o_norm.weight')
-    gated = check('gated', raw, abs(raw)/256+1e-10)
+    gated = check('gated', bf(raw)) if wide else check('gated', raw, abs(raw)/256+1e-10)
     return bf(ordered(weight('wo.weight'), gated))
 
 
@@ -185,8 +189,8 @@ class History(list):
         self.state = np.zeros((24, 64, 128))
 
 
-def run(read, pattern, trace, scalar=None, independent=False):
-    writer = scalar.writer if scalar else write
+def run(read, pattern, trace, scalar=None, independent=False, wide=False):
+    writer = scalar.writer if scalar and not wide else write
     histories = [History() for _ in pattern]
     for pos, token in enumerate((1, 42)):
         streams = np.tile(read('tok_embeddings.weight', token), (3, 1))
@@ -204,8 +208,11 @@ def run(read, pattern, trace, scalar=None, independent=False):
                 return read(f'layers.{layer}.'+name)
 
             x = check('input', receive(get, 'attention', streams))
-            mixer = recurrence if kind == 'M' else attention
-            update = check('update', mixer(get, check, x, histories[layer], scalar))
+            if kind == 'M':
+                update = recurrence(get, check, x, histories[layer], scalar, wide)
+            else:
+                update = attention(get, check, x, histories[layer], None if wide else scalar)
+            update = check('update', update)
             mixed = writer(get, 'attention', streams, update)
             following = pattern[layer+1]
             if following in '-E':
@@ -217,7 +224,7 @@ def run(read, pattern, trace, scalar=None, independent=False):
                 y = check('feed', receive(feed, 'ffn', mixed))
                 base = 'shared_experts.' if moe else 'ffn.ffn.'
                 hidden = scaled(feed, base+'w1', y)
-                activation = (scalar.activate(hidden) if scalar else
+                activation = (scalar.activate(hidden) if scalar and not wide else
                               bf(np.maximum(0, 16*np.tanh(hidden/16))**2))
                 hidden = check('activation', activation)
                 shared = check('shared', scaled(feed, base+'w2', hidden))
@@ -254,20 +261,22 @@ if __name__ == '__main__':
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument('--scalar-diagnostic', action='store_true')
     profiles.add_argument('--device-diagnostic', action='store_true')
+    profiles.add_argument('--wide-diagnostic', action='store_true',
+                          help='exact BF16 and stored FP32 comparison for the separate wide image')
     parser.add_argument('--free-running', action='store_true',
                         help='propagate reference outputs only, including through both tokens')
     args = parser.parse_args()
-    if args.free_running and not (args.scalar_diagnostic or args.device_diagnostic):
+    if args.free_running and not (args.scalar_diagnostic or args.device_diagnostic or args.wide_diagnostic):
         parser.error('free-running requires the rounded arithmetic profile')
     scalar = None
     if args.scalar_diagnostic:
         import nano_ordered as scalar
         print('Linux FP32 arithmetic diagnostic only', flush=True)
-    if args.device_diagnostic:
+    if args.device_diagnostic or args.wide_diagnostic:
         from nano_ordered import device_profile
         scalar = device_profile()
-        print('Ordered device arithmetic diagnostic only', flush=True)
+        print('Wide' if args.wide_diagnostic else 'Ordered', 'device arithmetic diagnostic only', flush=True)
     weights = reader(args.root)
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
     data = args.trace.read_bytes() if args.trace else subprocess.check_output([args.probe, args.root])
-    run(weights, pattern, Trace(data), scalar, args.free_running)
+    run(weights, pattern, Trace(data), scalar, args.free_running, args.wide_diagnostic)
