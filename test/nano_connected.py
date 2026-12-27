@@ -157,7 +157,7 @@ def attention(read, check, x, history, scalar):
     return scaled(read, 'attention.wo', check('attended', bf(out.ravel())))
 
 
-def routed(read, check, streams, scalar, expert_a8=False):
+def routed(read, check, streams, scalar, expert_a8=None):
     shortcut = mix(streams, read('shortcut_moe_reader.read_logit'))
     x = check('shortcut', norm(shortcut, read('shortcut_moe_pre_norm.weight')))
     logits = check('logits', ordered(read('gate.weight'), x))
@@ -178,9 +178,16 @@ def routed(read, check, streams, scalar, expert_a8=False):
     outputs = []
     for i in ids:
         base = f'experts.{i}.'
-        first = bf(ordered(mxfp4(read, base+'w1'), latent))
-        hidden = (scalar.activate(first, routed=True) if scalar else
-                  bf(np.maximum(bf(16*np.tanh(first/16)), 0)**2))
+        first = ordered(mxfp4(read, base+'w1'), latent)
+        if expert_a8 == 'fp32':
+            y = np.maximum(0., 16*np.tanh(first/16))
+            if scalar:
+                y = y.astype(np.float32)
+            hidden = (y*y).astype(np.float64)
+        else:
+            first = bf(first)
+            hidden = (scalar.activate(first, routed=True) if scalar else
+                      bf(np.maximum(bf(16*np.tanh(first/16)), 0)**2))
         if expert_a8:
             hidden = dynamic(hidden)
         outputs.append(bf(ordered(mxfp4(read, base+'w2'), hidden)))
@@ -196,7 +203,7 @@ class History(list):
         self.state = np.zeros((24, 64, 128))
 
 
-def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False, expert_a8=False):
+def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False, expert_a8=None):
     writer = scalar.writer if scalar and not wide else write
     histories = [History() for _ in pattern]
     tokens = (1, 42, 17, 42, 2047) if five else (1, 42)
@@ -271,8 +278,11 @@ if __name__ == '__main__':
     profiles.add_argument('--device-diagnostic', action='store_true')
     profiles.add_argument('--wide-diagnostic', action='store_true',
                           help='exact BF16 and stored FP32 comparison for the separate wide image')
-    parser.add_argument('--expert-a8', action='store_true',
+    expert = parser.add_mutually_exclusive_group()
+    expert.add_argument('--expert-a8', action='store_const', const='bf16',
                         help='dynamic groups of 32 at both routed expert inputs')
+    expert.add_argument('--expert-a8-f32', dest='expert_a8', action='store_const', const='fp32',
+                        help='also retain the FP32 first projection through the square')
     parser.add_argument('--free-running', action='store_true',
                         help='propagate reference outputs only, including through all tokens')
     parser.add_argument('--five', action='store_true', help='exercise four-tap eviction')

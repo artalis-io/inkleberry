@@ -14,6 +14,14 @@ static __global__ void ifn_capped_square(float *x, unsigned width, float cap) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= width)
         return;
+#ifdef IFN_EXPERT_F32_CONTROL
+    /* Keep the accumulator through the square. Use a binary64 tanh
+     * oracle before rounding to float to isolate BF16 boundaries. */
+    if (!isfinite(x[i]))
+        return;
+    float y = fmaxf(0, cap * (float)tanh((double)(x[i] / cap)));
+    x[i] = y * y;
+#else
     float v = ifn_expert_round(x[i]);
     if (!isfinite(v)) {
         x[i] = v;
@@ -21,6 +29,7 @@ static __global__ void ifn_capped_square(float *x, unsigned width, float cap) {
     }
     float y = ifn_expert_round(fmaxf(0, cap * tanhf(v / cap)));
     x[i] = ifn_expert_round(y * y);
+#endif
 }
 
 /* Round each W2 output once, then reduce in selection order. */
