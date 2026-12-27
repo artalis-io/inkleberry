@@ -57,6 +57,16 @@ def packed_sum(mixed):
     return sums[0, 0]
 
 
+def aggregate(individual, weights):
+    # Reuse the same rounded W2 outputs for both interventions. This
+    # models the ordered lane, not FlashInfer's fused atomic finalizer.
+    rows = individual.reshape(10, 768)
+    if weights.shape != (10,):
+        raise ValueError('unexpected expert count')
+    terms = np.multiply(rows, weights[:, None], dtype=np.float32)
+    return bf(np.cumsum(terms, axis=0, dtype=np.float32)[-1])
+
+
 def compare(read, ops, trace):
     import torch
 
@@ -95,11 +105,16 @@ def compare(read, ops, trace):
                 raise ValueError('cannot compare weights across different ordered expert IDs')
             official = host(weights[0])
             record('weights', official, x['weights'], 2e-7)
+            record('weight bits', official, x['weights'])
+            baseline = aggregate(x['individual'], x['weights'])
+            np.testing.assert_array_equal(baseline, x['sum'])
+            record('official weight intervention', aggregate(x['individual'], official), baseline)
             # Keep the selected IDs fixed. Separate normalization order
             # from sigmoid and division precision on the same ten scores.
             selected = x['gate'][host(ids[0]).astype(np.int64)].astype(np.float64)
             exact = 1/(1+np.exp(-selected))
             reference = 3.16*exact/exact.sum()
+            record('FP64 weight intervention', aggregate(x['individual'], reference), baseline)
             record('native vs FP64 weights', x['weights'], reference, 2e-7)
             record('official vs FP64 weights', official, reference, 2e-7)
             small = np.exp(-abs(selected)).astype(np.float32)

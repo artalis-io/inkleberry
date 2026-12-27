@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from nano_connected import norm, pairwise_norm
-from nano_mistral_ops import packed_sum
+from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import evolve, nearest
 from nano_profile_delta import route
 from nano_logits import block_deltas, describe, rows
@@ -21,6 +21,18 @@ from nano_trace_summary import summarize
 
 
 class CaptureControls(unittest.TestCase):
+    def test_expert_aggregation_boundary(self):
+        # A one-ulp weight perturbation crosses a BF16 midpoint.
+        rows = np.zeros((10, 768), dtype=np.float32)
+        rows[0, 0] = 1
+        rows[1, 0] = 2.**-8
+        weights = np.ones(10, dtype=np.float32)
+        self.assertEqual(aggregate(rows, weights)[0], 1)
+        weights[0] = np.nextafter(weights[0], np.float32(2))
+        self.assertEqual(aggregate(rows, weights)[0], 1+2.**-7)
+        with self.assertRaises(ValueError):
+            aggregate(rows, weights[:-1])
+
     def test_residual_reductions(self):
         # Each small square is half an ulp at one. Serial ties round
         # back to one while the complete tree retains the other pairs.
