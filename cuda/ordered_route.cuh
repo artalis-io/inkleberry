@@ -18,24 +18,48 @@ static __global__ void ifn_sigmoid_topk(const float *logits, const float *bias, 
         float x = logits[i];
         if (!isfinite(x) || !isfinite(bias[i]))
             return;
+#ifdef IFN_ROUTE_TREE_CONTROL
+        work->scores[i] = __fdividef(1.0f, 1.0f + __expf(-x));
+#else
         float e = ifn_ordered_exp(-fabsf(x));
         work->scores[i] = (x < 0 ? e : 1.0f) / (1 + e);
+#endif
         work->ranks[i] = work->scores[i] + bias[i];
     }
+#ifdef IFN_ROUTE_TREE_CONTROL
+    // Reproduce the 16-lane XOR reduction with the original serial
+    // selection. The checked adapter limits k to ten.
+    float selected[16] = {};
+#else
     float total = 0;
+#endif
     for (unsigned j = 0; j < k; j++) {
         unsigned best = 0;
         for (unsigned i = 1; i < n; i++)
             if (work->ranks[i] > work->ranks[best])
                 best = i;
         work->ids[j] = best;
+#ifdef IFN_ROUTE_TREE_CONTROL
+        selected[j] = work->scores[best];
+#else
         total += work->scores[best];
+#endif
         work->ranks[best] = -CUDART_INF_F;
     }
+#ifdef IFN_ROUTE_TREE_CONTROL
+    for (unsigned stride = 8; stride; stride >>= 1)
+        for (unsigned j = 0; j < stride; ++j)
+            selected[j] += selected[j + stride];
+    float total = selected[0];
+#endif
     if (!(total > 0))
         return;
     for (unsigned j = 0; j < k; j++)
+#ifdef IFN_ROUTE_TREE_CONTROL
+        work->weights[j] = gain * __fdividef(work->scores[work->ids[j]], total);
+#else
         work->weights[j] = gain * (work->scores[work->ids[j]] / total);
+#endif
     work->invalid = 0;
 }
 } // namespace ifn_cuda
