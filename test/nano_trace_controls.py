@@ -44,6 +44,19 @@ class CaptureControls(unittest.TestCase):
         with self.assertRaises(ValueError):
             nearest_bf16(Decimal(2**128))
 
+    def test_all_bf16_midpoints(self):
+        values = (np.arange(0x7f80, dtype=np.uint32) << 16).view(np.float32)
+        with localcontext() as ctx:
+            ctx.prec = 200
+            for i in range(len(values)-1):
+                a, b = [Decimal.from_float(float(v)) for v in values[i:i+2]]
+                mid = (a+b)/2
+                step = (b-a)/2**70
+                for x, expected in ((mid, values[i+(i % 2)]), (mid-step, values[i]),
+                                    (mid+step, values[i+1])):
+                    self.assertEqual(nearest_bf16(x), expected)
+                    self.assertEqual(nearest_bf16(-x), -expected)
+
     def test_decimal_readout(self):
         conv = np.zeros(16896)
         conv[0] = conv[3072] = conv[12288] = 1.
