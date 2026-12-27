@@ -1,0 +1,47 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+/* Original checked stream operators. No retained bridge changes. */
+#include "../engine/ordered/residual.h"
+#include "../../cuda/ordered_residual.cuh"
+#include <float.h>
+#include <limits.h>
+
+static bool ifn_row_extent(unsigned width, unsigned n, void *stream) {
+    return stream && width && width <= INT_MAX && n && n <= SIZE_MAX / sizeof(float) / width;
+}
+
+extern "C" int ifn_checked_broadcast(const uint16_t *row, unsigned width, unsigned n, float *out,
+                                     void *s) {
+    if (!row || !out || !ifn_row_extent(width, n, s))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_broadcast_row<<<(width + 127) / 128, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        row, width, n, out);
+    return cudaGetLastError();
+}
+
+extern "C" int ifn_checked_stream_mix(const float *rows, const uint16_t *logits, unsigned width,
+                                      unsigned n, float *out, void *s) {
+    if (!rows || !logits || !out || rows == out || !ifn_row_extent(width, n, s))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_mix_rows<<<(width + 127) / 128, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        rows, logits, width, n, out);
+    return cudaGetLastError();
+}
+
+extern "C" int ifn_checked_rms(const float *x, const uint16_t *gain, unsigned width, float epsilon,
+                               float *out, void *s) {
+    if (!x || !gain || !out || !(epsilon > 0 && epsilon <= FLT_MAX) || !ifn_row_extent(width, 1, s))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_rms_row<<<1, 128, 0, static_cast<cudaStream_t>(s)>>>(x, gain, width, epsilon,
+                                                                       out);
+    return cudaGetLastError();
+}
+
+extern "C" int ifn_checked_stream_write(const float *rows, const float *update, const float *extra,
+                                        const uint16_t *write, const uint16_t *retention,
+                                        unsigned width, unsigned n, float *out, void *s) {
+    if (!rows || !update || !write || !retention || !out || !ifn_row_extent(width, n, s))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_write_rows<<<(width + 127) / 128, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        rows, update, extra, write, retention, width, n, out);
+    return cudaGetLastError();
+}

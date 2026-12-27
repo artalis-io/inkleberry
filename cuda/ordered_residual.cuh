@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+/* Original ordered residual controls. Retained device sources unchanged. */
+#ifndef IFN_ORDERED_RESIDUAL_CUH
+#define IFN_ORDERED_RESIDUAL_CUH
+#include <cuda_bf16.h>
+#include <cuda_runtime.h>
+#include <stdint.h>
+
+namespace ifn_cuda {
+static __device__ float ifn_row_weight(uint16_t code) {
+    return __uint_as_float((unsigned)code << 16);
+}
+
+static __device__ float ifn_row_round(float x) {
+    return __bfloat162float(__float2bfloat16_rn(x));
+}
+
+static __device__ float ifn_row_sigmoid(float x) {
+    float e = expf(-fabsf(x));
+    return (x < 0 ? e : 1.0f) / (1 + e);
+}
+
+static __global__ void ifn_broadcast_row(const uint16_t *row, unsigned width, unsigned streams,
+                                         float *out) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < width)
+        for (unsigned j = 0; j < streams; j++)
+            out[(size_t)j * width + i] = ifn_row_weight(row[i]);
+}
+
+static __global__ void ifn_mix_rows(const float *rows, const uint16_t *logits, unsigned width,
+                                    unsigned streams, float *out) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= width)
+        return;
+    float sum = 0;
+    for (unsigned j = 0; j < streams; j++) {
+        float factor = ifn_row_round(ifn_row_sigmoid(ifn_row_weight(logits[j])));
+        sum = __fmaf_rn(factor, rows[(size_t)j * width + i], sum);
+    }
+    out[i] = ifn_row_round(sum);
+}
+
+static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigned width,
+                                   float epsilon, float *out) {
+    __shared__ float inv;
+    if (!threadIdx.x) {
+        float sum = 0;
+        for (unsigned i = 0; i < width; i++)
+            sum = __fadd_rn(sum, __fmul_rn(x[i], x[i]));
+        inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
+                            : __uint_as_float(0x7fc00000u);
+    }
+    __syncthreads();
+    for (unsigned i = threadIdx.x; i < width; i += blockDim.x)
+        out[i] = ifn_row_round(x[i] * inv * ifn_row_weight(gain[i]));
+}
+
+static __global__ void ifn_write_rows(const float *rows, const float *update, const float *extra,
+                                      const uint16_t *write, const uint16_t *retention,
+                                      unsigned width, unsigned streams, float *out) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= width)
+        return;
+    float y = update[i] + (extra ? extra[i] : 0);
+    for (unsigned j = 0; j < streams; j++) {
+        float keep = __fmaf_rn(-0.1f, ifn_row_sigmoid(-ifn_row_weight(retention[j])), 1.0f);
+        float gain = 2 * ifn_row_sigmoid(ifn_row_weight(write[j]));
+        size_t k = (size_t)j * width + i;
+        out[k] = ifn_row_round(__fmaf_rn(gain, y, rows[k] * keep));
+    }
+}
+} // namespace ifn_cuda
+#endif
