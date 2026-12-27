@@ -358,6 +358,7 @@
     "test/nano_route_effect.py",
     "test/nano_official_capture.py",
     "test/nano_official_controls.py",
+    "test/nano_mistral_ops.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

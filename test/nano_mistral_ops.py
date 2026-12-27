@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Run reviewed Mistral Triton kernels on private traces under the GPU guard."""
+import argparse
+import ast
+import hashlib
+import os
+from pathlib import Path
+
+import numpy as np
+
+from nano_connected import reader
+from nano_profile_delta import capture
+
+
+def load(directory):
+    import torch
+    import triton
+    import triton.language as tl
+    from triton.language.extra.cuda import libdevice
+
+    print(torch.__version__, triton.__version__, torch.cuda.get_device_name(), flush=True)
+    env = dict(torch=torch, triton=triton, tl=tl, tldevice=libdevice, RouterBiasSpace=str,
+               _INT64_MIN=tl.constexpr(-(2**63)), __name__='ifn_mistral_reference')
+    for file, digest, names in [
+        ('moe.py', '4a1eeb196129d38ae5d60f25ab56096e0ea967b0be123df62cde865e15f0c620',
+         {'_sigmoid_bias_topk_kernel', 'sigmoid_bias_topk'}),
+        ('wide_residual.py', '205ecdd61cec3f3367ffc29d70ae45471ff813d023942a2a001a738d3cf8faea',
+         {'_rms_norm_store', '_fused_wide_read_rms_norm_kernel'}),
+        ('mlp.py', 'fa90acbee467dc966ccf4ae367a70ad4b2ea9d43ef04d0fba81ef44ae6dbc1a7',
+         {'_clamped_relu2_kernel'}),
+    ]:
+        path = directory/file
+        source = path.read_bytes()
+        if hashlib.sha256(source).hexdigest() != digest:
+            raise ValueError('unreviewed Mistral source')
+        tree = ast.parse(source)
+        tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+        if len(tree.body) != len(names):
+            raise ValueError('missing Mistral definitions')
+        exec(compile(tree, str(path), 'exec'), env)
+    return env
+
+
+def compare(read, ops, trace):
+    import torch
+
+    def gpu(x, dtype=torch.float32):
+        return torch.tensor(x, device='cuda', dtype=dtype)
+
+    def host(x):
+        return x.float().cpu().numpy()
+
+    blocks, digest = capture(trace)
+    print(digest, flush=True)
+    totals = {}
+
+    def record(name, actual, expected, limit=0):
+        if not np.isfinite(actual).all() or actual.shape != expected.shape:
+            raise ValueError(name)
+        diff = abs(actual.astype(np.float64)-expected)
+        misses = np.flatnonzero(diff > limit)
+        count, errors, peak = totals.get(name, (0, 0, 0))
+        if len(misses) and not errors:
+            print('first', name, pos, layer, misses[0], float(diff.max()), flush=True)
+        totals[name] = count+diff.size, errors+len(misses), max(peak, float(diff.max()))
+
+    for (pos, layer), x in blocks.items():
+        if layer == 'final':
+            continue
+
+        def param(name, index=layer, dtype=torch.float32):
+            return gpu(read(f'layers.{index}.'+name), dtype)
+
+        if 'ids' in x:
+            weights, ids = ops['sigmoid_bias_topk'](
+                gpu(x['gate']).reshape(1, 512), param('router_biases'), 10, 3.16, 'score')
+            record('ids', host(ids[0]), x['ids'])
+            record('weights', host(weights[0]), x['weights'], 2e-7)
+
+        if layer == 0:
+            previous = read('tok_embeddings.weight', (1, 42, 17, 42, 2047)[pos])
+            previous = np.tile(previous, 3)
+        streams = gpu(previous, torch.bfloat16)
+        previous = x['streams']
+        # Reconstruct each block from the captured incoming streams and
+        # branch updates. Disable PDL and optional FP8 output packing.
+        for branch in (('attention', 'ffn') if 'feed' in x else ('attention',)):
+            feed = branch == 'ffn'
+            index = layer + int(feed and 'ids' not in x)
+            base = branch+'_connection.'
+            update = gpu(x['shared' if feed else 'update'], torch.bfloat16)
+            extra = gpu(x['up'], torch.bfloat16) if feed and 'up' in x else None
+            out = torch.empty_like(update)
+            new = torch.empty_like(streams)
+            logit = param(base+'reader.read_logit', index)
+            gain = param(branch+'_norm.weight', index, torch.bfloat16)
+            ops['_fused_wide_read_rms_norm_kernel'][(1,)](
+                streams, logit, gain, out, streams, streams, logit, gain, out, streams, streams,
+                update, update if extra is None else extra, param(base+'writer.write_logit', index),
+                param(base+'writer.discount.retention_logit', index), new,
+                1, 9216, 3072, 3072, 3072, 0 if extra is None else 3072, 1e-5, 1e-5, 0.1,
+                NUM_STREAMS=3, HIDDEN_SIZE=3072, BLOCK_SIZE=4096, STORE_NORMED=True,
+                QUANTIZE=False, READ2=False, STORE_NORMED2=False, QUANTIZE2=False,
+                WRITE=True, EXTRA_UPDATE=extra is not None, launch_pdl=False, num_warps=16,
+                enable_fp_fusion=False)
+            streams = new
+        record('streams', host(streams), x['streams'])
+        if pos == 0 and layer in (38, 52):
+            i = 1254 if layer == 38 else 4932
+            print('writer', layer, i, float(streams[i]), float(x['streams'][i]), flush=True)
+    print(totals, flush=True)
+    return any(row[1] for row in totals.values())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('checkpoint', type=Path)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('traces', nargs='+', type=Path)
+    args = parser.parse_args()
+    gpu_id = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
+    if not gpu_id.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != gpu_id:
+        parser.error('launch through tools/run_cuda_smoke.py')
+    import torch
+    with torch.inference_mode():
+        kernels = load(args.source)
+        domain = torch.arange(32640, dtype=torch.int32, device='cuda').short().view(torch.bfloat16)
+        observed = torch.empty_like(domain)
+        kernels['_clamped_relu2_kernel'][(32,)](domain, observed, 32640, 16., 1/16.,
+                                                BLOCK_SIZE=1024, launch_pdl=False, num_warps=4)
+        from nano_ordered import activate
+        expected = activate(domain.float().cpu().numpy())
+        errors = np.flatnonzero(observed.float().cpu().numpy() != expected)
+        print('activation misses', len(errors), 'first codes', errors[:10], flush=True)
+        weights = reader(args.checkpoint)
+        failed = [compare(weights, kernels, path) for path in args.traces]
+        if len(errors) or any(failed):
+            raise SystemExit('official operator differential failed')
