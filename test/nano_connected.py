@@ -84,7 +84,11 @@ def recurrence(read, check, x, history, scalar):
     history.append(projected)
     pre = np.sum(np.stack(history, axis=1)*taps[:, -len(history):], axis=1)
     raw = pre*sigmoid(pre)
-    conv = check('conv', raw, abs(raw)/256+1e-12)
+    if scalar:
+        z = ordered(np.stack(history, axis=1), taps[:, -len(history):])
+        conv = check('conv', bf(z*scalar.logistic(z)))
+    else:
+        conv = check('conv', raw, abs(raw)/256+1e-12)
     q, k, v = np.split(conv, [3072, 12288])
 
     def unit(a):
@@ -155,7 +159,12 @@ def routed(read, check, streams, scalar):
     order = np.argsort(-ranks, kind='stable')
     ids = order[:10]
     check('ids', ids, integer=True)
-    weights = check('weights', 3.16*scores[ids]/scores[ids].sum(), 2e-7)
+    if scalar:
+        selected = scalar.logistic(logits)[ids]
+        total = np.cumsum(selected, dtype=np.float32)[-1]
+        weights = check('weights', (np.float32(3.16)*(selected/total)).astype(np.float64))
+    else:
+        weights = check('weights', 3.16*scores[ids]/scores[ids].sum(), 2e-7)
     latent = check('latent', bf(ordered(read('routed_expert_down_proj.weight'), x)))
     outputs = []
     for i in ids:
@@ -176,7 +185,7 @@ class History(list):
         self.state = np.zeros((24, 64, 128))
 
 
-def run(read, pattern, trace, scalar=None):
+def run(read, pattern, trace, scalar=None, independent=False):
     writer = scalar.writer if scalar else write
     histories = [History() for _ in pattern]
     for pos, token in enumerate((1, 42)):
@@ -189,7 +198,7 @@ def run(read, pattern, trace, scalar=None):
             def check(label, expected, limit=0, integer=False):
                 actual = trace.take(*expected.shape, dtype='=u4' if integer else '=f4')
                 trace.check(prefix+label, actual, expected, limit)
-                return actual
+                return expected if independent else actual
 
             def get(name):
                 return read(f'layers.{layer}.'+name)
@@ -213,7 +222,7 @@ def run(read, pattern, trace, scalar=None):
                 hidden = check('activation', activation)
                 shared = check('shared', scaled(feed, base+'w2', hidden))
                 if moe:
-                    shared += routed(get, check, streams, scalar)
+                    shared = shared + routed(get, check, streams, scalar)
                 mixed = writer(feed, 'ffn', mixed, shared)
             streams = check('streams', mixed)
             misses = [k for k, v in trace.results.items() if k.startswith(prefix) and v['misses']]
@@ -226,7 +235,14 @@ def run(read, pattern, trace, scalar=None):
         trace.check(f'{pos}.logits', actual, expected)
         top = lambda vector: np.argsort(-vector, kind='stable')[:10]
         trace.check(f'{pos}.top', top(actual), top(expected))
-        print('token', pos, 'greedy', actual.argmax(), expected.argmax(), flush=True)
+        def logprob(z):
+            shifted = z-z.max()
+            return shifted-np.log(np.exp(shifted).sum())
+
+        ref = logprob(expected)
+        kl = np.exp(ref) @ (ref-logprob(actual))
+        print('token', pos, 'greedy', actual.argmax(), expected.argmax(), 'KL', float(kl),
+              'top10 overlap', len(set(top(actual)) & set(top(expected))), flush=True)
     trace.finish()
 
 
@@ -236,7 +252,11 @@ if __name__ == '__main__':
     parser.add_argument('root', type=Path)
     parser.add_argument('--trace', type=Path)
     parser.add_argument('--scalar-diagnostic', action='store_true')
+    parser.add_argument('--free-running', action='store_true',
+                        help='propagate reference outputs only, including through both tokens')
     args = parser.parse_args()
+    if args.free_running and not args.scalar_diagnostic:
+        parser.error('free-running requires the rounded arithmetic profile')
     scalar = None
     if args.scalar_diagnostic:
         import nano_ordered as scalar
@@ -244,4 +264,4 @@ if __name__ == '__main__':
     weights = reader(args.root)
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
     data = args.trace.read_bytes() if args.trace else subprocess.check_output([args.probe, args.root])
-    run(weights, pattern, Trace(data), scalar)
+    run(weights, pattern, Trace(data), scalar, args.free_running)
