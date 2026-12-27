@@ -1341,3 +1341,13 @@ $(BUILD_DIR)/checked-residual.o: src/cuda/checked_residual.cu src/engine/ordered
 
 $(BUILD_DIR)/checked-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+
+NANO_DEVICE_ATTENTION = src/engine/nemochonk/history.c src/engine/nemochonk/attention_step.c src/engine/nemochonk/sparse_step.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c
+NANO_ATTENTION_OBJECTS = $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(BUILD_DIR)/checked-scaled.o $(BUILD_DIR)/checked-sparse.o
+NANO_ATTENTION_CONTROL = $(NANO_DEVICE_ATTENTION) $(sort $(NANO_TEXT) $(NANO_RESIDUAL) $(NANO_ATTENTION))
+NANO_DEVICE_HEADERS = $(wildcard src/engine/nemochonk/*.h src/engine/ordered/*.h src/core/ordered/*.h) src/engine/device_backend.h src/engine/device_cuda.h src/cuda_abi.h
+$(BUILD_DIR)/nano-attention-cuda: test/nano_attention_device.c $(NANO_ATTENTION_CONTROL) $(NANO_DEVICE_HEADERS) $(NANO_CPU_HEADERS) $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_ATTENTION_CONTROL) $(NANO_ATTENTION_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-attention-cuda-check
+nano-attention-cuda-check: $(BUILD_DIR)/nano-attention-cuda
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"

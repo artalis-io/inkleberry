@@ -1,0 +1,81 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "attention_step.h"
+#include "engine/ordered/checked.h"
+#include "engine/ordered/residual.h"
+#include "engine/ordered/scaled.h"
+
+static int ifn_nano_index_norm(ifn_nano_device_history *h, ifn_nano_attention_scratch *w,
+                               const uint8_t *gain, const uint8_t *bias, const float *input,
+                               unsigned width, float *out) {
+    const ifn_device_backend *b = &h->memory;
+    size_t bytes = width * sizeof(uint16_t);
+    return b->copy(b->context, w->gain, gain, bytes, IFN_COPY_H2D, h->stream) ||
+           b->copy(b->context, w->bias, bias, bytes, IFN_COPY_H2D, h->stream) ||
+           ifn_checked_layer_norm(input, w->gain, w->bias, width, 1e-6f, out, h->stream);
+}
+
+ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
+                                     const ifn_nano_attention *a, const float *input,
+                                     ifn_nano_attention_scratch *w, ifn_nano_scaled_scratch *scaled,
+                                     ifn_nano_attention_status *host) {
+    if (!h || !h->ready || !h->memory.copy || !h->memory.sync || mixer >= 8 || !a || !a->ik ||
+        !a->coeff || !a->q_gain || !a->q_bias || !a->k_gain || !a->k_bias || !input || !w ||
+        !scaled || !host)
+        return IFN_INVALID_ARGUMENT;
+    if (h->position >= h->plan.capacity)
+        return IFN_LIMIT;
+    unsigned *invalid = &host->invalid;
+    const ifn_device_backend *b = &h->memory;
+    void *s = h->stream;
+    if (ifn_nano_index_norm(h, w, a->q_gain, a->q_bias, input, 3072, w->normalized) ||
+        b->copy(b->context, w->ik, a->ik, sizeof w->ik, IFN_COPY_H2D, s) ||
+        ifn_checked_bf16_project(w->ik, sizeof w->ik, input, 3072, w->index, 128, s) ||
+        ifn_nano_index_norm(h, w, a->k_gain, a->k_bias, w->index, 128, w->index) ||
+        b->copy(b->context, w->weights, a->coeff, sizeof w->weights, IFN_COPY_H2D, s) ||
+        ifn_checked_bf16_project(w->weights, sizeof w->weights, input, 3072, w->coeff, 4, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    ifn_status status =
+        ifn_nano_device_scaled(h, &a->iq, w->normalized, 3072, w->iq, 512, scaled, invalid);
+    if (!status)
+        status = ifn_nano_device_scaled(h, &a->q, input, 3072, w->q, 4096, scaled, invalid);
+    if (!status)
+        status = ifn_nano_device_scaled(h, &a->k, input, 3072, w->key, 256, scaled, invalid);
+    if (!status)
+        status = ifn_nano_device_scaled(h, &a->v, input, 3072, w->value, 256, scaled, invalid);
+    if (status)
+        return status;
+    if (ifn_checked_fp8_groups(w->iq, 512, 128, 1e-10f, w->scales, 4, s) ||
+        ifn_checked_fp8_groups(w->index, 128, 128, 1e-10f, w->scales + 4, 1, s) ||
+        ifn_checked_fp8_groups(w->key, 256, 128, 0, w->scales + 5, 2, s) ||
+        ifn_checked_fp8_groups(w->value, 256, 128, 0, w->scales + 7, 2, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    if (b->copy(b->context, host->scales, w->scales, sizeof w->scales, IFN_COPY_D2H, s) ||
+        b->sync(b->context, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    for (size_t i = 0; i < sizeof host->scales; ++i)
+        if (host->scales[i] == 255)
+            return IFN_FORMAT;
+    status = ifn_nano_stage_row(h, mixer, w->index, w->key, w->value);
+    if (!status)
+        status = ifn_nano_sparse_step(h, mixer, w->iq, w->coeff, w->q, &w->work, w->attended);
+    if (status)
+        return status;
+    if (b->copy(b->context, invalid, &w->work.invalid, sizeof *invalid, IFN_COPY_D2H, s) ||
+        b->sync(b->context, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    if (*invalid)
+        return IFN_FORMAT;
+    if (ifn_checked_round_row(w->attended, 4096, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    return ifn_nano_device_scaled(h, &a->o, w->attended, 4096, w->output, 3072, scaled, invalid);
+}
