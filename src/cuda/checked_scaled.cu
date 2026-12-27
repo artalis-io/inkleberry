@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+/* Original ordered MXFP8 adapters. No retained ABI changes. */
+#include "../engine/ordered/scaled.h"
+#include "../../cuda/ordered_scaled.cuh"
+#include "ordered_mx.hpp"
+
+extern "C" int ifn_checked_pack_mxfp8(const uint16_t *src, size_t count, const float *divisors,
+                                      size_t groups, uint8_t *packed, uint8_t *scales,
+                                      unsigned *invalid, void *stream) {
+    if (!src || !divisors || !packed || !scales || !invalid || !stream || !groups ||
+        groups > INT_MAX || count > SIZE_MAX / sizeof *src || count % 32 || count / 32 != groups)
+        return cudaErrorInvalidValue;
+    auto s = static_cast<cudaStream_t>(stream);
+    cudaError_t status = cudaMemsetAsync(invalid, 0, sizeof *invalid, s);
+    if (status != cudaSuccess)
+        return status;
+    ifn_cuda::ifn_pack_mxfp8<<<(unsigned)((groups + 127) / 128), 128, 0, s>>>(
+        src, divisors, groups, packed, scales, invalid);
+    return cudaGetLastError();
+}
+
+extern "C" int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t *scales,
+                                         size_t groups, float *input, size_t cols,
+                                         uint8_t *activation_scales, float *output, size_t rows,
+                                         void *stream) {
+    if (!packed || !scales || !output || !rows || rows > INT_MAX || !cols || cols % 32 ||
+        cols > SIZE_MAX / sizeof(float) / rows || rows * cols != count || count / 32 != groups ||
+        input == output || reinterpret_cast<uintptr_t>(output) % alignof(float))
+        return cudaErrorInvalidValue;
+    auto status =
+        ifn_cuda::ifn_ordered_dynamic_fp8(input, cols, 32, 0, activation_scales, cols / 32, stream);
+    if (status != cudaSuccess)
+        return status;
+    status = ifn_cuda::ifn_ordered_mx_linear(ifn_cuda::ifn_mx_kind::ifn_e4m3fn, packed, count,
+                                             scales, groups, input, cols, output, rows, stream);
+    if (status != cudaSuccess)
+        return status;
+    ifn_cuda::ifn_scaled_round<<<(unsigned)((rows + 127) / 128), 128, 0,
+                                 static_cast<cudaStream_t>(stream)>>>(output, (unsigned)rows);
+    return cudaGetLastError();
+}
+
+extern "C" int ifn_checked_dense_square(float *x, unsigned width, float cap, void *s) {
+    if (!x || !width || width > INT_MAX || !(cap > 0 && cap <= FLT_MAX) || !s)
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_dense_square<<<(width + 127) / 128, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        x, width, cap);
+    return cudaGetLastError();
+}

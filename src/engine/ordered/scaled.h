@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ORDERED_SCALED_H
+#define IFN_ORDERED_SCALED_H
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Borrow disjoint device spans through synchronization. Pack writes one
+ * invalid flag, checked before publication. One F32 power per 32 weights. */
+int ifn_checked_pack_mxfp8(const uint16_t *src, size_t count, const float *divisors, size_t groups,
+                           uint8_t *packed, uint8_t *scales, unsigned *invalid, void *);
+int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t *scales,
+                              size_t groups, float *rounded_input, size_t cols,
+                              uint8_t *activation_scales, float *output, size_t rows, void *);
+int ifn_checked_dense_square(float *, unsigned width, float cap, void *);
+#ifdef __cplusplus
+}
+#endif
+#endif

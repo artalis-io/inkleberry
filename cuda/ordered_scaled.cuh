@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+/* Original scaled BF16 to MXFP8 conversion. No retained kernel changes. */
+#ifndef IFN_ORDERED_SCALED_CUH
+#define IFN_ORDERED_SCALED_CUH
+#include <cuda_bf16.h>
+#include <cuda_fp8.h>
+#include <cuda_runtime.h>
+#include <stdint.h>
+
+namespace ifn_cuda {
+static __global__ void ifn_pack_mxfp8(const uint16_t *src, const float *divisors, size_t groups,
+                                      uint8_t *values, uint8_t *scales, unsigned *invalid) {
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= groups)
+        return;
+    unsigned bits = __float_as_uint(divisors[i]);
+    unsigned exponent = bits >> 23;
+    if ((bits & 0x7fffffu) || !exponent || exponent >= 255) {
+        atomicOr(invalid, 1u);
+        return;
+    }
+    scales[i] = (uint8_t)exponent;
+    for (unsigned j = 0; j < 32; ++j) {
+        size_t k = 32 * i + j;
+        float x = __uint_as_float((unsigned)src[k] << 16);
+        if (!isfinite(x)) {
+            atomicOr(invalid, 2u);
+            return;
+        }
+        // Rescale exactly in binary64, including subnormal BF16 and extreme divisors.
+        double scaled = ldexp((double)x, 127 - (int)exponent);
+        uint8_t code = __nv_cvt_double_to_fp8(scaled, __NV_SATFINITE, __NV_E4M3);
+        values[k] = code;
+    }
+}
+
+static __global__ void ifn_scaled_round(float *values, unsigned count) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < count)
+        values[i] = __bfloat162float(__float2bfloat16_rn(values[i]));
+}
+
+/* Dense and shared branches use a single BF16 rounding after squaring. */
+static __global__ void ifn_dense_square(float *x, unsigned width, float cap) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= width || !isfinite(x[i]))
+        return;
+    float y = fmaxf(0, cap * tanhf(x[i] / cap));
+    x[i] = __bfloat162float(__float2bfloat16_rn(y * y));
+}
+} // namespace ifn_cuda
+#endif

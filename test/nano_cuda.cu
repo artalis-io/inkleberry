@@ -2,6 +2,7 @@
 /* Single-device qualification consumer only. Run under run_cuda_smoke.py. */
 #include "cuda/ordered_bf16.hpp"
 #include "engine/device_cuda.h"
+#include "engine/ordered/scaled.h"
 #include "cuda/ordered_mx.hpp"
 extern "C" {
 #include "cpu/weights.h"
@@ -106,6 +107,8 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
             return 1;
     } else if (scales) {
         bytes = rows * cols;
+        if (scale_bytes < 2)
+            return 1;
         packed.resize(bytes);
         powers.resize(scale_bytes);
         for (size_t j = 0; j < cols; j += 32) {
@@ -127,8 +130,7 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
             }
             expected[r] = sum;
         }
-        matrix = packed.data();
-        scales = powers.data();
+
     } else {
         for (size_t i = 0; i < rows; i++)
             if (ifn_cpu_bf16_dot(matrix + i * cols * 2, cols * 2, x, cols, expected + i))
@@ -137,16 +139,52 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
     void *stream = nullptr, *weights = nullptr, *input = nullptr, *output = nullptr;
-    void *device_scales = nullptr;
-    int failed = b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
-                 b.allocate(b.context, &weights, bytes) ||
-                 b.allocate(b.context, &input, cols * sizeof(float)) ||
-                 b.allocate(b.context, &output, rows * sizeof(float)) ||
-                 b.copy(b.context, weights, matrix, bytes, IFN_COPY_H2D, stream) ||
-                 b.copy(b.context, input, original, cols * sizeof(float), IFN_COPY_H2D, stream);
+    void *device_scales = nullptr, *raw = nullptr;
+    std::vector<uint8_t> converted(packed.size()), codes(powers.size());
+    unsigned invalid = 0;
+    int failed =
+        b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
+        b.allocate(b.context, &weights, bytes) ||
+        b.allocate(b.context, &input, cols * sizeof(float)) ||
+        b.allocate(b.context, &output, rows * sizeof(float)) ||
+        (packed.empty() && b.copy(b.context, weights, matrix, bytes, IFN_COPY_H2D, stream)) ||
+        b.copy(b.context, input, original, cols * sizeof(float), IFN_COPY_H2D, stream);
     if (!failed && scales)
-        failed = b.allocate(b.context, &device_scales, scale_bytes) ||
-                 b.copy(b.context, device_scales, scales, scale_bytes, IFN_COPY_H2D, stream);
+        failed =
+            b.allocate(b.context, &device_scales, scale_bytes) ||
+            (fp4 && b.copy(b.context, device_scales, scales, scale_bytes, IFN_COPY_H2D, stream));
+    if (!failed && !packed.empty()) {
+        failed = b.allocate(b.context, &raw, 2 * bytes + 4 * scale_bytes + sizeof(unsigned));
+        if (!failed) {
+            auto src = static_cast<uint16_t *>(raw);
+            auto div = reinterpret_cast<float *>(src + bytes);
+            auto flag = reinterpret_cast<unsigned *>(div + scale_bytes);
+            auto pack = [&](size_t n) {
+                return ifn_checked_pack_mxfp8(src, n, div, scale_bytes,
+                                              static_cast<uint8_t *>(weights),
+                                              static_cast<uint8_t *>(device_scales), flag, stream);
+            };
+            auto check = [&]() {
+                return pack(bytes) ||
+                       b.copy(b.context, &invalid, flag, sizeof invalid, IFN_COPY_D2H, stream) ||
+                       b.sync(b.context, stream);
+            };
+            float bad = 1.5f;
+            uint16_t inf = 0x7f80;
+            failed =
+                pack(bytes - 1) != cudaErrorInvalidValue ||
+                b.copy(b.context, src, matrix, 2 * bytes, IFN_COPY_H2D, stream) ||
+                b.copy(b.context, div, scales, 4 * scale_bytes, IFN_COPY_H2D, stream) ||
+                b.copy(b.context, div, &bad, sizeof bad, IFN_COPY_H2D, stream) ||
+                b.copy(b.context, src + 32, &inf, sizeof inf, IFN_COPY_H2D, stream) || check() ||
+                invalid != 3 || b.copy(b.context, div, scales, 4, IFN_COPY_H2D, stream) ||
+                b.copy(b.context, src + 32, matrix + 64, 2, IFN_COPY_H2D, stream) || check() ||
+                invalid ||
+                b.copy(b.context, converted.data(), weights, bytes, IFN_COPY_D2H, stream) ||
+                b.copy(b.context, codes.data(), device_scales, scale_bytes, IFN_COPY_D2H, stream) ||
+                b.sync(b.context, stream) || converted != packed || codes != powers;
+        }
+    }
     if (!failed && scales && !fp4) {
         // Device output scratch can hold the temporary per-group scales only
         // when there is enough space. They expire before projection.
@@ -172,6 +210,8 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                  b.copy(b.context, actual, output, rows * sizeof(float), IFN_COPY_D2H, stream);
     }
     if (stream && b.sync(b.context, stream))
+        failed = 1;
+    if (raw && b.release(b.context, raw))
         failed = 1;
     if (device_scales && b.release(b.context, device_scales))
         failed = 1;
