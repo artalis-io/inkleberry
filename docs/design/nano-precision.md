@@ -1938,3 +1938,202 @@ No speed measurement or default precision change follows. The
 first remaining block discrepancy in layer order for the aligned
 mixed reference is now sublayer 14 at position 2. Compare the
 routed and shared updates separately on identical inputs there.
+
+### Isolating the first shortcut discrepancy
+
+Compare native joint with the serial-route mixed reference above.
+The private five-row reference blocks have SHA-256
+`2bdc1e90d4afa70a7d711f889199c4d149ef94d5cc65fb3f8ce192927e095b92`.
+On the reserved SM120a device, run each check through the usual
+guard. The strict external comparisons below all returned failure.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" python3 -B \
+    test/nano_mistral_shortcut.py "$ROOT" "$SHORTCUT" "$MISTRAL_OPS" \
+    "$SERIAL_ROUTE/blocks.f32" "$JOINT" --layer 14
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" python3 -B \
+    test/nano_mistral_gdp.py "$ROOT" "$MISTRAL_OPS" "$JOINT" --split-rsqrt --decimal
+```
+
+At 201f5a5 all eight preceding block outputs agreed across all five
+positions. The instrumented mixed block reproduced the saved output.
+Mixer and feed inputs, shortcut, latent projections, aggregate, norm,
+router logits, expert IDs and weights all agreed. Two shared hidden
+activations differed by at most 4.66e-10 with identical shared outputs.
+Seven GDP updates differed by up to 0.000244140625. The sole resulting
+stream change at position 2, coordinate 2080 was 0.0029449462890625
+mixed versus 0.0029754638671875 native. Replaying all eight choices of
+native or mixed mixer, shared and routed writes removed that difference
+exactly when substituting the native mixer.
+
+With fixed native convolution and projections, the Mistral FLA
+fallback on the native stored state read the same BF16 vector at
+(2, 14). Advancing its own state changed channel 330 before gating
+from -3.0517578125e-5 to -3.039836883544922e-5. Peak state error was
+5.96046448e-8, mean 5.263e-10. The changed gated read reproduced the
+seven projected differences at 896, 1353, 1459, 1909, 2080, 2489 and
+3006. Update 2080 moved from -0.037109375 to -0.037353515625.
+
+At 57f5216 replay from zero retains each disputed state row at 60
+and 100 decimal digits, holding convolution, projected beta and decay
+inputs fixed. Require both precisions to agree after direct BF16
+nearest-even rounding. The read at (2, 14, 330) was about
+-3.0457923048368862e-5, rounding to the fallback. This tests the local
+recurrence in isolation. It does not adjudicate projection accuracy
+or the entire sequence against the official serving stack.
+
+### GDP reduction order on RTX
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 NANO_CHECKPOINT="$ROOT" \
+    NANO_FIVE=1 NANO_PRIVATE_TRACE=./tree.bin nano-tree-gdp-lane-check
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" python3 -B \
+    test/nano_mistral_gdp.py "$ROOT" "$MISTRAL_OPS" ./tree.bin --split-rsqrt --tree --decimal
+python3 -B test/nano_nemo_compare.py ./tree.bin "$SERIAL_ROUTE" --router-detail
+```
+
+The separate ac525ec image changes only the 128-wide FP32 GDP
+contractions relative to the rounded-log2 image. It sums even and
+odd pairs in groups of four then halves the 32 partials repeatedly.
+This isolates one reduction choice seen in generated Triton code.
+It leaves the query scaling point and separate multiply and add
+unchanged. No external kernel was copied. The CUDA 13.5 trace had
+SHA-256 `ddcfff5a706e890cbe06a7ba9b273273ed34f4a1478caaf1f979191908ffe3b4`.
+Cancellation, retry, context bound, reset and exact prefill/decode
+passed. NumPy reproduced all 31457280 tree state entries starting
+from zero and reconstructed each gated vector from the saved states.
+
+| Local differential on 160 steps | Joint | Tree |
+|---|---:|---:|
+| Peak absolute state error vs FLA | 1.90735e-6 | 9.53674e-7 |
+| State entries over 2e-6 | 0 | 0 |
+| Unequal gated values | 53 | 41 |
+| Gate only / query only / replacing state after query | 4 / 41 / 41 | 4 / 20 / 34 |
+| Disputed pre-gate reads | 48 | 33 |
+| Decimal rounds to native / fallback / neither | 13 / 32 / 3 | 19 / 12 / 2 |
+
+Intervention counts overlap. Each profile supplies its own inputs.
+Tree removed the local projected differences at (2, 14). At (4, 0)
+channel 1015 the decimal read 3.588198956009183e-5 rounded to FLA
+3.5762786865234375e-5 versus tree 3.600120544433594e-5. Four stream
+coordinates differed there, starting at 159. First differing sublayers
+by position were 16, 16, 18, 18 and 0.
+
+Against the same serial-route reference the full tree comparison
+failed on 1313637 stream coordinates and 354 expert slots with 52
+substitutions across 43 groups. Greedy IDs still agreed at all five
+positions. Fifth KL rose to 0.02486764 with nine common top-ten IDs,
+two equal ranks and margin 0.01954460. Maximum absolute logit error
+was 1.156397 and mean 0.162892. Tree fifth logits in rank order were
+1097 (8.103514), 1050 (8.083969), 3980 (8.049894), 35909 (7.994445),
+1096 (7.903318), 1115 (7.805466), 21424 (7.756142), 1065 (7.749544),
+1049 (7.656415) and 3322 (7.580147). Keep this diagnostic out of
+ordinary decoding.
+
+### Isolating recurrence in the mixed decoder
+
+At e8ce212 add `--serial-recurrence` to the serial-route command above.
+Keep the upstream beta, log decay, gate, attention and MoE. Substitute
+only the FLA recurrence with sequential NumPy FP32 contractions, starting
+from zero without native captures. Torch narrows the output to BF16.
+The RTX run passed exact repeat and causal prefix tests on logits,
+blocks, expert IDs and router details. Block SHA-256 was
+`7d052fb9c508c6105d9cd145bd1b0dd8212c92b1293af8ab021ada0d96612fc8`.
+
+All five greedy decisions agreed with joint but the strict comparison
+failed. First differing sublayers were 16, 16, 18, 18 and 0, with
+1312505 changed stream coordinates, 324 slots and 45 substitutions
+across 38 groups. The first swap remained 130 versus 194 at (0, 50).
+Fifth KL from joint was 0.02259759 with eight shared IDs, two equal
+ranks, maximum absolute logit difference 1.023927 and mean 0.154587.
+Margin 0.25545835. Fifth logits in order were 1097 (8.199834),
+3980 (7.944376), 33852 (7.873717), 1050 (7.859151), 1065 (7.844851),
+2104 (7.840840), 3322 (7.816864), 1096 (7.750382), 1049 (7.732675)
+and 35909 (7.730144). Recurrence alignment alone is insufficient.
+
+### Latent normalization before the first membership change
+
+Using the original serial-route capture, repeat the shortcut command
+with `--layer 16 --fixed-inputs` at 7af2bf3. The first two positions
+agreed at all preceding blocks. The observed mixed block reproduced
+all five original outputs exactly. Substituting native incoming streams
+for all five preserved the common prefix. On these fixed inputs,
+shortcut, latent projection, all 2560 router logits, 50 selected IDs,
+50 weights and all 3840 aggregate coordinates agreed. Three normalized
+coordinates differed, starting at (0, 16, 204), mixed 1.71875 versus
+native 1.7265625. This preceded 678 up-projection differences. The
+first mixer and shared update differences arose at position 3.
+Of 2812 stream differences, 179 remained after substituting native
+mixer and shared updates. Substituting all three removed every miss.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" python3 -B \
+    test/nano_latent_rms.py "$ROOT" "$JOINT"
+```
+
+At b57d117 the independent NumPy sequential RMS reproduced the
+stored joint latent norm on all 140 rows. Apply the Torch FP32 RMS
+binding to the same five-by-768 input per layer. Compute a separate
+reference at 60 and 100 digits with epsilon 1e-5, unrounded sum of
+squares at the selected precision and one nearest-even BF16 rounding.
+Both decimal evaluations agreed on all 107520 entries.
+
+Joint missed ten values and Torch one, at disjoint locations. The
+first three misses at sublayer 16 were all native. Decimal chose
+1.71875 for channel 204, -0.61328125 for 623 at position 0 and
+-0.478515625 for 751 at position 1. Torch returned 1.1875 at
+(2, 66, 257) versus 1.1953125 native and decimal. The existing
+pairwise RMS simulation matched all decimal values on these inputs.
+The differential failed as required.
+
+At 9beabfe the separate build combines two existing implementations
+without changing their kernels. The packed path still handles 3072
+columns. The fallback handles 768 with a pairwise sum. Compare with
+the joint image, retaining its original activation conversion.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 NANO_CHECKPOINT="$ROOT" \
+    NANO_FIVE=1 NANO_PRIVATE_TRACE=./latent.bin nano-latent-lane-check
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" python3 -B \
+    test/nano_latent_rms.py "$ROOT" ./latent.bin --pairwise
+python3 -B test/nano_nemo_compare.py ./latent.bin "$SERIAL_ROUTE" --router-detail
+```
+
+The guarded SM120a trace SHA-256 was
+`27a8fa40575435205d497c3b24da6c3a2b316b507c533bd82097bbe0f8f43a81`.
+The first change against joint was exactly norm channels 204 and
+623 at (0, 16). On this new trajectory the local differential
+**passed** for all 107520 values against pairwise replay, Torch and
+both decimal precisions. The sums downstream of the intervention
+may differ from those in the previous experiment. Cancellation,
+retry, context bound, reset and exact prefill/decode passed.
+
+The full serial-route comparison **failed** on 715086 stream values,
+221 slots and 35 substitutions across 28 groups. The first changed
+membership was (2, 43), native 273 versus mixed 271 with margins
+0.0003259691 and 0.0002620771. The first input still had one stream
+miss at sublayer 63 coordinate 2737 but all 262144 final logits
+agreed. All five greedy IDs agreed.
+
+| Position | First changed sublayer | Slots changed | KL from paired | Top ten overlap |
+|---:|---:|---:|---:|---:|
+|0|63|0|0|10|
+|1|56|4|0.00252482|10|
+|2|14|26|0.00260842|9|
+|3|16|110|0.03406713|8|
+|4|18|81|0.01571876|9|
+
+Fifth margin 0.15215492, four matching ranks, maximum absolute logit
+error 0.827524 and mean 0.157691. Fifth logits were 1097 (8.185560),
+1050 (8.033405), 1096 (7.936610), 3980 (7.848429), 2104 (7.815556),
+1115 (7.785045), 1065 (7.776066), 35909 (7.723958), 1682 (7.668733)
+and 1049 (7.590337). Fewer routing differences do not establish
+a better fifth distribution. The GDP discrepancy at (2, 14) remains.
+No default changed.
+
+GPU teardown showed 2/26 MiB, no compute processes, inference
+inactive and metrics active. Linux host and both installation checks,
+Small preflight and admission, GCC and Clang protocols, recovery and
+66 HTTP tests passed at 9beabfe. At 04463d6 the 14 binding and 15
+trace controls passed, including 195834 signed BF16 midpoint and
+neighbor cases. No timing or deployment claim follows.
