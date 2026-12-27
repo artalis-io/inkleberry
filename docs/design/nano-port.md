@@ -124,12 +124,12 @@ and pinned params. Neither engine has produced an oracle run here.
 | --- | --- | --- | --- |
 | Identity, schedule and roles | src/model/nemochonk via ifn_safetensors and ifn_tensor_bind | pinned index, header, dtype, scale and extent exact | private owner tested with synthetic and pinned shards |
 | MXFP4 | src/cpu/mxfp4.h and .c, no model names | every code and exponent vs binary64, exact finite results | scalar CPU decode and projection tested |
-| GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state vs scalar, Mistral execution pending | mixer tested, residuals scalar only |
-| DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | FP32 core and real column conversion tested, activation and cache casts pending |
-| MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | routed core tested, shortcut and shared path pending |
-| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | no backend yet |
+| GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state vs scalar, Mistral execution pending | all 32 GDP mixers and three residual streams in the scalar lane |
+| DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | eight connected mixers, short FP8 cache histories checked |
+| MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks, ten ordered choices each |
+| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | ordered BF16 CUDA qualification operator only |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
-| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | deferred |
+| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | single-turn CPU probe, full template pending |
 
 No model dependency on CUDA, runtime lookup by checkpoint key, private
 Inkling access or new scheduler. include/ifn_core.h limits files to 2048
@@ -225,11 +225,7 @@ No model weights or derived artifacts are included.
   All three CPU slices are qualification code. No provider dispatch,
   scheduling or sampling changed.
 
-Next compare against official intermediate captures and join the shortcut,
-residual and shared paths. Bind index projections and verify FP8
-KV and index state before constructing the ordinary graph. Chunked evaluation,
-full restoration, independent concurrent sessions, real routing margins,
-Tekken, final logits and M5–M7 remain open. No speed inference follows
+See the connected run below for the next gates. No speed inference follows
 from sparse fixtures. Keep Flash, vision and speculation disabled.
 
 ## Check history
@@ -334,3 +330,154 @@ approximately -6.07345e-7 and -6.18754e-7. The tie did not change membership.
 This evidence covers CPU operators on controlled inputs. It does not
 qualify an official model run, connected decoder block, autoregressive
 inference, accuracy, GPU memory, performance or production deployment.
+
+## Connected CPU lane
+
+M4e connects the mixer and feed-forward paths. M5 has a private ordinary
+decoder in the qualification build. It has no provider registration,
+installed entry point, speculative path or production performance claim.
+All new operator code was written here. No spark.cu source was copied.
+
+* `src/model/nemochonk/text.c` binds the embedding, readout and 40
+  mixers before allocating a lane. The schedule has 32 GDP and eight
+  sparse mixers, four dense feeds, 28 routed feeds and eight mixer-only
+  blocks. A dense feed owns the next sublayer's tensors. A shortcut feed
+  borrows tensors at the mixer index.
+* `src/cpu/nemochonk/lane.c` owns one injected allocation. Two GDP banks
+  alternate at token commit. A failed step may dirty scratch, the next
+  bank and the uncommitted sparse row. Retrying overwrites all three.
+  Reset clears bank zero and hides all cache rows. The model owner and
+  allocator context outlive the lane. Null logits skip vocabulary work
+  for interior prefill positions. A caller must discard partial logits
+  on failure. The qualification observer borrows spans synchronously.
+* `residual.c`, `block.c` and `routed.c` read the shortcut before writing
+  the mixer result. The shared feed reads the updated residuals. The
+  rounded profile keeps the separate clamp rounding point for routed
+  experts and FP32 weighted accumulation. M4b retains its FP32 control.
+* `projection.c` and `attention.c` use the model-independent CPU MXFP8
+  codec. Group size is 32 for linear activations and 128 for cached
+  operands. Index keys and queries use an amax floor of 1e-10. KV uses
+  zero. Dequantized FP32 rows consume more space than packed device KV.
+  Selection considers every visible row including the current position.
+* `src/model/nemochonk/tekken.c` verifies the pinned file before reading
+  byte ranks. The display field for NUL cannot pass the shared JSON text
+  reader. The adapter skips the pinned single display line after reading
+  the authoritative bytes. It reuses the vocabulary lookup, byte decoder,
+  UTF-8 scanner and exclusive tokenizer scratch. `encode.c` bounds a call
+  to 65536 bytes and an individual match to 4096 bytes. Unicode classes
+  come from the build Python's unicodedata version, recorded in the
+  generated include. Cross-version Unicode parity remains open.
+  Only BOS, one instruction pair and ordinary user text are rendered.
+
+### Real checkpoint controls
+
+Use an isolated Linux checkout with the same nine pinned files as M4d.
+Keep every trace private. The capture contains checkpoint-derived data.
+The default check pipes data into memory. NumPy is test-only.
+
+```sh
+make -j3 nano-check audit-check .build/nano-capture
+.build/nano-text-bind "$CHECKPOINT"
+.build/nano-tekken "$CHECKPOINT"
+.build/nano-encode "$CHECKPOINT" Hi
+.build/nano-lane "$CHECKPOINT"
+make nano-connected-check NANO_CHECKPOINT="$CHECKPOINT"
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B test/nano_connected.py \
+    .build/nano-capture "$CHECKPOINT" --scalar-diagnostic --free-running
+.build/nano-chat "$CHECKPOINT" Hi
+```
+
+On rtx-85b4, Linux GCC 13.3, strict FP32 without contraction, NumPy 1.26.4,
+one BLAS thread, no GPU, c91426d passed allocation refusal, cancellation
+after the first sparse mixer, retry, context exhaustion and reset. For
+input IDs 1 and 42, greedy IDs were 1468 and 1010. Skipping readout for
+ID 1 after reset preserved all 262144 logits at ID 42 bitwise. On macOS
+all 261144 ordinary byte tokens round-tripped. A separate local comparison
+against the pinned regex under Node 22.22.0 and independent list merges
+matched 815 strings with the Unicode 17.0.0 build table. This is sample
+evidence. The checked-in test retains four examples plus the Hi template.
+
+### Numerical findings
+
+The higher-precision connected gate **failed**. Capture 0406bd0 and
+reference 088d49a checked 18400460 entries at two positions. Each stage
+uses captured boundaries to isolate error. The GDP matrix recurrence
+propagates independent state. Ordered projections use FP32 cumulative sums.
+The other controls include binary64 nonlinearities, explicit BF16 rounding,
+exact discrete decisions and the M4d state bound. The first miss was
+position zero, checkpoint sublayer 4, GDP gated output.
+
+| Boundary | Values | Misses | Max absolute | Mean absolute | Max relative |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GDP state | 12582912 | 0 | 1.752e-6 | 5.212e-10 | 0.2384 |
+| GDP gated | 98304 | 11 | 0.2464 | 0.0005558 | 0.008991 |
+| Dense and shared activation | 327680 | 7 | 4.657e-10 | 8.527e-15 | 0.006944 |
+| Streams | 737280 | 10 | 0.001953125 | 3.484e-9 | 0.007519 |
+| Attention outputs | 65536 | 4 | 0.001953125 | 7.637e-8 | 0.007246 |
+| Router weights | 560 | 0 | 1.155e-7 | 2.034e-8 | 2.677e-7 |
+
+Relative error divides by at least 1e-12. All 560 ordered expert IDs,
+24 sparse IDs, individual expert outputs, final projections and both
+top tens matched at their captured inputs. The short run never crosses
+the 2048 cutoff. A separate Linux ordered diagnostic at 945bb0c using
+libm float functions passed all 18400460 comparisons. The 32 misses
+disappeared at the scalar arithmetic boundaries. This does not change
+the original gate or establish agreement with official Mistral inference.
+
+At 9f496cc the free-running diagnostic propagated only reference results
+from the embedding through both tokens. FP32 convolutions and routing
+were also checked exactly. All 18400460 values matched, including every
+vocabulary logit. Top ten overlap was ten at both positions, KL divergence
+was zero and greedy IDs matched. This is a separate Linux scalar profile.
+Its libm dependency is shared with the host under test. Two tokens are
+insufficient evidence for long-context stability or generated task quality.
+
+### Request integration
+
+The CPU Mini adapter fixes Inkling format and vocabulary at
+`src/infer/cpu/provider.c` lines 179, 213 and 334, and EOS policy at
+`src/infer/cpu/request.c` line 147. Leave those files untouched.
+`src/infer/cpu/nemochonk/executor.c` uses the common-only build of
+`infer.c`, `infer_lifecycle.c` and `infer_request.c`. Model and session
+owners embed the shared handles. Use the existing nested allocator to
+charge the model directory, session logits and lazy lane allocation.
+The CPU lane has no access to provider state. Its cancellation context is
+borrowed for one synchronous step. Shared admission copies input and
+reserves all requested output tokens. The executor publishes prefill
+progress, raw token events and EOS 2. The caller owns chat formatting.
+Use `.build/nano-executor "$CHECKPOINT"` for the private lifecycle probe.
+The original direct-lane chat probe at 69e6aff completed eight greedy
+steps after the four-token Hi prompt. The probe now uses the executor.
+No ABI symbol, CPU Mini path, production source group or default changed.
+
+### CUDA projection qualification
+
+`cuda/ordered_bf16.cuh` and `cuda/ordered_mx.cuh` implement row-major
+ordered dots with separate round-to-nearest multiply and add. The checked
+C++ adapters in `src/cuda/ordered_*.hpp` borrow spans and a non-default
+stream. No new C bridge entry was needed. `test/nano_cuda.cu` uses
+`ifn_cuda_device_backend` for context, stream, allocations, copies, sync and
+cleanup. The qualification target removes fast math and sets
+`--fmad=false --ftz=false` for these operators only. One thread per row
+is a correctness control. Packing and activation rounding run on the CPU.
+
+At 1cef092 on core-1 (rtx-85b4), RTX PRO 6000 Blackwell Max-Q GPU 0,
+driver 620.70.10, CUDA 13.5.37, SM120a, the idle guard admitted the device.
+All FP32 results matched bitwise, including partial thread blocks. The
+consumer rejected a one-byte short input for every valid launch.
+
+| Format | Synthetic | Checkpoint rows, first 257 of each matrix |
+| --- | --- | --- |
+| BF16 | 257 × 33 | output, layer 0 GDP Q, layer 5 gate, each 3072 columns |
+| MXFP4 | 8 × 64 | layer 5 expert 0 W1 and W2, 768 and 4096 columns |
+| MXFP8 | none | first dense W1 and first sparse O, 3072 and 4096 columns |
+
+Both GPUs returned to 2 and 26 MiB respectively, no compute process
+remained and observed services were unchanged. The x86 host also built
+and linked the SM121a image. Both GB10 hosts were serving HS models.
+No native GB10 test or matched HS measurement ran. On an approved idle
+device only, use the normal reservation and `INKLEBERRY_TEST_GPU_UUID`
+with `make nano-cuda-check CUDA_ARCH=120a NANO_CHECKPOINT="$CHECKPOINT"`.
+Full GPU execution, hardware-specific memory planning, official-reference
+traces, long context, matched Mini and Small GPU controls and performance
+qualification are open. Keep optimizations and speculative execution off.

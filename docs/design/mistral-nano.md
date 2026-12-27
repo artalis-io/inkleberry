@@ -1,7 +1,7 @@
 # Mistral 5 Nano preview inventory and offline preflight
 
 27 December 2026. A [private CPU qualification path](nano-port.md)
-now checks checkpoint identity and exercises three CPU slices with synthetic and real weights.
+checks checkpoint identity and runs ordinary token steps through all 40 mixers.
 There is no runnable model provider. The initial target remains greedy
 text on a single 96 GB RTX PRO 6000, one request and an 8,192-token
 context. Device fit and full-model numerical parity remain untested.
@@ -131,9 +131,11 @@ cannot establish the identity of the weights.
 Run `make nano-check ordered-shard-check` for synthetic coverage.
 With an immutable local checkpoint on a qualified host, run
 `.build/nano-checkpoint "$CHECKPOINT"` for native digest admission.
-For all three real-weight comparisons run
+For the three isolated real-weight comparisons run
 `make nano-real-check NANO_CHECKPOINT="$CHECKPOINT"` on Linux with NumPy.
-The separate `.build/nano-mixer --checkpoint "$CHECKPOINT"` verifies
+The [connected run](nano-port.md#connected-cpu-lane) adds two complete
+token steps and a separate single-turn chat probe. Its higher-precision
+numerical gate remains open. The separate `.build/nano-mixer --checkpoint "$CHECKPOINT"` verifies
 the same files again and emits a layer-zero diagnostic trace on synthetic
 normalized inputs. It does not tokenize, run a whole block or verify the
 trace against Mistral. See the [integration record](nano-port.md)
