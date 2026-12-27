@@ -41,10 +41,20 @@ static ifn_status ifn_nano_head(const ifn_nano_gdp *g, size_t h, ifn_nano_histor
         ifn_nano_unit(w->conv + h * 128, q))
         return IFN_FORMAT;
     float x = w->decay[h] + b;
+#ifdef IFN_GDP_DECAY_CONTROL
+    /* Private differential. Round each transcendental to the original FP32 boundary. */
+    float softplus = fmaxf(x, 0) + (float)log1p((double)(float)exp(-(double)fabsf(x)));
+    float rate = (float)exp((double)a) * softplus;
+#else
     float rate = expf(a) * (fmaxf(x, 0) + log1pf(expf(-fabsf(x))));
+#endif
     if (!isfinite(rate))
         return IFN_FORMAT;
+#ifdef IFN_GDP_DECAY_CONTROL
+    float decay = (float)exp(-(double)rate);
+#else
     float decay = expf(-rate);
+#endif
     for (size_t r = 0; r < 64; r++)
         for (size_t i = 0; i < 128; i++)
             next->state[h][r][i] *= decay;

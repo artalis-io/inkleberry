@@ -1234,6 +1234,10 @@ $(BUILD_DIR)/nano-lane$(EXE): test/nano_lane.c $(NANO_LANE) $(NANO_CPU_HEADERS) 
 $(BUILD_DIR)/nano-capture$(EXE): test/nano_capture.c test/nano_trace_input.h $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_LANE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
+# Isolate only recurrent decay rounding. The ordinary CPU reference stays separate.
+$(BUILD_DIR)/nano-decay-capture$(EXE): test/nano_capture.c test/nano_trace_input.h $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_GDP_DECAY_CONTROL,$< $(NANO_LANE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
 .PHONY: nano-connected-check
 nano-connected-check: $(BUILD_DIR)/nano-capture$(EXE)
 	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $(PYTHON) -B test/nano_connected.py $< "$(NANO_CHECKPOINT)"
