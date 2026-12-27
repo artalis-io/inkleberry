@@ -2,6 +2,7 @@
 #ifndef IFN_NANO_GDP_WEIGHTS_H
 #define IFN_NANO_GDP_WEIGHTS_H
 #include "device_backend.h"
+#include "core/ordered/gdp_types.h"
 #include "model/nemochonk/gdp.h"
 
 /* One immutable device span per mixer, owned by the caller. All matrices
@@ -16,4 +17,8 @@ typedef struct {
 ifn_status ifn_nano_upload_gdp_matrices(const ifn_device_backend *, void *stream,
                                         const ifn_nano_gdp *, ifn_nano_gdp_matrices *,
                                         size_t bytes);
+/* Stage one vector at a time into borrowed BF16 device storage. */
+ifn_status ifn_nano_upload_gdp_coefficients(const ifn_device_backend *, void *stream,
+                                            const ifn_nano_gdp *, uint16_t *scratch,
+                                            size_t elements, ifn_gdp_coefficients *);
 #endif

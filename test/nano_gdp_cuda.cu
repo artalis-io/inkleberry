@@ -23,6 +23,7 @@ extern "C" {
 
 struct ifn_gdp_buffers {
     ifn_gdp_coefficients weights;
+    uint16_t staging[9216 * 4];
     float input[3072], output[3072];
     ifn_gdp_input x;
     ifn_gdp_result result;
@@ -103,8 +104,16 @@ static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *
     if (ifn_nano_upload_gdp_matrices(&b, stream, &g, m, sizeof *m - 1) != IFN_INVALID_ARGUMENT ||
         ifn_nano_upload_gdp_matrices(&b, stream, &g, m, sizeof *m))
         return 1;
-    if (!ifn_coefficients(g, host.weights) || b.copy(b.context, &device->weights, &host.weights,
-                                                     sizeof host.weights, IFN_COPY_H2D, stream))
+    auto expected = std::make_unique<ifn_gdp_coefficients>();
+    if (!ifn_coefficients(g, *expected) ||
+        ifn_nano_upload_gdp_coefficients(&b, stream, &g, device->staging, 9216 * 4 - 1,
+                                         &device->weights) != IFN_LIMIT ||
+        ifn_nano_upload_gdp_coefficients(&b, stream, &g, device->staging, 9216 * 4,
+                                         &device->weights) ||
+        b.copy(b.context, &host.weights, &device->weights, sizeof host.weights, IFN_COPY_D2H,
+               stream) ||
+        b.sync(b.context, stream) ||
+        std::memcmp(&host.weights, expected.get(), sizeof host.weights))
         return 1;
     const size_t channels[] = {0, 31, 32, 1536, 3071, 0};
     double maximum = 0, total = 0;
