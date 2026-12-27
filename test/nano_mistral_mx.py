@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Replay routed expert boundaries with the pinned vLLM Torch MXFP8 reference."""
+import argparse
+import ast
+import hashlib
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from nano_connected import dynamic, ordered, reader
+from nano_profile_delta import capture
+from nano_real import mxfp4
+
+DIGEST = 'f7a56c7534969d7392ed74769eea4f93c0f9d0e610d91e132ce78987225d35fe'
+
+
+def reference(path):
+    source = path.read_bytes()
+    if hashlib.sha256(source).hexdigest() != DIGEST:
+        raise ValueError('unreviewed MXFP8 source')
+    tree = ast.parse(source)
+    name = '_mxfp8_e4m3_quantize_torch'
+    tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
+    if len(tree.body) != 1:
+        raise ValueError('missing MXFP8 definition')
+    env = dict(torch=torch, MXFP8_BLOCK_SIZE=32, MXFP8_VALUE_DTYPE=torch.float8_e4m3fn)
+    exec(compile(tree, str(path), 'exec'), env)
+    return env[name]
+
+
+def convert(ref, x):
+    x = x.float().reshape(1, -1)
+    codes, scales = ref(x)
+    restored = torch.ldexp(codes.float().reshape(-1, 32),
+                           scales.int().reshape(-1, 1)-127).flatten().double().numpy()
+    np.testing.assert_array_equal(restored, dynamic(x.double().numpy().ravel()))
+    return restored
+
+
+def probe(read, ref, trace):
+    blocks, digest = capture(trace)
+    print(torch.__version__, digest, flush=True)
+    total = 0
+    for (pos, layer), block in blocks.items():
+        if 'ids' not in block:
+            continue
+
+        def get(name):
+            return read(f'layers.{layer}.'+name)
+
+        latent = convert(ref, torch.tensor(block['latent']))
+        for i, expert in enumerate(block['ids']):
+            prefix = f'experts.{expert}.'
+            first = torch.from_numpy(ordered(mxfp4(get, prefix+'w1'), latent))
+            # The FP32 diagnostic computes tanh in binary64 before casting.
+            active = torch.relu(16*torch.tanh(first/16).float()).square()
+            hidden = convert(ref, active)
+            result = torch.from_numpy(ordered(mxfp4(get, prefix+'w2'), hidden))
+            expected = result.bfloat16().float().numpy()
+            np.testing.assert_array_equal(expected, block['individual'].reshape(10, 768)[i],
+                                          err_msg=f'{pos} {layer} {i}')
+            total += 1
+        if layer == max(k for p, k in blocks if p == pos and 'ids' in blocks[p, k]):
+            print('position', pos, 'cumulative experts', total, flush=True)
+    if total != 1400:
+        raise ValueError('incomplete routed coverage')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('source', 'root', 'trace'):
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args()
+    ref = reference(args.source)
+    probe(reader(args.root), ref, args.trace)
