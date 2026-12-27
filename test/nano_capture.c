@@ -49,7 +49,8 @@ static ifn_status ifn_capture(void *context, const ifn_nano_trace *t) {
 }
 
 int main(int argc, char **argv) {
-    size_t count = ifn_trace_length(argc, argv, 2);
+    const uint32_t *tokens;
+    size_t count = ifn_trace_input(argc, argv, 2, &tokens);
     if (!count)
         return 1;
     ifn_nano_checkpoint owner = {0};
@@ -61,7 +62,7 @@ int main(int argc, char **argv) {
     if (!status)
         status = ifn_nano_lane_create(&owner, NULL, &lane);
     for (size_t t = 0; !status && t < count; t++) {
-        status = ifn_nano_step(lane, ifn_trace_tokens[t], out, 262144, NULL, NULL, ifn_capture, &t);
+        status = ifn_nano_step(lane, tokens[t], out, 262144, NULL, NULL, ifn_capture, &t);
         if (!status && !ifn_put(out, 262144))
             status = IFN_IO;
     }

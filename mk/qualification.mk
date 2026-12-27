@@ -1253,7 +1253,7 @@ NANO_ENCODE = $(NANO_TEKKEN) src/model/nemochonk/encode.c
 nano-check: nano-encode-check
 nano-encode-check: $(BUILD_DIR)/nano-encode$(EXE)
 	$<
-$(BUILD_DIR)/nano-encode$(EXE): test/nano_encode.c $(NANO_ENCODE) $(NANO_TEXT_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/nano-encode$(EXE): test/nano_encode.c test/nano_trace_input.h $(NANO_ENCODE) $(NANO_TEXT_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_ENCODE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
 # Separate qualification image. No fast math or additional production objects.

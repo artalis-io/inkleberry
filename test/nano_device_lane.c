@@ -71,6 +71,23 @@ static bool ifn_cancel(void *ctx) {
     return ++*(unsigned *)ctx == 9;
 }
 
+/* Count completed blocks through the observer. With no readout, the
+ * next cancellation poll after block 40 precedes history publication. */
+static ifn_status ifn_track_progress(void *ctx, const ifn_nano_device_lane *lane,
+                                     const ifn_nano_block *block, size_t mixer) {
+    (void)block;
+    (void)mixer;
+    unsigned *completed = ctx;
+    ++*completed;
+    if (*completed == 40 && lane->history.staged_rows != 255u)
+        return IFN_FORMAT;
+    return IFN_OK;
+}
+
+static bool ifn_cancel_before_commit(void *ctx) {
+    return *(const unsigned *)ctx == 40;
+}
+
 #ifdef IFN_GDP_CARRY_CONTROL
 #include <math.h>
 
@@ -91,7 +108,23 @@ static ifn_status ifn_corrupt_carry(void *ctx, const ifn_nano_device_lane *l,
 }
 #endif
 
-static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logits, float *repeat) {
+/* Save logits at settings end, assistant EOS and the retried token.
+ * The second pass skips readout elsewhere until the final token. */
+static float *ifn_checkpoint_logits(float *repeat, size_t position) {
+    switch (position) {
+    case 15:
+        return repeat + 262144;
+    case 22:
+        return repeat + 2 * 262144;
+    case 23:
+        return repeat + 3 * 262144;
+    default:
+        return NULL;
+    }
+}
+
+static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint32_t *tokens,
+                     float *logits, float *repeat) {
     size_t count = l->history.plan.capacity;
     unsigned calls = 0;
     if (ifn_nano_device_step(l, 262144, NULL, 0, NULL, NULL, NULL, NULL) != IFN_INVALID_ARGUMENT ||
@@ -107,8 +140,16 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logi
     puts("nonfinite carry rejected before commit");
 #endif
     for (unsigned pos = 0; pos < count; pos++) {
-        ifn_status status = ifn_nano_device_step(l, ifn_trace_tokens[pos], logits, 262144, NULL,
-                                                 NULL, ifn_capture, t);
+        if (pos == 23) {
+            /* Preserve a live prefix across a cancellation after assistant EOS. */
+            unsigned completed = 0;
+            if (ifn_nano_device_step(l, tokens[pos], NULL, 0, ifn_cancel_before_commit, &completed,
+                                     ifn_track_progress, &completed) != IFN_CANCELLED ||
+                completed != 40 || l->history.position != pos || l->history.staged_rows)
+                return 1;
+        }
+        ifn_status status =
+            ifn_nano_device_step(l, tokens[pos], logits, 262144, NULL, NULL, ifn_capture, t);
         if (status || l->history.position != pos + 1 ||
             fwrite(logits, 4, 262144, t->file) != 262144) {
             fprintf(stderr, "GPU step %u status %u at block %zu\n", pos, (unsigned)status,
@@ -119,17 +160,24 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logi
         for (size_t i = 1; i < 262144; i++)
             if (logits[i] > logits[best])
                 best = i;
+        float *saved = ifn_checkpoint_logits(repeat, pos);
+        if (saved)
+            memcpy(saved, logits, 262144 * sizeof(float));
         printf("position %u greedy %zu blocks %zu\n", pos, best, t->blocks);
     }
     if (fflush(t->file) || t->blocks != 40 * count ||
         ifn_nano_device_step(l, 42, NULL, 0, NULL, NULL, NULL, NULL) != IFN_LIMIT ||
         ifn_nano_history_reset(&l->history))
         return 1;
-    for (size_t i = 0; i + 1 < count; ++i)
-        if (ifn_nano_device_step(l, ifn_trace_tokens[i], NULL, 0, NULL, NULL, NULL, NULL))
+    for (size_t i = 0; i + 1 < count; ++i) {
+        float *saved = ifn_checkpoint_logits(repeat, i);
+        if (ifn_nano_device_step(l, tokens[i], saved ? repeat : NULL, saved ? 262144 : 0, NULL,
+                                 NULL, NULL, NULL))
             return 1;
-    if (ifn_nano_device_step(l, ifn_trace_tokens[count - 1], repeat, 262144, NULL, NULL, NULL,
-                             NULL) ||
+        if (saved && memcmp(repeat, saved, 262144 * sizeof(float)))
+            return 1;
+    }
+    if (ifn_nano_device_step(l, tokens[count - 1], repeat, 262144, NULL, NULL, NULL, NULL) ||
         memcmp(logits, repeat, 262144 * sizeof(float)))
         return 1;
     puts("cancel, retry, context bound, reset and prefill/decode exact");
@@ -137,7 +185,8 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logi
 }
 
 int main(int argc, char **argv) {
-    size_t count = ifn_trace_length(argc, argv, 3);
+    const uint32_t *tokens;
+    size_t count = ifn_trace_input(argc, argv, 3, &tokens);
     if (!count)
         return 1;
     ifn_nano_checkpoint owner = {0};
@@ -147,7 +196,7 @@ int main(int argc, char **argv) {
     void *s = NULL;
     ifn_nano_device_lane lane = {0};
     ifn_capture_target *t = calloc(1, sizeof *t);
-    float *output = malloc(2 * 262144 * sizeof(float));
+    float *output = malloc((count > 5 ? 5u : 2u) * 262144 * sizeof(float));
     int failed = !t || !output || !(t->file = fopen(argv[2], "wbx")) ||
                  ifn_nano_open(argv[1], count, NULL, &owner) || ifn_nano_bind_text(&owner, &text) ||
                  b.enter(b.context, 0, &scope) || b.stream_create(b.context, &s) ||
@@ -157,7 +206,7 @@ int main(int argc, char **argv) {
                  ifn_nano_device_prepare(&lane, &text, &b, s, 512u << 20, ifn_cuda_memset_async);
     if (!failed) {
         printf("workspace %zu history %zu\n", sizeof *lane.work, lane.history.plan.bytes);
-        failed = ifn_trial(&lane, t, output, output + 262144);
+        failed = ifn_trial(&lane, t, tokens, output, output + 262144);
     }
     if (ifn_nano_device_close(&lane) || ifn_nano_device_close(&lane))
         return 1;

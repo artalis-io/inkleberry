@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "nemochonk/tekken.h"
+#include "nano_trace_input.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -12,6 +13,11 @@ static int ifn_conversation_check(ifn_nano_vocab *v, ifn_tokenizer_scratch *s) {
     uint32_t expected[] = {1,      17,   25415, 18,    36,   3745,  69242, 1322, 7435,
                            1719,   1449, 1557,  1418,  2358, 23665, 37,    3,    1091,
                            213975, 1093, 4,     25415, 2,    3,     25415, 4};
+    char turns[] = "--turns";
+    char *args[] = {turns};
+    const uint32_t *fixture;
+    if (ifn_trace_input(1, args, 0, &fixture) != 26 || memcmp(fixture, expected, sizeof expected))
+        return 1;
     const uint32_t effort[] = {IFN_THINK_LOW, IFN_THINK_HIGH, IFN_THINK_MAX};
     const uint32_t value[] = {2358, 34037, 5332};
     uint32_t ids[26] = {0}, zero[26] = {0};
