@@ -91,5 +91,11 @@ static __global__ void ifn_write_rows(const float *rows, const float *update, co
         out[k] = ifn_row_round(__fmaf_rn(gain, y, rows[k] * keep));
     }
 }
+
+static __global__ void ifn_mark_nonfinite(const float *values, unsigned count, unsigned *invalid) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < count && !isfinite(values[i]))
+        atomicOr(invalid, 1u);
+}
 } // namespace ifn_cuda
 #endif

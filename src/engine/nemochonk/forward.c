@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "forward.h"
+#include "engine/ordered/checked.h"
+#include "engine/ordered/residual.h"
+
+static ifn_status ifn_nano_device_recur(ifn_nano_device_history *h, const ifn_nano_gdp *g,
+                                        size_t mixer, ifn_nano_device_work *d) {
+    ifn_status status =
+        ifn_nano_upload_gdp_matrices(&h->memory, h->stream, g, &d->matrices, sizeof d->matrices);
+    if (!status)
+        status = ifn_nano_upload_gdp_coefficients(&h->memory, h->stream, g, d->scaled.source,
+                                                  sizeof d->scaled.source / sizeof(uint16_t),
+                                                  &d->coefficients);
+    if (!status)
+        status = ifn_nano_gdp_step(h, mixer, &d->matrices, &d->coefficients, d->input,
+                                   &d->projected, &d->recurrent, d->update);
+    return status;
+}
+
+static ifn_status ifn_nano_device_shortcut(ifn_nano_device_history *h,
+                                           const ifn_nano_checkpoint *owner,
+                                           const ifn_nano_block *b, ifn_nano_device_work *d,
+                                           ifn_nano_device_status *host, bool (*cancel)(void *),
+                                           void *context) {
+    const ifn_nano_router *r = &b->router;
+    if (!r->norm || !r->up)
+        return IFN_INVALID_ARGUMENT;
+    const ifn_device_backend *mem = &h->memory;
+    void *s = h->stream;
+    ifn_status status = ifn_nano_device_read(h, &r->shortcut, &d->residual, &d->rows, d->shortcut);
+    if (!status)
+        status = ifn_nano_route_step(mem, s, owner, b, d->shortcut, &d->experts, &host->route,
+                                     cancel, context);
+    if (status)
+        return status;
+    size_t bytes = 3072u * 768 * sizeof(uint16_t);
+    if (mem->copy(mem->context, d->residual.row, r->norm, 768 * sizeof(uint16_t), IFN_COPY_H2D,
+                  s) ||
+        ifn_checked_rms(d->experts.sum, d->residual.row, 768, 1e-5f, d->normalized, s) ||
+        mem->copy(mem->context, d->scaled.source, r->up, bytes, IFN_COPY_H2D, s) ||
+        ifn_checked_bf16_project(d->scaled.source, bytes, d->normalized, 768, d->routed, 3072, s))
+        return IFN_GPU_ERROR;
+    return IFN_OK;
+}
+
+static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nano_checkpoint *owner,
+                                       const ifn_nano_block *b, const float *update,
+                                       ifn_nano_device_work *d, ifn_nano_device_status *host,
+                                       bool (*cancel)(void *), void *context) {
+    if (!b->ffn)
+        return ifn_nano_device_write(h, &b->attention, &d->residual, &d->rows, update, NULL,
+                                     &d->rows);
+    ifn_status status =
+        ifn_nano_device_write(h, &b->attention, &d->residual, &d->rows, update, NULL, &d->mixed);
+    /* Route from the pre-mixer streams. Only the shared branch reads mixed. */
+    bool moe = b->ffn == 'E';
+    if (!status && moe)
+        status = ifn_nano_device_shortcut(h, owner, b, d, host, cancel, context);
+    if (!status)
+        status = ifn_nano_device_read(h, &b->feed, &d->residual, &d->mixed, d->feed);
+    if (!status)
+        status = ifn_nano_device_dense(h, b, d->feed, &d->dense, &d->scaled, &host->invalid);
+    if (!status)
+        status = ifn_nano_device_write(h, &b->feed, &d->residual, &d->mixed, d->dense.shared,
+                                       moe ? d->routed : NULL, &d->rows);
+    return status;
+}
+
+ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_checkpoint *owner,
+                                 const ifn_nano_block *b, size_t mixer, ifn_nano_device_work *d,
+                                 ifn_nano_device_status *host, bool (*cancel)(void *),
+                                 void *context) {
+    if (!h || !h->ready || !owner || !b || !d || !host)
+        return IFN_INVALID_ARGUMENT;
+    if (h->position >= h->plan.capacity)
+        return IFN_LIMIT;
+    ifn_status status = ifn_nano_device_read(h, &b->attention, &d->residual, &d->rows, d->input);
+    if (status)
+        return status;
+    const float *update;
+    if (b->mixer == 'M' && mixer < 32) {
+        status = ifn_nano_device_recur(h, &b->gdp, mixer, d);
+        update = d->update;
+    } else if (b->mixer == '*' && mixer < 8) {
+        status = ifn_nano_device_attention(h, mixer, &b->sparse, d->input, &d->attention,
+                                           &d->scaled, &host->attention);
+        update = d->attention.output;
+    } else
+        return IFN_FORMAT;
+    if (!status)
+        status = ifn_nano_device_feed(h, owner, b, update, d, host, cancel, context);
+    if (!status && ifn_checked_finite(d->rows.data, 3 * 3072, &d->invalid, h->stream))
+        status = IFN_GPU_ERROR;
+    if (status == IFN_GPU_ERROR)
+        h->ready = false;
+    return status;
+}

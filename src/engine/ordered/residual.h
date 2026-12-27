@@ -7,6 +7,8 @@ extern "C" {
 #endif
 /* Borrowed device spans on one stream. Check finite outputs after sync.
  * Normalization and write may overwrite their source. Other spans must be disjoint. */
+/* Accumulate into a caller-zeroed device flag. */
+int ifn_checked_finite(const float *, unsigned count, unsigned *invalid, void *);
 int ifn_checked_broadcast(const uint16_t *row, unsigned width, unsigned streams, float *out,
                           void *);
 int ifn_checked_stream_mix(const float *rows, const uint16_t *logits, unsigned width,

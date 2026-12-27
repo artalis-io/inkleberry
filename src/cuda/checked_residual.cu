@@ -55,3 +55,11 @@ extern "C" int ifn_checked_layer_norm(const float *x, const uint16_t *gain, cons
                                                                              epsilon, out);
     return cudaGetLastError();
 }
+
+extern "C" int ifn_checked_finite(const float *values, unsigned count, unsigned *invalid, void *s) {
+    if (!values || !count || count > INT_MAX || !invalid || !s)
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_mark_nonfinite<<<(count + 127) / 128, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        values, count, invalid);
+    return cudaGetLastError();
+}

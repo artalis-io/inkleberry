@@ -1351,3 +1351,6 @@ $(BUILD_DIR)/nano-attention-cuda: test/nano_attention_device.c $(NANO_ATTENTION_
 .PHONY: nano-attention-cuda-check
 nano-attention-cuda-check: $(BUILD_DIR)/nano-attention-cuda
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+NANO_DEVICE_FORWARD = $(NANO_DEVICE_ATTENTION) src/engine/nemochonk/route_step.c src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/forward.c
+NANO_FORWARD_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/checked-experts.o
