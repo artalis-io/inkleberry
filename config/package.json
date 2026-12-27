@@ -345,6 +345,7 @@
     "test/nano_request_trial.h",
     "test/nano_device_executor.c",
     "test/nano_trace_input.h",
+    "test/nano_trace_summary.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

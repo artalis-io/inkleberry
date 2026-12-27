@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from nano_compare_device import PATTERN, Trace, compare, fields
+from nano_trace_summary import summarize
 
 
 class CaptureControls(unittest.TestCase):
@@ -33,6 +34,17 @@ class CaptureControls(unittest.TestCase):
         self.assertEqual({k for k, v in device.results.items() if v['misses']},
                          set(changes) | {'1.top'})
         self.assertEqual(device.results['1.top']['misses'], 2)
+
+    def test_weighted_summary(self):
+        def row(n, error):
+            return dict(count=n, max_abs=error, max_rel=error, mean_abs=error, misses=0)
+
+        data = {'0.5.logits': row(3, 1), '1.5.logits': row(1, 3), '0.logits': row(2, 0)}
+        totals = summarize(data)
+        self.assertEqual(totals['gate']['mean_abs'], 1.5)
+        self.assertEqual(totals['logits']['count'], 2)
+        with self.assertRaises(ValueError):
+            summarize({'0.logits': row(1, float('nan'))})
 
     def test_truncation(self):
         with self.assertRaises(ValueError):
