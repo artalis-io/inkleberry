@@ -47,3 +47,16 @@ extern "C" int ifn_checked_dense_square(float *x, unsigned width, float cap, voi
         x, width, cap);
     return cudaGetLastError();
 }
+
+extern "C" int ifn_checked_fp8_groups(float *x, size_t count, unsigned width, float floor_amax,
+                                      uint8_t *scales, size_t groups, void *s) {
+    return (int)ifn_cuda::ifn_ordered_dynamic_fp8(x, count, width, floor_amax, scales, groups, s);
+}
+
+extern "C" int ifn_checked_round_row(float *x, unsigned width, void *s) {
+    if (!x || !width || width > INT_MAX || !s)
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_scaled_round<<<(width + 127) / 128, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        x, width);
+    return cudaGetLastError();
+}

@@ -56,6 +56,27 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
         out[i] = ifn_row_round(x[i] * inv * ifn_row_weight(gain[i]));
 }
 
+static __global__ void ifn_normalize_row(const float *x, const uint16_t *gain, const uint16_t *bias,
+                                         unsigned width, float epsilon, float *out) {
+    __shared__ float mean, inv;
+    if (!threadIdx.x) {
+        float sum = 0, variance = 0;
+        for (unsigned i = 0; i < width; ++i)
+            sum += x[i];
+        mean = sum / (float)width;
+        for (unsigned i = 0; i < width; ++i) {
+            float delta = x[i] - mean;
+            variance = __fadd_rn(variance, __fmul_rn(delta, delta));
+        }
+        inv = isfinite(variance) ? 1.0f / sqrtf(variance / (float)width + epsilon)
+                                 : __uint_as_float(0x7fc00000u);
+    }
+    __syncthreads();
+    for (unsigned i = threadIdx.x; i < width; i += blockDim.x)
+        out[i] =
+            ifn_row_round((x[i] - mean) * inv * ifn_row_weight(gain[i]) + ifn_row_weight(bias[i]));
+}
+
 static __global__ void ifn_write_rows(const float *rows, const float *update, const float *extra,
                                       const uint16_t *write, const uint16_t *retention,
                                       unsigned width, unsigned streams, float *out) {

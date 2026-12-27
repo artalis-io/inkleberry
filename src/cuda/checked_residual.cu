@@ -45,3 +45,13 @@ extern "C" int ifn_checked_stream_write(const float *rows, const float *update, 
         rows, update, extra, write, retention, width, n, out);
     return cudaGetLastError();
 }
+
+extern "C" int ifn_checked_layer_norm(const float *x, const uint16_t *gain, const uint16_t *bias,
+                                      unsigned width, float epsilon, float *out, void *s) {
+    if (!x || !gain || !bias || !out || !(epsilon > 0 && epsilon <= FLT_MAX) ||
+        !ifn_row_extent(width, 1, s))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_normalize_row<<<1, 128, 0, static_cast<cudaStream_t>(s)>>>(x, gain, bias, width,
+                                                                             epsilon, out);
+    return cudaGetLastError();
+}
