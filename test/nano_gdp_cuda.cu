@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* GPU differential consumer. Always use tools/run_cuda_smoke.py. */
-#include "cuda/ordered_gdp.hpp"
-#include "cuda/ordered_bf16.hpp"
+#include "engine/ordered/checked.h"
+#include <cuda_runtime.h>
 #include "engine/device_cuda.h"
 extern "C" {
 #include "cpu/nemochonk/mixer.h"
 #include "engine/nemochonk/history.h"
-#include "engine/nemochonk/gdp_weights.h"
+#include "engine/nemochonk/gdp_step.h"
 #include "cuda_abi.h"
 }
 #include <cmath>
@@ -15,10 +15,10 @@ extern "C" {
 #include <memory>
 
 struct ifn_gdp_buffers {
-    ifn_cuda::ifn_gdp_coefficients weights;
+    ifn_gdp_coefficients weights;
     float input[3072], output[3072];
-    ifn_cuda::ifn_gdp_input x;
-    ifn_cuda::ifn_gdp_result result;
+    ifn_gdp_input x;
+    ifn_gdp_result result;
 };
 
 static bool ifn_decode(const uint8_t *data, float *out, size_t count) {
@@ -28,7 +28,7 @@ static bool ifn_decode(const uint8_t *data, float *out, size_t count) {
     return true;
 }
 
-static bool ifn_coefficients(const ifn_nano_gdp &g, ifn_cuda::ifn_gdp_coefficients &w) {
+static bool ifn_coefficients(const ifn_nano_gdp &g, ifn_gdp_coefficients &w) {
     for (size_t i = 0; i < 16896; i++) {
         const uint8_t *taps = i < 3072    ? g.q_taps + 8 * i
                               : i < 12288 ? g.k_taps + 8 * (i - 3072)
@@ -40,18 +40,11 @@ static bool ifn_coefficients(const ifn_nano_gdp &g, ifn_cuda::ifn_gdp_coefficien
            ifn_decode(g.gain, w.gain, 1536);
 }
 
-template <size_t Rows, size_t Cols>
-static bool ifn_project(const uint16_t (&matrix)[Rows][Cols], const float *input, float *output,
-                        void *stream) {
-    return ifn_cuda::ifn_ordered_linear(matrix, sizeof matrix, input, Cols, output, Rows, stream,
-                                        true) != cudaSuccess;
-}
-
 static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *stream,
                       ifn_gdp_buffers *device, ifn_gdp_buffers &host, ifn_nano_history *lanes,
                       ifn_nano_workspace &w, ifn_nano_device_history &history,
                       ifn_nano_gdp_matrices *m) {
-    auto state = std::make_unique<ifn_cuda::ifn_gdp_state>();
+    auto state = std::make_unique<ifn_gdp_state>();
     if (ifn_nano_upload_gdp_matrices(&b, stream, &g, m, sizeof *m - 1) != IFN_INVALID_ARGUMENT ||
         ifn_nano_upload_gdp_matrices(&b, stream, &g, m, sizeof *m))
         return 1;
@@ -72,22 +65,26 @@ static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *
         void *next = nullptr;
         if (ifn_nano_history_gdp(&history, 0, sizeof *state, &current, &next))
             return 1;
-        auto src = static_cast<const ifn_cuda::ifn_gdp_state *>(current);
-        auto dst = static_cast<ifn_cuda::ifn_gdp_state *>(next);
+        auto src = static_cast<const ifn_gdp_state *>(current);
+        auto dst = static_cast<ifn_gdp_state *>(next);
         float input[3072] = {};
         input[channels[t]] = 1;
         if (ifn_nano_mixer(&g, ifn_cpu_bf16_dot, input, lanes + old, lanes + fresh, &w, false))
             return 1;
-        auto launch = [&](ifn_cuda::ifn_gdp_state *dest) {
-            return ifn_cuda::ifn_ordered_gdp(&device->weights, &device->x, src, dest,
-                                             &device->result, stream);
+        auto launch = [&](size_t mixer) {
+            return ifn_nano_gdp_step(&history, mixer, m, &device->weights, device->input,
+                                     &device->x, &device->result, device->output);
         };
+        if (launch(32) != IFN_INVALID_ARGUMENT ||
+            ifn_checked_gdp(&device->weights, &device->x, src, const_cast<ifn_gdp_state *>(src),
+                            &device->result, stream) != cudaErrorInvalidValue)
+            return 1;
         if (t == 2) {
             // Cancel a different input after the device has written its candidate.
             // Retrying must read the previously committed bank.
             auto cancel = [](void *) { return true; };
-            if (ifn_cuda_memset_async(&device->x, 0, sizeof host.x, stream) ||
-                launch(dst) != cudaSuccess ||
+            if (ifn_cuda_memset_async(device->input, 0, sizeof input, stream) ||
+                launch(0) != IFN_OK ||
                 ifn_nano_history_finish(&history, cancel, nullptr) != IFN_CANCELLED ||
                 history.position != t ||
                 ifn_nano_history_gdp(&history, 0, sizeof *state, &current, &next) ||
@@ -96,15 +93,7 @@ static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *
         }
         auto &x = device->x;
         if (b.copy(b.context, device->input, input, sizeof input, IFN_COPY_H2D, stream) ||
-            ifn_project(m->q, device->input, x.projected, stream) ||
-            ifn_project(m->k, device->input, x.projected + 3072, stream) ||
-            ifn_project(m->v, device->input, x.projected + 12288, stream) ||
-            ifn_project(m->gate, device->input, x.gate, stream) ||
-            ifn_project(m->decay, device->input, x.decay, stream) ||
-            ifn_project(m->beta, device->input, x.beta, stream) ||
-            launch(const_cast<ifn_cuda::ifn_gdp_state *>(src)) != cudaErrorInvalidValue ||
-            launch(dst) != cudaSuccess ||
-            ifn_project(m->out, device->result.output, device->output, stream) ||
+            launch(0) != IFN_OK ||
             b.copy(b.context, &host.x, &x, sizeof host.x, IFN_COPY_D2H, stream) ||
             b.copy(b.context, host.output, device->output, sizeof host.output, IFN_COPY_D2H,
                    stream) ||

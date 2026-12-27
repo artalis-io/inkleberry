@@ -5,25 +5,9 @@
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 
+#include "core/ordered/gdp_types.h"
+
 namespace ifn_cuda {
-/* Four causal taps. Each head reads one query and three key/value pairs.
- * Specialize on 128 key features and 64 value features. */
-struct ifn_gdp_coefficients {
-    float taps[16896][4], a_log[24], bias[24], gain[1536];
-};
-
-struct ifn_gdp_input {
-    float projected[16896], gate[1536], decay[24], beta[72];
-};
-
-struct ifn_gdp_state {
-    float history[3][16896], state[24][64][128];
-};
-
-struct ifn_gdp_result {
-    float conv[16896], output[1536];
-};
-
 static __device__ float ifn_gdp_round(float x) {
     return __bfloat162float(__float2bfloat16_rn(x));
 }
