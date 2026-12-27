@@ -1260,3 +1260,13 @@ NANO_CHAT = $(sort $(NANO_LANE) $(NANO_ENCODE))
 nano-check: $(BUILD_DIR)/nano-chat$(EXE)
 $(BUILD_DIR)/nano-chat$(EXE): test/nano_chat.c $(NANO_CHAT) $(NANO_CPU_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+# Separate qualification image. No fast math or additional production objects.
+NANO_GPU_CONTROL = $(NANO_TEXT) src/cpu/weights.c src/cpu/weight_decode.c
+$(BUILD_DIR)/nano-cuda.o: test/nano_cuda.cu src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-cuda: $(BUILD_DIR)/nano-cuda.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-cuda-check
+nano-cuda-check: $(BUILD_DIR)/nano-cuda
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
