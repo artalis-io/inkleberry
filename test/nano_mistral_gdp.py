@@ -103,7 +103,7 @@ def compare(read, ref, path, split=False, rsqrt=False, decimal=False):
 
         state = torch.zeros((2, 24, 64, 128), device='cuda', dtype=torch.float32)
         gain = gpu(weight('o_norm.weight'))
-        steps = []
+        history = []
         for pos in range(5):
             row = blocks[pos, layer]
 
@@ -151,10 +151,10 @@ def compare(read, ref, path, split=False, rsqrt=False, decimal=False):
                 np.testing.assert_array_equal(variants[int(rsqrt)], row['gated'])
                 same_state = query[0, -1].reshape(-1)
                 if decimal:
-                    steps.append((row['conv'], project('_beta').float().cpu().numpy(),
+                    history.append((row['conv'], project('_beta').float().cpu().numpy(),
                                   project('_decay').float().cpu().numpy(),
                                   weight('decay.dt_bias'), weight('decay.A_log')))
-                    adjudicate(steps, native, out.float().cpu().numpy(), pos, layer)
+                    adjudicate(history, native, out.float().cpu().numpy(), pos, layer)
                     if layer == 14 and pos == 2:
                         w = weight('wo.weight')
                         update = bf(ordered(w, result.astype(np.float64)))
