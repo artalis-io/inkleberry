@@ -3,6 +3,7 @@
 #ifndef IFN_ORDERED_BF16_CUH
 #define IFN_ORDERED_BF16_CUH
 #include <cuda_runtime.h>
+#include <cuda_bf16.h>
 #include <stdint.h>
 
 namespace ifn_cuda {
@@ -10,7 +11,7 @@ namespace ifn_cuda {
  * order. Inputs are admitted little-endian BF16 and FP32 respectively.
  * Nonfinite results propagate for the checked consumer to reject. */
 static __global__ void ifn_ordered_bf16(const uint16_t *weights, const float *input, float *out,
-                                        size_t rows, size_t cols) {
+                                        size_t rows, size_t cols, bool round_output) {
     size_t row = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (row >= rows)
         return;
@@ -19,7 +20,7 @@ static __global__ void ifn_ordered_bf16(const uint16_t *weights, const float *in
         float value = __uint_as_float((unsigned)weights[row * cols + i] << 16);
         sum = __fadd_rn(sum, __fmul_rn(input[i], value));
     }
-    out[row] = sum;
+    out[row] = round_output ? __bfloat162float(__float2bfloat16_rn(sum)) : sum;
 }
 } // namespace ifn_cuda
 #endif

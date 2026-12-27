@@ -9,7 +9,8 @@ namespace ifn_cuda {
 /* Borrowed device spans and non-default stream. Disjoint output. Caller
  * synchronizes and checks finite results before publication. */
 static inline cudaError_t ifn_ordered_linear(const void *weights, size_t bytes, const float *input,
-                                             size_t cols, float *out, size_t rows, void *stream) {
+                                             size_t cols, float *out, size_t rows, void *stream,
+                                             bool round_output = false) {
     if (!weights || !input || !out || !stream || !rows || !cols || rows > INT_MAX ||
         cols > SIZE_MAX / sizeof(float) / rows || bytes != rows * cols * sizeof(uint16_t) ||
         reinterpret_cast<uintptr_t>(weights) % alignof(uint16_t) ||
@@ -19,7 +20,7 @@ static inline cudaError_t ifn_ordered_linear(const void *weights, size_t bytes, 
     constexpr unsigned threads = 128;
     ifn_ordered_bf16<<<(unsigned)((rows + threads - 1) / threads), threads, 0,
                        static_cast<cudaStream_t>(stream)>>>(static_cast<const uint16_t *>(weights),
-                                                            input, out, rows, cols);
+                                                            input, out, rows, cols, round_output);
     return cudaGetLastError();
 }
 } // namespace ifn_cuda

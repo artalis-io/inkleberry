@@ -294,6 +294,8 @@
     "src/engine/nemochonk/history.h",
     "src/engine/nemochonk/history.c",
     "test/nano_history.c",
+    "src/engine/nemochonk/gdp_weights.h",
+    "src/engine/nemochonk/gdp_weights.c",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
