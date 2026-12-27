@@ -1344,3 +1344,155 @@ Linux trace controls passed and the checkpoint-backed decimal result
 retained the reported digits. At 5eb01a9 Linux Clang ASan/UBSan
 passed Nano and ordered shard checks including pinned Tekken input
 probes. Linux reference-free and extracted release checks also passed.
+
+## All-block NeMo method comparisons on core-1
+
+We can now evaluate the five fixed IDs through the whole decoder
+using an independent implementation without loading 190 GB of BF16
+weights at once. This is a short-sequence reference with selective
+expert loading. It does not instantiate the distributed NeMo model or
+run the official Mistral serving backend.
+
+### Reproduce the reference
+
+Use the pinned NVIDIA Automodel revision in the source review above.
+Provide the original Apache-2.0 files `gdp.py`, `layers.py`, `regions.py`,
+`moe.py` and `model.py` from `nemo_automodel/components/models/nemotron_shortcut`
+in an isolated directory. The digests and selected definitions are in
+`test/nano_nemo_blocks.py`. The loader checks source bytes before
+compiling the reviewed functions. No module initialization or weight
+download code runs. No NVIDIA source was copied into the library.
+
+* `model.py:132–171` drives the embedding, stream expansion, layer loop
+  and final norm. `layers.py:683–717,765–796` composes single and
+  shortcut blocks. `regions.py:200–244` implements stream arithmetic.
+* `gdp.py:989–1029,1031–1090` runs the convolution and mixer using the
+  reviewed FP32 sequence loop. The binding converts released per-head
+  value, key and beta triplets to update-major order. `layers.py:555–631`
+  takes the short causal SDPA path. All five positions are below 2048.
+  This check says nothing about long-context index selection.
+* `moe.py:30–64,84–93,164–185` supplies the clamped activation, dense
+  and shared branches, and latent projection sequence. The harness
+  supplies Torch RMS, linear and SDPA adapters, FP32 sigmoid plus
+  score-space bias, stable sorted top ten, normalization and scale
+  3.16, independent MXFP4 lookup and E8M0 unpacking. It weights the
+  activation before W2 per NeMo, then sums in FP32 before BF16.
+  The vocabulary projection uses FP32 operands. The optional scaled
+  control uses E4M3 round trips for attention and dense/shared MLP
+  projections with the released scales and dynamic input scales.
+  It does not simulate FlashInfer routed expert arithmetic.
+
+With Linux Python 3.12, NumPy 1.26.4 and Torch 2.12.1+cpu, run in a
+private directory. The three capture files contain all five vocabulary
+vectors, 200 block outputs and 140 ordered routes. The reference does
+not read native outputs. The comparison and fixed-input probe do.
+
+```sh
+umask 077
+export CUDA_VISIBLE_DEVICES="" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=4
+python3 -B test/nano_nemo_controls.py
+python3 -B test/nano_nemo_text.py "$ROOT" "$SHORTCUT" bf
+python3 -B test/nano_nemo_text.py "$ROOT" "$SHORTCUT" mx --scaled
+python3 -B test/nano_nemo_probe.py "$ROOT" "$SHORTCUT" "$ORDERED"
+python3 -B test/nano_nemo_compare.py "$ORDERED" mx >mx.json
+```
+
+For RTX use the same GPU reservation, UUID and teardown requirements
+as the Mistral kernels. Torch 2.14.0+cu130 ran with TF32 and reduced
+precision BF16 reductions disabled and deterministic cuDNN convolution.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_nemo_text.py "$ROOT" "$SHORTCUT" fixed \
+    --device --scaled --causal --fixed
+```
+
+### Causality before comparing results
+
+At 15d9bbe, changing only the fifth input from 2047 to 2048 left
+the CPU scaled prefix intact. A second baseline matched 7af32dd
+byte for byte. The first RTX scaled run **failed**. At 31605cf
+the repeated unpadded reference was stable with unchanged inputs.
+Changing the last token altered 524288 earlier logit entries, 284025
+block entries and 54 expert slots. The first residual difference
+was position 2, block 22 (sublayer 39), entry 106. Those results
+are excluded from the differential.
+
+The only change for the fixed control was padding the selected rows
+of each expert to five with zero values and zero weights, then discarding
+padding after W2. This holds both GEMM row counts fixed when the fifth
+token joins an earlier expert. All earlier logits, block outputs and
+expert IDs then agreed exactly. The last position changed at 262144
+logits, 368126 block entries and 276 expert slots. An identical repeat
+matched all three arrays exactly. This implicates row-dependent
+arithmetic in the reference. It does not identify a particular GEMM
+instruction. The independent native token loop does not group experts
+from different positions.
+
+### Results against ordered SM120a
+
+All three comparisons at 1a4a082 **failed**. The first differing
+block is zero in every case. Counts give changed memberships out of
+140, substitutions, then changed ordered slots out of 1400. KL is
+from native to reference on position four.
+
+| Reference | Greedy IDs | Membership / substitutions / slots | Fifth margin | KL | Overlap |
+|---|---|---|---:|---:|---:|
+| CPU BF16 |1035 2142 1032 1266 3704|100 / 256 / 800|0.170574|0.195831|5|
+| CPU scaled |1468 2142 1032 1266 3704|93 / 239 / 739|0.133478|0.246227|3|
+| RTX scaled fixed |1468 2142 1032 1010 3704|95 / 243 / 778|0.092419|0.148306|4|
+
+The first RTX membership change at (0, 16) substitutes 215 for
+161. The first block already has 4245 different values for token
+zero. Across all blocks 1725495 of 1843200 values differ. Fifth
+logit absolute error peaks at 2.529315 with mean 0.343184. Maximum
+relative error over nonzero references is 23067.92. No zero changes.
+
+| Rank | RTX fixed ID | Fifth logit |
+|---:|---:|---:|
+|1|3704|8.426034|
+|2|1050|8.333615|
+|3|1266|8.175593|
+|4|1049|8.136375|
+|5|1010|7.825993|
+|6|1115|7.776392|
+|7|1097|7.627193|
+|8|1110|7.488867|
+|9|1083|7.456647|
+|10|4504|7.392481|
+
+The fixed-input CPU probe at 4dbb6d8 found **zero** differences
+between packed and direct QKV (2703360 values), gate (245760),
+decay (3840) and beta (11520). Reordered taps matched exactly.
+Using the same normalized inputs, Torch and native QKV differed at
+720 values. On identical projection histories, the BF16 Conv1d
+result followed by SiLU differed at 674245 entries. Deferring the
+round until after FP32 SiLU reduced this to 30. Likewise, on fixed
+incoming streams, full FP32 read coefficients yielded 196854
+normalized input differences of 614400. Rounding just the coefficients
+to BF16 reduced that to 241. For position zero in block zero the
+counts are 432 and three. These discrepancies precede any expert
+selection. Shared fifth ID 3704 across the three profiles is
+insufficient to adjudicate the official serving trajectory.
+
+### Connected rounding controls
+
+At 5054d4a use `--scaled --fixed` on CPU and independently vary
+`--rounded-read` (R) and `--fp32-conv` (C). The former rounds the
+read factors including shortcut and final read. The latter defers
+BF16 rounding until after SiLU. Unlike the preceding probe the
+decoder runs from embeddings and consumes its own results throughout.
+The original comparisons still fail.
+
+| R | C | Changed outputs at (0, 0) | First changed membership sublayer | Changed groups | Fifth KL from ordered |
+|---|---|---:|---:|---:|---:|
+|off|off|4260|5|93|0.266561|
+|on|off|4154|50|92|0.158364|
+|off|on|4128|30|92|0.139305|
+|on|on|3962|16|95|0.208755|
+
+All four predict 1468, 2142 and 1032 first. C changes the fourth
+winner from 1266 to 1010. The fifth remains 3704. Matching an
+individual rounding boundary more closely is insufficient to select
+a connected precision policy. The CPU fixed and variable expert
+shapes also differ. Keep their results separate.
