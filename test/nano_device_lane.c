@@ -1,0 +1,141 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+/* Private two-token GPU trace with the same field order as nano_capture.c.
+ * Only run under the reserved-device guard. Never publish trace files. */
+#include "engine/nemochonk/device_lane.h"
+#include "engine/device_cuda.h"
+#include "cuda_abi.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    FILE *file;
+    float buffer[24 * 64 * 128];
+    size_t blocks;
+} ifn_capture_target;
+
+static bool ifn_put(ifn_capture_target *t, const ifn_nano_device_history *h, const void *src,
+                    size_t count) {
+    return count <= sizeof t->buffer / 4 &&
+           !h->memory.copy(h->memory.context, t->buffer, src, 4 * count, IFN_COPY_D2H, h->stream) &&
+           !h->memory.sync(h->memory.context, h->stream) &&
+           fwrite(t->buffer, 4, count, t->file) == count;
+}
+
+static ifn_status ifn_capture(void *ctx, const ifn_nano_device_lane *l, const ifn_nano_block *b,
+                              size_t mixer) {
+    ifn_capture_target *t = ctx;
+    const ifn_nano_device_history *h = &l->history;
+    const ifn_nano_device_work *d = l->work;
+    if (!ifn_put(t, h, d->input, 3072))
+        return IFN_IO;
+    if (b->mixer == 'M') {
+        const void *old;
+        void *next;
+        if (ifn_nano_history_gdp(h, mixer, sizeof(ifn_gdp_state), &old, &next))
+            return IFN_FORMAT;
+        const ifn_gdp_state *state = next;
+        if (!ifn_put(t, h, d->projected.projected, 16896) ||
+            !ifn_put(t, h, d->recurrent.conv, 16896) ||
+            !ifn_put(t, h, state->state, 24 * 64 * 128) ||
+            !ifn_put(t, h, d->recurrent.output, 1536) || !ifn_put(t, h, d->update, 3072))
+            return IFN_IO;
+    } else {
+        const ifn_nano_attention_scratch *a = &d->attention;
+        if (!ifn_put(t, h, a->q, 4096) || !ifn_put(t, h, a->iq, 512) ||
+            !ifn_put(t, h, a->coeff, 4) || !ifn_put(t, h, a->index, 128) ||
+            !ifn_put(t, h, a->key, 256) || !ifn_put(t, h, a->value, 256) ||
+            !ifn_put(t, h, a->work.ids, h->position + 1) || !ifn_put(t, h, a->attended, 4096) ||
+            !ifn_put(t, h, a->output, 3072))
+            return IFN_IO;
+    }
+    if (b->ffn) {
+        if (!ifn_put(t, h, d->feed, 3072) || !ifn_put(t, h, d->dense.hidden, b->w1.rows) ||
+            !ifn_put(t, h, d->dense.shared, 3072))
+            return IFN_IO;
+        if (b->ffn == 'E') {
+            const ifn_nano_route_scratch *r = &d->experts;
+            if (!ifn_put(t, h, d->shortcut, 3072) || !ifn_put(t, h, r->logits, 512) ||
+                !ifn_put(t, h, r->work.ids, 10) || !ifn_put(t, h, r->work.weights, 10) ||
+                !ifn_put(t, h, r->latent, 768) || !ifn_put(t, h, r->rows, 7680) ||
+                !ifn_put(t, h, r->sum, 768) || !ifn_put(t, h, d->normalized, 768) ||
+                !ifn_put(t, h, d->routed, 3072))
+                return IFN_IO;
+        }
+    }
+    t->blocks++;
+    return ifn_put(t, h, d->rows.data, 9216) ? IFN_OK : IFN_IO;
+}
+
+static bool ifn_cancel(void *ctx) {
+    return ++*(unsigned *)ctx == 9;
+}
+
+static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logits, float *repeat) {
+    unsigned calls = 0;
+    if (ifn_nano_device_step(l, 262144, NULL, 0, NULL, NULL, NULL, NULL) != IFN_INVALID_ARGUMENT ||
+        ifn_nano_device_step(l, 1, logits, 1, NULL, NULL, NULL, NULL) != IFN_INVALID_ARGUMENT ||
+        ifn_nano_device_step(l, 1, NULL, 0, ifn_cancel, &calls, NULL, NULL) != IFN_CANCELLED ||
+        l->history.position || l->history.staged_rows)
+        return 1;
+    for (unsigned pos = 0; pos < 2; pos++) {
+        ifn_status status =
+            ifn_nano_device_step(l, pos ? 42u : 1u, logits, 262144, NULL, NULL, ifn_capture, t);
+        if (status || l->history.position != pos + 1 ||
+            fwrite(logits, 4, 262144, t->file) != 262144) {
+            fprintf(stderr, "GPU step %u status %u at block %zu\n", pos, (unsigned)status,
+                    t->blocks);
+            return 1;
+        }
+        size_t best = 0;
+        for (size_t i = 1; i < 262144; i++)
+            if (logits[i] > logits[best])
+                best = i;
+        printf("position %u greedy %zu blocks %zu\n", pos, best, t->blocks);
+    }
+    if (fflush(t->file) || t->blocks != 80 ||
+        ifn_nano_device_step(l, 42, NULL, 0, NULL, NULL, NULL, NULL) != IFN_LIMIT ||
+        ifn_nano_history_reset(&l->history) ||
+        ifn_nano_device_step(l, 1, NULL, 0, NULL, NULL, NULL, NULL) ||
+        ifn_nano_device_step(l, 42, repeat, 262144, NULL, NULL, NULL, NULL) ||
+        memcmp(logits, repeat, 262144 * sizeof(float)))
+        return 1;
+    puts("cancel, retry, context bound, reset and prefill/decode exact");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3)
+        return 1;
+    ifn_nano_checkpoint owner = {0};
+    ifn_nano_text text = {0};
+    ifn_device_backend b = ifn_cuda_device_backend();
+    ifn_device_scope scope = {-1, NULL};
+    void *s = NULL;
+    ifn_nano_device_lane lane = {0};
+    ifn_capture_target *t = calloc(1, sizeof *t);
+    float *output = malloc(2 * 262144 * sizeof(float));
+    int failed = !t || !output || !(t->file = fopen(argv[2], "wbx")) ||
+                 ifn_nano_open(argv[1], 2, NULL, &owner) || ifn_nano_bind_text(&owner, &text) ||
+                 b.enter(b.context, 0, &scope) || b.stream_create(b.context, &s) ||
+                 ifn_nano_device_prepare(&lane, &text, &b, s, sizeof(ifn_nano_device_work),
+                                         ifn_cuda_memset_async) != IFN_LIMIT ||
+                 lane.history.base || lane.work ||
+                 ifn_nano_device_prepare(&lane, &text, &b, s, 512u << 20, ifn_cuda_memset_async);
+    if (!failed) {
+        printf("workspace %zu history %zu\n", sizeof *lane.work, lane.history.plan.bytes);
+        failed = ifn_trial(&lane, t, output, output + 262144);
+    }
+    if (ifn_nano_device_close(&lane) || ifn_nano_device_close(&lane))
+        return 1;
+    if (s && b.stream_destroy(b.context, s))
+        failed = 1;
+    if (scope.device >= 0 && b.leave(b.context, &scope))
+        failed = 1;
+    ifn_nano_close(&owner);
+    if (t && t->file && fclose(t->file))
+        failed = 1;
+    free(t);
+    free(output);
+    return failed;
+}

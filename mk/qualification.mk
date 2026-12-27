@@ -1355,3 +1355,9 @@ nano-attention-cuda-check: $(BUILD_DIR)/nano-attention-cuda
 NANO_DEVICE_FORWARD = $(NANO_DEVICE_ATTENTION) src/engine/nemochonk/route_step.c src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/forward.c
 NANO_FORWARD_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/checked-experts.o
 NANO_DEVICE_LANE = $(NANO_DEVICE_FORWARD) src/engine/nemochonk/device_lane.c
+
+$(BUILD_DIR)/nano-device-lane: test/nano_device_lane.c $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-device-lane-check
+nano-device-lane-check: $(BUILD_DIR)/nano-device-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)"
