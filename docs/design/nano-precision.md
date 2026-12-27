@@ -1714,3 +1714,227 @@ not isolate the writer on equal inputs or establish that those three
 values alone determine the fifth token. The next comparison needs
 identical dense updates and separate observation of the gate inputs
 and recurrent readout at position one.
+
+### First gate inputs and paired residual writes
+
+At 9b82088 the QKV observer reconstructed the joint native readout
+from the captured convolution and FP32 state, and the BF16 gate
+projection from checkpoint rows and the captured input. Before
+any substitution, sequential normalization with the device inverse
+reproduced the native gated result exactly. The mixed reference
+still reproduced its original saved first block. The equality
+test against native failed, as recorded below.
+
+| First GDP layer | Differences by position, 0 to 4 |
+|---|---|
+| Readout into the gate | 0, 0, 0, 0, 8 |
+| Gate projection | 0, 2, 1, 2, 2 |
+| Gated output with native readout only | 0, 2, 1, 2, 1 |
+| Gated output with native projection only | 0, 0, 0, 0, 8 |
+| Gated output with both native operands | 0, 0, 0, 0, 0 |
+
+At position 1 channel 50 the readout agreed at 0.00061798095703125.
+Only channel 50 differed within its 64-channel projection group,
+7.867813110351562e-6 mixed versus 7.927417755126953e-6 native.
+Replacing the projection alone changed the gated output from
+5.774199962615967e-7 to the native 5.811452865600586e-7. The
+first gate mismatch therefore originates before normalization.
+
+Starting from the original repeated token embeddings and substituting
+both native updates removed all 722 stream discrepancies. All 46080
+outputs agreed. This tests the pair of Mistral writes together. The
+intermediate native streams between writes are absent from this trace.
+
+### Sequential projections without trace feedback
+
+Use the full mixed decoder invocation with one additional switch
+per capture and fresh output directories. Both switches keep NeMo
+composition, Mistral FLA recurrence and gate, wide residual writes,
+dense activation, router and sparse MQA. The host NumPy diagnostic
+evaluates ordered FP32 dot products and four causal taps with a
+single BF16 output rounding. This deliberately aligns reduction order.
+Keep the unmodified mixed comparison as the independent control.
+
+* `--serial-first` at d8f09a7 applies this to the first GDP input,
+  output, convolution and both dense matrices. All 46080 first-block
+  stream values now match native joint from checkpoint inputs alone.
+  The next block already differs at position one. At position zero
+  the first changed block is number two (zero based). The first expert
+  substitution replaces 74 with 221 at (0, 14). There are 94 changed
+  groups, 208 substitutions and 698 reordered or replaced slots.
+  Greedy IDs 1468, 1010, 1032, 1266, 1266. Fifth margin 0.11076736,
+  KL from native joint 0.13906896, five top-ten IDs shared. The
+  fifth KL increased relative to changing only QKV. Prefix causality
+  and exact repeat passed.
+* `--serial-mixers` at e5c9791 extends the same rule across all
+  GDP layers and scaled projections (including sparse projections).
+  It leaves router and latent projections, unscaled index matrices,
+  W4A8 expert products and vocabulary projection on Torch. The first
+  three blocks agree at every position. First block discrepancies by
+  position are at blocks 9, 5, 4, 3 and 4 (sublayers 16, 9, 7, 5 and 7).
+  At position 3 the first routed block differs in 562 stream values
+  before any expert membership change at that position. The first
+  membership difference in token-major order is at (1, 21), replacing
+  46 and 114 with 356 and 458. There are 68 changed groups, 112
+  substitutions and 516 changed slots. Prefix and repeat checks passed.
+  The equality gate failed. The fifth winner changed relative to
+  native by a margin of 0.00653362 in the mixed control.
+
+| Position | Native joint | Serial mixers | KL from native joint | Top-ten overlap |
+|---:|---:|---:|---:|---:|
+|0|1468|1468|0.00050385|10|
+|1|1010|1010|0.05823898|8|
+|2|1032|1032|0.00312509|9|
+|3|1010|1010|0.10409089|8|
+|4|1097|1050|0.07315508|7|
+
+The fifth top ten were 1050 (8.257804), 1097 (8.251270),
+1115 (8.109794), 3980 (7.871809), 1049 (7.843729), 2104 (7.777703),
+1010 (7.738320), 1110 (7.719024), 3704 (7.604289) and 1065 (7.599589).
+
+### Router capture and score margins
+
+Append `--router-detail` to both the full mixed capture and
+`nano_nemo_compare.py` commands. Save all outputs privately.
+The 140 rows in `router.f32` follow the same order as `routes.i32`.
+Each stores 512 logits, 512 biases and ten normalized weights.
+A single stable binary64 sigmoid plus the supplied bias rescales
+both sides for analysis. The signed margin is the lowest selected
+score less the highest unselected score. This preserves actual IDs
+through ties. Weights compare by expert ID on the intersection.
+The full report retains both score vectors, ordered IDs and weights.
+
+At 197703d the instrumented mixed capture passed causal prefix and
+repeat checks and reproduced allops blocks, IDs and logits byte for
+byte. At (0, 16) native joint selected 215 over 161, 0.101685986
+versus 0.101595865. Mixed selected 161 over 215, 0.101452422 versus
+0.101289889. Of the 91 changed groups, seven had native margins
+below 0.0001 and three had mixed margins below 0.0001. None tied,
+and 81 had both margins at least 0.0001. This descriptive cutoff
+does not change any acceptance gate. Across 140 groups 1164 expert
+choices were shared. Peak absolute router logit difference was
+3.618977 and peak common-expert weight difference was 0.715263.
+These measurements include propagated differences. They do not
+measure isolated router kernel error.
+
+At 90f2e80 add `--serial-route --router-detail` to `--serial-mixers`.
+The router matrix accumulates sequentially into FP32 and the two
+latent projections round the sequential result to BF16. The original
+Mistral selection, Torch W4A8 expert products and selected-order BF16
+sum remain in use. Exact prefix and repeat checks passed on blocks,
+logits, IDs and router details. All five greedy IDs and the fifth
+top-ten set matched native joint. Only three fifth ranks matched.
+The strict differential still failed on 1242314 stream coordinates
+and 319 slots. There were 42 substitutions across 38 groups in
+this comparison, distinct from the original 42 ordered versus wide
+membership groups. At (0, 50) native selected 130 and mixed selected
+194. The first changed stream outputs for the five positions came at
+sublayers 16, 16, 14, 16 and 18, respectively.
+
+| Position | Greedy ID (both) | KL from native joint | Top-ten overlap |
+|---:|---:|---:|---:|
+|0|1468|0.00019415|10|
+|1|1010|0.02555986|9|
+|2|1032|0.00299598|9|
+|3|1010|0.05008576|7|
+|4|1097|0.01476393|10|
+
+Fifth top ten 1097 (8.283110), 1050 (8.049327), 1096 (7.976546),
+1065 (7.853711), 1049 (7.787757), 21424 (7.764861), 1115 (7.761747),
+35909 (7.686770), 2104 (7.655523) and 3980 (7.624834). Margin
+0.23378277 versus native 0.09041691. Maximum absolute logit
+difference 0.98475540, mean 0.11291636. No change to native defaults.
+
+### Dynamic MXFP8 at the minimum exponent
+
+The generic dynamic converter preserves the previous zero-group
+behavior for existing callers. Two private controls change only
+the routed W1 and W2 activation conversions. Both use a scale of
+2^-127 at E8M0 byte zero. The first uses exact exponent selection
+by significand comparison. The second rounds the peak divided by
+448 to FP32 and evaluates log2 in binary64, rounding to FP32 before
+ceil. Neither changes the checkpoint's weight representation.
+
+Use the CPU Torch environment with hash-checked Mistral source, the
+joint native trace and a fresh private destination. Export records
+contain 32 FP32 inputs, 32 restored values and one scale byte. The
+existing comparison deliberately still exits with failure for the
+original zero-group policy. Check the full operator inventory,
+failure reason, file size and digest before replay. Do not ignore
+other errors. The binary fixture is private and excluded from Git.
+
+```sh
+python3 -B test/nano_mistral_mx.py "$MX_SOURCE" "$ROOT" "$JOINT" \
+    --bf16-sum --export-groups groups.bin
+```
+
+At c76442a on the joint trace, CPU Torch agreed on all 1400 expert
+rows and 140 weighted sums. Seven operands differed against the
+previous scale policy (peak 2.2569492e-36). First difference at
+position 0, sublayer 7, slot 0, W2 input 1776. The unbounded
+mathematical reference agreed on this sample. The 46917920-byte
+file had SHA-256
+`bc63cbed234b5fef5416a24f1764375b3a2dc495737d16b01406954d1a8bca52`.
+It reflects reconstructed inputs, not an instrumented capture of
+the CUDA activations inside the model.
+
+Run each GPU command separately under the same reservation, UUID
+and idle requirements. Use a fresh trace path per model run.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 .build/nano-cuda
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" .build/nano-cuda --groups groups.bin
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" .build/nano-cuda --log2-groups groups.bin
+```
+
+At a2a28e8 the exact exponent path reproduced all 5841920 values
+bitwise. The strict replay **failed** on one of 182560 scale bytes.
+Group 7313 has a peak of 0x1.c00004p-14. The real log2 of the ratio
+is approximately -21.99999980345. The exact rule chooses byte 106.
+Rounding the logarithm to -22 before ceil yields Torch byte 105.
+The two reconstructions happen to coincide. Keep both checks.
+
+At 8696a5a the rounded-log2 path passed bitwise on all 5841920
+restored values and 182560 scale bytes. This includes W1 inputs and
+each W2 activation from the 140 routed groups. The synthetic check
+exercised both full-range policies at every finite E4M3 code with
+the minimum scale, signed zeros, halfway cases, an empty group,
+the next scale transition and the observed log2 boundary. The
+previous dynamic group checks at widths 32 and 128 still passed.
+The sample cannot establish universal equivalence to every Torch
+logarithm implementation or to packed FlashInfer.
+
+For the connected comparison use the private build targets below
+on the same reserved RTX GPU. The two targets share the joint
+operator choices. Full-range activation scaling applies to routed
+experts only, leaving cache and dense conversion unchanged.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 NANO_CHECKPOINT="$ROOT" \
+    NANO_FIVE=1 NANO_PRIVATE_TRACE=./exact.bin nano-e8m0-lane-check
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 NANO_CHECKPOINT="$ROOT" \
+    NANO_FIVE=1 NANO_PRIVATE_TRACE=./rounded.bin nano-log2-lane-check
+```
+
+Both guarded SM120a captures (a2a28e8 exact and 8341c53 rounded,
+CUDA 13.5) matched the joint trace byte for byte, SHA-256
+`b2f18caf8e75b6dbacbc72b88fbf89fbfbf206a7ebcdede6baff71ccd74ada19`.
+Both passed cancellation, retry, context bound, reset and exact
+prefill/decode checks. History and workspace charges were unchanged.
+This rules out these scale changes alone as the cause of the
+joint fifth-token disagreement on these inputs. At 8696a5a flipping
+the low bit of scale 7313 and restored value 5841888 in a separate
+private copy caused the rounded replay to fail with exactly one
+mismatch in each category. GPU memory returned to 2/26 MiB with
+no compute processes. Inference remained inactive and metrics active.
+
+The signed Linux source at 8341c53 passed host and installation
+checks, Small admission, preflight, GCC and Clang protocols,
+recovery and 66 HTTP cases. Twelve CPU binding and eleven trace
+controls passed at 90f2e80. Architecture, Nano, generated files,
+lint and source packaging passed in isolated builds after overlapping
+local Make invocations raced on a temporary configuration file.
+No speed measurement or default precision change follows. The
+first remaining block discrepancy in layer order for the aligned
+mixed reference is now sublayer 14 at position 2. Compare the
+routed and shared updates separately on identical inputs there.
