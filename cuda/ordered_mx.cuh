@@ -11,7 +11,8 @@ namespace ifn_cuda {
  * The default reserves zero for cleared groups. Full E8M0 instead
  * clamps the minimum scale to 2^-127. Code 255 and NaNs
  * propagate invalid input or reconstruction overflow to the consumer. */
-template <bool ifn_full_e8m0>
+enum class ifn_scale_rule { ifn_clear_minimum, ifn_exact, ifn_fp32_log2 };
+template <ifn_scale_rule ifn_rule>
 static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
                                        uint8_t *scales, size_t groups) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -29,7 +30,16 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
     float fraction = frexpf(peak, &e);
     e += fraction > 0.875f ? -8 : -9;
     bool zero = !peak || e <= -127;
-    if constexpr (ifn_full_e8m0) {
+    if constexpr (ifn_rule == ifn_scale_rule::ifn_fp32_log2) {
+        // Round both the quotient and logarithm before ceil. Near an
+        // integer exponent this can select a smaller scale than frexp.
+        if (valid) {
+            float ratio = __fdiv_rn(fmaxf(peak, 0x1p-126f), 448.0f);
+            float exponent = __double2float_rn(log2((double)ratio));
+            e = (int)fmaxf(-127.0f, ceilf(exponent));
+        }
+        zero = false;
+    } else if constexpr (ifn_rule == ifn_scale_rule::ifn_exact) {
         if (zero)
             e = -127;
         zero = false;

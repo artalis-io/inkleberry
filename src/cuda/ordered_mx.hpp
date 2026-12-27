@@ -11,7 +11,7 @@ enum class ifn_mx_kind { ifn_e2m1, ifn_e4m3fn };
 
 /* In-place dequantized values, one disjoint scale byte per group.
  * Reject any scale 255 after synchronization. */
-template <bool ifn_full_e8m0 = false>
+template <ifn_scale_rule ifn_rule = ifn_scale_rule::ifn_clear_minimum>
 static inline cudaError_t ifn_ordered_dynamic_fp8(float *values, size_t count, unsigned width,
                                                   float floor_amax, uint8_t *scales, size_t groups,
                                                   void *stream) {
@@ -20,7 +20,7 @@ static inline cudaError_t ifn_ordered_dynamic_fp8(float *values, size_t count, u
         count / width != groups || !(floor_amax >= 0 && floor_amax <= FLT_MAX) ||
         reinterpret_cast<uintptr_t>(values) % alignof(float))
         return cudaErrorInvalidValue;
-    ifn_dynamic_fp8<ifn_full_e8m0><<<(unsigned)((groups + 127) / 128), 128, 0,
+    ifn_dynamic_fp8<ifn_rule><<<(unsigned)((groups + 127) / 128), 128, 0,
                       static_cast<cudaStream_t>(stream)>>>(values, width, floor_amax, scales,
                                                            groups);
     return cudaGetLastError();

@@ -90,6 +90,11 @@ static int ifn_minimum_scale_trial(const ifn_device_backend &b, void *stream, if
     host.x[288] = std::nextafter(448 * 0x1p-127f, 1.0f);
     expected.x[288] = 448 * 0x1p-127f;
     expected.scales[9] = 1;
+    // FP32 log2 rounds this quotient to an integer before ceil.
+    host.x[320] = 0x1.c00004p-14f;
+    expected.x[320] = 0x1.cp-14f;
+    expected.scales[10] = 106;
+    ifn_dynamic_case log_input = host;
     auto run = [&](size_t n) {
         return ifn_checked_mxfp8_groups(d->x, n, d->scales, 11, stream);
     };
@@ -100,15 +105,24 @@ static int ifn_minimum_scale_trial(const ifn_device_backend &b, void *stream, if
         b.sync(b.context, stream) || std::memcmp(host.scales, expected.scales, 11) ||
         std::memcmp(host.x, expected.x, 352 * sizeof(float)))
         return 1;
+    expected.scales[9] = 0;
+    expected.scales[10] = 105;
+    if (b.copy(b.context, d, &log_input, sizeof log_input, IFN_COPY_H2D, stream) ||
+        ifn_checked_log2_groups(d->x, 352, d->scales, 11, stream) != cudaSuccess ||
+        b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, stream) ||
+        b.sync(b.context, stream) || std::memcmp(host.scales, expected.scales, 11) ||
+        std::memcmp(host.x, expected.x, 352 * sizeof(float)))
+        return 1;
     std::puts("full E8M0 minimum scale, ties and boundary bitwise pass");
     return 0;
 }
 
 static int ifn_group_replay(const ifn_device_backend &b, void *stream, ifn_dynamic_case *d,
-                            std::FILE *input) {
+                            std::FILE *input, bool log_scale) {
     // All five positions, 28 routed layers, latent plus ten W2 inputs.
     constexpr size_t groups = 5 * 28 * (768 + 10 * 4096) / 32;
     ifn_dynamic_case host = {}, expected = {};
+    auto convert = log_scale ? ifn_checked_log2_groups : ifn_checked_mxfp8_groups;
     size_t errors = 0, scale_errors = 0;
     for (size_t start = 0; start < groups; start += 129) {
         size_t rows = groups - start < 129 ? groups - start : 129;
@@ -119,7 +133,7 @@ static int ifn_group_replay(const ifn_device_backend &b, void *stream, ifn_dynam
                 return 1;
         }
         if (b.copy(b.context, d, &host, sizeof host, IFN_COPY_H2D, stream) ||
-            ifn_checked_mxfp8_groups(d->x, rows * 32, d->scales, rows, stream) != cudaSuccess ||
+            convert(d->x, rows * 32, d->scales, rows, stream) != cudaSuccess ||
             b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, stream) ||
             b.sync(b.context, stream))
             return 1;
@@ -142,7 +156,7 @@ static int ifn_group_replay(const ifn_device_backend &b, void *stream, ifn_dynam
     return errors || scale_errors;
 }
 
-static int ifn_dynamic_check(std::FILE *input) {
+static int ifn_dynamic_check(std::FILE *input, bool log_scale) {
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
     void *stream = nullptr, *storage = nullptr;
@@ -151,7 +165,7 @@ static int ifn_dynamic_check(std::FILE *input) {
                  ifn_dynamic_trial(b, stream, static_cast<ifn_dynamic_case *>(storage)) ||
                  ifn_minimum_scale_trial(b, stream, static_cast<ifn_dynamic_case *>(storage)) ||
                  (input && ifn_group_replay(b, stream, static_cast<ifn_dynamic_case *>(storage),
-                                             input));
+                                             input, log_scale));
     if (stream && b.sync(b.context, stream))
         failed = 1;
     if (storage && b.release(b.context, storage))
@@ -318,14 +332,15 @@ int main(int argc, char **argv) {
         matrix[2 * i] = (unsigned char)(i * 13);
         matrix[2 * i + 1] = (unsigned char)(60 + i % 5 + (i % 7 ? 0 : 128));
     }
-    if (argc == 3 && !std::strcmp(argv[1], "--groups")) {
+    bool log_scale = argc == 3 && !std::strcmp(argv[1], "--log2-groups");
+    if (argc == 3 && (log_scale || !std::strcmp(argv[1], "--groups"))) {
         std::FILE *input = std::fopen(argv[2], "rb");
         if (!input)
             return 1;
-        int failed = ifn_dynamic_check(input);
+        int failed = ifn_dynamic_check(input, log_scale);
         return std::fclose(input) || failed;
     }
-    if (ifn_dynamic_check(nullptr) || ifn_compare(matrix, 257, 33))
+    if (ifn_dynamic_check(nullptr, false) || ifn_compare(matrix, 257, 33))
         return 1;
     uint8_t codes[256], powers[16];
     for (unsigned i = 0; i < 256; i++)

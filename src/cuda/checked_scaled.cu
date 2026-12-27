@@ -55,7 +55,14 @@ extern "C" int ifn_checked_fp8_groups(float *x, size_t count, unsigned width, fl
 
 extern "C" int ifn_checked_mxfp8_groups(float *x, size_t count, uint8_t *scales, size_t groups,
                                         void *s) {
-    return (int)ifn_cuda::ifn_ordered_dynamic_fp8<true>(x, count, 32, 0, scales, groups, s);
+    return (int)ifn_cuda::ifn_ordered_dynamic_fp8<ifn_cuda::ifn_scale_rule::ifn_exact>(
+        x, count, 32, 0, scales, groups, s);
+}
+
+extern "C" int ifn_checked_log2_groups(float *x, size_t count, uint8_t *scales, size_t groups,
+                                       void *s) {
+    return (int)ifn_cuda::ifn_ordered_dynamic_fp8<ifn_cuda::ifn_scale_rule::ifn_fp32_log2>(
+        x, count, 32, 0, scales, groups, s);
 }
 
 extern "C" int ifn_checked_round_row(float *x, unsigned width, void *s) {
