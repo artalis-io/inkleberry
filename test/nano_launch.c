@@ -36,25 +36,25 @@ typedef struct {
     float input[3072], output[3072];
 } ifn_launch_storage;
 
-static int ifn_trial(ifn_nano_device_history *h, ifn_launch_storage *d) {
+static int ifn_trial(ifn_nano_device_history h, ifn_launch_storage *d) {
     ifn_launch_probe probe = {0};
-    h->stream = &probe;
-    unsigned char *base = h->base;
+    h.stream = &probe;
+    unsigned char *base = h.base;
     for (size_t t = 0; t < 2; t++) {
-        h->position = t;
+        h.position = t;
         probe.current = base + (32 * t + 31) * sizeof(ifn_gdp_state);
         probe.next = base + (32 * (1 - t) + 31) * sizeof(ifn_gdp_state);
         for (unsigned fail = 0; fail <= 8; ++fail) {
             probe.calls = 0;
             probe.fail = fail;
-            h->ready = true;
-            ifn_status status = ifn_nano_gdp_step(h, 31, &d->matrices, &d->weights, d->input, &d->x,
-                                                  &d->y, d->output);
-            if (probe.bad || h->position != t || probe.calls != (fail ? fail : 8) ||
-                h->ready != (fail == 0) || status != (fail ? IFN_GPU_ERROR : IFN_OK))
+            h.ready = true;
+            ifn_status status = ifn_nano_gdp_step(&h, 31, &d->matrices, &d->weights, d->input,
+                                                  &d->x, &d->y, d->output);
+            if (probe.bad || h.position != t || probe.calls != (fail ? fail : 8) ||
+                h.ready != (fail == 0) || status != (fail ? IFN_GPU_ERROR : IFN_OK))
                 return 1;
-            if (fail && (ifn_nano_gdp_step(h, 31, &d->matrices, &d->weights, d->input, &d->x, &d->y,
-                                           d->output) != IFN_INVALID_ARGUMENT ||
+            if (fail && (ifn_nano_gdp_step(&h, 31, &d->matrices, &d->weights, d->input, &d->x,
+                                           &d->y, d->output) != IFN_INVALID_ARGUMENT ||
                          probe.calls != fail))
                 return 1;
         }
@@ -69,7 +69,7 @@ int main(void) {
     /* Reserve the real spans for pointer arithmetic. Stubs never read weights. */
     h.base = malloc(h.plan.bytes);
     ifn_launch_storage *d = malloc(sizeof *d);
-    int failed = !d || !h.base || ifn_trial(&h, d);
+    int failed = !d || !h.base || ifn_trial(h, d);
     free(d);
     free(h.base);
     return failed;
