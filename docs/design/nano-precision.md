@@ -1197,3 +1197,56 @@ divide variants gave −0.1826171875. All four rsqrt variants gave
 −0.181640625, which equals Mistral's value. This identifies the
 decisive operation for this coordinate on these inputs. It does not
 imply that every GDP disagreement has that cause.
+
+### Connected single-operation intervention
+
+At 0f203af the guarded SM120a `nano-rsqrt-lane-check` image
+changes only the GDP gate inverse from separate FP32 square root and
+division to device rsqrt. This applies to every GDP gate, without
+changing the query or key norm, update, stored state format, experts,
+weights, topology or sampling. CUDA 13.5 produced both SM120a and
+SM121a images on x86-64. The five-position run passed cancellation,
+retry, bound, reset and exact prefill/decode, with 254931088 workspace
+and 63410176 history bytes. The Linux host, install and install contract
+checks passed, as did Small preflight, admission, GCC and Clang protocols,
+recovery and 66 HTTP tests. The Linux extracted release and reference-free
+checks passed at b121e5f. No protected source or expectation changed.
+
+Against ordered, **every observed value before position 0 sublayer
+38 agrees**. At that sublayer the state agrees. One gated value
+changes at channel 43, from −0.1826171875 to −0.181640625. This
+changes 58 output projection elements and 11 residual values. The
+first changed stream value is 1254, from −2.390625 to −2.375.
+The first changed expert set appears later at position 0 sublayer
+50, replacing 194 with 130. In total 27/140 groups change membership
+with 31 substitutions, 176/1400 ordered expert slots differ and two
+sparse slots exchange order at position 4 sublayer 48.
+
+Greedy IDs were 1468, 1010, 1032, 1010 and 33852. The fifth margin
+is 0.03992844, KL from ordered 0.00772884 and from wide 0.01375291,
+with eight common top-ten IDs against each. Token 3980 drops from
+first to eighth. The inverse RMS policy alone is sufficient to flip
+the original fifth decision on this sequence. The intervention did
+not patch one coordinate in isolation. It establishes neither a unique
+cause across all profiles nor the official full-model prediction.
+
+| Rank | GDP rsqrt token | Fifth logit |
+|---|---:|---:|
+|1|33852|8.027624|
+|2|2104|7.987696|
+|3|1110|7.922372|
+|4|1097|7.872688|
+|5|1049|7.864926|
+|6|1096|7.850933|
+|7|3704|7.827187|
+|8|3980|7.760742|
+|9|1266|7.666774|
+|10|35909|7.578091|
+
+With `--split-rsqrt` the independent contraction and gate replay
+reproduced all 245760 gated outputs of this image exactly. Mistral's
+FLA fallback agreed at channel 43 and all 31457280 state elements
+passed the 2e-6 bound (peak 1.431e-6). The full fallback still
+differed at 48 gated outputs, including four discrepancies when only
+the gate was replaced. This comparison therefore fails. No arithmetic
+profile was promoted.
