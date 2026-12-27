@@ -1,0 +1,317 @@
+# Nano ordinary decode · precision investigation
+
+This is qualification evidence for the private text lane. Both arithmetic
+profiles remain experimental. The [original acceptance gates](nano-port.md#independent-five-position-logits)
+and the existing Inkling contracts are unchanged.
+
+## Independent source review
+
+* [Mistral vLLM fork](https://github.com/mistral/Mistral5-NemoChonk-Preview/tree/16916ca8d880553d3fa46e40715654c1b6d2f2c3/vllm/models/mistral/mistral_large5/nvidia),
+  Apache-2.0. In `mxfp4_routed_experts.py:490–511` SM90 takes a
+  separate expert path. The other packed path calls the configuration
+  check at lines 172–184. `flashinfer_cutedsl_mxfp4_moe.py:253–261`
+  accepts CUDA capabilities 100 or 103 with FlashInfer. Thus the pinned
+  native packed backend is unavailable on both lab GPUs. The GDP
+  fallback at `gdp.py:706–757` and Triton sparse attention cannot
+  remove the expert requirement. `gdp.py:891–902,947–965` confirms
+  FP32 default recurrence and head-major three-update layout.
+  `moe.py:52–129` distinguishes scoring bias from the uncorrected
+  sigmoid used for weights. The checkpoint specifies score-space bias.
+* [NVIDIA NeMo Automodel](https://github.com/NVIDIA-NeMo/Automodel/tree/24c5cfc7bb12a0f4007d78cdc04c0a12f220b549/nemo_automodel/components/models/nemochonk),
+  Apache-2.0. `model.py:21–30` inherits Nemotron Shortcut and unpacks
+  routed weights into BF16. `config.py:459–492` enables FP32 update
+  gates and maps the decay lower bound (null here). The adapter
+  `state_dict_adapter.py:121–133,235–252` transposes the head and
+  update axes before combining projections. The [Shortcut GDP loop](https://github.com/NVIDIA-NeMo/Automodel/blob/24c5cfc7bb12a0f4007d78cdc04c0a12f220b549/nemo_automodel/components/models/nemotron_shortcut/gdp.py#L145-L257)
+  uses FP32 state and scales the query before the dot. It can execute
+  with ordinary PyTorch tensors on CPU and has no SM100-only operation.
+  CPU results follow below. Its full BF16 model would require about
+  190 GB just for weights, beyond either single lab device. No full
+  NeMo model or GPU NeMo run is claimed.
+* [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/a7309679fed956cbe27856a5e013835b8c658db5),
+  MIT. `src/models/nemochonk.cpp:255–267,319–342,377–428` reads
+  the shortcut before the mixer, normalizes after latent aggregation,
+  folds three updates into the time dimension and pads 64 values to a
+  128-square state. `ggml/src/ggml-cpu/ops.cpp:11324–11608` and
+  `ggml/src/ggml-cuda/gated_delta_net.cu:384–387,638–654` supply
+  CPU and CUDA implementations including width 128. Both lab targets
+  are plausible CUDA builds. `conversion/nemochonk.py:94–137` reorders
+  updates and skips qscale sidecars on BF16 weights when making GGUF.
+  Its arithmetic therefore needs separate controls for dynamic MXFP8
+  projections. Source reviewed only. No GGUF conversion or run.
+* [spark.cu](https://github.com/andginja/spark.cu/tree/8f84f48030416ac967a8b6b0ae47247e3a1d873e),
+  MIT. For a conservative comparison use `Makefile:1–23` with
+  `ARCH=sm_120a` or `sm_121a` and `EXACT=1`. Review
+  `src/model.hpp:174–216,227,258` directly. Keep checkpoint projections,
+  ten native MXFP4 experts, FP32 state, no half2 FP8, MTP, prefix
+  snapshots, pruning, graphs or speculation. Defaults include half2 FP8
+  and MTP loading. `src/model.cu:4008–4032` selects state storage.
+  `src/kernels_gdp.cuh:33–52,72–84` uses warp reductions and rounded
+  convolution. Disabling FMA cannot make those reductions serial.
+  This is a CUDA comparison candidate on both GPUs, with no CPU
+  decoder. No upstream preset or executable was used as an oracle.
+
+No third-party source was copied into the runtime. Only the optional
+NeMo tests read a separately supplied, hash-checked Apache-2.0 file.
+The model license is recorded separately in [checkpoint provenance](mistral-nano.md).
+
+## Paired observations
+
+All runs start from reset. Teacher-force IDs **1, 42, 17, 42, 2047**
+in one session, one token per step. No sampled token enters the next
+step. The 200 block observations per image include post-mixer updates,
+residual streams and routed experts. Each original private trace is
+184004640 bytes. SHA-256 digests are
+`d3cc975601bfa595653bde991f84dec1990639ca1852de8ee8cd975b763a5eaf`
+(ordered) and
+`8a6abc0cf453712bc59ee6d9ebed6ddfbcc6162e985e6084175ea1bb935adc99`
+(wide). Full weights were reverified at revision
+`001e8a39c5a0559a4da5683056bcc5547f0a2a18`.
+
+### Fifth prediction
+
+| Rank | Ordered ID | Logit | Wide ID | Logit |
+|---:|---:|---:|---:|---:|
+|1|3980|7.877186|33852|8.168239|
+|2|33852|7.865620|3980|7.937958|
+|3|1049|7.738305|3704|7.877413|
+|4|2104|7.730382|1097|7.867151|
+|5|1110|7.712955|2104|7.851188|
+|6|1097|7.698915|1096|7.833370|
+|7|3704|7.686066|1049|7.823170|
+|8|1096|7.631626|1110|7.736293|
+|9|8683|7.412706|1050|7.581277|
+|10|1065|7.404766|1115|7.541096|
+
+Margins are 0.01156616 and 0.23028088. KL(ordered || wide) is
+0.012504395 nats. Eight IDs overlap and zero ranks match. Maximum
+absolute error is 0.981423 and mean absolute error is 0.137882.
+
+### Where the difference survives
+
+At position zero, sublayer 0 state entry 0 already differs
+(−4.92853214e−5 versus −4.92853142e−5). The first unequal gated
+output occurs at sublayer 4 channel 135. The first changed mixer
+projection is at 34. These earlier differences do not change the
+residual passed to the next block at that position. Recurrent banks can
+still carry different values forward to later positions.
+
+At 38 the incoming streams, normalized inputs, projections and convolution
+are equal. All eight crossings of state, query and normalization
+precision reproduce the same BF16 readout before gating. Channel 43
+depends on the gated normalization. Holding that readout fixed, only
+the joint wider SiLU product, RMS and final gain calculation gives
+−0.181640625 instead of −0.1826171875. Pre-round values are
+−0.1821289119614343 wide and −0.1821289360523224 ordered. The former
+rounds through FP32 to the exact BF16 midpoint −0.18212890625,
+then to the even neighbor. This is a rounding boundary, before any
+expert change. Both output projections reproduced exactly. Crossing
+the update with each writer yielded zero changed streams with the
+ordered update and eleven changed entries with the wide update.
+Entry 1254 goes from −2.390625 to −2.375. The next normalized input
+differs at 39 and expert 130 displaces 194 at 50.
+
+The initial diagnostic reused an FP32-only dot helper and failed its
+wide endpoint assertion. At 7e37c67 both endpoints reproduce and all
+mixed reductions retain their chosen dtype. Run
+`python3 -B test/nano_gdp_origin.py "$ROOT" "$ORDERED" "$WIDE"`.
+
+### Matched component controls
+
+Six additional SM120a executables used clean signed 04cff28, GCC 13,
+CUDA 13.5, the same checkpoint and the same test driver with `--five`.
+For each, start in a fresh build directory. Set `NANO_FORWARD_OBJECTS`
+for the private `.build/nano-device-lane` link to the five .build objects.
+Keep `checked-experts.o` fixed. Replace `checked-ordered.o` with
+`wide-gdp.o` for G, `checked-residual.o` with `wide-residual.o` for R,
+`checked-scaled.o` with `wide-scaled.o` for S and `checked-sparse.o`
+with `wide-sparse.o` for A. Use the same assignment when invoking
+`nano-device-lane-check NANO_FIVE=1` under the repository reservation
+and GPU guard. Avoid reusing a linked executable across object lists.
+R includes layer normalization and residual coefficients. S changes
+the dense/shared activation path. A changes the attention reduction.
+
+| Wide components | Fifth ID | Margin | KL from ordered | Changed expert sets / 140 |
+|---|---:|---:|---:|---:|
+| None |3980|0.01156616|0|0|
+| G |33852|0.02554893|0.01204991|40|
+| R |33852|0.14460182|0.01098624|23|
+| S |3980|0.01156616|0|0|
+| A |3980|0.01156616|0|0|
+| R, S, A |33852|0.14460182|0.01098624|23|
+| G, R, A |33852|0.23028088|0.01250439|42|
+| All |33852|0.23028088|0.01250439|42|
+
+G alone reproduces the first stream change at 38. R alone first changes
+stream entry 4932 at position zero, sublayer 52, from 0.07080078125 to
+0.0703125, without any earlier captured difference. Its first changed
+routing order occurs at position one, sublayer 39. Either change
+suffices to change the fifth decision on this sequence. The two
+effects interact. Zero KL here concerns only final logits at position
+four. It does not imply matching internal values. All six sessions
+passed their cancellation, retry, reset and prefill controls. Both RTX
+devices returned to 2 and 26 MiB with no compute processes. Inference
+was inactive and metrics active at teardown.
+
+### NeMo CPU cross-check
+
+On core-1 use an isolated Python 3.12 environment with NumPy 1.26.4
+and PyTorch 2.12.1+cpu. Supply the original NVIDIA Apache-2.0
+`nemotron_shortcut/gdp.py` from the revision above as `$GDP`, SHA-256
+`f8220455d4584e67e7eafdde797c7e3728ff05ed44ac01cf4848a9bc067922bc`.
+The harness verifies bytes before compiling only five reviewed definitions,
+without module setup, distributed imports or accelerator initialization.
+
+```sh
+umask 077
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=""
+python3 -B test/nano_nemo_gdp.py "$ROOT" "$GDP" "$ORDERED" "$WIDE"
+python3 -B test/nano_nemo_replay.py "$ROOT" "$GDP" "$ORDERED" nemo.bin
+```
+
+With each trace's convolution and projected gate inputs fixed, batch
+and one-token NeMo recurrence readouts agreed across 32 GDP layers
+and five positions. Among 31457280 state values per profile, the
+maximum absolute error was 9.536743e−7 in both cases. None exceeded
+2e−6. Mean absolute errors were 7.498e−10 ordered and 4.987e−10
+wide. Of 245760 gated values, 47 and 35 differed exactly, with maxima
+0.00390625 and 0.0009765625 respectively. At position zero layer 38
+NeMo matched the ordered gated output and differed at one wide entry.
+
+The second command is a separate **failed** differential. It propagates
+NeMo recurrence, decay and gated RMS outputs through all blocks and
+tokens with the remaining NumPy ordered operators. No captured value
+is fed back. The original comparator raises after recording the trace.
+The first changed streams relative to ordered are at position zero
+sublayer 63. Its fifth winner **2104** has margin 0.07498837, with
+KL(ordered || hybrid) 0.02103615 and KL(hybrid || ordered) 0.02108064.
+This is a third arithmetic path and does not establish Mistral's winner.
+
+### Expert membership audit
+
+```sh
+python3 -B test/nano_profile_delta.py "$ORDERED" "$WIDE" --root "$ROOT" >paired.json
+python3 -B test/nano_route_effect.py "$ROOT" "$ORDERED" "$WIDE"
+```
+
+Keep full JSON, traces and weights in private storage. The report
+recomputes gate projections, rankings and normalized weights for all
+280 routing decisions. For each changed set it records both 512-element
+raw logits, sigmoid scores, additive biases, corrected scores, selected
+IDs, weights and runner-up. It also records first changed entries, counts
+and absolute errors by tensor. All 280 decisions reproduced exactly.
+Recomputing the dot, sigmoid and rank in FP64 with each shortcut fixed
+changed zero memberships. Input differences propagated to the router.
+
+Each row below is one changed group. P and L are zero-based position
+and mixer sublayer. Lost and gained show ID followed by corrected
+score ordered/wide. Margin is rank ten minus eleven in each profile.
+Shift is the largest absolute corrected score change across 512 experts.
+Up and Stream give maximum absolute differences after expansion and
+block write. The final two columns isolate the effect of replacing only
+the membership on wide inputs. The control first reconstructs the
+unmodified wide expansion and streams exactly. Then it imposes the
+ordered set, sorts by wide rank, normalizes wide scores and evaluates
+missing experts from the wide latent input. Local gives maximum
+absolute stream change and N the number of changed entries out of
+9216. This is a local intervention, with no claim that any single swap
+caused the final token. All 42 interventions changed the residual.
+
+| P | L | Lost | Gained | Margin | Shift | Up | Stream | Local | N |
+|---:|---:|---|---|---|---:|---:|---:|---:|---:|
+| 0 | 50 | 194 0.140139/0.138967 | 130 0.1400685/0.1392894 | 7.042289e-05/0.0003224313 | 0.002353519 | 0.1640625 | 0.5 | 0.12500 | 4188 |
+| 0 | 57 | 71 0.3383428/0.3357039 | 7 0.3362529/0.3380358 | 0.002089858/0.002331883 | 0.003398642 | 0.96875 | 1 | 0.43750 | 2678 |
+| 1 | 39 | 125 0.2848792/0.2841483 | 165 0.2846218/0.2842373 | 0.0002574325/8.898973e-05 | 0.001873955 | 0.421875 | 0.25 | 0.12500 | 5050 |
+| 1 | 48 | 148 0.2716972/0.2639178 | 242 0.2657517/0.2687231 | 0.001185417/0.001253843 | 0.01786926 | 2.5 | 2.242188 | 0.87500 | 5842 |
+| 1 | 50 | 477 0.2276989/0.2063822 | 20 0.2210908/0.2231044 | 0.003435805/0.01017609 | 0.04837632 | 1.291016 | 2.125 | 0.34180 | 7041 |
+| 1 | 57 | 450 0.1489216/0.1444887 | 168 0.1485585/0.1510387 | 0.0003630966/0.005402893 | 0.04636151 | 1.488281 | 5 | 0.64844 | 2984 |
+| 1 | 59 | 305 0.2435682/0.2096704 | 158 0.1990456/0.2151875 | 0.0005041361/0.0001000464 | 0.04706544 | 3.339844 | 4 | 1.2500 | 4830 |
+| 1 | 61 | 169 0.3245459/0.2505347, 313 0.2817752/0.2469343 | 158 0.2723555/0.2824411, 159 0.2693225/0.2787055 | 0.003434956/0.01414907 | 0.07401121 | 2.8125 | 3.5 | 1.7744 | 5973 |
+| 1 | 66 | 10 0.2321835/0.2252764 | 181 0.2251783/0.2400866 | 0.001137033/0.005271256 | 0.05035567 | 3.46875 | 3.5 | 1.5625 | 8876 |
+| 2 | 27 | 384 0.1684132/0.1671383 | 268 0.1663507/0.1679534 | 0.0002188236/0.0006756634 | 0.002545409 | 0.078125 | 0.0390625 | 0.015625 | 3380 |
+| 2 | 32 | 437 0.1544451/0.1549421 | 28 0.1538902/0.156438 | 0.0005548745/0.0007314682 | 0.005050451 | 0.05859375 | 0.1875 | 0.031250 | 2624 |
+| 2 | 43 | 273 0.1277256/0.1280428 | 489 0.1268585/0.1295209 | 0.000682056/0.0004987419 | 0.003693059 | 0.3945312 | 0.5 | 0.20313 | 5328 |
+| 2 | 52 | 109 0.0917328/0.09122762 | 403 0.09047845/0.09136311 | 0.00125435/0.0001354888 | 0.007058904 | 0.28125 | 1 | 0.10938 | 5344 |
+| 2 | 57 | 389 0.15246/0.1472889 | 351 0.1519937/0.1483429 | 0.000466302/0.001054034 | 0.01228154 | 0.90625 | 1 | 0.34375 | 2893 |
+| 2 | 66 | 19 0.1800432/0.1747727 | 398 0.1788137/0.1785126 | 0.00122948/0.002654597 | 0.01204014 | 0.375 | 3 | 0.25000 | 5795 |
+| 3 | 23 | 169 0.1511209/0.1496781 | 389 0.1499104/0.1531284 | 0.001210436/0.001452193 | 0.004037946 | 0.6914062 | 0.1132812 | 0.11328 | 8909 |
+| 3 | 25 | 358 0.2069989/0.1951633 | 101 0.1938499/0.2004171 | 0.006051585/0.002976432 | 0.02164724 | 0.9492188 | 0.1503906 | 0.10156 | 8745 |
+| 3 | 27 | 203 0.1782083/0.1712084 | 175 0.1702727/0.173398 | 0.007935643/0.002189547 | 0.03410146 | 0.7451172 | 0.1933594 | 0.062500 | 6858 |
+| 3 | 30 | 65 0.1467741/0.1397318 | 58 0.140562/0.1410718 | 0.006212085/0.001340032 | 0.01839489 | 0.9960938 | 0.5 | 0.22461 | 8263 |
+| 3 | 32 | 3 0.2493115/0.2222195 | 159 0.2324055/0.2575165 | 0.00255315/0.02007899 | 0.04454625 | 1.203125 | 0.6171875 | 0.37500 | 7251 |
+| 3 | 34 | 83 0.1925443/0.1872313 | 312 0.1835135/0.2103993 | 0.005549312/0.008136153 | 0.02697494 | 0.7265625 | 0.6914062 | 0.31445 | 6680 |
+| 3 | 36 | 219 0.2209463/0.1964215 | 214 0.2164728/0.2042163 | 0.004473567/0.007794768 | 0.05263257 | 0.78125 | 1 | 0.25000 | 7036 |
+| 3 | 41 | 426 0.1752367/0.1621328 | 107 0.1474804/0.1763107 | 0.006525382/0.002766147 | 0.05605292 | 1.653809 | 1.375 | 0.73438 | 8719 |
+| 3 | 43 | 154 0.1512489/0.1394225 | 339 0.1287941/0.1522687 | 0.004613593/0.01043193 | 0.08118877 | 0.8337402 | 1.75 | 0.13867 | 5353 |
+| 3 | 45 | 190 0.2187832/0.2229098 | 507 0.1939152/0.2252047 | 0.003754675/0.002294883 | 0.03128955 | 4.212891 | 5.359375 | 8.5000 | 2979 |
+| 3 | 48 | 195 0.204016/0.18798, 295 0.2037341/0.1895877 | 202 0.1840302/0.19066, 326 0.1927377/0.2147492 | 0.001646206/0.001072302 | 0.04354411 | 3.509766 | 4.1875 | 1.1250 | 5966 |
+| 3 | 50 | 389 0.20477/0.1818947 | 129 0.2031564/0.2214921 | 0.001613542/0.007597312 | 0.06432414 | 2.189453 | 3.533203 | 0.65430 | 8212 |
+| 3 | 52 | 396 0.1532829/0.1368032 | 498 0.133327/0.1469236 | 0.007688195/9.462237e-05 | 0.1269427 | 1.408203 | 3.167969 | 0.30469 | 6147 |
+| 3 | 54 | 96 0.1849003/0.1716096 | 509 0.1802449/0.1876993 | 0.004655406/0.00602439 | 0.04635191 | 1.635742 | 4 | 0.50000 | 7789 |
+| 3 | 57 | 511 0.1970057/0.1913411 | 318 0.1816342/0.1985358 | 0.00838089/0.0005270541 | 0.08740692 | 2.8125 | 2.523438 | 1.0000 | 2997 |
+| 3 | 59 | 184 0.1273628/0.1236604 | 336 0.1250043/0.141138 | 0.002358526/0.0006011128 | 0.03670001 | 2.300781 | 2.471191 | 0.48438 | 4293 |
+| 3 | 61 | 22 0.2526929/0.2379978 | 485 0.2174341/0.238461 | 0.02128109/0.0004632026 | 0.05329445 | 2.21875 | 2.5625 | 1.0938 | 5913 |
+| 3 | 64 | 167 0.2262698/0.165749, 482 0.2123322/0.2058754 | 124 0.203123/0.2059897, 136 0.2010094/0.2125105 | 0.00920926/0.0001142919 | 0.07487351 | 6.609375 | 3.359375 | 1.7813 | 8337 |
+| 3 | 66 | 101 0.2173589/0.1837942, 324 0.2197775/0.2245373 | 284 0.2173239/0.2348001, 336 0.2059474/0.2445192 | 3.497303e-05/0.00930953 | 0.09308156 | 3.625 | 2.828125 | 1.3125 | 8883 |
+| 4 | 18 | 217 0.2509054/0.243017 | 186 0.2491845/0.249594 | 0.0010387/0.002469942 | 0.008345544 | 1.347656 | 0.125 | 0.071289 | 8275 |
+| 4 | 34 | 443 0.2125308/0.2088824 | 179 0.2122191/0.2187191 | 0.0003116429/0.009836733 | 0.03753132 | 0.8710938 | 0.7119141 | 0.36426 | 6641 |
+| 4 | 41 | 426 0.1738419/0.1712124 | 84 0.153171/0.1775367 | 0.006660849/0.005434245 | 0.03730442 | 1.375 | 0.9589844 | 0.59375 | 8334 |
+| 4 | 50 | 106 0.1847457/0.1815458, 378 0.1878449/0.1685991 | 221 0.1756398/0.1865205, 252 0.1831722/0.1887016 | 0.001573533/0.0004001707 | 0.03345323 | 1.972717 | 2.679688 | 0.81250 | 8339 |
+| 4 | 52 | 83 0.1548855/0.1342296 | 44 0.1500833/0.1404285 | 0.004802257/0.003881693 | 0.06523931 | 1.21875 | 2.28125 | 0.25000 | 5972 |
+| 4 | 59 | 5 0.1465383/0.1113999 | 306 0.1145808/0.1240908 | 0.01184023/0.0126909 | 0.08187726 | 1.65625 | 6.5 | 0.59375 | 4423 |
+| 4 | 61 | 166 0.2133753/0.2182402 | 447 0.2075394/0.2236678 | 0.0002351403/0.003299072 | 0.05008382 | 1.082031 | 7 | 0.68750 | 5619 |
+| 4 | 66 | 63 0.3237779/0.3151289 | 410 0.2714562/0.336409 | 0.03030854/0.007333428 | 0.06495282 | 2.75 | 3 | 1.5215 | 8934 |
+
+There were 47 substitutions across 42 groups. Some cutoffs are narrow,
+others move by much more than an FP32 rounding step. Sparse attention
+changes were permutations only on this short input. The experiment
+demonstrates sensitivity to arithmetic and BF16 rounding amplified by
+routing. No checkpoint reinterpretation, new compression or change to
+model composition was needed to reproduce the flip. A shared error
+in both paths remains possible. This evidence cannot select a production
+arithmetic profile or justify relaxation of a gate.
+
+## Capturing the official path
+
+A reference capture is unnecessary to reproduce the flip. To determine
+**which logits the unmodified Mistral backend produces**, the available
+alternatives leave specific gaps. The NeMo loop uses a different
+reduction order and no full official packed expert kernels. GGUF
+conversion changes projection handling. spark.cu uses its own kernels.
+The official capability check above prevents a run of that packed
+backend on either lab GPU. An existing independently captured file with
+the same provenance would suffice. Do not select a profile by majority
+vote among arithmetic variants.
+
+Use a separate, operator-reserved idle Linux GPU, TP=1. The
+[pinned upstream requirements](https://github.com/mistral/Mistral5-NemoChonk-Preview/blob/16916ca8d880553d3fa46e40715654c1b6d2f2c3/README.md#requirements)
+list H100/H200 or B200/GB200/B300/GB300, Python 3.11–3.14,
+CUDA 13.x (13.2 tested), PyTorch 2.14.0, FlashInfer 0.7.6.post1
+and mistral-common >=2.0.0rc1. Use NumPy and an unmodified editable
+build of Mistral's fork at `16916ca8d880553d3fa46e40715654c1b6d2f2c3`
+with its CUDA requirements and device-specific kernels. Prepare the
+environment offline before taking the reservation. Supply the complete
+local nine-file checkpoint, this source tree and a new private output
+path. Set `CUDA_RUNTIME_PATH` to the required library search path and
+`INKLEBERRY_TEST_GPU_UUID` to the approved device. Keep the reservation
+through cleanup and check device processes and service state afterward.
+
+```sh
+umask 077
+export INKLEBERRY_TEST_TIMEOUT_SECONDS=1800
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_official_capture.py "$ROOT" "$OUTPUT"
+python3 -B test/nano_logits.py --raw-reference "$OUTPUT/logits.f32" "$ORDERED"
+python3 -B test/nano_logits.py --raw-reference "$OUTPUT/logits.f32" "$WIDE"
+```
+
+The optional script verifies the local checkpoint and editable checkout,
+uses one eager worker with no prefix reuse or speculation and hooks the
+decoder logits processor after warmup. It copies each unmodified FP32
+row before forcing the next supplied ID. It checks prompt and generated
+IDs, shape, finiteness, final greedy result and row count before writing
+`logits.f32` and `manifest.json`. Preserve the worker log recording
+kernel selections and package versions. The script starts no endpoint.
+CPU-only `test/nano_official_controls.py` passed two tests with plain
+and wrapped mock modules, including wrong shapes, NaN and missing
+rows. Real official worker invocation and its hook remain unverified.

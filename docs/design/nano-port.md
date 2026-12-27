@@ -1,5 +1,9 @@
 # Nano integration record
 
+See the [precision investigation](nano-precision.md) for all 42 expert
+membership changes, the fifth-position logits, the independent NeMo
+comparison and instructions for an official capture.
+
 ## M0 provenance and controls
 
 The clean branch starts at 8d7f3ee5e2f28862c34d9c846dc5971dae136ab3
