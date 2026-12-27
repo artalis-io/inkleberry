@@ -42,9 +42,8 @@ static ifn_status ifn_push_visible(ifn_chat_events *events, uint32_t id) {
         return status;
     if (info.finish_reason == IFN_STREAM_CALLBACK)
         return IFN_IO;
-    return info.finish_reason == (events->parser.done ? IFN_STREAM_LENGTH : IFN_STREAM_RUNNING)
-               ? IFN_OK
-               : IFN_FORMAT;
+    const uint32_t expected = events->parser.done ? IFN_STREAM_LENGTH : IFN_STREAM_RUNNING;
+    return info.finish_reason == expected ? IFN_OK : IFN_FORMAT;
 }
 
 static uint32_t IFN_INFER_CALL ifn_reply(void *ctx, const ifn_infer_event_v1 *event) {
