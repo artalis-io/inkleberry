@@ -72,16 +72,25 @@ def gated(conv, project, weight, history, library=math32):
     return state, bf((u*inv[:, None]).ravel()*weight('o_norm.weight'))
 
 
+def layer_norm(vector, gain, bias):
+    x = vector.astype(np.float32)
+    width = np.float32(x.size)
+    center = x-np.cumsum(x, dtype=np.float32)[-1]/width
+    variance = dot(center, center)/width
+    inv = np.float32(1)/np.sqrt(variance+np.float32(1e-6))
+    return bf(center*inv*gain.astype(np.float32)+bias.astype(np.float32))
+
+
 def attend(query, keys, values, library=math32):
     scores = dot(query.astype(np.float32)[:, None, :],
                  keys.astype(np.float32)[None, :, :])/16
     weights = library('expf')(scores-scores.max(axis=1, keepdims=True))
     sums = dot(values.astype(np.float32).T[None, :, :], weights[:, None, :])
-    return sums/weights.sum(axis=1, keepdims=True)
+    return sums/np.cumsum(weights, axis=1, dtype=np.float32)[:, -1:]
 
 
 def device_profile():
     # The dense activation table is supplied by the host, even on device.
-    return SimpleNamespace(activate=activate, **{
+    return SimpleNamespace(activate=activate, layer_norm=layer_norm, **{
         f.__name__: partial(f, library=device_math) for f in (logistic, writer, gated, attend)
     })

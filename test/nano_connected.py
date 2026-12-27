@@ -130,6 +130,8 @@ def attention(read, check, x, history, scalar):
     idx = 'attention.indexer.'
 
     def ln(name, vector):
+        if scalar:
+            return scalar.layer_norm(vector, read(idx+name+'.weight'), read(idx+name+'.bias'))
         centered = vector-vector.mean()
         normalized = centered/np.sqrt(np.mean(centered**2)+1e-6)
         return bf(normalized*read(idx+name+'.weight')+read(idx+name+'.bias'))
