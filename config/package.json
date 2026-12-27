@@ -377,6 +377,7 @@
     "test/nano_mistral_boundaries.py",
     "test/nano_mistral_first.py",
     "test/nano_mistral_shortcut.py",
+    "test/nano_latent_rms.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

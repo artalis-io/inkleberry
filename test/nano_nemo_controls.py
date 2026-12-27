@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from nano_connected import dynamic
+from nano_latent_rms import decimal_rms
 from nano_mistral_first import exact_dot
 from nano_mistral_boundaries import aggregate, serial_recurrence, weighted
 from nano_nemo_blocks import methods, sdpa_inputs
@@ -21,6 +22,15 @@ from nano_real import mxfp4
 
 
 class Controls(unittest.TestCase):
+    def test_latent_rms(self):
+        for precision in (60, 100):
+            row = [0., -2., 2., 0.]
+            np.testing.assert_array_equal(decimal_rms(row, [1., 1., 2., 1.], precision),
+                                          [0., -1.4140625, 2.828125, 0.])
+            np.testing.assert_array_equal(decimal_rms([0., 0.], [1., 1.], precision), [0., 0.])
+            with self.assertRaises(ValueError):
+                decimal_rms(row, [1.], precision)
+
     def test_serial_recurrence(self):
         q = torch.ones(1, 2, 1, 1).bfloat16()
         k = torch.ones(1, 6, 1, 1).bfloat16()
