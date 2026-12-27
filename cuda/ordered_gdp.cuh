@@ -138,5 +138,16 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
     __syncthreads();
     result->output[index] = ifn_gdp_round(u[r] * inv * w->gain[index]);
 }
+#ifdef IFN_GDP_CARRY_CONTROL
+static __global__ void ifn_gdp_scan(const ifn_gdp_state *bank, unsigned *invalid) {
+    const ifn_gdp_state &m = bank[blockIdx.y];
+    unsigned row = blockIdx.x, i = threadIdx.x;
+    unsigned h = row / 64, r = row % 64;
+    unsigned j = row * 128 + i;
+    if (!isfinite(m.state[h][r][i]) || !isfinite(m.carry[h][r][i]) ||
+        (j < 3 * 16896 && !isfinite(m.history[j / 16896][j % 16896])))
+        atomicOr(invalid, 1u);
+}
+#endif
 } // namespace ifn_cuda
 #endif

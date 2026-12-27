@@ -71,6 +71,26 @@ static bool ifn_cancel(void *ctx) {
     return ++*(unsigned *)ctx == 9;
 }
 
+#ifdef IFN_GDP_CARRY_CONTROL
+#include <math.h>
+
+static ifn_status ifn_corrupt_carry(void *ctx, const ifn_nano_device_lane *l,
+                                    const ifn_nano_block *b, size_t mixer) {
+    if (b->mixer != 'M' || mixer != 31)
+        return IFN_OK;
+    const ifn_nano_device_history *h = &l->history;
+    const void *old;
+    void *next;
+    if (ifn_nano_history_gdp(h, mixer, sizeof(ifn_gdp_state), &old, &next))
+        return IFN_FORMAT;
+    ifn_gdp_state *state = next;
+    return h->memory.copy(h->memory.context, &state->carry[23][63][127], ctx, sizeof(double),
+                          IFN_COPY_H2D, h->stream)
+               ? IFN_GPU_ERROR
+               : IFN_OK;
+}
+#endif
+
 static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logits, float *repeat) {
     size_t count = l->history.plan.capacity;
     unsigned calls = 0;
@@ -79,6 +99,13 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logi
         ifn_nano_device_step(l, 1, NULL, 0, ifn_cancel, &calls, NULL, NULL) != IFN_CANCELLED ||
         l->history.position || l->history.staged_rows)
         return 1;
+#ifdef IFN_GDP_CARRY_CONTROL
+    double bad = INFINITY;
+    if (ifn_nano_device_step(l, 1, NULL, 0, NULL, NULL, ifn_corrupt_carry, &bad) != IFN_FORMAT ||
+        l->history.position || l->history.staged_rows)
+        return 1;
+    puts("nonfinite carry rejected before commit");
+#endif
     for (unsigned pos = 0; pos < count; pos++) {
         ifn_status status = ifn_nano_device_step(l, ifn_trace_tokens[pos], logits, 262144, NULL,
                                                  NULL, ifn_capture, t);

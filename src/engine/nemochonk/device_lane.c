@@ -3,6 +3,9 @@
 #include "engine/ordered/experts.h"
 #include "engine/ordered/residual.h"
 #include <math.h>
+#ifdef IFN_GDP_CARRY_CONTROL
+#include "engine/ordered/checked.h"
+#endif
 
 ifn_status ifn_nano_device_prepare(ifn_nano_device_lane *lane, const ifn_nano_text *text,
                                    const ifn_device_backend *b, void *stream, size_t limit,
@@ -103,11 +106,18 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
         return IFN_FORMAT;
     const ifn_state_region *next = &h->plan.bank[1 - h->position % 2];
     const unsigned char *base = h->base;
+#ifdef IFN_GDP_CARRY_CONTROL
+    if (ifn_checked_gdp_bank((const ifn_gdp_state *)(base + next->offset), next->bytes, &d->invalid,
+                             h->stream))
+        return IFN_GPU_ERROR;
+#else
     if (next->bytes / sizeof(float) > UINT32_MAX)
         return IFN_LIMIT;
     if (ifn_checked_finite((const float *)(base + next->offset),
-                           (unsigned)(next->bytes / sizeof(float)), &d->invalid, h->stream) ||
-        h->memory.copy(h->memory.context, &l->status.invalid, &d->invalid, sizeof d->invalid,
+                           (unsigned)(next->bytes / sizeof(float)), &d->invalid, h->stream))
+        return IFN_GPU_ERROR;
+#endif
+    if (h->memory.copy(h->memory.context, &l->status.invalid, &d->invalid, sizeof d->invalid,
                        IFN_COPY_D2H, h->stream) ||
         h->memory.sync(h->memory.context, h->stream))
         return IFN_GPU_ERROR;
