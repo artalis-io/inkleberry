@@ -2322,3 +2322,70 @@ limit. Neither endpoint meets the binary64 bound for all entries.
 These comparisons identify rounding sensitivity at fixed inputs.
 They cannot assign later routing or greedy changes to this layer.
 Keep ordinary arithmetic, the FP32 state contract and all gates unchanged.
+
+### Conversation logits and selection
+
+With the same 26 inputs, run the mixed serial mixer and router
+configuration with `--turns` on both scripts as described in the
+[conversation runbook](nano-port.md#teacher-forced-conversation-control).
+Use the 70c3eb0 ordinary, wide, carry and matched private lane binaries
+under separate reservations with distinct trace paths. All four passed
+cancellation, retry, reset, capacity and prefill/decode comparisons.
+The carry image rejected nonfinite carry before commit. All runs left
+the RTX devices free of compute processes at 2/26 MiB. Inference remained
+inactive and metrics active.
+
+The mixed reference (PyTorch 2.14.0+cu130, Triton 3.8.0) repeated every
+bit of logits, streams, routing and router details. Changing only the
+last token changed all four outputs there and no earlier position.
+Reference logits SHA-256
+`44706462edda4333761d596d4a1b5b5f181737b71c197958057fc595c4f33fba`.
+This uses selected Mistral operators and NeMo methods, including the
+earlier projection controls. It is not a full official serving capture.
+
+All four strict comparisons **failed**. Each row covers 1040 blocks,
+728 groups, 7280 expert slots, and 26 vocabulary vectors. KL goes from
+the native image to the mixed reference. Top ten is summed set overlap
+out of 260. Predictions below use zero-based positions.
+
+| Image | First differing sublayer at position 0 | Changed slots | Groups with membership changes | Substitutions | Top ten | Mean KL | Max KL |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Ordered | 0 | 1709 | 222 | 261 | 231 | .0383280 | .5640432 |
+| Wide | 0 | 1694 | 211 | 243 | 229 | .0362150 | .6130160 |
+| Carry | 0 | 1716 | 223 | 257 | 231 | .0430850 | .7780202 |
+| Matched | 16 | 1521 | 199 | 223 | 227 | .0386497 | .5361071 |
+
+Ordered chose 25415 versus 1073 at position 3 (margins .226520 and
+.165124) and 3745 versus 17483 at position 17 (.472687 and .308177).
+The other three images agreed with the reference at position 3, but
+chose 2731 versus 4803 at position 5 and retained the disagreement at
+17. All four agreed with the reference on 24 of 26 greedy IDs. In
+particular, the five-position matched result did not generalize to
+this conversation. No precision change is justified by these counts.
+
+### CPU versus RTX on the conversation
+
+The Linux scalar capture had SHA-256
+`d71d0ec68b384a9687ce6ef956799373ed4352799da69c5a75f9c0fb4376165e`.
+The strict comparison **failed** on 262102 of 239208476 checks.
+All selected experts, sparse indices, greedy IDs and ordered top tens
+agreed. State and routing weight max errors were 2.38419e-7 and
+5.96046e-8. At (5, 66), channel 1222 changed five update values,
+two stream values there and at 68 and one at 70. This changed 262088
+logits at position 5 (max .00437164, mean .000527497, KL from CPU
+2.830175e-7). Other logits were identical.
+
+At 4c6f517 run `python3 -B test/nano_gdp_math.py "$ROOT" cpu.bin device.bin`
+on Linux. The eight combinations use bit values 1, 2 and 4 for
+rounded binary64 instead of Linux float math on decay, beta and the
+output gate. The diagnostic requires equal input and convolution, and
+exact reproduction of both endpoint states and gated values on all
+26 steps of each affected layer. Changing decay alone reproduced all
+four observed gate differences regardless of the other bits.
+
+| Position | Sublayer | Channel | CPU | Ordered RTX |
+|---:|---:|---:|---:|---:|
+|5|66|1222|.0115966796875|.01165771484375|
+|11|11|152|1.1384487152e-5|1.1444091797e-5|
+|25|25|1472|7.8082084656e-6|7.7486038208e-6|
+|25|66|1270|.0019989013671875|.001983642578125|
