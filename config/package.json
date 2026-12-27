@@ -366,6 +366,7 @@
     "test/nano_spark_capture.cu",
     "test/nano_spark_compare.py",
     "test/nano_spark_first.py",
+    "test/nano_mistral_sparse.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
