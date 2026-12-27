@@ -2137,3 +2137,91 @@ Small preflight and admission, GCC and Clang protocols, recovery and
 66 HTTP tests passed at 9beabfe. At 04463d6 the 14 binding and 15
 trace controls passed, including 195834 signed BF16 midpoint and
 neighbor cases. No timing or deployment claim follows.
+
+### Which GDP reduction moves the read?
+
+At a56dba6 run the CPU diagnostic with the preceding paired RMS trace.
+
+```sh
+python3 -B test/nano_gdp_reductions.py "$ROOT" ./latent.bin
+```
+
+Starting at zero, cross sequential and tree FP32 sums independently
+at four sites. Mask bits 0 through 3 select tree sums for key squared
+length, state prediction, query squared length and query read.
+Keep convolution and projected decay and beta fixed. Share a bank
+only among queries that cannot affect its updates. The sequential
+path reproduced every saved state for all 160 steps.
+
+The differential failed on 90 disputed BF16 reads. At these coordinates
+only, compare to the unrounded recurrence from zero at 60 and 100
+decimal digits. The two precisions chose the same BF16 values.
+Miss counts for masks 0 through 15 in order were
+41, 35, 39, 32, 49, 39, 43, 32, 32, 28, 35, 27, 33, 24, 33 and 22.
+The comparison cannot detect a common miss outside those 90 reads.
+
+* At (2, 14, 330) exactly the eight odd masks agreed with decimal.
+  Key normalization alone sufficed, independent of both query sums
+  and the prediction reduction.
+* At (4, 0, 1015) only masks 0, 4, 8 and 12 agreed. Changing either
+  state-side reduction broke a previously correct read.
+* The full-tree local result still has the connected regression
+  reported above. Do not select a production order by fitting masks
+  to the five-token trace.
+
+At 2345f47 the separate key-only image uses the paired RMS objects
+and switches just the key squared length to the tree. CUDA 13.5
+compiled the ordinary, wide, carry, paired, full-tree and key-only
+images for SM120a. The complete `cuobjdump -sass` output matched
+ac525ec byte for byte for checked-ordered.o, rsqrt-gdp.o and tree-gdp.o.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 NANO_CHECKPOINT="$ROOT" \
+    NANO_FIVE=1 NANO_PRIVATE_TRACE=./key.bin nano-key-lane-check
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" python3 -B \
+    test/nano_mistral_gdp.py "$ROOT" "$MISTRAL_OPS" ./key.bin --split-rsqrt --key-tree --decimal
+python3 -B test/nano_nemo_compare.py ./key.bin "$SERIAL_ROUTE" --router-detail
+```
+
+At b60a8f5 append `--keys 2 14 330` to the CPU diagnostic. Within
+head 5 only five keys have different FP32 reciprocal lengths.
+Replaying all 32 combinations changed the BF16 read as expected.
+Changing only key 0 at position 1 moved the result to the decimal
+choice. None of the four other single changes did. Crossing this key
+flipped the read for 11 of the 16 settings of the other keys. The
+corresponding counts for keys (0, 0), (0, 1), (2, 0), (2, 1) were
+1, 1, 3 and 5. This is a sufficient intervention, not a unique cause.
+
+The guarded SM120a trace had SHA-256
+`0c6f7fdc84430cf8299445de9fdbb384cb3a20a2bdbf3e51329a13399ba2d302`.
+Cancellation, retry, capacity, reset and exact prefill/decode passed.
+Workspace and history remained 254934288 and 63410176 bytes.
+Against serial-route, all logits and ordered routes agreed at positions
+0 and 1, despite intermediate stream differences. The full comparison
+failed on 757910 stream coordinates and 254 slots. There were 47
+substitutions across 38 groups. The first swap remained 273 for 271
+at (2, 43). Greedy IDs agreed on all five inputs.
+
+| Position | First changed sublayer | Slots changed | KL from key-only | Top ten overlap |
+|---:|---:|---:|---:|---:|
+|0|63|0|0|10|
+|1|56|0|0|10|
+|2|38|26|0.00214856|9|
+|3|16|114|0.02766941|7|
+|4|0|114|0.03695229|8|
+
+Fifth margin 0.17144966 versus reference 0.23378277. Only one
+rank agreed. Peak absolute error 1.182752, mean 0.160572. Fifth
+logits were 1097 (8.397862), 3322 (8.226413), 3980 (8.194665),
+35909 (8.089005), 1065 (8.040824), 1050 (8.040750), 33852 (7.958885),
+21424 (7.957814), 1115 (7.909656), 1096 (7.892055). Retain the
+previous baseline and thresholds.
+
+At 4fde2b8 NumPy exactly reproduced the 31457280 recorded FP32 state
+entries of the key-only trace starting from zero. The guarded Mistral
+fallback comparison failed on 45 gated values. Peak state error was
+1.90734863e-6 with no entry above 2e-6. Of 50 disputed pre-gate reads
+decimal favored native on 19, fallback on 26 and neither on five.
+The projection intervention at (2, 14) showed zero differences.
+Teardown left no compute processes, 2/26 MiB on the two devices,
+inference inactive and metrics active. No Spark run or speed claim.
