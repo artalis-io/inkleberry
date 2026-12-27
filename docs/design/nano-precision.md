@@ -702,3 +702,217 @@ as the left distribution. All differences here are cross-engine.
 These observations rule out using the external greedy token as a
 tie-breaker between the two initial controls. They do not establish
 official Mistral output or performance parity.
+
+## Earlier cross-engine divergence and repeatability
+
+The exact three-way repeat above applies only to the original binary
+and capture. For a second experiment on core-1 a private copy of
+spark.cu model.cu was instrumented immediately before the first GDP
+writer (after line 9128). With a tap, block zero and T=1 only, synchronize
+the model stream and observe the normalized input, QKVZ, decay/beta
+projections, recurrent state, gated vector and projected update in that
+order. State is FP32, other taps BF16. The original translation unit
+had SHA-256 `d9945921c7253890b598bcc83ea925da4f3c1a44bcbaadbb07b7ddedffe7f7bb`.
+The instrumented copy had SHA-256
+`928b76f32a4373375c78c5720f6179af3f9c6d7809868a1798d6cf68998c4b99`.
+No external sources or weights were added to the library.
+
+Two runs retained all five greedy IDs. In run one the ordinary pass
+matched the pristine capture, but the tapped and reset passes differed
+at all 262,144 fifth logits (peak 0.0954201, KL 0.000200843). The first
+changed block endpoint on the tapped pass was position 4, sublayer 36,
+293 channels. In run two ordinary and reset reproduced that drift.
+The tapped pass differed from the pristine run starting at position 1,
+sublayer 48, three channels, with peak logit error 0.106418 over the
+sequence. The observation does not identify a cause. The whole-sequence
+identity check in `test/nano_spark_first.py` remains failed. The first
+token matched across captures, including all 40 residual endpoints.
+
+On that token the embeddings agree. At the first normalized read,
+the three channels below differ. Mistral's pinned Triton read, the
+instrumented external engine and the FP64 calculation rounded to BF16
+agree on all 3072 channels. The native ordered, wide and residual-only
+controls share the same serial FP32 RMS here.
+
+| Channel | Native | Mistral, external and FP64 |
+|---:|---:|---:|
+|613|−1.2890625|−1.28125|
+|1533|−0.1611328125|−0.16015625|
+|2179|−0.64453125|−0.640625|
+
+The first external versus ordered QKV tensors differ in 1162 of 16896
+elements. The state differs in 195238 of 196608 (peak 0.000360053),
+the gated vector in 304 of 1536, and the update in 666 of 3072.
+With the respective captured updates the independent native writer
+reproduces the native dense input and the complete two-write endpoint.
+At the external post-GDP tap it differs by 0.0001220703125 in one
+channel (7613). The post-GDP tap precedes the dense write.
+
+At f19af5f `test/nano_mistral_ops.py` ran Mistral's read with WRITE
+disabled and fixed incoming streams at every mixer. An independent
+serial replay matched all native reads exactly. Changing just the
+sum of squares from serial to adjacent pairs changes the initial sum
+from 0.03222613409161568 to 0.03222629055380821 (FP64
+0.03222629244142804) and removes the three initial differences.
+Each column below counts BF16 mismatches against the official read
+on the same 614400 values per row.
+
+| Captured inputs | Serial | Pairwise | FP64 |
+|---|---:|---:|---:|
+| Ordered |242|1|6|
+| Wide |219|2|6|
+| Residual-only |235|0|4|
+
+These are local substitutions, with no downstream propagation.
+The shared first read cannot explain the original ordered versus wide
+split. Their first propagated difference remains at sublayer 38.
+
+## Propagation and packed arithmetic controls
+
+At 5f12d6f the separate `nano-tree-lane-check` image changes only the
+residual RMS sum order, including shortcut, latent and final RMS.
+A binary carry folds each complete pair on device. NumPy pads an
+independent complete tree in `test/nano_connected.py --pairwise-rms`.
+The original serial control remains the default. CUDA 13.5 produced
+SM120a and SM121a images on x86-64. Only SM120a ran. The guarded
+five-token test passed cancellation, retry, bound, reset and exact
+prefill versus decode, with 254931088 workspace and 63410176 history
+bytes. On the first token both external instrumented runs now agree
+exactly with this control's normalized input, QKV, gated vector and
+update. The state still differs in 141657 entries (peak 8.94e-8,
+mean 2.27e-10).
+
+The pairwise lane chose 1468, 2142, 1032, 1010 and 2104. Fifth margin
+0.12815666. Relative to ordered, 84/140 expert memberships changed
+at the group level. Relative to wide, 83/140 changed. The first
+ordered ID vector difference for both comparisons was position zero,
+sublayer 5. Fifth KL from ordered was 0.11394819 (six top-ten IDs
+shared) and from wide 0.09725961 (four shared).
+
+| Rank | Pairwise token | Fifth logit |
+|---:|---:|---:|
+|1|2104|8.779839|
+|2|8683|8.651682|
+|3|3704|8.519419|
+|4|1097|8.447319|
+|5|1073|8.440151|
+|6|1065|8.268206|
+|7|21424|8.226013|
+|8|35909|8.129876|
+|9|1049|8.118611|
+|10|1266|8.037284|
+
+At 36d0333 the local differential reconstructed the reduction layout
+observed in the SM120a Triton 3.8 read kernel. Each of 512 lanes
+takes eight adjacent BF16 values, adds even and odd FP32 squares
+separately, then combines them. XOR exchanges reduce 32 lanes and
+then 16 warps. On the same three fixed-input traces, separate FP32
+square root and division missed 2/2/1 values. With Torch GPU rsqrt
+the reconstructed reads matched all 1843200 official values. This
+result is specific to the observed compiler, layout and device.
+The complete official operator comparison still fails, including
+the original writer and expert weight differences.
+
+At b301920 the free-running NumPy pairwise replay matched all
+46001210 captured entries exactly. The higher-precision gate failed
+on 126 entries (41 gated, 23 activations, 23 index queries, 19 stream
+elements, 15 attended, three feed reads, one convolution, one expert
+weight). Maximum state error 1.384e-6 remained inside 2e-6. Neither
+gate was changed.
+
+### Checked packed residual image
+
+The separate 5f60e62 `nano-packed-lane-check` image uses the observed
+4096-element RMS tile for widths 2049–4096 and fast device sigmoid
+for writer coefficients. It retains the original stream mix and
+narrow RMS. This is an independently implemented diagnostic of
+compiler-specific arithmetic. It uses no copied upstream kernels.
+Both targets compiled with CUDA 13.5 on x86-64. cuobjdump confirmed
+the SM121a image. Only the guarded SM120a image ran. The same workspace
+and history sizes, cancellation, retry, bounds, reset and exact
+prefill versus decode checks passed. The greedy IDs were 1468, 1010,
+1032, 1266 and 1050. Fifth margin 0.15562344. Fifth KL from ordered
+was 0.13365123 (four top-ten IDs shared) and from wide 0.13020824
+(six shared). Membership changed in 94 groups versus ordered and
+92 versus wide. The fifth ID alone agrees with the pristine external
+fifth decision. The full sequences differ.
+
+| Rank | Packed residual token | Fifth logit |
+|---|---:|---:|
+|1|1050|8.110551|
+|2|1682|7.954927|
+|3|1266|7.910408|
+|4|3704|7.841475|
+|5|1049|7.823264|
+|6|1115|7.720956|
+|7|35909|7.559351|
+|8|2286|7.544800|
+|9|3980|7.513132|
+|10|1097|7.479619|
+
+At 2f1a543 the official read and write kernels consumed each block's
+captured incoming streams and updates on SM120a. The feed read follows
+the official attention write, so it includes any propagation through
+that write. The counts are mismatched entries, with a 2e-7 absolute
+gate on weights and exact agreement required elsewhere in the table.
+
+| Input trace | Mixer / 614400 | Feed / 491520 | Endpoint / 1843200 | IDs / 1400 | Weights / 1400 |
+|---|---:|---:|---:|---:|---:|
+| Ordered |242|164|56|0|2|
+| Pairwise |2|6|63|0|2|
+| Packed residual |0|0|0|0|3|
+
+The packed residual result isolates one reproducible source of
+disagreement. It does not validate the GDP, expert, sparse or readout
+arithmetic of that trajectory. The exact ordered serial replay is
+also expected to reject the other two images. No default was changed.
+
+### Optional official endpoints
+
+At fdfd65a add `--blocks` to the guarded official capture command
+above to request a second pass in the same eager worker. Forward hooks
+on the pinned decoder layers (`nvidia/model.py:818–822`) snapshot
+the three output streams before another layer can modify them. The
+capture requires the identical five logit rows and sampled IDs before
+publishing `blocks.f32` and its manifest digest. Keep all outputs private.
+Compare with the 8e2dd2a reader, for example
+
+```sh
+python3 -B test/nano_logits.py --raw-reference --blocks "$OUTPUT/blocks.f32" \
+    "$OUTPUT/logits.f32" "$ORDERED"
+```
+
+The position-major file holds five positions by 40 blocks by 9216
+little-endian FP32 values. The reader reports all endpoints and exits
+nonzero on any changed residual or greedy disagreement. Three CPU
+mock hook tests and eight trace controls passed. Repacking the native
+packed capture reproduced all 205 records. Comparing that repack
+with ordered found the first changed residual at position 0, sublayer
+0, channel 13 and first greedy change at position 3. This validates
+the reader only. An official model capture remains unavailable.
+
+### Router weight adjudication
+
+At 79e9bed the stable sigmoid and serial FP32 normalization replay
+matched all 4200 native weights exactly. With captured logits and
+matched expert IDs, recompute sigmoid and normalization in FP64 without
+the ranking bias. Of the 1400 packed-trace weights, native had zero
+violations against FP64 (peak 1.931e-7), official had one (2.052e-7).
+All three native versus official failures were at position 2.
+
+| Sublayer | Expert | Native | Official | FP64 |
+|---:|---:|---:|---:|---:|
+|27|449|1.368996143|1.368995905|1.368995950|
+|36|72|1.465117812|1.465117574|1.465117682|
+|66|5|1.194650531|1.194650769|1.194650564|
+
+Replacing only the serial sum with the observed 16-lane tree reduces
+the packed trace's three cross-engine failures to zero, peak 1.788e-7.
+The same substitution leaves two failures on pairwise inputs and one
+on ordered. With the direct Torch GPU sigmoid and tree the respective
+counts are zero, zero and two. Against FP64 the native and official
+implementations each fail once on ordered, and once and zero times
+respectively on pairwise. The 2e-7 gate remains unchanged. These
+counterfactuals establish sensitivity to normalization order. They do
+not justify picking a router by its result on one trace or changing the
+ordinary path.
