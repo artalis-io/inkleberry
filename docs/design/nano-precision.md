@@ -25,9 +25,11 @@ and the existing Inkling contracts are unchanged.
   update axes before combining projections. The [Shortcut GDP loop](https://github.com/NVIDIA-NeMo/Automodel/blob/24c5cfc7bb12a0f4007d78cdc04c0a12f220b549/nemo_automodel/components/models/nemotron_shortcut/gdp.py#L145-L257)
   uses FP32 state and scales the query before the dot. It can execute
   with ordinary PyTorch tensors on CPU and has no SM100-only operation.
-  CPU results follow below. Its full BF16 model would require about
-  190 GB just for weights, beyond either single lab device. No full
-  NeMo model or GPU NeMo run is claimed.
+  CPU and RTX results follow below. Its full BF16 model would require about
+  190 GB just for weights, beyond either single lab device. The
+  [all-block reference](#all-block-nemo-method-comparisons-on-core-1)
+  instead loads selected expert rows on demand and binds individual
+  NeMo methods without distributed setup.
 * [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/a7309679fed956cbe27856a5e013835b8c658db5),
   MIT. `src/models/nemochonk.cpp:255–267,319–342,377–428` reads
   the shortcut before the mixer, normalizes after latent aggregation,
@@ -1496,3 +1498,17 @@ winner from 1266 to 1010. The fifth remains 3704. Matching an
 individual rounding boundary more closely is insufficient to select
 a connected precision policy. The CPU fixed and variable expert
 shapes also differ. Keep their results separate.
+
+On RTX at 5054d4a run the same guarded fixed command with a fresh
+destination and both `--rounded-read --fp32-conv`. The control passed
+causality and exact repeatability for logits, blocks and expert IDs.
+The independent comparison still failed. The greedy sequence was
+1035, 1104, 1032, 1010 and 3704. Although position-zero block-zero
+differences fell from 4245 to 3970, the first changed expert set
+moved from sublayer 16 to 5. There were 97 changed groups, 251
+substitutions and 734 changed slots. Fifth KL rose from 0.148306
+to 0.189198 with margin 0.150338 and four common top-ten IDs.
+The GPU returned to 2 MiB, the peer to 26 MiB and no compute
+processes remained. Both services retained their initial states.
+No native precision setting changed. Five CPU binding controls
+and eleven trace controls passed at 1a4a082.

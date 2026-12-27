@@ -1064,3 +1064,29 @@ inference inactive and metrics active. The SM121a image compiled on
 x86-64 at cef9566. Native GB10 remains untested. Linux host and both
 installed checks, Small preflight, admission, both compiler protocol
 runs, recovery and 66 HTTP cases passed at a0d12e1.
+
+### Multi-turn recall on SM120a
+
+At 3ea1aa5 the private consumer accepts an optional system span
+and completed user/assistant pairs after an explicit effort. The
+current question remains the first text argument. All turns enter
+the same bounded encoder before checkpoint admission. No tokenizer
+logic lives in the request executor. Malformed or out-of-order flags,
+an incomplete pair and oversized history were rejected locally.
+
+Under the existing exclusive reservation and idle checks on core-1,
+run the following from the isolated CUDA 13.5 build directory.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-device-chat "$CHECKPOINT" "Which fruit did I choose?" \
+    --until-eos --effort low --system "Reply with one lowercase word only." \
+    --turn "I choose mango. Remember it." "Understood."
+```
+
+The ordinary ordered SM120a request reached EOS in 58 events.
+The visible output was exactly `mango` (hex 6d616e676f). GPU memory
+returned to 2/26 MiB with no compute processes. Inference remained
+inactive and metrics active. This checks one complete supplied history
+in a single request. It does not qualify cross-request prefix reuse,
+general instruction following or production chat.
