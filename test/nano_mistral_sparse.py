@@ -13,6 +13,7 @@ import triton
 import triton.language as tl
 
 from nano_profile_delta import capture
+from nano_ordered import device_profile
 from nano_real import bf
 
 
@@ -70,7 +71,7 @@ def attention(ref, query, rows, selected, packed):
     return out.flatten().float().cpu().numpy()
 
 
-def compare(ref, path):
+def compare(ref, path, bf16_p):
     blocks, digest = capture(path)
     print('trace', digest, flush=True)
     history = {}
@@ -87,6 +88,9 @@ def compare(ref, path):
         kv = torch.tensor(rows, device='cuda')
         plain, packed = (attention(ref, x['query'], kv, ids, flag) for flag in (False, True))
         keys, values = np.split(rows[ids].astype(np.float64), 2, axis=1)
+        replay = device_profile().attend(x['query'].reshape(16, 256), keys, values, bf16_p=bf16_p)
+        np.testing.assert_array_equal(bf(replay.ravel()), x['attended'],
+                                      err_msg=f'native attention replay {pos} {layer}')
         scores = x['query'].reshape(16, 256).astype(np.float64) @ keys.T/16
         p = np.exp(scores-scores.max(axis=1, keepdims=True))
         exact = bf(((p @ values)/p.sum(axis=1, keepdims=True)).ravel())
@@ -111,12 +115,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
     parser.add_argument('traces', nargs='+', type=Path)
+    parser.add_argument('--bf16-p', action='store_true',
+                        help='require exact numerator-rounded replay for this control')
     args = parser.parse_args()
     gpu = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not gpu.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != gpu:
         parser.error('use the repository single-GPU idle guard')
     with torch.inference_mode():
         kernels = reference(args.source)
-        failed = [compare(kernels, trace) for trace in args.traces]
+        failed = [compare(kernels, trace, args.bf16_p) for trace in args.traces]
         if any(failed):
             raise SystemExit('Mistral sparse differential failed')

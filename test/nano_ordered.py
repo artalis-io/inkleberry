@@ -81,11 +81,12 @@ def layer_norm(vector, gain, bias):
     return bf(center*inv*gain.astype(np.float32)+bias.astype(np.float32))
 
 
-def attend(query, keys, values, library=math32):
+def attend(query, keys, values, library=math32, bf16_p=False):
     scores = dot(query.astype(np.float32)[:, None, :],
                  keys.astype(np.float32)[None, :, :])/16
     weights = library('expf')(scores-scores.max(axis=1, keepdims=True))
-    sums = dot(values.astype(np.float32).T[None, :, :], weights[:, None, :])
+    numerator = bf(weights).astype(np.float32) if bf16_p else weights
+    sums = dot(values.astype(np.float32).T[None, :, :], numerator[:, None, :])
     return sums/np.cumsum(weights, axis=1, dtype=np.float32)[:, -1:]
 
 
