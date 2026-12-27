@@ -104,14 +104,55 @@ static int ifn_minimum_scale_trial(const ifn_device_backend &b, void *stream, if
     return 0;
 }
 
-static int ifn_dynamic_check() {
+static int ifn_group_replay(const ifn_device_backend &b, void *stream, ifn_dynamic_case *d,
+                            std::FILE *input) {
+    // All five positions, 28 routed layers, latent plus ten W2 inputs.
+    constexpr size_t groups = 5 * 28 * (768 + 10 * 4096) / 32;
+    ifn_dynamic_case host = {}, expected = {};
+    size_t errors = 0, scale_errors = 0;
+    for (size_t start = 0; start < groups; start += 129) {
+        size_t rows = groups - start < 129 ? groups - start : 129;
+        for (size_t i = 0; i < rows; ++i) {
+            if (std::fread(host.x + i * 32, sizeof(float), 32, input) != 32 ||
+                std::fread(expected.x + i * 32, sizeof(float), 32, input) != 32 ||
+                std::fread(expected.scales + i, 1, 1, input) != 1 || expected.scales[i] == 255)
+                return 1;
+        }
+        if (b.copy(b.context, d, &host, sizeof host, IFN_COPY_H2D, stream) ||
+            ifn_cuda::ifn_ordered_dynamic_fp8<true>(d->x, rows * 32, 32, 0, d->scales, rows,
+                                                     stream) != cudaSuccess ||
+            b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, stream) ||
+            b.sync(b.context, stream))
+            return 1;
+        for (size_t i = 0; i < rows; ++i)
+            scale_errors += host.scales[i] != expected.scales[i];
+        for (size_t i = 0; i < rows * 32; ++i) {
+            if (!std::isfinite(expected.x[i]) ||
+                std::memcmp(host.x + i, expected.x + i, sizeof(float))) {
+                if (!errors)
+                    std::printf("first conversion mismatch %zu %a %a\n", start * 32 + i,
+                                (double)host.x[i], (double)expected.x[i]);
+                ++errors;
+            }
+        }
+    }
+    if (std::fgetc(input) != EOF || std::ferror(input))
+        return 1;
+    std::printf("MXFP8 mismatches: %zu/%zu values, %zu/%zu scales\n", errors, groups * 32,
+                scale_errors, groups);
+    return errors || scale_errors;
+}
+
+static int ifn_dynamic_check(std::FILE *input) {
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
     void *stream = nullptr, *storage = nullptr;
     int failed = b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
                  b.allocate(b.context, &storage, sizeof(ifn_dynamic_case)) ||
                  ifn_dynamic_trial(b, stream, static_cast<ifn_dynamic_case *>(storage)) ||
-                 ifn_minimum_scale_trial(b, stream, static_cast<ifn_dynamic_case *>(storage));
+                 ifn_minimum_scale_trial(b, stream, static_cast<ifn_dynamic_case *>(storage)) ||
+                 (input && ifn_group_replay(b, stream, static_cast<ifn_dynamic_case *>(storage),
+                                             input));
     if (stream && b.sync(b.context, stream))
         failed = 1;
     if (storage && b.release(b.context, storage))
@@ -278,7 +319,14 @@ int main(int argc, char **argv) {
         matrix[2 * i] = (unsigned char)(i * 13);
         matrix[2 * i + 1] = (unsigned char)(60 + i % 5 + (i % 7 ? 0 : 128));
     }
-    if (ifn_dynamic_check() || ifn_compare(matrix, 257, 33))
+    if (argc == 3 && !std::strcmp(argv[1], "--groups")) {
+        std::FILE *input = std::fopen(argv[2], "rb");
+        if (!input)
+            return 1;
+        int failed = ifn_dynamic_check(input);
+        return std::fclose(input) || failed;
+    }
+    if (ifn_dynamic_check(nullptr) || ifn_compare(matrix, 257, 33))
         return 1;
     uint8_t codes[256], powers[16];
     for (unsigned i = 0; i < 256; i++)
