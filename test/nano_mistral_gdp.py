@@ -14,7 +14,7 @@ import triton.language as tl
 from nano_compare_device import PATTERN
 from nano_connected import bf, ordered, reader
 from nano_profile_delta import capture
-from nano_ordered import device_profile, dot
+from nano_ordered import device_profile, dot, ordered_read
 
 
 def reference(directory):
@@ -39,17 +39,6 @@ def reference(directory):
             raise ValueError('incomplete recurrence definitions')
         exec(compile(tree, str(path), 'exec'), env)
     return env
-
-
-def ordered_read(row):
-    # Reconstruct the ordinary query contraction before the BF16 gate.
-    # Only valid for the ordered FP32 state image.
-    q = row['conv'][:3072].reshape(24, 128)
-    norm2 = np.cumsum(q*q, axis=1, dtype=np.float32)[:, -1]
-    unit = q*(np.float32(1)/np.sqrt(norm2+np.float32(1e-6)))[:, None]
-    state = row['state'].reshape(24, 64, 128)
-    dots = np.cumsum(state*unit[:, None], axis=2, dtype=np.float32)[:, :, -1]
-    return bf(dots.ravel()/np.float32(np.sqrt(128)))
 
 
 def gate_steps(native, gate, gain):

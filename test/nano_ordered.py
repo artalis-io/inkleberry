@@ -45,6 +45,17 @@ def dot(a, b):
     return np.cumsum(a*b, axis=-1, dtype=np.float32)[..., -1]
 
 
+def ordered_read(row):
+    # Reconstruct the ordinary query contraction before the BF16 gate.
+    # Only valid for the ordered FP32 state image.
+    q = row['conv'][:3072].reshape(24, 128)
+    norm2 = np.cumsum(q*q, axis=1, dtype=np.float32)[:, -1]
+    unit = q*(np.float32(1)/np.sqrt(norm2+np.float32(1e-6)))[:, None]
+    state = row['state'].reshape(24, 64, 128)
+    dots = np.cumsum(state*unit[:, None], axis=2, dtype=np.float32)[:, :, -1]
+    return bf(dots.ravel()/np.float32(np.sqrt(128)))
+
+
 def gated(conv, project, weight, history, library=math32):
     def unit(a):
         s = 1/np.sqrt(dot(a, a)+np.float32(1e-6))
