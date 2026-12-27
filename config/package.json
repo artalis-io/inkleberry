@@ -267,6 +267,7 @@
     "src/cpu/nemochonk/lane.c",
     "test/nano_lane.c",
     "test/nano_capture.c",
+    "test/nano_connected.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

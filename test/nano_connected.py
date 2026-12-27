@@ -1,0 +1,230 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Checkpoint-backed scalar lane differential. No inference runtime imports."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+import numpy as np
+
+from nano_real import Trace, bf, fp8, inventory, mxfp4, sigmoid
+
+
+def reader(root):
+    locations = {}
+    report = inventory(root, full=True, locations=locations)
+    print(report['revision'], report['tensor_count'], flush=True)
+
+    def read(key, rows=slice(None)):
+        path, offset, dtype, shape = locations[key]
+        array = np.memmap(root/path, {'BF16': '<u2', 'F32': '<f4', 'U8': 'u1'}[dtype],
+                          mode='r', offset=offset, shape=shape)[rows]
+        if dtype == 'BF16':
+            return (array.astype(np.uint32) << 16).view(np.float32).astype(np.float64)
+        return array.astype(np.float64) if dtype == 'F32' else array
+
+    return read
+
+
+def ordered(w, x):
+    return np.cumsum(w*x, axis=-1, dtype=np.float32)[..., -1].astype(np.float64)
+
+
+def dynamic(x, group=32, floor=0):
+    blocks = x.reshape(-1, group)
+    peak = np.maximum(abs(blocks).max(axis=1, keepdims=True), floor)
+    divisor = np.exp2(np.ceil(np.log2(np.where(peak == 0, 448, peak)/448)))
+    return fp8(blocks, divisor).reshape(x.shape)
+
+
+def scaled(read, name, x):
+    matrix = read(name+'.weight')
+    scales = read(name+'.qscale_weight')
+    vector = dynamic(x)
+    out = []
+    for i in range(0, len(matrix), 256):
+        block = matrix[i:i+256]
+        weights = fp8(block.reshape(-1, 32), scales[i:i+256].reshape(-1, 1))
+        out.append(ordered(weights.reshape(block.shape), vector))
+    return bf(np.concatenate(out))
+
+
+def norm(x, gain):
+    mean = np.cumsum(x*x, dtype=np.float32)[-1]/np.float32(x.size)
+    factor = np.float32(1)/np.sqrt(mean+np.float32(1e-5))
+    return bf((x*factor).astype(np.float32)*gain)
+
+
+def mix(streams, params):
+    weights = bf(sigmoid(params))
+    return bf(np.cumsum(weights[:, None]*streams, axis=0, dtype=np.float32)[-1])
+
+
+def receive(read, name, streams):
+    return norm(mix(streams, read(name+'_connection.reader.read_logit')),
+                read(name+'_norm.weight'))
+
+
+def write(read, name, streams, update):
+    base = name+'_connection.writer.'
+    gain = (2*sigmoid(read(base+'write_logit'))).astype(np.float32)
+    keep = (1-0.1*sigmoid(-read(base+'discount.retention_logit'))).astype(np.float32)
+    return bf((streams*keep[:, None]).astype(np.float32)+gain[:, None]*update)
+
+
+def recurrence(read, check, x, history):
+    def weight(name):
+        return read('attention.'+name)
+
+    def project(name):
+        return bf(ordered(weight('w'+name+'.weight'), x))
+
+    projected = check('projection', np.concatenate([project(i) for i in 'qkv']))
+    taps = np.vstack([weight(i+'_conv1d.weight') for i in 'qkv'])
+    history.append(projected)
+    pre = np.sum(np.stack(history, axis=1)*taps[:, -len(history):], axis=1)
+    raw = pre*sigmoid(pre)
+    conv = check('conv', raw, abs(raw)/256+1e-12)
+    q, k, v = np.split(conv, [3072, 12288])
+
+    def unit(a):
+        return a/np.sqrt(np.sum(a*a, axis=-1, keepdims=True)+1e-6)
+
+    q = unit(q.reshape(24, 128))
+    k = unit(k.reshape(24, 3, 128))
+    v = v.reshape(24, 3, 64)
+    beta = sigmoid(project('_beta')).reshape(24, 3)
+    decay = project('_decay')+weight('decay.dt_bias')
+    factor = np.exp(-np.exp(weight('decay.A_log'))*np.logaddexp(0., decay))
+    state = history.state*factor[:, None, None]
+    for j in range(3):
+        key = k[:, j, :]
+        b = beta[:, j, None, None]
+        transform = np.eye(128)-b*key[:, :, None]*key[:, None, :]
+        state = state @ transform+b*v[:, j, :, None]*key[:, None, :]
+    history.state = state
+    check('state', state, 2e-6)
+    y = bf((state @ q[:, :, None]).ravel()/np.sqrt(128))
+    z = project('o_gate')
+    value = (y*z*sigmoid(z)).reshape(24, 64)
+    value /= np.sqrt((value*value).mean(axis=1, keepdims=True)+1e-5)
+    raw = value.ravel()*weight('o_norm.weight')
+    gated = check('gated', raw, abs(raw)/256+1e-10)
+    return bf(ordered(weight('wo.weight'), gated))
+
+
+def attention(read, check, x, history):
+    idx = 'attention.indexer.'
+
+    def ln(name, vector):
+        centered = vector-vector.mean()
+        normalized = centered/np.sqrt(np.mean(centered**2)+1e-6)
+        return bf(normalized*read(idx+name+'.weight')+read(idx+name+'.bias'))
+
+    query = check('query', scaled(read, 'attention.wq', x)).reshape(16, 256)
+    iq = scaled(read, idx+'wq_b', ln('q_input_norm', x))
+    iq = check('iq', dynamic(iq, 128, 1e-10)).reshape(4, 128)
+    coeff = check('coeff', bf(ordered(read(idx+'weights_proj.weight'), x)))
+    index = ln('k_norm', bf(ordered(read(idx+'wk.weight'), x)))
+    row = [check('index', dynamic(index, 128, 1e-10))]
+    for letter in 'kv':
+        row.append(check(letter, dynamic(scaled(read, 'attention.w'+letter, x), 128)))
+    history.append(row)
+    index, keys, values = (np.stack(group) for group in zip(*history))
+    scores = np.maximum(0, index @ iq.T) @ coeff/np.sqrt(512)
+    ids = np.argsort(-scores, kind='stable')
+    check('selected', ids, integer=True)
+    scores = query @ keys[ids].T/16
+    probs = np.exp(scores-scores.max(axis=1, keepdims=True))
+    out = (probs/probs.sum(axis=1, keepdims=True)) @ values[ids]
+    return scaled(read, 'attention.wo', check('attended', bf(out.ravel())))
+
+
+def routed(read, check, streams):
+    shortcut = mix(streams, read('shortcut_moe_reader.read_logit'))
+    x = check('shortcut', norm(shortcut, read('shortcut_moe_pre_norm.weight')))
+    logits = check('logits', ordered(read('gate.weight'), x))
+    scores = sigmoid(logits)
+    ranks = scores+read('router_biases')
+    order = np.argsort(-ranks, kind='stable')
+    ids = order[:10]
+    check('ids', ids, integer=True)
+    weights = check('weights', 3.16*scores[ids]/scores[ids].sum(), 2e-7)
+    latent = check('latent', bf(ordered(read('routed_expert_down_proj.weight'), x)))
+    outputs = []
+    for i in ids:
+        base = f'experts.{i}.'
+        first = bf(ordered(mxfp4(read, base+'w1'), latent))
+        hidden = bf(np.maximum(bf(16*np.tanh(first/16)), 0)**2)
+        outputs.append(bf(ordered(mxfp4(read, base+'w2'), hidden)))
+    individual = check('individual', np.stack(outputs))
+    total = check('sum', bf(ordered(individual.T, weights)))
+    normalized = check('norm', norm(total, read('routed_expert_norm.weight')))
+    return check('up', bf(ordered(read('routed_expert_up_proj.weight'), normalized)))
+
+
+class History(list):
+    state = 0.
+
+
+def run(read, pattern, trace):
+    histories = [History() for _ in pattern]
+    for pos, token in enumerate((1, 42)):
+        streams = np.tile(read('tok_embeddings.weight', token), (3, 1))
+        for layer, kind in enumerate(pattern):
+            if kind not in 'M*':
+                continue
+            prefix = f'{pos}.{layer}.'
+
+            def check(label, expected, limit=0, integer=False):
+                actual = trace.take(*expected.shape, dtype='=u4' if integer else '=f4')
+                trace.check(prefix+label, actual, expected, limit)
+                return actual
+
+            def get(name):
+                return read(f'layers.{layer}.'+name)
+
+            x = check('input', receive(get, 'attention', streams))
+            mixer = recurrence if kind == 'M' else attention
+            update = check('update', mixer(get, check, x, histories[layer]))
+            mixed = write(get, 'attention', streams, update)
+            following = pattern[layer+1]
+            if following in '-E':
+                moe = following == 'E'
+
+                def feed(name):
+                    return read(f'layers.{layer if moe else layer+1}.'+name)
+
+                y = check('feed', receive(feed, 'ffn', mixed))
+                base = 'shared_experts.' if moe else 'ffn.ffn.'
+                hidden = scaled(feed, base+'w1', y)
+                hidden = check('activation', bf(np.maximum(0, 16*np.tanh(hidden/16))**2))
+                shared = check('shared', scaled(feed, base+'w2', hidden))
+                if moe:
+                    shared += routed(get, check, streams)
+                mixed = write(feed, 'ffn', mixed, shared)
+            streams = check('streams', mixed)
+            misses = [k for k, v in trace.results.items() if k.startswith(prefix) and v['misses']]
+            if misses:
+                print(prefix, [(k, trace.results[k]['misses']) for k in misses], flush=True)
+        x = norm(mix(streams, read('wide_residual_readout.read_logit')), read('norm.weight'))
+        expected = np.concatenate([ordered(read('output.weight', slice(i, i+1024)), x)
+                                   for i in range(0, 262144, 1024)])
+        actual = trace.take(262144)
+        trace.check(f'{pos}.logits', actual, expected)
+        top = lambda vector: np.argsort(-vector, kind='stable')[:10]
+        trace.check(f'{pos}.top', top(actual), top(expected))
+        print('token', pos, 'greedy', actual.argmax(), expected.argmax(), flush=True)
+    trace.finish()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('probe')
+    parser.add_argument('root', type=Path)
+    parser.add_argument('--trace', type=Path)
+    args = parser.parse_args()
+    weights = reader(args.root)
+    pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
+    data = args.trace.read_bytes() if args.trace else subprocess.check_output([args.probe, args.root])
+    run(weights, pattern, Trace(data))
