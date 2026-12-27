@@ -1278,3 +1278,12 @@ NANO_CHAT = $(sort $(NANO_EXECUTOR) $(NANO_ENCODE))
 nano-check: $(BUILD_DIR)/nano-chat$(EXE)
 $(BUILD_DIR)/nano-chat$(EXE): test/nano_chat.c $(NANO_CHAT) $(NANO_CPU_HEADERS) src/model/tokenizer.h src/infer/cpu/nemochonk/executor.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+
+# Exercise copied-input admission and pre-run cancellation against test pins.
+# The same synthetic directory must fail admission with production pins.
+nano-executor-check: nano-session-fixture-check
+.PHONY: nano-session-fixture-check
+nano-session-fixture-check: $(BUILD_DIR)/nano-session-fixture$(EXE) $(BUILD_DIR)/nano-executor$(EXE)
+	$(PYTHON) -B test/nano_admission.py $^
+$(BUILD_DIR)/nano-session-fixture$(EXE): test/nano_executor.c $(NANO_EXECUTOR) $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_ADMISSION_ONLY -I$(BUILD_DIR)/nano-fixture-pins $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)

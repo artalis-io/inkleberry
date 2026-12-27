@@ -79,6 +79,7 @@ ifn_status ifn_nano_session_open(ifn_infer_model *model, uint64_t limit, ifn_inf
         ifn_infer_attach_session_locked(model, &cfg, sizeof(ifn_nano_session_owner), &s);
     if (!status) {
         s->profile = "nano-cpu-ordered-v1";
+        s->state = IFN_HANDLE_READY;
         *out = s;
     }
     ifn_infer_unlock(&model->busy);
