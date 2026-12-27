@@ -14,14 +14,19 @@ from nano_nemo_text import block, checkpoint
 from nano_profile_delta import capture
 
 
-def inspect(ref, read, native, blocks, layer):
+def inspect(ref, read, native, blocks, layer, fixed_inputs=False):
     mixers = [i for i, kind in enumerate(PATTERN) if kind in 'M*']
     index = mixers.index(layer)
     if not index or PATTERN[layer+1] != 'E':
         raise ValueError('expected a routed block with a predecessor')
+    prefix = 5
     for i, previous in enumerate(mixers[:index]):
         for pos in range(5):
-            np.testing.assert_array_equal(blocks[pos, i], native[pos, previous]['streams'])
+            if not np.array_equal(blocks[pos, i], native[pos, previous]['streams']):
+                prefix = min(prefix, pos)
+    if prefix == 0 or (not fixed_inputs and prefix < 5):
+        raise ValueError('earlier stream discrepancy outside intervention')
+    print('identical prefix length', prefix)
     incoming = torch.from_numpy(blocks[:, index-1]).to('cuda', torch.bfloat16)[None].contiguous()
     observed = {}
 
@@ -51,6 +56,18 @@ def inspect(ref, read, native, blocks, layer):
     routes = []
     output = block(ref, read, layer, incoming, True, routes, True)
     np.testing.assert_array_equal(output[0].float().cpu().numpy(), blocks[:, index])
+    if fixed_inputs:
+        # Keep all five rows to preserve expert batch shapes. Replace only
+        # the incoming residuals and prove the common prefix is unaffected.
+        before = output.clone()
+        predecessor = mixers[index-1]
+        rows = np.stack([native[p, predecessor]['streams'] for p in range(5)])
+        incoming = torch.from_numpy(rows).to('cuda', torch.bfloat16)[None].contiguous()
+        routes.clear()
+        observed.clear()
+        output = block(ref, read, layer, incoming, True, routes, True)
+        if not torch.equal(before[:, :prefix], output[:, :prefix]):
+            raise ValueError('suffix intervention changed common prefix')
     (ids, detail), = routes
     observed.update(ids=ids, gate=detail[:, :512], weights=detail[:, -10:], streams=output)
     missed = []
@@ -99,6 +116,8 @@ if __name__ == '__main__':
     for name in ('root', 'shortcut', 'mistral', 'blocks', 'trace'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--layer', type=int, default=14)
+    parser.add_argument('--fixed-inputs', action='store_true',
+                        help='replay all five native inputs after checking the original block')
     args = parser.parse_args()
     uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
@@ -114,4 +133,4 @@ if __name__ == '__main__':
         bind_gdp(ref, args.mistral)
         bind_attention(ref, args.mistral)
         blocks = np.fromfile(args.blocks, '<f4').reshape(5, 40, 9216)
-        inspect(ref, checkpoint(args.root, 'cuda'), capture(args.trace)[0], blocks, args.layer)
+        inspect(ref, checkpoint(args.root, 'cuda'), capture(args.trace)[0], blocks, args.layer, args.fixed_inputs)
