@@ -332,6 +332,8 @@
     "test/nano_attention_device.c",
     "src/engine/nemochonk/forward.h",
     "src/engine/nemochonk/forward.c",
+    "src/engine/nemochonk/device_lane.h",
+    "src/engine/nemochonk/device_lane.c",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

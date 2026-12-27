@@ -1354,3 +1354,4 @@ nano-attention-cuda-check: $(BUILD_DIR)/nano-attention-cuda
 
 NANO_DEVICE_FORWARD = $(NANO_DEVICE_ATTENTION) src/engine/nemochonk/route_step.c src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/forward.c
 NANO_FORWARD_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/checked-experts.o
+NANO_DEVICE_LANE = $(NANO_DEVICE_FORWARD) src/engine/nemochonk/device_lane.c

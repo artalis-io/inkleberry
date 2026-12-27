@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "device_lane.h"
+#include "engine/ordered/experts.h"
+#include "engine/ordered/residual.h"
+#include <math.h>
+
+ifn_status ifn_nano_device_prepare(ifn_nano_device_lane *lane, const ifn_nano_text *text,
+                                   const ifn_device_backend *b, void *stream, size_t limit,
+                                   int32_t (*fill)(void *, int32_t, size_t, void *)) {
+    if (!lane || lane->text || lane->work || lane->history.base || !text || !text->owner ||
+        !text->embedding || !text->output || !b || !b->available || !b->allocate || !b->release ||
+        !b->copy || !b->sync || !stream || !fill)
+        return IFN_INVALID_ARGUMENT;
+    if (limit < sizeof *lane->work)
+        return IFN_LIMIT;
+    size_t capacity = text->owner->config.context;
+    ifn_nano_history_plan plan;
+    ifn_status status = ifn_nano_plan_history(capacity, limit - sizeof *lane->work, &plan);
+    if (status)
+        return status;
+    size_t available = 0;
+    if (b->available(b->context, &available))
+        return IFN_GPU_ERROR;
+    if (available < plan.bytes + sizeof *lane->work)
+        return IFN_OUT_OF_MEMORY;
+    status = ifn_nano_history_prepare(&lane->history, capacity, plan.bytes, b, stream, fill);
+    if (status)
+        return status;
+    void *base = NULL;
+    int code = b->allocate(b->context, &base, sizeof *lane->work);
+    lane->work = base;
+    if (code || !base)
+        return IFN_GPU_ERROR;
+    status = ifn_nano_prepare_curve(b, stream, &lane->work->scaled);
+    if (!status)
+        lane->text = text;
+    return status;
+}
+
+ifn_status ifn_nano_device_close(ifn_nano_device_lane *lane) {
+    if (!lane)
+        return IFN_INVALID_ARGUMENT;
+    lane->text = NULL;
+    ifn_nano_device_history *h = &lane->history;
+    if (lane->work) {
+        const ifn_device_backend *b = &h->memory;
+        if (b->sync(b->context, h->stream) || b->release(b->context, lane->work))
+            return IFN_GPU_ERROR;
+        lane->work = NULL;
+    }
+    return ifn_nano_history_close(h);
+}
+
+static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool (*cancel)(void *),
+                                   void *context) {
+    ifn_nano_device_history *h = &l->history;
+    ifn_nano_device_work *d = l->work;
+    const ifn_device_backend *b = &h->memory;
+    ifn_status status =
+        ifn_nano_device_read(h, &l->text->readout, &d->residual, &d->rows, d->input);
+    if (status)
+        return status;
+    for (size_t i = 0; i < 262144; i += 8192) {
+        if (cancel && cancel(context))
+            return IFN_CANCELLED;
+        size_t bytes = 8192u * 3072 * sizeof(uint16_t);
+        if (b->copy(b->context, d->scaled.source, l->text->output + i * 6144, bytes, IFN_COPY_H2D,
+                    h->stream) ||
+            ifn_checked_bf16_logits(d->scaled.source, bytes, d->input, 3072, d->logits + i, 8192,
+                                    h->stream))
+            return IFN_GPU_ERROR;
+    }
+    if (b->copy(b->context, logits, d->logits, sizeof d->logits, IFN_COPY_D2H, h->stream) ||
+        b->sync(b->context, h->stream))
+        return IFN_GPU_ERROR;
+    for (size_t i = 0; i < 262144; ++i)
+        if (!isfinite(logits[i]))
+            return IFN_FORMAT;
+    return IFN_OK;
+}
+
+static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
+                                      bool (*cancel)(void *), void *context,
+                                      ifn_nano_device_observer observe, void *opaque) {
+    ifn_nano_device_history *h = &l->history;
+    ifn_nano_device_work *d = l->work;
+    if (h->fill(&d->invalid, 0, sizeof d->invalid, h->stream))
+        return IFN_GPU_ERROR;
+    ifn_status status = ifn_nano_device_embed(h, l->text, token, &d->residual, &d->rows);
+    size_t g = 0, s = 0;
+    for (size_t i = 0; !status && i < 40; ++i) {
+        if (cancel && cancel(context))
+            return IFN_CANCELLED;
+        const ifn_nano_block *b = l->text->blocks + i;
+        size_t mixer = b->mixer == 'M' ? g++ : s++;
+        status = ifn_nano_device_block(h, l->text->owner, b, mixer, d, &l->status, cancel, context);
+        if (!status && observe)
+            status = observe(opaque, l, b, mixer);
+    }
+    if (status)
+        return status;
+    if (g != 32 || s != 8 || h->staged_rows != 255u)
+        return IFN_FORMAT;
+    const ifn_state_region *next = &h->plan.bank[1 - h->position % 2];
+    const unsigned char *base = h->base;
+    if (next->bytes / sizeof(float) > UINT32_MAX)
+        return IFN_LIMIT;
+    if (ifn_checked_finite((const float *)(base + next->offset),
+                           (unsigned)(next->bytes / sizeof(float)), &d->invalid, h->stream) ||
+        h->memory.copy(h->memory.context, &l->status.invalid, &d->invalid, sizeof d->invalid,
+                       IFN_COPY_D2H, h->stream) ||
+        h->memory.sync(h->memory.context, h->stream))
+        return IFN_GPU_ERROR;
+    return l->status.invalid ? IFN_FORMAT : IFN_OK;
+}
+
+ifn_status ifn_nano_device_step(ifn_nano_device_lane *l, uint32_t token, float *logits,
+                                size_t count, bool (*cancel)(void *), void *context,
+                                ifn_nano_device_observer observe, void *opaque) {
+    if (!l || !l->text || !l->work || !l->history.ready || token >= 262144 ||
+        count != (logits ? 262144u : 0u))
+        return IFN_INVALID_ARGUMENT;
+    ifn_nano_device_history *h = &l->history;
+    if (h->position >= h->plan.capacity)
+        return IFN_LIMIT;
+    if (cancel && cancel(context))
+        return IFN_CANCELLED;
+    ifn_status status = ifn_nano_run_layers(l, token, cancel, context, observe, opaque);
+    if (!status && logits)
+        status = ifn_nano_readout(l, logits, cancel, context);
+    if (!status)
+        return ifn_nano_history_finish(h, cancel, context);
+    h->staged_rows = 0;
+    if (h->memory.sync(h->memory.context, h->stream) || status == IFN_GPU_ERROR) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    return status;
+}
