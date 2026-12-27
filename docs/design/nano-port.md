@@ -140,7 +140,7 @@ later logit drift even when their greedy IDs matched.
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks. Packed router control reproduced 1400 official IDs and weights on its trace. Weighted W2 CPU Torch sums agree. Original MXFP8 zero-group and higher-precision gates fail. [Rounded-log2 CUDA control](nano-precision.md#dynamic-mxfp8-at-the-minimum-exponent) matches Torch fixtures |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. [Five greedy decisions match in one aligned mixed control](nano-precision.md#router-capture-and-score-margins), strict equality fails. Performance pending |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
-| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 plain text and completed reply controls. SM120a low/high EOS probes. General template parity pending |
+| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 text, complete and [incremental replies](#incremental-visible-replies). SM120a low/high EOS probes. General template parity pending |
 
 No model dependency on CUDA, runtime lookup by checkpoint key, private
 Inkling access or new scheduler. include/ifn_core.h limits files to 2048
@@ -1052,8 +1052,8 @@ ordinary tokens, ordinary content and terminal EOS. It rejects nested,
 late or unclosed regions, unsupported controls and trailing tokens
 after EOS. Only the visible range reaches the existing strict
 `ifn_stream_push_bytes` decoder. The request owns EOS accounting.
-The byte sink uses length finish to flush UTF-8. This bounded probe
-buffers up to 128 events and does not provide incremental chat delivery.
+The byte sink uses length finish to flush UTF-8. This mode buffers
+up to 128 events. Use the separate incremental mode below for partial delivery.
 
 On the same arithmetic prompt as above, guarded SM120a low effort
 at ef3fe11 matched the 25-event SHA-256 above. High at a0d12e1 also
@@ -1090,3 +1090,119 @@ returned to 2/26 MiB with no compute processes. Inference remained
 inactive and metrics active. This checks one complete supplied history
 in a single request. It does not qualify cross-request prefix reuse,
 general instruction following or production chat.
+
+### Incremental visible replies
+
+At 9c29f2f the private Tekken adapter shares one token validator
+between `ifn_nano_answer` and `ifn_nano_reply_push`. Zero-initialize
+one `ifn_nano_reply` per request and discard it after any error.
+The validator tracks a leading THINK region, EOS, count and the
+first failure. It accepts at most 8192 events including EOS. Only
+visible ordinary IDs may reach the byte decoder. Earlier visible
+bytes cannot be withdrawn if the suffix is malformed. Use the
+complete mode for all-or-nothing control validation.
+
+At 1301a84 the qualification consumer accepts `--stream` with
+an explicit effort, using the same normalized turns and 128-event
+limit. It pushes visible decoded spans into the existing strict
+`ifn_stream`, flushes complete UTF-8 as hex and reports the total
+event count on a separate line after EOS. The request callback
+stops on an invalid reply, malformed UTF-8 or sink failure. This
+is a synchronous private consumer. Provider registration and HTTP
+delivery remain outside this check.
+
+```sh
+.build/nano-tekken "$CHECKPOINT"
+.build/nano-chat --stream-check "$CHECKPOINT"
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-device-chat "$CHECKPOINT" "Which fruit did I choose?" \
+    --stream --effort low --system "Reply with one lowercase word only." \
+    --turn "I choose mango. Remember it." "Understood."
+```
+
+The first two checks need only the pinned vocabulary. They passed
+locally and on Linux under Clang ASan and UBSan. Controls include
+interleaved parser states, malformed delimiters, unsupported IDs,
+trailing tokens, the event limit, hidden content, U+20AC split across
+three byte tokens, a truncated sequence at EOS and a rejecting sink.
+The split character must arrive exactly once before EOS.
+
+The guarded SM120a CUDA 13.5 streaming run on core-1 reached EOS
+after 58 events. Its only visible bytes were hex 6d616e676f
+(`mango`), matching the complete mode above. Repeating the same
+streaming request on core-1 with the CPU binary built from 1301a84
+matched both visible bytes and the 58-event EOS count. This comparison
+does not inspect hidden tokens or intermediate logits. GPU use returned to
+2/26 MiB with no compute processes. Inference stayed inactive and
+metrics active. This tests one normalization and reply case. No
+time-to-first-byte or general quality claim follows.
+
+### Teacher-forced conversation control
+
+The private `--turns` capture uses the 26-token low-effort fixture
+checked in `test/nano_encode.c`. It includes a literal marker in user
+content and a completed assistant turn. EOS at position 22 is prompt
+history. Both lanes must consume the remaining three tokens. This
+fixture complements the original two- and five-position tests.
+
+Build `.build/nano-capture`, `.build/nano-encode` and
+`.build/nano-device-lane` in the isolated Linux checkout. Use a fresh
+private output directory. Reserve the device and apply the same UUID,
+idleness and teardown checks as for the five-position comparison.
+
+```sh
+umask 077
+.build/nano-encode "$CHECKPOINT"
+.build/nano-capture "$CHECKPOINT" --turns >cpu.bin
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-device-lane "$CHECKPOINT" device.bin --turns
+python3 -B test/nano_compare_device.py "$CHECKPOINT/params.json" \
+    cpu.bin device.bin --turns >compare.log
+python3 -B test/nano_trace_summary.py compare.log --turns
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B test/nano_connected.py \
+    unused "$CHECKPOINT" --trace device.bin --turns --device-diagnostic --free-running
+```
+
+The device test cancels at position 23 after all 40 blocks and eight
+staged attention rows, before commit. Retry starts from the same
+prefix. After reset the second pass omits most vocabulary projections
+and compares full logits at settings end, assistant EOS, the retried
+position and the final token (15, 22, 23 and 25). Each capture is
+956832864 bytes. File-backed comparisons read successive fields.
+The local synthetic control injects a state error at position 23 and
+a logit rank change at 25. This verifies detection through the final
+field. Model-backed comparison on this fixture remains pending.
+
+For the mixed decoder comparison, repeat the serial mixer and router
+capture in [the precision investigation](nano-precision.md) with
+`--turns` on both `nano_nemo_text.py` and `nano_nemo_compare.py`.
+Use a fresh reference directory and retain `--router-detail` on both.
+Check 1,040 blocks, 728 routed groups and 26 vocabulary rows. Keep
+the unrestricted higher precision replay separate from the diagnostic
+replay above. Omit both `--device-diagnostic` and `--free-running`
+for the higher precision check.
+
+The optional CPU checks use the same SHA-256 pinned NeMo Automodel
+GDP source as the five-position comparison. The first command uses
+only a synthetic fixture. The second requires a private capture.
+
+```sh
+make .build/nano-mixer
+OMP_NUM_THREADS=1 python3 -B test/nano_mixer.py .build/nano-mixer --nemo-gdp "$GDP"
+python3 -B test/nano_nemo_gdp.py "$CHECKPOINT" "$GDP" device.bin --turns
+```
+
+Local PyTorch 2.12.1 CPU results with 26 uninterrupted synthetic
+steps and 24 heads gave exact agreement between the C mixer and
+NeMo on 1,248 active FP32 state values. The scalar oracle gave max
+absolute error 6.012e-8 and mean 1.365e-8 against the same C values
+(limit 2e-6). Projection, convolved query, gated and final BF16 samples
+matched exactly. The C check also requires all inactive state lanes
+to remain zero. PyTorch computes the causal convolutions separately.
+NeMo evaluates the whole sequence and restores state across chunks
+of 1, 3, 4, 5 and 16 tokens. Outputs and boundary states matched
+token stepping exactly, including partial tails. Separate dense random
+5- and 26-step controls also passed these chunk checks. The real-trace
+GDP comparison takes convolved activations from the capture, so it
+cannot independently qualify the convolution. It reports all layers
+and fails on any out-of-bound state or changed gated sample.
