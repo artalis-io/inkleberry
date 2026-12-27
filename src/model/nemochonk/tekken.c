@@ -132,3 +132,31 @@ ifn_status ifn_nano_decode(const ifn_nano_vocab *v, uint32_t id, const void **ou
 int32_t ifn_nano_rank(const ifn_nano_vocab *v, const void *p, size_t n) {
     return v && p && n && n <= 1024 ? ifn_vocab_lookup(&v->table, p, n) : -1;
 }
+
+ifn_status ifn_nano_answer(const uint32_t *tokens, size_t count, size_t *start) {
+    if (!start)
+        return IFN_INVALID_ARGUMENT;
+    *start = 0;
+    if (!tokens || !count)
+        return IFN_INVALID_ARGUMENT;
+    if (count > 8192)
+        return IFN_LIMIT;
+    if (tokens[count - 1] != 2)
+        return IFN_FORMAT;
+    size_t first = 0;
+    bool thinking = tokens[0] == 34;
+    for (size_t i = thinking ? 1u : 0u; i + 1 < count; i++) {
+        uint32_t id = tokens[i];
+        if (id == 35 && thinking) {
+            first = i + 1;
+            thinking = false;
+        } else if (id >= 262144 || id == 2 || id == 34 || id == 35)
+            return IFN_FORMAT;
+        else if (id < 1000)
+            return IFN_UNSUPPORTED;
+    }
+    if (thinking)
+        return IFN_FORMAT;
+    *start = first;
+    return IFN_OK;
+}

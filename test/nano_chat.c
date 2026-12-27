@@ -15,6 +15,8 @@ typedef struct {
     ifn_nano_vocab *vocab;
     size_t count;
     bool eos;
+    uint32_t *reply;
+    size_t capacity;
 } ifn_chat_events;
 
 static uint32_t IFN_INFER_CALL ifn_reply(void *ctx, const ifn_infer_event_v1 *event) {
@@ -24,8 +26,14 @@ static uint32_t IFN_INFER_CALL ifn_reply(void *ctx, const ifn_infer_event_v1 *ev
         event->token_count != 1 || !event->tokens || event->tokens[0] < 0)
         return IFN_CALLBACK_CANCEL;
     uint32_t id = (uint32_t)event->tokens[0];
+    if (events->count >= events->capacity)
+        return IFN_CALLBACK_CANCEL;
     events->count++;
     events->eos = id == 2;
+    if (events->reply) {
+        events->reply[events->count - 1] = id;
+        return IFN_CALLBACK_CONTINUE;
+    }
     printf("token %u", (unsigned)id);
     if (id >= 1000) {
         const void *bytes;
@@ -37,6 +45,46 @@ static uint32_t IFN_INFER_CALL ifn_reply(void *ctx, const ifn_infer_event_v1 *ev
             printf("%02x", (unsigned)((const unsigned char *)bytes)[j]);
     }
     return puts("") < 0 || fflush(stdout) ? IFN_CALLBACK_CANCEL : IFN_CALLBACK_CONTINUE;
+}
+
+static int ifn_visible(void *ctx, uint32_t channel, const char *bytes, size_t size) {
+    (void)ctx;
+    if (channel != IFN_STREAM_CONTENT)
+        return 0;
+    for (size_t i = 0; i < size; i++)
+        if (printf("%02x", (unsigned)(unsigned char)bytes[i]) < 0)
+            return 0;
+    return 1;
+}
+
+static ifn_status ifn_render_answer(const ifn_chat_events *events) {
+    size_t first;
+    ifn_status status = ifn_nano_answer(events->reply, events->count, &first);
+    if (status)
+        return status;
+    ifn_stream_options options = IFN_STREAM_OPTIONS_INIT;
+    options.parse_chat = 0;
+    options.replace_invalid_utf8 = 0;
+    ifn_stream *stream = NULL;
+    status = ifn_stream_create(NULL, &options, NULL, ifn_visible, NULL, &stream);
+    if (!status)
+        printf("events %zu answer bytes ", events->count);
+    for (size_t i = first; !status && i + 1 < events->count; i++) {
+        const void *bytes;
+        size_t size;
+        status = ifn_nano_decode(events->vocab, events->reply[i], &bytes, &size);
+        if (!status)
+            status = ifn_stream_push_bytes(stream, bytes, size);
+    }
+    if (!status)
+        status = ifn_stream_finish(stream, IFN_STREAM_LENGTH);
+    ifn_stream_info info = IFN_STREAM_INFO_INIT;
+    if (!status)
+        status = ifn_stream_get_info(stream, &info);
+    if (!status && (info.finish_reason != IFN_STREAM_LENGTH || puts("") < 0 || fflush(stdout)))
+        status = IFN_FORMAT;
+    ifn_status close = ifn_stream_destroy(&stream);
+    return status ? status : close;
 }
 
 int main(int argc, char **argv) {
@@ -108,7 +156,8 @@ int main(int argc, char **argv) {
 #endif
     if (!status)
         status = ifn_nano_request_create(session, &input, &cfg, &request, NULL);
-    ifn_chat_events events = {v, 0, false};
+    ifn_chat_events events = {v, 0, false, require_eos && effort != IFN_THINK_NONE ? tokens : NULL,
+                              limit};
     if (!status)
         status = ifn_nano_request_run(request, ifn_reply, &events, NULL);
     ifn_infer_result_v1 result;
@@ -123,6 +172,8 @@ int main(int argc, char **argv) {
         status = IFN_FORMAT;
     if (!status && require_eos && !events.eos)
         status = IFN_LIMIT;
+    if (!status && events.reply)
+        status = ifn_render_answer(&events);
     if (status)
         fprintf(stderr, "Nano chat status %u\n", (unsigned)status);
     int failed = ifn_infer_request_close(&request, NULL) != IFN_OK;

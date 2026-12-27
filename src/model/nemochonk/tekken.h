@@ -23,4 +23,7 @@ ifn_status ifn_nano_prompt(const ifn_nano_vocab *, ifn_tokenizer_scratch *, cons
 ifn_status ifn_nano_conversation(const ifn_nano_vocab *, ifn_tokenizer_scratch *,
                                  const ifn_chat_message *, size_t, uint32_t effort, uint32_t *,
                                  size_t, size_t *);
+/* Validate a complete plain reply (optional leading THINK region, text,
+ * EOS). On success only [start,count-1) is visible. No partial replies. */
+ifn_status ifn_nano_answer(const uint32_t *, size_t count, size_t *start);
 #endif

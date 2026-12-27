@@ -2,9 +2,38 @@
 #include "nemochonk/tekken.h"
 #include <string.h>
 
+static int ifn_answer_check(void) {
+    const struct {
+        uint32_t tokens[6];
+        size_t count, first;
+        ifn_status status;
+    } trials[] = {{{2}, 1, 0, IFN_OK},
+                  {{25415, 2}, 2, 0, IFN_OK},
+                  {{34, 25415, 35, 1049, 2}, 5, 3, IFN_OK},
+                  {{34, 35, 2}, 3, 2, IFN_OK},
+                  {{34, 25415, 2}, 3, 0, IFN_FORMAT},
+                  {{34, 34, 35, 2}, 4, 0, IFN_FORMAT},
+                  {{35, 2}, 2, 0, IFN_FORMAT},
+                  {{25415, 34, 35, 2}, 4, 0, IFN_FORMAT},
+                  {{2, 25415, 2}, 3, 0, IFN_FORMAT},
+                  {{34, 9, 35, 2}, 4, 0, IFN_UNSUPPORTED},
+                  {{9, 2}, 2, 0, IFN_UNSUPPORTED},
+                  {{262144, 2}, 2, 0, IFN_FORMAT},
+                  {{25415}, 1, 0, IFN_FORMAT}};
+
+    size_t first;
+    for (size_t i = 0; i < sizeof trials / sizeof *trials; i++) {
+        first = SIZE_MAX;
+        if (ifn_nano_answer(trials[i].tokens, trials[i].count, &first) != trials[i].status ||
+            first != trials[i].first)
+            return 1;
+    }
+    return ifn_nano_answer(trials[0].tokens, SIZE_MAX, &first) != IFN_LIMIT || first;
+}
+
 int main(int argc, char **argv) {
     ifn_nano_vocab *v = NULL;
-    if (ifn_nano_vocab_open(NULL, NULL, &v) != IFN_INVALID_ARGUMENT || v ||
+    if (ifn_answer_check() || ifn_nano_vocab_open(NULL, NULL, &v) != IFN_INVALID_ARGUMENT || v ||
         ifn_nano_rank(NULL, "x", 1) != -1)
         return 1;
     if (argc == 1)
