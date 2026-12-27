@@ -62,7 +62,7 @@ def norm(weight):
     return apply
 
 
-def experts(ref, get, routes):
+def experts(ref, get, routes, fixed):
     def gate(x, valid, mesh):
         scores = F.linear(x.float(), get('gate.weight').float()).sigmoid()
         ranks = scores+get('router_biases')
@@ -78,9 +78,15 @@ def experts(ref, get, routes):
         for expert in ids.unique().tolist():
             token, slot = torch.where(ids == expert)
             stem = f'experts.{expert}.'
-            up = F.linear(x[token], fp4(get, stem+'w1'))
-            hidden = ref._routed_clamped_relu2(up, weights[token, slot, None], clamp_value=16.)
-            out[token, slot] = F.linear(hidden, fp4(get, stem+'w2'))
+            # A later token may share this expert. In the fixed control,
+            # keep both GEMM row counts independent of that choice.
+            pad = x.shape[0]-token.numel() if fixed else 0
+            values = F.pad(x[token], (0, 0, 0, pad))
+            probs = F.pad(weights[token, slot, None], (0, 0, 0, pad))
+            up = F.linear(values, fp4(get, stem+'w1'))
+            hidden = ref._routed_clamped_relu2(up, probs, clamp_value=16.)
+            down = F.linear(hidden, fp4(get, stem+'w2'))
+            out[token, slot] = down[:token.numel()]
         return out.float().sum(1).to(x.dtype)
 
     return bind(ref, 'MoE', dim=3072, gate=gate, cp_mesh=None, experts=apply,
@@ -89,7 +95,7 @@ def experts(ref, get, routes):
                 fc2_latent_proj=partial(F.linear, weight=get('routed_expert_up_proj.weight')))
 
 
-def block(ref, read, i, streams, scaled, routes):
+def block(ref, read, i, streams, scaled, routes, fixed):
     def get(name):
         return read(f'layers.{i}.'+name)
 
@@ -120,7 +126,7 @@ def block(ref, read, i, streams, scaled, routes):
     if PATTERN[i+1] != 'E':
         return bind(ref, 'Block', regions=None, input_layernorm=incoming, mlp=None,
                     residual_connection=connection('attention'), is_mixer=True, mixer=mix)(streams)
-    moe = experts(ref, get, routes)
+    moe = experts(ref, get, routes, fixed)
     moe.shared_experts = mlp('shared_experts.')
     return bind(ref, 'ShortcutMoEBlock', regions=None, input_layernorm=incoming,
                 is_attention=kind == '*', mixer=mix, self_attn=mix, moe=moe,
@@ -131,13 +137,13 @@ def block(ref, read, i, streams, scaled, routes):
                 pre_moe_layernorm=norm(get('ffn_norm.weight')))(streams)
 
 
-def decode(ref, read, tokens, scaled=False):
+def decode(ref, read, tokens, scaled=False, fixed=False):
     if not 1 <= len(tokens) <= 5 or any(t < 0 or t >= 262144 for t in tokens):
         raise ValueError('invalid short control')
     blocks, routes = [], []
 
     def step(i, streams, mask, padding, rows):
-        result = block(ref, read, i, streams, scaled, routes)
+        result = block(ref, read, i, streams, scaled, routes, fixed)
         if not torch.isfinite(result).all():
             raise ValueError(f'nonfinite layer {i}')
         if PATTERN[i] == '-' or PATTERN[i+1] != '-':
@@ -166,6 +172,7 @@ if __name__ == '__main__':
     parser.add_argument('--scaled', action='store_true', help='MXFP8 attention and feed projections')
     parser.add_argument('--device', action='store_true', help='guarded CUDA reference')
     parser.add_argument('--causal', action='store_true', help='perturb only the final token')
+    parser.add_argument('--fixed', action='store_true', help='pad each expert to prompt rows')
     args = parser.parse_args()
     if args.device:
         uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
@@ -181,12 +188,21 @@ if __name__ == '__main__':
         ref = methods(args.source)
         read = checkpoint(args.root, 'cuda' if args.device else 'cpu')
         args.output.mkdir(mode=0o700)
-        results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled)
+        results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)
         if args.causal:
-            alternate = decode(ref, read, [1, 42, 17, 42, 2048], args.scaled)
-            for x, y in zip(results, alternate, strict=True):
-                if not torch.equal(x[:-1], y[:-1]) or torch.equal(x[-1], y[-1]):
-                    raise ValueError('causal control failed')
+            alternate = decode(ref, read, [1, 42, 17, 42, 2048], args.scaled, args.fixed)
+            repeat = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)
+            failed = False
+            for name, x, y, z in zip(('logits', 'blocks', 'routes'), results, alternate, repeat,
+                                     strict=True):
+                changes = (x[:-1] != y[:-1]).nonzero()
+                last = (x[-1] != y[-1]).count_nonzero().item()
+                instability = (x != z).count_nonzero().item()
+                print(name, 'prefix', len(changes), 'first', changes[:1].tolist(),
+                      'last', last, 'repeat', instability, flush=True)
+                failed |= bool(len(changes) or not last or instability)
+            if failed:
+                raise ValueError('causal or repeat control failed')
             print('causal control passed', flush=True)
         for name, result in zip(('logits.f32', 'blocks.f32', 'routes.i32'), results, strict=True):
             with (args.output/name).open('xb') as stream:
