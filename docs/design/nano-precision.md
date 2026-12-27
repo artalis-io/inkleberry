@@ -315,3 +315,69 @@ kernel selections and package versions. The script starts no endpoint.
 CPU-only `test/nano_official_controls.py` passed two tests with plain
 and wrapped mock modules, including wrong shapes, NaN and missing
 rows. Real official worker invocation and its hook remain unverified.
+
+## Official operator execution on SM120a
+
+The packed expert restriction does **not** prevent testing independent
+Triton operators. At 8e77845 on core-1, Python 3.12, PyTorch 2.14.0+cu130,
+Triton 3.8.0 and NumPy 1.26.4 ran Mistral's score-space top-k,
+residual write and clamped square directly. The optional harness verifies
+the three external file digests, then loads only the reviewed functions.
+Supply the NVIDIA directory of the pinned Apache-2.0 Mistral source as
+`MISTRAL_OPS`. Keep CUDA and Triton caches in the isolated workspace.
+Use the same locks, guard, private output permissions and teardown checks
+as the connected GPU runs. Set `R_ONLY` to the R control above.
+
+```sh
+umask 077
+export TRITON_CACHE_DIR="$PWD/.triton" CUDA_CACHE_PATH="$PWD/.cuda"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+export INKLEBERRY_TEST_TIMEOUT_SECONDS=900
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_mistral_ops.py "$ROOT" "$MISTRAL_OPS" \
+    "$ORDERED" "$WIDE" "$R_ONLY" --curve curve.bin
+```
+
+The check **failed**. Each run uses the captured router logits, incoming
+streams and branch updates for its own path. The residual kernel runs
+with PDL off, FP fusion disabled, 16 warps, no second read and no FP8
+writeout. Only its updated streams are compared. The first stream miss
+on all three paths is position zero, sublayer 30, entry 1912. This
+comparison is distinct from the first split between ordered and wide.
+
+| Inputs | Ordered ID mismatches / 1400 | Weights outside 2e−7 | Maximum weight error | Unequal stream entries / 1843200 | Maximum stream error |
+|---|---:|---:|---:|---:|---:|
+| Ordered |0|2|2.38419e−7|56|0.015625|
+| Wide |0|1|3.57628e−7|60|0.015625|
+| R only |0|2|2.38419e−7|53|0.03125|
+
+At sublayer 38 the Mistral writer reproduced each profile's own
+entry 1254. At 52 on R inputs it gave 0.07080078125, matching the
+ordered writer instead of 0.0703125. The official router's generated
+PTX uses approximate base-2 exponentiation, division and a parallel
+sum. The ordered implementation uses a rounded exponential and
+serial sum. ID agreement does not imply identical weighting.
+
+The exhaustive clamped square check differed on seven of 32640 finite
+nonnegative BF16 codes (13576, 13592, 13608, 14728, 14744, 14760, 16561).
+At 642624c the second guarded run reproduced these differences and saved
+the private curve before reporting failure. Its SHA-256 was
+`ab6a041a85588695311951c5bc61087f54904551dfba721c2de1a2b69a1d7cb8`.
+Run the following offline even when the previous differential fails.
+
+```sh
+python3 -B test/nano_activation_effect.py "$ROOT" "$ORDERED" curve.bin
+```
+
+The independent W1 reconstruction and original scalar activation matched
+the ordered trace. Substituting the official curve changed 133 of
+819200 activations across 24 dense or shared feeds. All 24 converted
+to identical dynamic MXFP8 vectors. With unchanged W2 weights the inputs
+are therefore identical. The activation gate still fails. This rules
+out those local differences as a source of the flip for these inputs.
+No result here covers the routed expert activation or the full official
+decoder. Both guarded launches released GPU 0 and left services unchanged.
+
+At 4e3b474 the ordinary and wide lanes, executor and chat linked on
+x86-64 with CUDA 13.5. Each executable contained ten sm_121a device
+images verified by cuobjdump. GB10 execution remains pending.
