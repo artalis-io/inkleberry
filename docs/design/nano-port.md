@@ -2,7 +2,8 @@
 
 See the [precision investigation](nano-precision.md) for all 42 expert
 membership changes, the fifth-position logits, the independent NeMo
-comparison and instructions for an official capture.
+comparison, routed MXFP8 experiments, binary64 GDP carry, external
+spark.cu results and instructions for an official capture.
 
 ## M0 provenance and controls
 
@@ -21,7 +22,8 @@ No new GPU speed or quality baseline was measured.
 
 Static audit of [spark.cu](https://github.com/andginja/spark.cu/tree/8f84f48030416ac967a8b6b0ae47247e3a1d873e)
 cloned outside the repository. All spark locations below are relative to
-src at this commit. No upstream scripts, binaries or kernels ran. MIT,
+src at this commit. No upstream scripts ran. The later external SM120a comparison uses
+the audited kernels in a separate process. MIT,
 copyright 2026 André Ginja. No code copied. Preserve LICENSE on any future
 port. Makefile lines 1–35 and link rule use C++17, pthreads, CUDA 13,
 NVCC -O3, cuBLAS and Lt (NVIDIA CUDA terms), default sm_121a on GB10,
@@ -33,7 +35,8 @@ offers derived WHT64-LDLQ weights. Do not equate that workflow with the
 [verified metadata and separate model license](mistral-nano.md).
 Reject derived weights. Independent static cross-checks below use
 [Mistral's NVIDIA implementation](https://github.com/mistral/Mistral5-NemoChonk-Preview/tree/16916ca8d880553d3fa46e40715654c1b6d2f2c3/vllm/models/mistral/mistral_large5/nvidia)
-and pinned params. Neither engine has produced an oracle run here.
+and pinned params. The full Mistral worker remains unverified. The external spark.cu
+comparison disagrees with all five native controls on the fifth token.
 
 ## Execution and reuse decisions
 
@@ -128,10 +131,10 @@ and pinned params. Neither engine has produced an oracle run here.
 | --- | --- | --- | --- |
 | Identity, schedule and roles | src/model/nemochonk via ifn_safetensors and ifn_tensor_bind | pinned index, header, dtype, scale and extent exact | private owner tested with synthetic and pinned shards |
 | MXFP4 | src/cpu/mxfp4.h and .c, no model names | every code and exponent vs binary64, exact finite results | scalar CPU decode and projection tested |
-| GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state vs scalar, Mistral execution pending | all 32 GDP mixers and three residual streams in the scalar lane |
+| GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state vs scalar, pinned Mistral FLA and NeMo operator comparisons | all 32 GDP mixers and three residual streams in the scalar lane |
 | DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | eight connected mixers, short FP8 cache histories checked |
-| MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks, ten ordered choices each |
-| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, two-token differential and eight chat events. Higher-precision gate failed. Performance pending |
+| MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks, ten ordered choices each. Separate A8 diagnostics fail the higher-precision gate |
+| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. Performance pending |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
 | Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | single-turn CPU and GPU probes, full template pending |
 
@@ -730,7 +733,8 @@ does not qualify a batched prefill kernel.
 
 The decoder and chat linked for SM121a on x86. Both GB10s were serving
 vLLM and were left alone. Official execution parity, long prompts,
-matched Inkling GPU regressions and performance remain open. No M6
+and performance remained open at that stage. Matched Inkling regressions
+are recorded below. No M6
 optimizations, production registration or deployment are authorized
 by these measurements.
 

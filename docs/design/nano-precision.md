@@ -1,6 +1,6 @@
 # Nano ordinary decode · precision investigation
 
-This is qualification evidence for the private text lane. Both arithmetic
+This is qualification evidence for the private text lane. All arithmetic
 profiles remain experimental. The [original acceptance gates](nano-port.md#independent-five-position-logits)
 and the existing Inkling contracts are unchanged.
 
@@ -49,10 +49,13 @@ and the existing Inkling contracts are unchanged.
   `src/kernels_gdp.cuh:33–52,72–84` uses warp reductions and rounded
   convolution. Disabling FMA cannot make those reductions serial.
   This is a CUDA comparison candidate on both GPUs, with no CPU
-  decoder. No upstream preset or executable was used as an oracle.
+  decoder. See the [external capture](#external-sparkcu-capture-on-core-1)
+  for the measured disagreement on SM120a.
 
-No third-party source was copied into the runtime. Only the optional
-NeMo tests read a separately supplied, hash-checked Apache-2.0 file.
+No third-party source was copied into the runtime. The optional
+NeMo and Mistral comparisons use separately supplied, hash-checked
+Apache-2.0 sources. The spark.cu consumer links only in an isolated
+external build.
 The model license is recorded separately in [checkpoint provenance](mistral-nano.md).
 
 ## Paired observations
@@ -568,3 +571,134 @@ errors were 2.22021e−7 and 2.16449e−7 against 2e−7. Neither profile
 passes by rounding a metric for display. These replays keep captured
 block inputs at the specified comparison boundaries. Zero KL on the
 rounded replay cannot qualify an official arithmetic profile.
+
+## Binary64 GDP carry control
+
+At 2a6244d the private `nano-carry-lane-check` image combines the
+existing wide operators with a binary64 convolution sum and SiLU,
+and a separate binary64 recurrent row retained between tokens.
+It keeps BF16 convolution outputs and an FP32 state observation.
+Only this diagnostic allocates the extra rows, inside both existing
+transactional banks. For five positions the history charge changed
+from 63410176 to 164073472 bytes. Workspace remained 254931088 bytes.
+This differs from Mistral's default FP32 recurrence.
+
+The first run at 2e3ef17 failed before the first history commit. The
+original finite check interpreted double storage as pairs of floats.
+The revised diagnostic scans history and the observation as floats
+and the carry as doubles. A deliberate infinity in the last element
+of the last mixer now returns IFN_FORMAT at position zero without
+publishing state. Retry, cancellation, capacity rejection, reset and
+prefill followed by decode passed on SM120a. Both architectures built.
+The trace SHA256 is
+`d11d944b0a5c96ff931331a88b2bfdd2e1c298ce50399e9c560a0ed7289b3993`.
+
+**All 46001210 higher-precision comparisons passed** on this image
+with the existing limits. These are local comparisons at the specified
+captured boundaries. Convolution and gated errors are against unrounded
+values with the original BF16 error bounds.
+
+| Field | Count | Maximum absolute error | Mean absolute error | Maximum relative error |
+|---|---:|---:|---:|---:|
+| Convolution | 2703360 | 0.0942383 | 8.25165e−5 | 0.00389103 |
+| Gated | 245760 | 0.246413 | 0.000452789 | 0.00388973 |
+| State | 31457280 | 4.29198e−7 | 1.11938e−10 | 5.96001e−8 |
+| Expert weights | 1400 | 1.80119e−7 | 2.07207e−8 | 2.98740e−7 |
+| Logits | 1310720 | 0 | 0 | 0 |
+
+The separate free-running exact replay **failed** at two state
+observations. The per-token checks of all expert IDs, sparse IDs,
+logits and ordered top tens passed with KL zero. At de906e8 the
+decimal replay recomputed each affected row from zero, using captured
+inputs and convolution results. At 60 and 100 digits all 128 entries
+of each row round to the observed FP32 values. This supports the GPU
+rounding at these entries and does not change the exact test result.
+
+| Position | Layer | Flat index | Absolute difference | Distance to FP32 midpoint in ULP |
+|---:|---:|---:|---:|---:|
+| 3 | 16 | 92677 | 1.81899e−12 | 7.77819e−8 |
+| 3 | 66 | 24491 | 4.44089e−16 | 0.00723291 |
+
+Relative to wide, the first non-state difference is a convolution at
+position zero, layer 45. There are 29 changed membership groups. All five
+greedy IDs match wide. Fifth token 33852 leads 3704 by 0.169558, with
+nine top-ten IDs in common and KL(wide ‖ carry) 0.00847152.
+
+```sh
+python3 -B test/nano_connected.py unused "$ROOT" --trace "$CARRY" --five
+python3 -B test/nano_connected.py unused "$ROOT" --trace "$CARRY" --five --carry-diagnostic --free-running
+python3 -B test/nano_state_rounding.py "$ROOT" "$CARRY" 3 16 92677 --carry
+python3 -B test/nano_state_rounding.py "$ROOT" "$CARRY" 3 66 24491 --carry
+```
+
+## External spark.cu capture on core-1
+
+The earlier source-only assessment is superseded for the five-token
+SM120a comparison. At 9016fc5 the isolated external consumer compiled
+with the MIT source at 8f84f48030416ac967a8b6b0ae47247e3a1d873e.
+The source archive contained `LICENSE` and `src` only. No upstream
+automation or server ran. No external object is linked into Inkleberry.
+The signed consumer invokes `forward_trunk` with T=1, explicit positions,
+slot zero and one reset per sequence. Native MXFP4, ten experts, FP32
+state and the original projection configuration are retained. The
+consumer disables half2 FP8, MTP loading, prefix snapshots, CUDA graphs
+and INT8 wide residual prefill. The legacy indexer is explicit. No
+derived weights, shortlist or preset. Build separately with CUDA 13.5
+and GCC 13 on the verified checkout.
+
+```sh
+nvcc -gencode arch=compute_120a,code=sm_120a -O3 -std=c++17 -Isrc \
+  -Xcompiler -pthread -DCHONK_EXACT_MATH=1 --fmad=false src/model.cu \
+  "$IFN/test/nano_spark_capture.cu" src/safetensors.cpp -lcublas -lcublasLt -o capture
+```
+
+Only after verifying the checkpoint and acquiring the approved exclusive
+reservation, with the selected UUID exported, a private output directory
+and no SPARK_SHORTLIST, run the guarded consumer. Store results outside Git.
+
+```sh
+SPARK_LEGACY_INDEXER=1 python3 -B "$IFN/tools/run_cuda_smoke.py" "$CUDA_ROOT/lib64" \
+  ./capture "$ROOT" "$PRIVATE/capture.bin"
+python3 -B "$IFN/test/nano_spark_compare.py" "$ROOT" "$PRIVATE/capture.bin" \
+  "$ORDERED" "$WIDE" "$A8" "$A8_F32" "$CARRY" > "$PRIVATE/comparison.json"
+```
+
+The measured build used separate compilation with the same device flags.
+File SHA256 `3967634f64f663434d90659ab73fb130700473a94f79ae673467ec0f75cd27f9`.
+At d47923b the reader validated all five embeddings, all 72 sublayer
+tags per token, final streams and tap readouts. Truncation, a malformed
+first tag and a nonfinite logit were rejected on synthetic data.
+Taps disable some fusion in `model.cu:9024–9029`. All 1310720 logits
+matched the untapped runs on both sides exactly. All five native
+profiles differ from spark.cu at all 200 block endpoints. The first
+endpoint at layer zero differs in 3697/9216 channels, max 0.0703125,
+mean 0.00539419. The first mismatching stream entry is channel zero.
+
+The external greedy sequence was 1035, 1010, 1032, 1010, 1050. Fifth
+margin 0.05554771. KL is computed over the vocabulary with spark.cu
+as the left distribution. All differences here are cross-engine.
+
+| Native profile | Greedy agreement | Fifth KL | Fifth top-10 overlap | Fifth max absolute | Fifth mean absolute |
+|---|---:|---:|---:|---:|---:|
+| Ordered | 3/5 | 0.116739 | 4 | 2.51702 | 0.349973 |
+| Wide | 3/5 | 0.115354 | 6 | 2.30064 | 0.315709 |
+| A8 | 3/5 | 0.064580 | 7 | 1.77709 | 0.244386 |
+| A8 FP32 | 4/5 | 0.081215 | 6 | 2.28328 | 0.265508 |
+| Carry | 3/5 | 0.119437 | 5 | 2.51410 | 0.329379 |
+
+| Rank | External token | Fifth logit |
+|---:|---:|---:|
+|1|1050|8.368691|
+|2|2104|8.313144|
+|3|1097|8.209055|
+|4|3704|8.202607|
+|5|1049|8.194547|
+|6|1682|8.023549|
+|7|1010|7.988559|
+|8|1115|7.821805|
+|9|35909|7.814637|
+|10|1332|7.751257|
+
+These observations rule out using the external greedy token as a
+tie-breaker between the two initial controls. They do not establish
+official Mistral output or performance parity.
