@@ -171,3 +171,24 @@ ifn_status ifn_nano_encode(const ifn_nano_vocab *v, ifn_tokenizer_scratch *s, co
     *needed = sink.count;
     return sink.count > capacity ? IFN_BUFFER_TOO_SMALL : IFN_OK;
 }
+
+ifn_status ifn_nano_prompt(const ifn_nano_vocab *v, ifn_tokenizer_scratch *s, const char *text,
+                           size_t bytes, uint32_t *ids, size_t capacity, size_t *needed) {
+    if (!needed)
+        return IFN_INVALID_ARGUMENT;
+    *needed = 0;
+    if (!ids && capacity)
+        return IFN_INVALID_ARGUMENT;
+    size_t n = 0;
+    ifn_status status = ifn_nano_encode(v, s, text, bytes, capacity > 3 ? ids + 2 : NULL,
+                                        capacity > 3 ? capacity - 3 : 0, &n);
+    if (status && status != IFN_BUFFER_TOO_SMALL)
+        return status;
+    *needed = n + 3;
+    if (*needed > capacity)
+        return IFN_BUFFER_TOO_SMALL;
+    ids[0] = 1;
+    ids[1] = 3;
+    ids[n + 2] = 4;
+    return IFN_OK;
+}

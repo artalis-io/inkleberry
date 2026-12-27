@@ -19,6 +19,11 @@ int main(int argc, char **argv) {
                     ifn_nano_encode(v, s, "abc", 3, NULL, 0, &n) != IFN_BUFFER_TOO_SMALL || !n))
         status = IFN_FORMAT;
 
+    if (!status && (ifn_nano_prompt(v, s, "Hi", 2, ids, 3, &n) != IFN_BUFFER_TOO_SMALL || n != 4 ||
+                    ifn_nano_prompt(v, s, "Hi", 2, ids, 4, &n) || n != 4 || ids[0] != 1 ||
+                    ids[1] != 3 || ids[2] != 25415 || ids[3] != 4))
+        status = IFN_FORMAT;
+
     /* Independent byte-rank replay over the pinned v15 regex. */
     const struct {
         const char *text;

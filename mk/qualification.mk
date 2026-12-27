@@ -1255,3 +1255,8 @@ nano-encode-check: $(BUILD_DIR)/nano-encode$(EXE)
 	$<
 $(BUILD_DIR)/nano-encode$(EXE): test/nano_encode.c $(NANO_ENCODE) $(NANO_TEXT_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_ENCODE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_CHAT = $(sort $(NANO_LANE) $(NANO_ENCODE))
+nano-check: $(BUILD_DIR)/nano-chat$(EXE)
+$(BUILD_DIR)/nano-chat$(EXE): test/nano_chat.c $(NANO_CHAT) $(NANO_CPU_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)

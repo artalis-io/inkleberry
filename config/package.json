@@ -275,6 +275,7 @@
     "tools/tekken_classes.py",
     "src/model/nemochonk/encode.c",
     "test/nano_encode.c",
+    "test/nano_chat.c",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

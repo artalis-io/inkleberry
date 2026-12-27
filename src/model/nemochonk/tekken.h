@@ -13,4 +13,7 @@ int32_t ifn_nano_rank(const ifn_nano_vocab *, const void *, size_t);
  * probe returns IFN_BUFFER_TOO_SMALL for nonempty input. */
 ifn_status ifn_nano_encode(const ifn_nano_vocab *, ifn_tokenizer_scratch *, const char *, size_t,
                            uint32_t *, size_t, size_t *);
+/* One user turn, no tools, settings, system message or assistant prefix. */
+ifn_status ifn_nano_prompt(const ifn_nano_vocab *, ifn_tokenizer_scratch *, const char *, size_t,
+                           uint32_t *, size_t, size_t *);
 #endif
