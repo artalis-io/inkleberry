@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "nano_request_trial.h"
+#include "nano_callback.h"
 #include "infer/nemochonk/device_session.h"
 #include "engine/device_cuda.h"
 #include "cuda_abi.h"
@@ -33,17 +34,19 @@ int main(int argc, char **argv) {
     if (!failed) {
         b.context = &probe;
         b.release = ifn_refuse_once;
-        failed = ifn_nano_device_session_open(m, 1, limit, &b, stream, ifn_cuda_memset_async, &s) !=
-                     IFN_LIMIT ||
-                 s ||
-                 ifn_nano_device_session_open(m, UINT64_MAX, limit, &b, stream,
-                                              ifn_cuda_memset_async, &s) ||
-                 ifn_nano_device_session_open(m, UINT64_MAX, limit, &b, stream,
-                                              ifn_cuda_memset_async, &other) != IFN_BUSY ||
-                 other || ifn_nano_model_close(&m) != IFN_BUSY || ifn_trial(s, 1, true) ||
-                 ifn_trial(s, 1, false) || ifn_trial(s, 2, false) || ifn_trial(s, 2, true) ||
-                 ifn_trial(s, 1, false) || ifn_nano_session_close(&s) != IFN_GPU_ERROR || !s ||
-                 ifn_nano_model_close(&m) != IFN_BUSY;
+        failed =
+            ifn_nano_device_session_open(m, 1, limit, &b, stream, ifn_cuda_memset_async, &s) !=
+                IFN_LIMIT ||
+            s ||
+            ifn_nano_device_session_open(m, UINT64_MAX, limit, &b, stream, ifn_cuda_memset_async,
+                                         &s) ||
+            ifn_nano_device_session_open(m, UINT64_MAX, limit, &b, stream, ifn_cuda_memset_async,
+                                         &other) != IFN_BUSY ||
+            other || ifn_nano_model_close(&m) != IFN_BUSY || ifn_trial(s, 1, true) ||
+            ifn_callback_check(s, IFN_CALLBACK_CANCEL, IFN_CANCELLED, IFN_FINISH_CANCELLED_V1) ||
+            ifn_trial(s, 1, false) || ifn_trial(s, 2, false) || ifn_trial(s, 2, true) ||
+            ifn_trial(s, 1, false) || ifn_nano_session_close(&s) != IFN_GPU_ERROR || !s ||
+            ifn_nano_model_close(&m) != IFN_BUSY;
     }
     if (ifn_nano_session_close(&other) || ifn_nano_session_close(&s) || s || probe.calls != 3)
         failed = 1;

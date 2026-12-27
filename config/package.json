@@ -349,6 +349,7 @@
     "test/nano_gdp_precision.py",
     "test/nano_logits.py",
     "test/nano_state_rounding.py",
+    "test/nano_callback.h",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

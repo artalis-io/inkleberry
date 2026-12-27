@@ -1,6 +1,63 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "infer/cpu/nemochonk/executor.h"
 #include "nano_request_trial.h"
+#include "nano_callback.h"
+
+#ifdef IFN_NANO_ADMISSION_ONLY
+typedef struct {
+    ifn_nano_session session;
+    unsigned resets;
+} ifn_counted_session;
+
+static ifn_status ifn_fixture_step(ifn_infer_request *r, uint32_t token, float *logits) {
+    (void)r;
+    if (token != 1 || !logits)
+        return IFN_FORMAT;
+    logits[1468] = 1;
+    return IFN_OK;
+}
+
+static ifn_status ifn_fixture_reset(ifn_infer_session *s) {
+    ((ifn_counted_session *)s)->resets++;
+    return IFN_OK;
+}
+
+static ifn_status ifn_fixture_release(ifn_infer_session *s, uint32_t previous) {
+    (void)s;
+    (void)previous;
+    return IFN_OK;
+}
+
+static int ifn_count_resets(ifn_infer_model *model) {
+    ifn_infer_session_config_v1 cfg = {0};
+    cfg.context_tokens = 4;
+    cfg.max_owned_host_bytes = UINT64_MAX;
+    ifn_infer_session *s = NULL;
+    if (!ifn_infer_lock(&model->busy))
+        return 1;
+    ifn_status rc = ifn_infer_attach_session_locked(model, &cfg, sizeof(ifn_counted_session), &s);
+    ifn_infer_unlock(&model->busy);
+    if (rc)
+        return 1;
+    ifn_counted_session *probe = (ifn_counted_session *)s;
+    probe->session.step = ifn_fixture_step;
+    probe->session.cleanup = ifn_fixture_release;
+    probe->session.executor =
+        (ifn_infer_executor){NULL, ifn_nano_generate, ifn_fixture_reset, true};
+    s->profile = "nano-reset-fixture";
+    s->state = IFN_HANDLE_READY;
+    int failed =
+        ifn_callback_check(s, IFN_CALLBACK_CANCEL, IFN_CANCELLED, IFN_FINISH_CANCELLED_V1) ||
+        probe->resets != 1 ||
+        ifn_callback_check(s, UINT32_MAX, IFN_INVALID_ARGUMENT, IFN_FINISH_ERROR_V1) ||
+        probe->resets != 2 ||
+        ifn_callback_check(s, IFN_CALLBACK_STOP, IFN_OK, IFN_FINISH_CALLBACK_V1) ||
+        probe->resets != 3;
+    if (failed)
+        fprintf(stderr, "callback reset count %u\n", probe->resets);
+    return ifn_nano_session_close(&s) || failed;
+}
+#endif
 
 int main(int argc, char **argv) {
     ifn_infer_allocator a = {0};
@@ -19,9 +76,12 @@ int main(int argc, char **argv) {
                  ifn_nano_session_open(m, UINT64_MAX, &s) ||
                  ifn_nano_session_open(m, UINT64_MAX, &other) ||
                  ifn_nano_model_close(&m) != IFN_BUSY || ifn_trial(s, 1, true);
-#ifndef IFN_NANO_ADMISSION_ONLY
-    failed =
-        failed || ifn_trial(s, 1, false) || ifn_trial(other, 2, false) || ifn_trial(s, 1, false);
+#ifdef IFN_NANO_ADMISSION_ONLY
+    failed = failed || ifn_count_resets(m);
+#else
+    failed = failed ||
+             ifn_callback_check(s, IFN_CALLBACK_CANCEL, IFN_CANCELLED, IFN_FINISH_CANCELLED_V1) ||
+             ifn_trial(s, 1, false) || ifn_trial(other, 2, false) || ifn_trial(s, 1, false);
 #endif
     if (ifn_nano_session_close(&other) || ifn_nano_session_close(&s) || ifn_nano_model_close(&m))
         failed = 1;

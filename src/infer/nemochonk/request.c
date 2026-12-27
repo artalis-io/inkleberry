@@ -82,6 +82,10 @@ ifn_status ifn_nano_generate(ifn_infer_request *request, ifn_infer_generation *r
         if (status)
             return status;
     }
+    /* Publication owns cancellation and callback error cleanup. Let it
+     * preserve the primary status if resetting the session also fails. */
+    if (request->callback_status || ifn_infer_request_cancelled(request))
+        return IFN_OK;
     return owner->executor.reset(request->session);
 }
 
