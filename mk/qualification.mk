@@ -1272,7 +1272,7 @@ NANO_EXECUTOR = $(NANO_LANE) src/infer/cpu/nemochonk/executor.c $(NANO_REQUEST)
 nano-check: nano-executor-check
 nano-executor-check: $(BUILD_DIR)/nano-executor$(EXE)
 	$<
-$(BUILD_DIR)/nano-executor$(EXE): test/nano_executor.c $(NANO_EXECUTOR) $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/nano-executor$(EXE): test/nano_executor.c test/nano_request_trial.h $(NANO_EXECUTOR) $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 NANO_CHAT = $(sort $(NANO_EXECUTOR) $(NANO_ENCODE))
@@ -1286,7 +1286,7 @@ nano-executor-check: nano-session-fixture-check
 .PHONY: nano-session-fixture-check
 nano-session-fixture-check: $(BUILD_DIR)/nano-session-fixture$(EXE) $(BUILD_DIR)/nano-executor$(EXE)
 	$(PYTHON) -B test/nano_admission.py $^
-$(BUILD_DIR)/nano-session-fixture$(EXE): test/nano_executor.c $(NANO_EXECUTOR) $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/nano-session-fixture$(EXE): test/nano_executor.c test/nano_request_trial.h $(NANO_EXECUTOR) $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_ADMISSION_ONLY -I$(BUILD_DIR)/nano-fixture-pins $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 $(BUILD_DIR)/checked-ordered.o: src/cuda/checked_ordered.cu src/engine/ordered/checked.h src/core/ordered/gdp_types.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(BUILD_DIR)/config
@@ -1363,9 +1363,16 @@ $(BUILD_DIR)/nano-device-lane: test/nano_device_lane.c $(NANO_DEVICE_LANE) $(NAN
 nano-device-lane-check: $(BUILD_DIR)/nano-device-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)"
 
-NANO_DEVICE_CHAT = $(sort $(NANO_TEXT) $(NANO_ENCODE) $(NANO_REQUEST) $(NANO_DEVICE_LANE)) src/infer/nemochonk/device_session.c
+NANO_DEVICE_EXECUTOR = $(sort $(NANO_TEXT) $(NANO_REQUEST) $(NANO_DEVICE_LANE)) src/infer/nemochonk/device_session.c
+NANO_DEVICE_CHAT = $(sort $(NANO_DEVICE_EXECUTOR) $(NANO_ENCODE))
 $(BUILD_DIR)/nano-device-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-device-chat-check
 nano-device-chat-check: $(BUILD_DIR)/nano-device-chat
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" Hi
+
+$(BUILD_DIR)/nano-device-executor: test/nano_device_executor.c test/nano_request_trial.h $(NANO_DEVICE_EXECUTOR) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_EXECUTOR) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-device-executor-check
+nano-device-executor-check: $(BUILD_DIR)/nano-device-executor
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
