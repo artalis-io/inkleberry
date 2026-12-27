@@ -14,6 +14,7 @@ import triton.language as tl
 from nano_compare_device import PATTERN
 from nano_connected import bf, ordered, reader
 from nano_profile_delta import capture
+from nano_ordered import device_profile, dot
 
 
 def reference(directory):
@@ -40,7 +41,18 @@ def reference(directory):
     return env
 
 
-def compare(read, ref, path):
+def ordered_read(row):
+    # Reconstruct the ordinary query contraction before the BF16 gate.
+    # Only valid for the ordered FP32 state image.
+    q = row['conv'][:3072].reshape(24, 128)
+    norm2 = np.cumsum(q*q, axis=1, dtype=np.float32)[:, -1]
+    unit = q*(np.float32(1)/np.sqrt(norm2+np.float32(1e-6)))[:, None]
+    state = row['state'].reshape(24, 64, 128)
+    dots = np.cumsum(state*unit[:, None], axis=2, dtype=np.float32)[:, :, -1]
+    return bf(dots.ravel()/np.float32(np.sqrt(128)))
+
+
+def compare(read, ref, path, split=False):
     blocks, digest = capture(path)
     print('trace', digest, flush=True)
     offsets = torch.tensor([0, 3], device='cuda', dtype=torch.int32)
@@ -75,14 +87,47 @@ def compare(read, ref, path):
                 *(t.contiguous() for t in args), scale=128**-0.5, initial_state=state,
                 cu_seqlens=offsets, ssm_state_indices=slots, use_qk_l2norm_in_kernel=True)
             out = output[0, -1].reshape(-1)
-            normed = torch.empty_like(out)
-            rms = torch.empty(24, device='cuda', dtype=torch.float32)
-            ref['layer_norm_fwd_kernel'][(1, 24)](
-                out, normed, gain, None, project('o_gate'), None, rms,
-                1536, 1536, 1536, 64, 1, 64, 1e-5, BLOCK_N=64, ROWS_PER_BLOCK=1,
-                NORM_BEFORE_GATE=False, IS_RMS_NORM=True, ACTIVATION='silu', num_warps=1)
+            gate = project('o_gate')
+
+            def normalize(vector):
+                normed = torch.empty_like(vector)
+                rms = torch.empty(24, device='cuda', dtype=torch.float32)
+                ref['layer_norm_fwd_kernel'][(1, 24)](
+                    vector, normed, gain, None, gate, None, rms,
+                    1536, 1536, 1536, 64, 1, 64, 1e-5, BLOCK_N=64, ROWS_PER_BLOCK=1,
+                    NORM_BEFORE_GATE=False, IS_RMS_NORM=True, ACTIVATION='silu', num_warps=1)
+                return normed.float().cpu().numpy()
+
+            result = normalize(out)
+            if split:
+                # Replay only the query with the native current state.
+                # Zero beta and zero log decay must preserve both slots.
+                fixed = torch.zeros_like(state)
+                fixed[1] = gpu(row['state'].reshape(24, 64, 128), torch.float32)
+                saved = fixed.clone()
+                query, after = ref['fused_recurrent_gated_delta_rule_fwd'](
+                    *(t.contiguous() for t in args[:3]), torch.zeros_like(args[3]).contiguous(),
+                    torch.zeros_like(args[4]).contiguous(), scale=128**-0.5, initial_state=fixed,
+                    cu_seqlens=offsets, ssm_state_indices=slots, use_qk_l2norm_in_kernel=True)
+                if not torch.equal(saved, after):
+                    raise ValueError('query intervention changed state')
+                native = ordered_read(row)
+                z = gate.float().cpu().numpy()
+                u = (native.astype(np.float32)*(z*device_profile().logistic(z))).reshape(24, 64)
+                inv = np.float32(1)/np.sqrt(dot(u, u)/64+np.float32(1e-5))
+                restored = bf((u*inv[:, None]).ravel()*weight('o_norm.weight'))
+                np.testing.assert_array_equal(restored, row['gated'])
+                same_state = query[0, -1].reshape(-1)
+                stages = [row['gated'], normalize(gpu(native)), normalize(same_state), result]
+                if not all(np.isfinite(v).all() for v in stages):
+                    raise ValueError('nonfinite GDP intervention')
+                print('split', pos, layer,
+                      *[int(np.count_nonzero(a != b)) for a, b in zip(stages, stages[1:])],
+                      int(np.count_nonzero(same_state.float().cpu().numpy() != native)),
+                      int(torch.count_nonzero(out != same_state).item()), flush=True)
+                if pos == 0 and layer == 38:
+                    print('split43', [float(v[43]) for v in stages], flush=True)
             error = abs(state[1].cpu().numpy().ravel().astype(np.float64)-row['state'])
-            result = normed.float().cpu().numpy()
             gated = abs(result-row['gated'])
             if not np.isfinite(error).all() or not np.isfinite(gated).all():
                 raise ValueError('nonfinite GDP')
@@ -100,6 +145,8 @@ if __name__ == '__main__':
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('source', type=Path)
     parser.add_argument('traces', nargs='+', type=Path)
+    parser.add_argument('--split-ordered', action='store_true',
+                        help='isolate gate, query and state on ordinary FP32 traces')
     args = parser.parse_args()
     gpu_id = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not gpu_id.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != gpu_id:
@@ -107,6 +154,6 @@ if __name__ == '__main__':
     with torch.inference_mode():
         ref = reference(args.source)
         read = reader(args.checkpoint)
-        failed = [x for path in args.traces for x in compare(read, ref, path)]
+        failed = [x for path in args.traces for x in compare(read, ref, path, args.split_ordered)]
         if len(failed) != 160*len(args.traces) or any(failed):
             raise SystemExit('Mistral fallback GDP differential failed')
