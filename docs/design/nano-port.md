@@ -127,7 +127,7 @@ and pinned params. Neither engine has produced an oracle run here.
 | GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state vs scalar, Mistral execution pending | all 32 GDP mixers and three residual streams in the scalar lane |
 | DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | eight connected mixers, short FP8 cache histories checked |
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks, ten ordered choices each |
-| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | ordered BF16 CUDA qualification operator only |
+| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a controls for BF16, MXFP4, MXFP8, GDP, expert routing and sparse attention. Full graph and performance pending |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
 | Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | single-turn CPU probe, full template pending |
 
@@ -459,7 +459,7 @@ stream. No new C bridge entry was needed. `test/nano_cuda.cu` uses
 `ifn_cuda_device_backend` for context, stream, allocations, copies, sync and
 cleanup. The qualification target removes fast math and sets
 `--fmad=false --ftz=false` for these operators only. One thread per row
-is a correctness control. Packing and activation rounding run on the CPU.
+is a correctness control. The initial control used CPU packing and activation rounding.
 
 At 1cef092 on core-1 (rtx-85b4), RTX PRO 6000 Blackwell Max-Q GPU 0,
 driver 620.70.10, CUDA 13.5.37, SM120a, the idle guard admitted the device.
@@ -481,3 +481,176 @@ with `make nano-cuda-check CUDA_ARCH=120a NANO_CHECKPOINT="$CHECKPOINT"`.
 Full GPU execution, hardware-specific memory planning, official-reference
 traces, long context, matched Mini and Small GPU controls and performance
 qualification are open. Keep optimizations and speculative execution off.
+
+### Executor and GDP follow-up
+
+The initial executor test at 050d1a2 exposed a missing READY transition
+after private session attachment. The chat consumer also returned
+IFN_INFER_NOT_READY. Commit 5ab61d7 fixes publication and adds a
+synthetic cancellation test with test-only admission pins. The real CPU
+executor rerun passed cancellation before begin, copied input, busy
+parent close, callback stop, one-shot enforcement, two independent
+sessions and repetition. Sessions were interleaved serially.
+
+At 71869cc, `make nano-gdp-cuda-check` on the same guarded RTX device
+used layer-zero weights with basis channels 0, 31, 32, 1536, 3071,
+then 0 after reset. CPU projections supplied CUDA with QKV, decay,
+beta and gate inputs. CUDA ran four-tap convolution, SiLU, normalization,
+three recurrent corrections and gated RMS. Each device step consumed
+its own preceding device history. All 101376 BF16 convolution values and
+9216 gated values matched the scalar control. Across 1179648 FP32 state
+values, maximum absolute error was 2.329e-10 and mean absolute error
+1.009e-12 with zero misses at 2e-6. In-place state aliasing was rejected.
+The device returned to 2 MiB with no compute process. Projection through
+the final output matrix remains outside this device test.
+
+The executor chat rerun at 5ab61d7 matched all eight token events and
+decoded bytes from the direct 69e6aff probe. The context reservation
+includes the full output allowance. This checks plumbing with one
+short turn, without establishing conversation quality or EOS behavior.
+At 71869cc the Linux CPU and installed-consumer checks, both Small
+protocol compilers, Small preflight, admission, recovery, 66 HTTP cases
+and focused Clang ASan/UBSan controls passed. The ordered projection
+and GDP targets both compiled and linked for SM121a on the x86 host.
+
+### Device history and sparse controls under review
+
+The private `src/engine/nemochonk/history.c` planner uses
+`ifn_state_layout` with 256-byte alignment. Each of two GDP banks
+holds 31,653,888 bytes for 32 mixers including convolution history.
+Eight caches add 20,480 bytes per position for dequantized FP32 keys,
+values and index rows. At the 8192-position admission cap this totals
+231,079,936 bytes excluding weights, scratch and stream resources.
+
+The session borrows a stream and fill operation and uses
+`ifn_device_backend` for capacity, allocation, synchronization and release.
+Reset clears the initial bank and hides old cache rows by setting the
+position to zero. Callers must fully overwrite the alternate bank and
+current row before committing a step. Cancellation leaves the position
+unchanged. Local `make nano-history-check` and Clang ASan/UBSan passed
+with mock callbacks, including short budgets, failed initialization,
+cancellation, retry, exhausted context and failed sync and release.
+The guarded layer-zero test below uses this history. A full session must still populate all mixer slots and attention caches.
+
+The exhaustive `nano-sparse-cuda-check` control requires exact ordered
+indices at 1, 2047, 2048 and 2049 visible rows and maximum absolute
+head error at most 5e-5 against the scalar implementation on M4d operands.
+At 7d75ec7 on the same guarded RTX device all four lengths passed,
+including the nonfinite index negative control. Maximum absolute error
+was 0, 6.985e-10, 6.985e-10 and 5.821e-10 respectively. Every selected
+index agreed in order. The run used causal basis operands, without
+device-side cache construction or end-to-end attention projections.
+At c1c76ff the sparse and session GDP targets compiled and linked for
+SM121a on x86. Linux nano-check passed. Native GB10 remains untested.
+
+### Connected GDP and dynamic FP8 checks
+
+At c1c76ff the RTX GDP comparison cancelled a step after writing a
+candidate from a different input, checked that the committed position
+and both bank addresses remained unchanged, retried and reset at
+capacity. At 1e5c961 the same test uploaded all seven BF16 matrices
+through `ifn_nano_upload_gdp_matrices` in the engine, rejecting a short
+destination. Starting from six basis inputs, ordered GPU projections
+produced the six inputs to convolution and recurrence and the projected
+mixer output. All 111168 input projection values and 18432 final values
+matched the CPU profile bitwise. Both runs retained the convolution,
+gate and state results of 71869cc. This covers one mixer with host
+coefficient preparation. The test owns the launch sequence.
+
+At 7156b02 the RTX projection control used CUDA E4M3 conversion with
+dynamic power-of-two scales. Across 129 groups per combination of
+width (32 or 128) and peak floor (0 or 1e-10), every scale and all
+41280 reconstructed values matched the scalar control bitwise. Cases
+include signed zero, ties, vanishing groups and the 448 boundary.
+Nonfinite input and overflow on reconstruction returned invalid scales.
+The two real MXFP8 matrix comparisons above now round the activation
+on device. Their activations and FP32 products remained bitwise equal.
+Weight packing still runs on the CPU. Both this image and the connected
+GDP test compiled for SM121a on x86.
+
+### Router and expert checks
+
+On the same guarded RTX device, `make nano-route-cuda-check` uses the
+layer 5 M4d gate input. At 63640d5 all 512 logits agreed bitwise,
+the ten IDs matched in order and maximum absolute weight error was zero
+(limit 2e-7). A single-ULP bias lifted the last candidate above an
+otherwise tied group. Remaining ties selected lower IDs. A nonfinite
+bias and invalid counts were rejected.
+
+At e157d43 the device also computed the latent projection, both MXFP4
+matrices per selected expert, capped squared ReLU and selection-order
+weighted reduction. The latent projection agreed bitwise, all 7680
+individual BF16 values and all 768 aggregate values matched the scalar
+BF16 profile exactly. The host bound and copied each selected expert
+into reusable device scratch after reading the IDs. The test stops
+before output normalization, expansion and residual addition. Both
+router and expert checks use original kernels. No spark.cu source was
+copied. The SM121a image linked on x86.
+
+Linux CPU checks at 63640d5 passed installed consumer and contract
+tests, Small preflight, admission, GCC and Clang protocols, recovery
+and 66 HTTP cases. These checks do not measure either Inkling model's
+device performance.
+
+### C engine launch sequence
+
+The private `src/engine/nemochonk/gdp_step.c` entry at 22074b5 enqueues
+all seven projections and the recurrent operation on the history owner's
+stream. It uses the checked trampoline pattern of `checked_prefill.h`
+through `src/engine/ordered/checked.h` and `src/cuda/checked_ordered.cu`.
+Common operand records live in `src/core/ordered/gdp_types.h`. The
+retained CUDA bridge schema, installed ABI, generated distribution and
+production build stay unchanged. Publication remains the token owner's
+responsibility. A failed launch invalidates the history until cleanup.
+At d3460ab `make nano-launch-check` injected a failure at each of eight
+calls with both bank parities and checked the final mixer slot,
+short-circuiting, unchanged position and rejection of subsequent work.
+
+The C engine rerun at 22074b5 reproduced the earlier layer-zero GPU
+comparison on SM120a, including cancellation and reset. Maximum FP32
+state error was 2.329e-10, mean 1.009e-12 and the projected, convolution
+and gated values matched. The device returned to 2 MiB with no compute
+process. SM121a compiled on x86. The full graph, non-basis prompts and
+state across all layers still need device qualification.
+
+GCC rejected the initial fault probe because the mock stream address
+escaped through the caller's history. Commit 001ed7e keeps both in
+the same scope. The compiler warning remains enabled.
+The isolated Linux rerun at 001ed7e passed focused Clang ASan and
+UBSan, GCC Nano and launch controls, architecture checks, generated
+checks, reference-free builds and extracted release packages.
+
+At e309bf3 `src/engine/nemochonk/route_step.c` took over gate, latent
+projection and expert sequencing through `src/cuda/checked_experts.cu`.
+The private step borrows the admitted block, scratch and stream. Only
+the selected metadata is needed on the host for binding. There is no
+persistent expert cache in this control. After cancellation between
+the second and third expert, a synchronized retry using the same
+scratch reproduced all gate, ID, weight, individual and aggregate
+results above on SM120a. The SM121a image linked on x86.
+
+At d92fc97 `src/engine/nemochonk/sparse_step.c` stages dequantized
+index, key and value rows through the existing device-copy callback.
+A bit per mixer guards access to the current row. Cancellation, reset
+and successful position advance clear the bits. The caller must stage
+each mixer for every token. The control drives only the final cache
+slot and computes attention at the four lengths above. It skips
+attention evaluation on intermediate rows, while still staging them
+in order. This does not qualify a full 2049-token prefill.
+
+The guarded SM120a rerun passed with exactly the same ordered indices
+and maximum errors as 7d75ec7. It also rejected an unstaged row,
+cancelled and retried a different first row, enforced capacity and
+rejected a nonfinite row after reset. The image compiled for SM121a on
+x86. Linux sanitizer, reference-free and extracted release checks passed
+at d92fc97. At e2e1c20 GCC and Clang ASan/UBSan passed additional
+failure injection for each row copy, wrong mixer and failed launch.
+No compute processes remained on either RTX GPU at teardown.
+
+The C engine steps remain private qualification targets. The next
+connected comparison needs the real embedding, residual reader and
+normalization before GDP, residual writer, dense feed-forward and final
+stream values. Keep the CPU and higher-precision comparisons separate.
+Full sparse projection and cache conversion, shortcut normalization
+and expansion, model-wide weight lifetime, readout, GPU provider and
+matched hardware regression measurements remain open.
