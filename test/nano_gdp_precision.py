@@ -67,12 +67,50 @@ def inspect(read, trace, layers):
         previous = blocks
 
 
+def storage(read, trace, layers):
+    """Retain wide local arithmetic and narrow only the state between tokens."""
+    steps = list(positions(trace))
+    changed = total = 0
+    for layer in layers:
+        history = History()
+        def get(name):
+            return read(f'layers.{layer}.'+name)
+
+        for pos, blocks in enumerate(steps):
+            row = blocks[layer]
+            def check(label, expected, limit=0):
+                if not np.isfinite(expected).all():
+                    raise ValueError(label)
+                if label in ('projection', 'conv'):
+                    field = 'projected' if label == 'projection' else label
+                    np.testing.assert_array_equal(expected, row[field])
+                if label == 'gated':
+                    nonlocal changed, total
+                    total += expected.size
+                    misses = np.flatnonzero(expected != row[label])
+                    changed += len(misses)
+                    for i in misses:
+                        print('gate', pos, layer, i, float(expected[i]), float(row[label][i]),
+                              flush=True)
+                return expected
+
+            recurrence(get, check, row['input'].astype(np.float64), history, None,
+                       wide=True, carry=True)
+            history.state = history.state.astype(np.float32).astype(np.float64)
+    print('gates', total, 'changed', changed)
+    if changed:
+        raise SystemExit('GDP storage differential failed')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('root', type=Path)
     parser.add_argument('trace', type=Path)
     parser.add_argument('layers', type=int, nargs='+')
+    parser.add_argument('--storage', action='store_true',
+                        help='compare FP32 storage to a binary64 carry trace on fixed inputs')
     args = parser.parse_args()
     if any(i < 0 or i >= len(PATTERN) or PATTERN[i] != 'M' for i in args.layers):
         parser.error('expected GDP sublayer numbers')
-    inspect(reader(args.root), args.trace, sorted(set(args.layers)))
+    run = storage if args.storage else inspect
+    run(reader(args.root), args.trace, sorted(set(args.layers)))
