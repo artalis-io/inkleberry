@@ -133,7 +133,13 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
         ifn_gdp_acc sum = 0;
         for (unsigned i = 0; i < 64; i++)
             sum += u[i] * u[i];
+#ifdef IFN_GDP_RSQRT_CONTROL
+        // Isolate only the gate's final inverse RMS. Query and key
+        // normalization, recurrent state and reduction order stay fixed.
+        inv = rsqrtf(sum / 64 + 1e-5f);
+#else
         inv = 1 / sqrt(sum / 64 + ifn_gdp_acc(1e-5));
+#endif
     }
     __syncthreads();
     result->output[index] = ifn_gdp_round(u[r] * inv * w->gain[index]);
