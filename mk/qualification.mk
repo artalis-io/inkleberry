@@ -1137,7 +1137,7 @@ NANO_MIXER = $(NANO_MODEL) src/model/nemochonk/gdp.c src/cpu/nemochonk/mixer.c s
 nano-check: nano-mixer-check
 nano-mixer-check: $(BUILD_DIR)/nano-mixer$(EXE)
 	$(PYTHON) -B test/nano_mixer.py $<
-$(BUILD_DIR)/nano-mixer$(EXE): test/nano_mixer.c $(NANO_MIXER) src/model/nemochonk/gdp.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/mixer.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/nano-mixer$(EXE): test/nano_mixer.c $(NANO_MIXER) src/model/nemochonk/gdp.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/mixer.h src/cpu/nemochonk/round.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_MIXER) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
 # A separate executable prevents fixture identities entering the pinned reader.
@@ -1189,3 +1189,11 @@ nano-bind-check: $(BUILD_DIR)/nano-text-bind$(EXE)
 	$<
 $(BUILD_DIR)/nano-text-bind$(EXE): test/nano_text_bind.c $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_TEXT) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_RESIDUAL = src/cpu/nemochonk/residual.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
+.PHONY: nano-residual-check
+nano-check: nano-residual-check
+nano-residual-check: $(BUILD_DIR)/nano-residual$(EXE)
+	$<
+$(BUILD_DIR)/nano-residual$(EXE): test/nano_residual.c $(NANO_RESIDUAL) $(NANO_TEXT_HEADERS) src/cpu/nemochonk/round.h src/cpu/nemochonk/residual.h $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_RESIDUAL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)

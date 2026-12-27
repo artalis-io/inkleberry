@@ -1,16 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "mixer.h"
+#include "round.h"
 #include <math.h>
 #include <string.h>
-
-/* BF16 round-to-nearest-even boundaries of the scalar reference profile. */
-static float ifn_nano_round(float x) {
-    uint32_t bits;
-    memcpy(&bits, &x, sizeof bits);
-    bits = (bits + 32767u + ((bits >> 16) & 1u)) & 0xffff0000u;
-    memcpy(&x, &bits, sizeof bits);
-    return x;
-}
 
 static ifn_status ifn_nano_project(ifn_cpu_bf16_dot_fn dot, const uint8_t *matrix, size_t rows,
                                    const float *x, size_t cols, float *y) {
