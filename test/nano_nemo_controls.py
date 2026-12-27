@@ -14,7 +14,7 @@ from nano_mistral_first import exact_dot
 from nano_mistral_boundaries import aggregate, weighted
 from nano_nemo_blocks import methods, sdpa_inputs
 from nano_nemo_probe import native_layout
-from nano_nemo_compare import route_deltas
+from nano_nemo_compare import route_deltas, router_details
 from nano_nemo_text import fp4, fp8, intervene_query, intervene_qkv
 from nano_nemo_text import serial_convolution, serial_linear
 from nano_real import mxfp4
@@ -120,6 +120,37 @@ class Controls(unittest.TestCase):
             data[:-1].tofile(path)
             with self.assertRaises(ValueError):
                 list(route_deltas(path, source))
+
+    def test_router_details(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ids = np.tile(np.arange(10, dtype='<i4'), (140, 1))
+            rows = np.zeros((140, 1034), dtype='<f4')
+            rows[:, -10:] = np.arange(10)/16
+            source = {(i//28, i%28): dict(ids=seq.copy(), gate=row[:512].copy(),
+                                           weights=row[-10:].copy())
+                      for i, (seq, row) in enumerate(zip(ids, rows, strict=True))}
+            ids[0, :2] = [1, 0]
+            rows[0, -10:-8] = [1/16, 0]
+            rows[1, 10] = 1
+            rows[1, -1] += 0.125
+            ids.tofile(root/'routes.i32')
+            rows.tofile(root/'router.f32')
+            routes = list(route_deltas(root/'routes.i32', source))
+            router_details(root, source, routes)
+            self.assertEqual(routes[0]['weight_error'], 0)
+            self.assertEqual(routes[0]['reference']['margin'], 0)
+            self.assertLess(routes[1]['reference']['margin'], 0)
+            self.assertEqual(routes[1]['logit_error'], 1)
+            self.assertEqual(routes[1]['weight_error'], 0.125)
+            for value in (1, np.nan):
+                rows[28, 512] = value
+                rows.tofile(root/'router.f32')
+                with self.assertRaises(ValueError):
+                    router_details(root, source, routes)
+            rows[:-1].tofile(root/'router.f32')
+            with self.assertRaises(ValueError):
+                router_details(root, source, routes)
 
     def test_expert_weight_boundary(self):
         def unit(t):

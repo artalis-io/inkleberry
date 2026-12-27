@@ -23,9 +23,46 @@ def route_deltas(path, native):
                    gained=sorted(map(int, set(other)-set(ids))))
 
 
-def report(native_path, folder):
+def router_details(folder, data, routes):
+    path = folder/'router.f32'
+    if path.stat().st_size != 140*1034*4:
+        raise ValueError('incorrect router extent')
+    rows = np.fromfile(path, dtype='<f4').reshape(140, 1034)
+    if not np.isfinite(rows).all():
+        raise ValueError('nonfinite router capture')
+    bias = rows[:, 512:1024].reshape(5, 28, 512)
+    if not np.all(bias == bias[0]):
+        raise ValueError('router bias changed between positions')
+    ids = np.fromfile(folder/'routes.i32', dtype='<i4').reshape(140, 10)
+    for record, row, other in zip(routes, rows, ids, strict=True):
+        native = data[record['position'], record['layer']]
+        logits, bias, weights = np.split(row.astype(np.float64), [512, 1024])
+        # Diagnose both sides with one stable binary64 sigmoid. Preserve
+        # actual choices even if an FP32 tie would sort differently.
+        def scores(values, selected):
+            values = values.astype(np.float64)
+            e = np.exp(-abs(values))
+            ranks = np.where(values < 0, e, 1.)/(1.+e)+bias
+            outside = np.ones(512, dtype=bool)
+            outside[selected] = False
+            margin = float(ranks[selected].min()-ranks[outside].max())
+            return dict(margin=margin, scores=ranks.tolist(), ids=selected.tolist())
+
+        matched = {int(i): float(w) for i, w in zip(other, weights, strict=True)}
+        errors = [abs(float(w)-matched[i]) for i, w in zip(native['ids'], native['weights'],
+                                                           strict=True) if i in matched]
+        record.update(logit_error=float(abs(native['gate']-logits).max()),
+                      shared=len(errors), weight_error=max(errors, default=None),
+                      native=scores(native['gate'], native['ids']),
+                      reference=scores(logits, other),
+                      weights=[native['weights'].tolist(), weights.tolist()])
+
+
+def report(native_path, folder, detail=False):
     data, digest = capture(native_path)
     routes = list(route_deltas(folder/'routes.i32', data))
+    if detail:
+        router_details(folder, data, routes)
     blocks = list(block_deltas(folder/'blocks.f32', native_path))
     predictions = []
     for pos, ref in enumerate(rows(folder/'logits.f32', raw=True)):
@@ -40,10 +77,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('native', type=Path)
     parser.add_argument('folder', type=Path)
+    parser.add_argument('--router-detail', action='store_true', help='require router.f32')
     args = parser.parse_args()
-    result = report(args.native, args.folder)
+    result = report(args.native, args.folder, args.router_detail)
     print(json.dumps(result, allow_nan=False))
     if (any(r['slots'] for r in result['routes']) or
+            (args.router_detail and any(r['logit_error'] or r['weight_error']
+                                        for r in result['routes'])) or
             any(b['changes'] for b in result['blocks']) or
             any(d['max_abs'] for d in result['predictions'])):
         raise SystemExit('NeMo-method and native captures differ')

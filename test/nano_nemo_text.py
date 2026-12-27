@@ -66,17 +66,21 @@ def norm(weight):
 def experts(ref, get, routes, fixed):
     def gate(x, valid, mesh):
         logits = F.linear(x.float(), get('gate.weight').float())
+        bias = get('router_biases')
         if hasattr(ref, 'route'):
-            weights, ids = ref.route(logits, get('router_biases'))
-            routes.append(ids)
-            return weights, ids, None
-        scores = logits.sigmoid()
-        ranks = scores+get('router_biases')
-        order = ranks.argsort(dim=1, descending=True, stable=True)
-        ids = order[:, :10]
-        routes.append(ids)
-        weights = scores.gather(1, ids)
-        return 3.16*(weights/weights.sum(1, keepdim=True)), ids, None
+            weights, ids = ref.route(logits, bias)
+        else:
+            scores = logits.sigmoid()
+            ranks = scores+bias
+            order = ranks.argsort(dim=1, descending=True, stable=True)
+            ids = order[:, :10]
+            selected = scores.gather(1, ids)
+            weights = 3.16*(selected/selected.sum(1, keepdim=True))
+        detail = None
+        if getattr(ref, 'router_detail', False):
+            detail = torch.cat((logits, bias.float().expand_as(logits), weights.float()), 1)
+        routes.append((ids, detail))
+        return weights, ids, None
 
     def apply(x, valid, weights, ids):
         # Stream just the selected weights. Retain all ten expert contributions.
@@ -264,13 +268,21 @@ def decode(ref, read, tokens, scaled=False, fixed=False):
     logits = F.linear(hidden.float(), read('output.weight').float())
     if not torch.isfinite(logits).all() or len(blocks) != 40 or len(routes) != 28:
         raise ValueError('incomplete decoder capture')
-    return logits, torch.stack(blocks, 1), torch.stack(routes, 1).int()
+    ids, details = zip(*routes, strict=True)
+    results = logits, torch.stack(blocks, 1), torch.stack(ids, 1).int()
+    if getattr(ref, 'router_detail', False):
+        extra = torch.stack(details, 1)
+        if extra.shape != (len(tokens), 28, 1034) or not torch.isfinite(extra).all():
+            raise ValueError('invalid router capture')
+        return (*results, extra)
+    return results
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'source', 'output'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--router-detail', action='store_true', help='save router operands and weights')
     parser.add_argument('--scaled', action='store_true', help='MXFP8 attention and feed projections')
     parser.add_argument('--device', action='store_true', help='guarded CUDA reference')
     parser.add_argument('--causal', action='store_true', help='perturb only the final token')
@@ -312,6 +324,10 @@ if __name__ == '__main__':
     torch.set_num_threads(4)
     with torch.inference_mode():
         ref = methods(args.source, args.rounded_read, args.fp32_conv)
+        ref.router_detail = args.router_detail
+        names = ('logits.f32', 'blocks.f32', 'routes.i32')
+        if args.router_detail:
+            names += ('router.f32',)
         ref.serial_first = args.serial_first
         ref.serial_mixers = args.serial_mixers
         ref.intervene = args.intervene_query
@@ -332,7 +348,7 @@ if __name__ == '__main__':
             alternate = decode(ref, read, [1, 42, 17, 42, 2048], args.scaled, args.fixed)
             repeat = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)
             failed = False
-            for name, x, y, z in zip(('logits', 'blocks', 'routes'), results, alternate, repeat,
+            for name, x, y, z in zip(names, results, alternate, repeat,
                                      strict=True):
                 changes = (x[:-1] != y[:-1]).nonzero()
                 last = (x[-1] != y[-1]).count_nonzero().item()
@@ -343,7 +359,7 @@ if __name__ == '__main__':
             if failed:
                 raise ValueError('causal or repeat control failed')
             print('causal control passed', flush=True)
-        for name, result in zip(('logits.f32', 'blocks.f32', 'routes.i32'), results, strict=True):
+        for name, result in zip(names, results, strict=True):
             with (args.output/name).open('xb') as stream:
                 result.cpu().contiguous().numpy().tofile(stream)
         print('greedy', results[0].argmax(1).tolist())
