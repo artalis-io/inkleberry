@@ -2,6 +2,9 @@
 /* Original exhaustive sparse attention control. Retained kernels unchanged. */
 #ifndef IFN_ORDERED_SPARSE_CUH
 #define IFN_ORDERED_SPARSE_CUH
+#ifdef IFN_SPARSE_BF16_P_CONTROL
+#include <cuda_bf16.h>
+#endif
 #include <cuda_runtime.h>
 #include <math_constants.h>
 #include <stdint.h>
@@ -100,6 +103,11 @@ static __global__ void ifn_sparse_softmax(const float *keys, const float *q, uns
     for (unsigned j = 0; j < count; j++) {
         prob[j] = ifn_ordered_exp(prob[j] - peak);
         mass += prob[j];
+#ifdef IFN_SPARSE_BF16_P_CONTROL
+        // Round only the numerator operand of the value product.
+        // The softmax denominator retains the original FP32 exponent.
+        prob[j] = __bfloat162float(__float2bfloat16_rn(prob[j]));
+#endif
     }
     work->mass[h] = mass;
 }
