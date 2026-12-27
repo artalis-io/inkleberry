@@ -15,10 +15,13 @@ def audit(read, ordinary, instrumented, trace):
     with ordinary.open('rb') as base, instrumented.open('rb') as extra:
         a = load(base, read)
         b = load(extra, read, early)
+    # Report the common first token even if a later position fails.
+    # Whole-sequence identity is still enforced below.
+    for key in a[3]:
+        if key[0] == 0:
+            np.testing.assert_array_equal(a[3][key], b[3][key])
     for x, y in zip(a[:3], b[:3], strict=True):
-        np.testing.assert_array_equal(x, y)
-    for key, value in a[3].items():
-        np.testing.assert_array_equal(value, b[3][key])
+        np.testing.assert_array_equal(x[0], y[0])
 
     def layer(name):
         return read('layers.0.'+name)
@@ -58,6 +61,11 @@ def audit(read, ordinary, instrumented, trace):
     for label, block in [('native', native), ('external', upstream)]:
         print(label, 'output projection vs FP64',
               delta(bf(w @ block['gated'].astype(np.float64)), block['update']))
+
+    for x, y in zip(a[:3], b[:3], strict=True):
+        np.testing.assert_array_equal(x, y)
+    for key, value in a[3].items():
+        np.testing.assert_array_equal(value, b[3][key])
 
 
 if __name__ == '__main__':
