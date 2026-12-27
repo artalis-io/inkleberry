@@ -2225,3 +2225,31 @@ decimal favored native on 19, fallback on 26 and neither on five.
 The projection intervention at (2, 14) showed zero differences.
 Teardown left no compute processes, 2/26 MiB on the two devices,
 inference inactive and metrics active. No Spark run or speed claim.
+
+### Isolating state storage across tokens
+
+At 394b52c use the binary64 carry capture above as fixed input.
+Keep the independent affine recurrence, convolution and working row
+in binary64. After each token's read, round only the recurrent row
+to FP32 before advancing. Check projected inputs and convolution
+against the capture before comparing gated values.
+
+```sh
+python3 -B test/nano_gdp_precision.py "$ROOT" "$CARRY" --storage \
+    0 2 4 7 9 11 14 16 18 20 23 25 27 29 32 34 36 38 41 43 45 47 50 52 54 56 59 61 63 66 68 70
+```
+
+On core-1 all projection and convolution checks passed. The strict
+storage differential failed on four of 245760 gated values.
+
+| Position | Sublayer | Channel | FP32 storage | Binary64 carry |
+|---:|---:|---:|---:|---:|
+|2|38|1434|1.0244548320770264e-7|1.019798219203949e-7|
+|4|7|952|0.00040435791015625|0.0004062652587890625|
+|4|41|687|-0.006317138671875|-0.00634765625|
+|4|43|992|0.00022411346435546875|0.000225067138671875|
+
+The original independent binary64 replay had no gated misses. These
+changes show that widening only local arithmetic cannot reproduce
+that carry profile. They do not measure free propagation or justify
+changing the official FP32 state contract.
