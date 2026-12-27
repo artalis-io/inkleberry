@@ -1512,3 +1512,174 @@ The GPU returned to 2 MiB, the peer to 26 MiB and no compute
 processes remained. Both services retained their initial states.
 No native precision setting changed. Five CPU binding controls
 and eleven trace controls passed at 1a4a082.
+
+## Connected Mistral operators on RTX
+
+The earlier isolated operator tests feed captured inputs into each
+kernel. Here each layer consumes the preceding layer's output, starting
+from the same five IDs. The native trace is only opened for comparison.
+This is a mixed reference. Mistral's original serving process, packed
+FlashInfer expert kernel and distributed reductions are absent. A
+matching greedy result would not suffice to qualify either implementation.
+
+Use the same pinned checkpoint, Linux RTX environment, isolated caches,
+permissions, reservation locks, idle checks and teardown as above. The
+reviewed NVIDIA NeMo methods supply the decoder loop and layer composition.
+The Mistral source directory must contain the original files listed in
+the router, FLA, sparse and MXFP8 tests. The bindings import those tests'
+digest-checked loaders. They add no runtime dependencies. External source
+remains outside the tree.
+
+```sh
+export TRITON_CACHE_DIR="$PWD/.triton" CUDA_CACHE_PATH="$PWD/.cuda"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_nemo_text.py "$ROOT" "$SHORTCUT" allops \
+    --device --scaled --causal --fixed --fp32-conv --rounded-read \
+    --mistral "$MISTRAL_OPS" --w4a8 --fla --sparse --wide
+python3 -B test/nano_nemo_compare.py "$ORDERED" allops >ordered-vs-allops.json
+```
+
+The comparison fails on any changed block output, ordered route or
+logit. The table shows cumulative additions to the fixed, scaled
+NeMo reference with both rounding switches. Use a fresh private output
+directory each time. Every row passed the independent fifth-input
+perturbation and exact repeat. Every comparison against the native
+ordered capture failed. KL is from ordered to the reference.
+
+| Revision | Added switch | Greedy IDs | Changed groups / substitutions | Fifth margin | Fifth KL | Top ten overlap |
+|---|---|---|---|---:|---:|---:|
+|d9b4e8d|--mistral|1468 1032 1032 1010 3704|93 / 251|0.569418|0.203673|3|
+|d9b4e8d|--w4a8|1035 2142 1032 1010 3704|89 / 230|0.603473|0.151937|6|
+|d98d8a7|--fla|1468 1010 1032 1266 3704|91 / 226|0.145254|0.187395|4|
+|b6a53f8|--sparse|1468 1010 1032 1266 3704|97 / 243|0.249084|0.196388|5|
+|6da0539|--wide|1468 1104 1032 1266 1050|88 / 242|0.119318|0.185627|6|
+
+* The first row uses the actual Mistral score-space router and
+  dense/shared clamped-square kernels. The next adds Torch MXFP8
+  quantization from the pinned fork at both expert projections.
+  Torch uses FP32 products on decoded weights, FP32 tanh and square,
+  a weighted W2 before BF16 conversion and deterministic BF16 sums
+  in selected order. No claim of atomic ordering or FlashInfer
+  equivalence follows.
+* FLA uses the pinned decay function, three updates per token,
+  FP32 state, and Mistral gated RMS. Only the last update supplies
+  a readout. Each mixer starts with a fresh state. The unused slot
+  and state finiteness are checked.
+* Sparse uses independently projected and quantized index vectors,
+  Torch score ordering with stable ties and the Mistral FP8 final
+  attention kernel. All visible rows fit the top-k limit. It does
+  not exercise the official long-context indexer or split reduction.
+* Wide calls the pinned Triton residual kernel through NeMo's region
+  interface. It combines the BF16 routed and shared updates in FP32
+  before the write. Independent reads use separate launches. PDL,
+  fused read quantization and compiler FP fusion are disabled.
+  Input and output GEMMs still use Torch. The first changed expert
+  set against ordered is at (0, 30), replacing 65 with 177.
+
+On SM120a, allops logits have SHA-256
+`c010954441e790f4b73a45c1bcfc0e3dea94dd6fd3e057d12d7cac82cf2bacee`.
+Changing only the last ID changed 262144 logits, 368086 residual
+entries and 272 expert slots at that position. None changed earlier.
+
+### Joint native diagnostic against the mixed reference
+
+At 057e660 the private `nano-matched-lane-check` target links the
+existing split inverse, packed residual, scaled projection, BF16
+attention probability and matched expert controls together. “Matched”
+identifies the intended operator choices. GEMM reductions and other
+arithmetic can still differ. Run under the same reservation as above.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 NANO_CHECKPOINT="$ROOT" \
+    NANO_FIVE=1 NANO_PRIVATE_TRACE=./device.bin nano-matched-lane-check
+python3 -B test/nano_nemo_compare.py device.bin allops >joint-vs-allops.json
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_mistral_first.py "$ROOT" "$SHORTCUT" "$MISTRAL_OPS" \
+    allops/blocks.f32 device.bin
+```
+
+The native run passed cancellation, retry, context bound, reset and
+exact prefill/decode checks. Workspace was 254934288 bytes and history
+63410176 bytes. Trace SHA-256 was
+`b2f18caf8e75b6dbacbc72b88fbf89fbfbf206a7ebcdede6baff71ccd74ada19`.
+Both comparison commands failed their equality checks. Of 140 route
+groups 91 differed in membership, with 236 substitutions and 731/1400
+changed ordered slots. The first substitution at position 0, sublayer
+16 replaced 215 with 161. Across 200 block outputs 1680354 entries
+differed. KL below is native joint to mixed.
+
+| Position | Native | Mixed | KL | Top ten overlap |
+|---:|---:|---:|---:|---:|
+|0|1468|1468|0.00020784|10|
+|1|1010|1104|0.30198515|8|
+|2|1032|1032|0.00950721|10|
+|3|1010|1266|0.62554203|6|
+|4|1097|1050|0.16942419|6|
+
+Fifth logit absolute error peaked at 2.685145 with mean 0.361292.
+Margins were 0.090417 and 0.119318 respectively.
+
+| Rank | Native ID | Logit | Mixed ID | Logit |
+|---:|---:|---:|---:|---:|
+|1|1097|8.234157|1050|8.408955|
+|2|1050|8.143740|3704|8.289637|
+|3|35909|8.016895|1266|8.215446|
+|4|2104|7.972053|1049|8.157270|
+|5|3980|7.953362|1115|7.996480|
+|6|21424|7.903693|1097|7.858232|
+|7|1049|7.760561|2104|7.744487|
+|8|1096|7.741595|1065|7.607365|
+|9|1065|7.722718|1010|7.599911|
+|10|1115|7.711182|1110|7.558115|
+
+The observer at 8932137 reproduced the uninstrumented first block
+exactly. All five normalized inputs matched native. Of 84480 Q/K/V
+values 120 differed, including 23 at position zero. The first was Q
+channel 468. Native gave 0.01904296875 and Torch 0.0189208984375.
+Using separate checkpoint rows in Q, K, V order and sequential
+FP32 accumulation reproduced all native projections. For disputed
+rows the probe sums integer products in units of 2^-266 and rounds
+once to BF16 with ties to even. The first dot was approximately
+0.01898200815776363, nearest to the native value. Native was nearest
+on 116 disputed rows, Torch on two and neither on two. This isolates
+a reduction precision difference before expert selection. It does
+not establish which accumulation the serving implementation uses.
+
+Across five positions the first block had 86 convolution, 92 gated,
+699 output projection, 238 normalized feed, 3932 activation and
+5665 residual differences. These counts include propagated errors.
+
+Two counterfactuals use the full mixed command above with fresh
+output directories and one additional switch each. Neither consumes
+the native trace. At 2b46294 `--intervene-query` recomputed only Q
+channel 468 at position zero from the original row. Replacing
+0.0189208984375 with 0.01904296875 left all 200 block outputs, 1400
+route slots and 1310720 logits identical to allops. The earliest
+visible difference alone is insufficient to explain the disagreement.
+
+At 0187927 `--intervene-qkv` changed just the first packed Q/K/V
+projection to sequential FP32, retaining the gate, beta and decay
+outputs. The 120 changed values altered 99 route groups and 728 slots
+relative to allops, starting with 30 replaced by 287 at (0, 9).
+Greedy IDs became 1468, 1010, 1032, 1010, 1096. Fifth KL from allops
+was 0.15730224 with eight shared top-ten IDs. The fifth top ten were
+1096 (8.124645), 33852 (8.103645), 3704 (7.979458), 1049 (7.949906),
+2104 (7.908319), 1097 (7.799963), 1266 (7.793288), 1115 (7.721754),
+1065 (7.632348) and 1050 (7.618640).
+
+Against native joint the first block now differed at 3, 0, 4, 2 and
+713 coordinates by position. First difference (0, 6189), peak at
+position zero 0.0078125. Across the decoder 90 groups, 172 substitutions
+and 655 slots still differed. The first four predictions matched.
+Fifth KL from joint fell to 0.08402388 with seven shared IDs, but
+1096 won by 0.02099991 over 33852. The first projection is causally
+relevant and insufficient to recover the joint prediction. This
+comparison is separate from the ordered versus wide gate intervention
+at sublayer 38. Neither comparison establishes official serving parity.
+
+Both interventions passed causal prefix and exact repeat checks.
+The final CPU controls at 2713fc9 passed nine binding and eleven trace
+cases, including sentinel sibling outputs and a partial final row tile.
+RTX teardown left no compute processes, 2/26 MiB used and services
+unchanged. No thresholds, production paths or Inkling files changed.
