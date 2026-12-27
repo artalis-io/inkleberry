@@ -7,7 +7,7 @@ import subprocess
 
 import numpy as np
 
-from nano_real import Trace, bf, fp8, inventory, mxfp4, sigmoid
+from nano_real import TURN_TOKENS, Trace, bf, fp8, inventory, mxfp4, sigmoid
 
 
 def reader(root):
@@ -227,12 +227,16 @@ class History(list):
 
 
 def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False,
-        expert_a8=None, carry=False, rms=norm):
+        expert_a8=None, carry=False, rms=norm, turns=False):
     if carry and not wide:
         raise ValueError('carry requires wide arithmetic')
     writer = scalar.writer if scalar and not wide else write
     histories = [History() for _ in pattern]
     tokens = (1, 42, 17, 42, 2047) if five else (1, 42)
+    if turns:
+        if five:
+            raise ValueError('conflicting trace fixtures')
+        tokens = TURN_TOKENS
     for pos, token in enumerate(tokens):
         streams = np.tile(read('tok_embeddings.weight', token), (3, 1))
         for layer, kind in enumerate(pattern):
@@ -315,7 +319,9 @@ if __name__ == '__main__':
                         help='weight FP32 W2 before rounding and add in BF16 selection order')
     parser.add_argument('--free-running', action='store_true',
                         help='propagate reference outputs only, including through all tokens')
-    parser.add_argument('--five', action='store_true', help='exercise four-tap eviction')
+    extent = parser.add_mutually_exclusive_group()
+    extent.add_argument('--turns', action='store_true', help='26-token normalized conversation')
+    extent.add_argument('--five', action='store_true', help='exercise four-tap eviction')
     parser.add_argument('--pairwise-rms', action='store_true',
                         help='adjacent-pair FP32 sum in residual RMS operators')
     args = parser.parse_args()
@@ -338,7 +344,15 @@ if __name__ == '__main__':
         print(label, 'device arithmetic diagnostic only', flush=True)
     weights = reader(args.root)
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
-    command = [args.probe, args.root] + (['--five'] if args.five else [])
-    data = args.trace.read_bytes() if args.trace else subprocess.check_output(command)
-    run(weights, pattern, Trace(data), scalar, args.free_running, args.wide_diagnostic, args.five,
-        args.expert_a8, args.carry_diagnostic, pairwise_norm if args.pairwise_rms else norm)
+    command = [args.probe, args.root] + (['--turns'] if args.turns else ['--five'] if args.five else [])
+
+    def replay(trace):
+        run(weights, pattern, trace, scalar, args.free_running, args.wide_diagnostic, args.five,
+            args.expert_a8, args.carry_diagnostic, pairwise_norm if args.pairwise_rms else norm,
+            args.turns)
+
+    if args.trace:
+        with args.trace.open('rb') as stream:
+            replay(Trace(stream))
+    else:
+        replay(Trace(subprocess.check_output(command)))

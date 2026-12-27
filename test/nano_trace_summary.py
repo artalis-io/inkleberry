@@ -62,6 +62,8 @@ def report(path, positions):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('log', type=Path)
-    parser.add_argument('--five', action='store_true')
+    extent = parser.add_mutually_exclusive_group()
+    extent.add_argument('--turns', action='store_true', help='26-token normalized conversation')
+    extent.add_argument('--five', action='store_true')
     args = parser.parse_args()
-    raise SystemExit(report(args.log, 5 if args.five else 2))
+    raise SystemExit(report(args.log, 26 if args.turns else 5 if args.five else 2))

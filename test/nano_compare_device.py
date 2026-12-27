@@ -72,12 +72,14 @@ if __name__ == '__main__':
     parser.add_argument('params', type=Path)
     parser.add_argument('cpu', type=Path)
     parser.add_argument('device', type=Path)
-    parser.add_argument('--five', action='store_true')
+    extent = parser.add_mutually_exclusive_group()
+    extent.add_argument('--turns', action='store_true', help='26-token normalized conversation')
+    extent.add_argument('--five', action='store_true')
     args = parser.parse_args()
     if args.cpu.samefile(args.device):
         parser.error('expected distinct reference and device files')
     pattern = json.loads(args.params.read_bytes())['hybrid_layer_pattern']
     if pattern != PATTERN:
         parser.error('unexpected topology')
-    compare(pattern, Trace(args.cpu.read_bytes()), Trace(args.device.read_bytes()),
-            5 if args.five else 2)
+    with args.cpu.open('rb') as cpu, args.device.open('rb') as device:
+        compare(pattern, Trace(cpu), Trace(device), 26 if args.turns else 5 if args.five else 2)

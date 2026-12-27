@@ -13,6 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'))
 from mistral_inventory import inventory
 
 
+# Low-effort conversation verified separately against the Tekken adapter.
+TURN_TOKENS = (1, 17, 25415, 18, 36, 3745, 69242, 1322, 7435, 1719, 1449, 1557, 1418,
+               2358, 23665, 37, 3, 1091, 213975, 1093, 4, 25415, 2, 3, 25415, 4)
+
+
 def bf(x):
     # Round independently by scaling to the local BF16 spacing.
     x = np.asarray(x, dtype=np.float32).astype(np.float64)
@@ -55,7 +60,9 @@ def mxfp4(read, name):
 
 class Trace:
     def __init__(self, data):
-        self.stream = io.BytesIO(data)
+        # File-backed comparisons borrow an open binary reader for the
+        # duration of the check. Byte captures retain the old in-memory path.
+        self.stream = data if isinstance(data, io.BufferedReader) else io.BytesIO(data)
         self.results = {}
 
     def take(self, *shape, dtype='=f4'):
