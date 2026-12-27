@@ -1337,11 +1337,11 @@ nano-launch-check: $(BUILD_DIR)/nano-launch$(EXE)
 $(BUILD_DIR)/nano-launch$(EXE): test/nano_launch.c src/engine/nemochonk/sparse_step.c src/engine/nemochonk/sparse_step.h src/engine/ordered/sparse.h src/core/ordered/sparse_types.h src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_step.h src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h $(NANO_HISTORY) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< src/engine/nemochonk/sparse_step.c src/engine/nemochonk/gdp_step.c $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
-$(BUILD_DIR)/checked-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/checked-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-residual.o,$(@F)),-DIFN_RESIDUAL_WIDE_CONTROL) -Iinclude -c $< -o $@
 
-$(BUILD_DIR)/checked-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp $(BUILD_DIR)/config
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/wide-scaled.o $(BUILD_DIR)/checked-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-scaled.o,$(@F)),-DIFN_SCALED_WIDE_CONTROL) -Iinclude -c $< -o $@
 
 NANO_DEVICE_ATTENTION = src/engine/nemochonk/history.c src/engine/nemochonk/attention_step.c src/engine/nemochonk/sparse_step.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c
 NANO_ATTENTION_OBJECTS = $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(BUILD_DIR)/checked-scaled.o $(BUILD_DIR)/checked-sparse.o
@@ -1378,7 +1378,7 @@ nano-device-executor-check: $(BUILD_DIR)/nano-device-executor
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
 
 # Independent diagnostic image. The ordinary lane always uses the original objects.
-NANO_WIDE_OBJECTS = $(filter-out $(BUILD_DIR)/checked-ordered.o,$(NANO_FORWARD_OBJECTS)) $(BUILD_DIR)/wide-gdp.o
+NANO_WIDE_OBJECTS = $(BUILD_DIR)/checked-sparse.o $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/wide-scaled.o
 $(BUILD_DIR)/nano-wide-lane: test/nano_device_lane.c $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WIDE_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_WIDE_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-wide-lane-check

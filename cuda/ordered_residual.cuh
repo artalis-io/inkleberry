@@ -79,6 +79,13 @@ static __global__ void ifn_normalize_row(const float *x, const uint16_t *gain, c
             ifn_row_round((x[i] - mean) * inv * ifn_row_weight(gain[i]) + ifn_row_weight(bias[i]));
 }
 
+#ifdef IFN_RESIDUAL_WIDE_CONTROL
+static __device__ double ifn_row_wide_sigmoid(double x) {
+    double e = exp(-fabs(x));
+    return (x < 0 ? e : 1.0) / (1 + e);
+}
+#endif
+
 static __global__ void ifn_write_rows(const float *rows, const float *update, const float *extra,
                                       const uint16_t *write, const uint16_t *retention,
                                       unsigned width, unsigned streams, float *out) {
@@ -87,8 +94,13 @@ static __global__ void ifn_write_rows(const float *rows, const float *update, co
         return;
     float y = update[i] + (extra ? extra[i] : 0);
     for (unsigned j = 0; j < streams; j++) {
+#ifdef IFN_RESIDUAL_WIDE_CONTROL
+        float keep = (float)(1 - 0.1 * ifn_row_wide_sigmoid(-ifn_row_weight(retention[j])));
+        float gain = (float)(2 * ifn_row_wide_sigmoid(ifn_row_weight(write[j])));
+#else
         float keep = __fmaf_rn(-0.1f, ifn_row_sigmoid(-ifn_row_weight(retention[j])), 1.0f);
         float gain = 2 * ifn_row_sigmoid(ifn_row_weight(write[j]));
+#endif
         size_t k = (size_t)j * width + i;
         out[k] = ifn_row_round(__fmaf_rn(gain, y, rows[k] * keep));
     }

@@ -62,8 +62,15 @@ static __global__ void ifn_curve_square(float *x, unsigned width, const float *c
         x[i] = __uint_as_float(0x7fc00000u);
         return;
     }
+#ifdef IFN_SCALED_WIDE_CONTROL
+    // Isolate intermediate rounding before the final BF16 boundary.
+    (void)curve;
+    double y = fmax(0., 16. * tanh((double)x[i] / 16.));
+    x[i] = __bfloat162float(__float2bfloat16_rn((float)(y * y)));
+#else
     float y = (bits >> 31) ? 0.0f : curve[bits >> 16];
     x[i] = __bfloat162float(__float2bfloat16_rn(y * y));
+#endif
 }
 } // namespace ifn_cuda
 #endif
