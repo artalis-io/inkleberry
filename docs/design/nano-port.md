@@ -918,3 +918,33 @@ and reached 0.0581803 at position one. At position four KL was
 0.137882 and eight top-ten IDs overlapped with none at the same rank.
 The tool rejected the first greedy split there as expected. Independent
 Mistral logits remain pending.
+
+### GDP rounding and decision changes
+
+At 264a66a the CPU-only decimal check verified all 60861 tensor
+entries against the pinned checkpoint on core-1. Reproduce the
+single-row investigation with
+
+```sh
+python3 -B test/nano_trace_controls.py
+python3 -B test/nano_state_rounding.py "$CHECKPOINT" "$WIDE_FIVE_TRACE" 3 41 127037
+```
+
+All five controls passed. Holding the captured prior FP32 bank,
+convolution and block input fixed, the decimal recurrence reproduced
+all 128 stored entries in the disputed GPU row. Both 60 and 100
+decimal digits selected the same FP32 neighbors. Entry 127037 was
+only 4.91873e-7 FP32 ulps from a rounding midpoint. This supports
+the GPU rounding for that row. It does not erase the binary64
+affine replay mismatch or qualify the complete recurrence.
+
+Comparing the saved ordered and wide GPU traces by position,
+expert membership changed in 2, 7, 6, 19 and 8 of 28 routed
+groups respectively. Including order changes gives 3, 11, 13, 19
+and 23 groups. At position zero the first unequal GDP gated output
+was at sublayer 4, the first unequal mixer update at 34 and the
+first unequal residual streams at 38. At sublayer 50 expert 130
+replaced 194 in the wide selection. All eight differing sparse slots
+were permutations in four attention calls. These short inputs never
+reach pruning. They give no evidence of agreement at the selection
+threshold.
