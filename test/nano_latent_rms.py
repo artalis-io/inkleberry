@@ -23,7 +23,7 @@ def decimal_rms(row, gain, precision):
                          for x, w in zip(row, gain, strict=True)])
 
 
-def compare(read, data):
+def compare(read, data, pairwise):
     counts = np.zeros(4, dtype=int)
     rows = 0
     for p, layer in data:
@@ -36,7 +36,8 @@ def compare(read, data):
         mixed = mixed_norm(gpu(gain))(gpu(batch)[None])[0].float().cpu().numpy()
         for pos, x in enumerate(batch):
             recorded = data[pos, layer]['norm']
-            np.testing.assert_array_equal(norm(x, gain), recorded)
+            replay = pairwise_norm if pairwise else norm
+            np.testing.assert_array_equal(replay(x, gain), recorded)
             other = mixed[pos]
             expected = decimal_rms(x, gain, 100)
             np.testing.assert_array_equal(decimal_rms(x, gain, 60), expected)
@@ -55,6 +56,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('trace', type=Path)
+    parser.add_argument('--pairwise', action='store_true', help='require native pairwise RMS replay')
     args = parser.parse_args()
     uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
@@ -62,4 +64,4 @@ if __name__ == '__main__':
     with torch.inference_mode():
         blocks, digest = capture(args.trace)
         print('trace', digest, flush=True)
-        compare(reader(args.checkpoint), blocks)
+        compare(reader(args.checkpoint), blocks, args.pairwise)

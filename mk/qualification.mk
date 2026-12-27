@@ -1337,8 +1337,8 @@ nano-launch-check: $(BUILD_DIR)/nano-launch$(EXE)
 $(BUILD_DIR)/nano-launch$(EXE): test/nano_launch.c src/engine/nemochonk/sparse_step.c src/engine/nemochonk/sparse_step.h src/engine/ordered/sparse.h src/core/ordered/sparse_types.h src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_step.h src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h $(NANO_HISTORY) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< src/engine/nemochonk/sparse_step.c src/engine/nemochonk/gdp_step.c $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
-$(BUILD_DIR)/packed-residual.o $(BUILD_DIR)/tree-residual.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/checked-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-residual.o,$(@F)),-DIFN_RESIDUAL_WIDE_CONTROL) $(if $(filter tree-residual.o,$(@F)),-DIFN_RMS_PAIRWISE_CONTROL) $(if $(filter packed-residual.o,$(@F)),-DIFN_RESIDUAL_PACKED_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/paired-residual.o $(BUILD_DIR)/packed-residual.o $(BUILD_DIR)/tree-residual.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/checked-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-residual.o,$(@F)),-DIFN_RESIDUAL_WIDE_CONTROL) $(if $(filter tree-residual.o paired-residual.o,$(@F)),-DIFN_RMS_PAIRWISE_CONTROL) $(if $(filter packed-residual.o paired-residual.o,$(@F)),-DIFN_RESIDUAL_PACKED_CONTROL) -Iinclude -c $< -o $@
 
 $(BUILD_DIR)/wide-scaled.o $(BUILD_DIR)/checked-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-scaled.o,$(@F)),-DIFN_SCALED_WIDE_CONTROL) -Iinclude -c $< -o $@
@@ -1469,6 +1469,14 @@ $(BUILD_DIR)/nano-matched-lane: test/nano_device_lane.c test/nano_trace_input.h 
 	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_MATCHED_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-matched-lane-check
 nano-matched-lane-check: $(BUILD_DIR)/nano-matched-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Retain the packed wide read and use the existing pairwise fallback for short rows.
+NANO_LATENT_OBJECTS = $(subst packed-residual.o,paired-residual.o,$(NANO_MATCHED_OBJECTS))
+$(BUILD_DIR)/nano-latent-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_LATENT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_LATENT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-latent-lane-check
+nano-latent-lane-check: $(BUILD_DIR)/nano-latent-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
 
 # Paired with nano-matched-lane. Only the two expert activation conversions change.
