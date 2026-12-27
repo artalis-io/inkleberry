@@ -100,10 +100,15 @@ def experts(ref, get, routes, fixed):
             return ref.aggregate(out)
         return out.float().sum(1).to(x.dtype)
 
+    def project(x):
+        up = F.linear(x, get('routed_expert_up_proj.weight'))
+        # Mistral combines the two BF16 updates in FP32 before writing.
+        return up.float() if hasattr(ref, 'regions') else up
+
     return bind(ref, 'MoE', dim=3072, gate=gate, cp_mesh=None, experts=apply,
                 fc1_latent_proj=partial(F.linear, weight=get('routed_expert_down_proj.weight')),
                 fc2_norm=norm(get('routed_expert_norm.weight')),
-                fc2_latent_proj=partial(F.linear, weight=get('routed_expert_up_proj.weight')))
+                fc2_latent_proj=project)
 
 
 def block(ref, read, i, streams, scaled, routes, fixed):
@@ -133,7 +138,7 @@ def block(ref, read, i, streams, scaled, routes, fixed):
 
     kind = PATTERN[i]
     if kind == '-':
-        return bind(ref, 'Block', regions=None, input_layernorm=norm(get('ffn_norm.weight')),
+        return bind(ref, 'Block', regions=getattr(ref, 'regions', None), input_layernorm=norm(get('ffn_norm.weight')),
                     residual_connection=connection('ffn'), mlp=mlp('ffn.ffn.'))(streams)
     if kind == '*' and hasattr(ref, 'sparse'):
         def mix(x, mask, rows):
@@ -144,11 +149,11 @@ def block(ref, read, i, streams, scaled, routes, fixed):
         mix = attention(ref, linear) if kind == '*' else mixer(ref, get)
     incoming = norm(get('attention_norm.weight'))
     if PATTERN[i+1] != 'E':
-        return bind(ref, 'Block', regions=None, input_layernorm=incoming, mlp=None,
+        return bind(ref, 'Block', regions=getattr(ref, 'regions', None), input_layernorm=incoming, mlp=None,
                     residual_connection=connection('attention'), is_mixer=True, mixer=mix)(streams)
     moe = experts(ref, get, routes, fixed)
     moe.shared_experts = mlp('shared_experts.')
-    return bind(ref, 'ShortcutMoEBlock', regions=None, input_layernorm=incoming,
+    return bind(ref, 'ShortcutMoEBlock', regions=getattr(ref, 'regions', None), input_layernorm=incoming,
                 is_attention=kind == '*', mixer=mix, self_attn=mix, moe=moe,
                 shortcut_input_layernorm=norm(get('shortcut_moe_pre_norm.weight')),
                 shortcut_read=bind(ref, 'WideResidualRead', logit=get('shortcut_moe_reader.read_logit')),
@@ -172,7 +177,7 @@ def decode(ref, read, tokens, scaled=False, fixed=False):
 
     embedding = read('tok_embeddings.weight')
     model = bind(ref, 'TextModel', layers={i: partial(step, i) for i, c in enumerate(PATTERN)
-                                           if c != 'E'}, regions=None,
+                                           if c != 'E'}, regions=getattr(ref, 'regions', None),
                  config=SimpleNamespace(residual_in_fp32=False, wide_residual_num_streams=3),
                  embed_tokens=partial(F.embedding, weight=embedding),
                  residual_readout=bind(ref, 'WideResidualRead',
@@ -199,10 +204,11 @@ if __name__ == '__main__':
     parser.add_argument('--w4a8', action='store_true', help='Torch routed W4A8 diagnostic')
     parser.add_argument('--fla', action='store_true', help='Mistral fallback recurrence and gate')
     parser.add_argument('--sparse', action='store_true', help='FP8 cache and Triton sparse MQA')
+    parser.add_argument('--wide', action='store_true', help='Mistral residual reads and writes')
     args = parser.parse_args()
     if args.mistral and not (args.device and args.scaled and args.fixed and args.causal):
         parser.error('Mistral operators require --device --scaled --fixed --causal')
-    if (args.w4a8 or args.fla or args.sparse) and not args.mistral:
+    if (args.w4a8 or args.fla or args.sparse or args.wide) and not args.mistral:
         parser.error('Mistral operator flags require --mistral')
     if args.device:
         uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
@@ -218,7 +224,7 @@ if __name__ == '__main__':
         ref = methods(args.source, args.rounded_read, args.fp32_conv)
         if args.mistral:
             from nano_mistral_boundaries import bind_ops
-            bind_ops(ref, args.mistral, args.w4a8)
+            bind_ops(ref, args.mistral, args.w4a8, args.wide)
             if args.fla:
                 from nano_mistral_boundaries import bind_gdp
                 bind_gdp(ref, args.mistral)

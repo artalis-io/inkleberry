@@ -30,7 +30,7 @@ def aggregate(out):
     return total
 
 
-def bind_ops(ref, directory, w4a8):
+def bind_ops(ref, directory, w4a8, wide):
     ops = nano_mistral_ops.load(directory)
 
     def route(logits, bias):
@@ -45,6 +45,8 @@ def bind_ops(ref, directory, w4a8):
             x, out, n, 16., 1/16., BLOCK_SIZE=1024, launch_pdl=False, num_warps=4)
         return out
 
+    if wide:
+        ref.regions = WideRegions(ops)
     ref.route = route
     ref.dense_activation = activate
     if w4a8:
@@ -134,3 +136,48 @@ def bind_attention(ref, directory):
         return linear('attention.wo')(torch.stack(values)[None])
 
     ref.sparse = sparse
+
+
+class WideRegions:
+    """Supply NeMo's stream region interface using reviewed Mistral Triton."""
+
+    def __init__(self, ops):
+        self.kernel = ops['_fused_wide_read_rms_norm_kernel']
+
+    def launch(self, streams, read, gain, update=None, write=None, retention=None):
+        n = streams.shape[1]
+        if streams.shape != (1, n, 9216) or not streams.is_contiguous():
+            raise ValueError('invalid wide streams')
+        dst = torch.empty_like(streams)
+        out = streams.new_empty((1, n, 3072))
+        store = update is not None
+        if store:
+            if update.shape != out.shape or not update.is_contiguous():
+                raise ValueError('invalid wide update')
+            write, retention = write.float(), retention.float()
+        else:
+            update, write, retention = out, read, read
+        read = read.float()
+        self.kernel[(n,)](
+            streams, read, gain, out, streams, streams, read, gain, out, streams, streams,
+            update, update, write, retention, dst, n, 9216, 3072, 3072, 3072, 0,
+            1e-5, 1e-5, 0.1, NUM_STREAMS=3, HIDDEN_SIZE=3072, BLOCK_SIZE=4096,
+            STORE_NORMED=True, QUANTIZE=False, READ2=False, STORE_NORMED2=False,
+            QUANTIZE2=False, WRITE=store, EXTRA_UPDATE=False, launch_pdl=False,
+            num_warps=16, enable_fp_fusion=False)
+        return dst, out
+
+    def read_norm(self, streams, read, gain):
+        return self.launch(streams, read, gain)[1]
+
+    def read_pair_norm(self, streams, first, second, first_gain, second_gain):
+        return (self.read_norm(streams, first, first_gain),
+                self.read_norm(streams, second, second_gain))
+
+    def write_read_norm(self, streams, update, write, retention, read, gain):
+        return self.launch(streams, read, gain, update, write, retention)
+
+    def write(self, streams, update, write, retention):
+        # The kernel always computes the next read. Discard it when the
+        # next branch is not yet bound. No uninitialized gain or logit.
+        return self.launch(streams, write, streams.new_ones(3072), update, write, retention)[0]

@@ -22,7 +22,8 @@ SOURCES = {
     'layers': ('88d3939ef35ee2fba6d9b9f3ceecca76eb1279f3145620e255957b1b1ccca2fd',
                'read_streams write_streams Nemotron4WideResidualRead.forward '
                'Nemotron4WideResidualConnection.forward Nemotron4Block.forward '
-               'Nemotron4ShortcutMoEBlock.forward Nemotron4Attention.forward'),
+               'Nemotron4ShortcutMoEBlock.forward Nemotron4ShortcutMoEBlock._forward_regions '
+               'Nemotron4Attention.forward'),
     'gdp': ('f8220455d4584e67e7eafdde797c7e3728ff05ed44ac01cf4848a9bc067922bc',
             'Nemotron4GDPMixer._convolve Nemotron4GDPMixer.forward'),
     'moe': ('fbd6c9955d03d78c078e6bf92c1e8b28ab2e942e8d0303e8c30a936630b0dad1',
@@ -72,7 +73,10 @@ def methods(directory, rounded_read=False, fp32_conv=False):
 
 
 def bind(ref, name, **fields):
-    return partial(getattr(ref, 'Nemotron4'+name+'_forward'), SimpleNamespace(**fields))
+    obj = SimpleNamespace(**fields)
+    if name == 'ShortcutMoEBlock' and obj.regions is not None:
+        obj._forward_regions = partial(ref.Nemotron4ShortcutMoEBlock__forward_regions, obj)
+    return partial(getattr(ref, 'Nemotron4'+name+'_forward'), obj)
 
 
 def mixer(ref, read):
