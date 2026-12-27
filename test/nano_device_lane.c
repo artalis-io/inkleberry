@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-/* Private two-token GPU trace with the same field order as nano_capture.c.
+/* Private GPU trace with the same field order as nano_capture.c.
  * Only run under the reserved-device guard. Never publish trace files. */
 #include "engine/nemochonk/device_lane.h"
 #include "engine/device_cuda.h"
 #include "cuda_abi.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+#include "nano_trace_input.h"
 
 typedef struct {
     FILE *file;
@@ -72,15 +72,16 @@ static bool ifn_cancel(void *ctx) {
 }
 
 static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logits, float *repeat) {
+    size_t count = l->history.plan.capacity;
     unsigned calls = 0;
     if (ifn_nano_device_step(l, 262144, NULL, 0, NULL, NULL, NULL, NULL) != IFN_INVALID_ARGUMENT ||
         ifn_nano_device_step(l, 1, logits, 1, NULL, NULL, NULL, NULL) != IFN_INVALID_ARGUMENT ||
         ifn_nano_device_step(l, 1, NULL, 0, ifn_cancel, &calls, NULL, NULL) != IFN_CANCELLED ||
         l->history.position || l->history.staged_rows)
         return 1;
-    for (unsigned pos = 0; pos < 2; pos++) {
-        ifn_status status =
-            ifn_nano_device_step(l, pos ? 42u : 1u, logits, 262144, NULL, NULL, ifn_capture, t);
+    for (unsigned pos = 0; pos < count; pos++) {
+        ifn_status status = ifn_nano_device_step(l, ifn_trace_tokens[pos], logits, 262144, NULL,
+                                                 NULL, ifn_capture, t);
         if (status || l->history.position != pos + 1 ||
             fwrite(logits, 4, 262144, t->file) != 262144) {
             fprintf(stderr, "GPU step %u status %u at block %zu\n", pos, (unsigned)status,
@@ -93,11 +94,15 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logi
                 best = i;
         printf("position %u greedy %zu blocks %zu\n", pos, best, t->blocks);
     }
-    if (fflush(t->file) || t->blocks != 80 ||
+    if (fflush(t->file) || t->blocks != 40 * count ||
         ifn_nano_device_step(l, 42, NULL, 0, NULL, NULL, NULL, NULL) != IFN_LIMIT ||
-        ifn_nano_history_reset(&l->history) ||
-        ifn_nano_device_step(l, 1, NULL, 0, NULL, NULL, NULL, NULL) ||
-        ifn_nano_device_step(l, 42, repeat, 262144, NULL, NULL, NULL, NULL) ||
+        ifn_nano_history_reset(&l->history))
+        return 1;
+    for (size_t i = 0; i + 1 < count; ++i)
+        if (ifn_nano_device_step(l, ifn_trace_tokens[i], NULL, 0, NULL, NULL, NULL, NULL))
+            return 1;
+    if (ifn_nano_device_step(l, ifn_trace_tokens[count - 1], repeat, 262144, NULL, NULL, NULL,
+                             NULL) ||
         memcmp(logits, repeat, 262144 * sizeof(float)))
         return 1;
     puts("cancel, retry, context bound, reset and prefill/decode exact");
@@ -105,7 +110,8 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, float *logi
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3)
+    size_t count = ifn_trace_length(argc, argv, 3);
+    if (!count)
         return 1;
     ifn_nano_checkpoint owner = {0};
     ifn_nano_text text = {0};
@@ -116,7 +122,7 @@ int main(int argc, char **argv) {
     ifn_capture_target *t = calloc(1, sizeof *t);
     float *output = malloc(2 * 262144 * sizeof(float));
     int failed = !t || !output || !(t->file = fopen(argv[2], "wbx")) ||
-                 ifn_nano_open(argv[1], 2, NULL, &owner) || ifn_nano_bind_text(&owner, &text) ||
+                 ifn_nano_open(argv[1], count, NULL, &owner) || ifn_nano_bind_text(&owner, &text) ||
                  b.enter(b.context, 0, &scope) || b.stream_create(b.context, &s) ||
                  ifn_nano_device_prepare(&lane, &text, &b, s, sizeof(ifn_nano_device_work),
                                          ifn_cuda_memset_async) != IFN_LIMIT ||

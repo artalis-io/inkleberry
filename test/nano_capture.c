@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-/* Private two-token CPU trace. Pipe only to the local qualification harness. */
+/* Private CPU trace. Pipe only to the local qualification harness. */
 #include "cpu/nemochonk/lane.h"
+#include "nano_trace_input.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -48,18 +49,19 @@ static ifn_status ifn_capture(void *context, const ifn_nano_trace *t) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2)
+    size_t count = ifn_trace_length(argc, argv, 2);
+    if (!count)
         return 1;
     ifn_nano_checkpoint owner = {0};
     ifn_nano_lane *lane = NULL;
     float *out = malloc(262144 * sizeof(float));
     if (!out)
         return 1;
-    ifn_status status = ifn_nano_open(argv[1], 2, NULL, &owner);
+    ifn_status status = ifn_nano_open(argv[1], count, NULL, &owner);
     if (!status)
         status = ifn_nano_lane_create(&owner, NULL, &lane);
-    for (size_t t = 0; !status && t < 2; t++) {
-        status = ifn_nano_step(lane, t ? 42u : 1u, out, 262144, NULL, NULL, ifn_capture, &t);
+    for (size_t t = 0; !status && t < count; t++) {
+        status = ifn_nano_step(lane, ifn_trace_tokens[t], out, 262144, NULL, NULL, ifn_capture, &t);
         if (!status && !ifn_put(out, 262144))
             status = IFN_IO;
     }

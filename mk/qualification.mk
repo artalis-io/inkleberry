@@ -1231,7 +1231,7 @@ nano-lane-check: $(BUILD_DIR)/nano-lane$(EXE)
 $(BUILD_DIR)/nano-lane$(EXE): test/nano_lane.c $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_LANE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
-$(BUILD_DIR)/nano-capture$(EXE): test/nano_capture.c $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/nano-capture$(EXE): test/nano_capture.c test/nano_trace_input.h $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_LANE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
 .PHONY: nano-connected-check
@@ -1357,11 +1357,11 @@ NANO_DEVICE_FORWARD = $(NANO_DEVICE_ATTENTION) src/engine/nemochonk/route_step.c
 NANO_FORWARD_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/checked-experts.o
 NANO_DEVICE_LANE = $(NANO_DEVICE_FORWARD) src/engine/nemochonk/device_lane.c
 
-$(BUILD_DIR)/nano-device-lane: test/nano_device_lane.c $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+$(BUILD_DIR)/nano-device-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-device-lane-check
 nano-device-lane-check: $(BUILD_DIR)/nano-device-lane
-	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)"
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
 
 NANO_DEVICE_EXECUTOR = $(sort $(NANO_TEXT) $(NANO_REQUEST) $(NANO_DEVICE_LANE)) src/infer/nemochonk/device_session.c
 NANO_DEVICE_CHAT = $(sort $(NANO_DEVICE_EXECUTOR) $(NANO_ENCODE))
@@ -1379,8 +1379,8 @@ nano-device-executor-check: $(BUILD_DIR)/nano-device-executor
 
 # Independent diagnostic image. The ordinary lane always uses the original objects.
 NANO_WIDE_OBJECTS = $(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/wide-scaled.o
-$(BUILD_DIR)/nano-wide-lane: test/nano_device_lane.c $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WIDE_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+$(BUILD_DIR)/nano-wide-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WIDE_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_WIDE_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-wide-lane-check
 nano-wide-lane-check: $(BUILD_DIR)/nano-wide-lane
-	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)"
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)

@@ -82,6 +82,7 @@ def recurrence(read, check, x, history, scalar, wide=False):
     projected = check('projection', np.concatenate([project(i) for i in 'qkv']))
     taps = np.vstack([weight(i+'_conv1d.weight') for i in 'qkv'])
     history.append(projected)
+    del history[:-4]
     pre = np.sum(np.stack(history, axis=1)*taps[:, -len(history):], axis=1)
     raw = pre*sigmoid(pre)
     if scalar:
@@ -189,10 +190,11 @@ class History(list):
         self.state = np.zeros((24, 64, 128))
 
 
-def run(read, pattern, trace, scalar=None, independent=False, wide=False):
+def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False):
     writer = scalar.writer if scalar and not wide else write
     histories = [History() for _ in pattern]
-    for pos, token in enumerate((1, 42)):
+    tokens = (1, 42, 17, 42, 2047) if five else (1, 42)
+    for pos, token in enumerate(tokens):
         streams = np.tile(read('tok_embeddings.weight', token), (3, 1))
         for layer, kind in enumerate(pattern):
             if kind not in 'M*':
@@ -264,7 +266,8 @@ if __name__ == '__main__':
     profiles.add_argument('--wide-diagnostic', action='store_true',
                           help='exact BF16 and stored FP32 comparison for the separate wide image')
     parser.add_argument('--free-running', action='store_true',
-                        help='propagate reference outputs only, including through both tokens')
+                        help='propagate reference outputs only, including through all tokens')
+    parser.add_argument('--five', action='store_true', help='exercise four-tap eviction')
     args = parser.parse_args()
     if args.free_running and not (args.scalar_diagnostic or args.device_diagnostic or args.wide_diagnostic):
         parser.error('free-running requires the rounded arithmetic profile')
@@ -278,5 +281,6 @@ if __name__ == '__main__':
         print('Wide' if args.wide_diagnostic else 'Ordered', 'device arithmetic diagnostic only', flush=True)
     weights = reader(args.root)
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
-    data = args.trace.read_bytes() if args.trace else subprocess.check_output([args.probe, args.root])
-    run(weights, pattern, Trace(data), scalar, args.free_running, args.wide_diagnostic)
+    command = [args.probe, args.root] + (['--five'] if args.five else [])
+    data = args.trace.read_bytes() if args.trace else subprocess.check_output(command)
+    run(weights, pattern, Trace(data), scalar, args.free_running, args.wide_diagnostic, args.five)

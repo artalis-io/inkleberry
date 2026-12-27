@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare two private two-token captures. No checkpoint data is emitted."""
+"""Compare two private captures. No checkpoint data is emitted."""
 import argparse
 import json
 from pathlib import Path
@@ -39,8 +39,8 @@ def fields(pattern, pos):
     yield 'final', 'logits', 262144
 
 
-def compare(pattern, cpu, device):
-    for pos in range(2):
+def compare(pattern, cpu, device, count_tokens=2):
+    for pos in range(count_tokens):
         for layer, name, count in fields(pattern, pos):
             dtype = '=u4' if name in ('ids', 'selected') else '=f4'
             expected = cpu.take(count, dtype=dtype)
@@ -72,10 +72,12 @@ if __name__ == '__main__':
     parser.add_argument('params', type=Path)
     parser.add_argument('cpu', type=Path)
     parser.add_argument('device', type=Path)
+    parser.add_argument('--five', action='store_true')
     args = parser.parse_args()
     if args.cpu.samefile(args.device):
         parser.error('expected distinct reference and device files')
     pattern = json.loads(args.params.read_bytes())['hybrid_layer_pattern']
     if pattern != PATTERN:
         parser.error('unexpected topology')
-    compare(pattern, Trace(args.cpu.read_bytes()), Trace(args.device.read_bytes()))
+    compare(pattern, Trace(args.cpu.read_bytes()), Trace(args.device.read_bytes()),
+            5 if args.five else 2)
