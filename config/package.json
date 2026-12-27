@@ -360,6 +360,7 @@
     "test/nano_official_controls.py",
     "test/nano_mistral_ops.py",
     "test/nano_activation_effect.py",
+    "test/nano_mistral_gdp.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
