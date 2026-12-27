@@ -96,6 +96,8 @@ static ifn_status ifn_nano_layer(ifn_nano_lane *lane, const ifn_nano_block *b, s
                                 update,
                                 b->mixer == 'M' ? &lane->gdp : NULL,
                                 b->mixer == '*' ? &lane->query : NULL,
+                                b->mixer == 'M' ? lane->history[1 - pos % 2] + (*g - 1) : NULL,
+                                b->mixer == '*' ? lane->cache + (*s - 1) : NULL,
                                 b->ffn ? &lane->feed : NULL,
                                 &lane->streams};
         status = observe(opaque, &trace);

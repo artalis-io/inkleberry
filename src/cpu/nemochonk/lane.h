@@ -14,6 +14,8 @@ typedef struct {
     const float *input, *update;
     const ifn_nano_workspace *gdp;
     const ifn_nano_query *query;
+    const ifn_nano_history *next;
+    const ifn_nano_cache *cache;
     const ifn_nano_feed *feed;
     const ifn_nano_streams *streams;
 } ifn_nano_trace;
