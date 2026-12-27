@@ -878,8 +878,9 @@ inference service remained inactive and metrics remained running.
 MSVC flagged signed/unsigned comparisons in the Nano request and launch
 tests at 0813c9d. Commit 5b76db1 uses the ABI types for expected status
 and finish reason without changing the assertions or warning policy.
-Hosted checks are still required. The HS comparison is deferred until
-access is configured. Both Spark nodes had active vLLM engines.
+Hosted MSVC passed at a48e032. Each new head still requires CI. The HS
+comparison is deferred until access is configured. GB10 qualification
+remains pending.
 
 ### Independent five-position logits
 
@@ -948,3 +949,23 @@ replaced 194 in the wide selection. All eight differing sparse slots
 were permutations in four attention calls. These short inputs never
 reach pruning. They give no evidence of agreement at the selection
 threshold.
+
+### Callback cancellation and session reuse
+
+Before f823c23 a cancelled output callback triggered two resets. The
+Nano generator reset the session before the shared request publisher
+handled cancellation. A counted synthetic session reproduced two resets
+for one token. The Nano adapter now leaves an observed cancellation or
+callback error to the publisher. Normal callback stop still takes the
+success path. The shared lifecycle and both Inkling adapters are unchanged.
+
+At f823c23 the fixture counted one reset each for callback cancellation,
+an invalid callback action and normal stop on the same session. Linux
+Clang ASan/UBSan Nano and ordered shard checks passed. The pinned CPU
+and guarded CUDA 13.5 SM120a executors on core-1 both emitted ID 1468
+for input 1, accepted cancellation from that callback and then passed
+the repeated request trials. The GPU release failure and close retry
+also passed. Device memory returned to 2 and 26 MiB, with no compute
+processes and unchanged inference and metrics service states. This
+covers synchronous callback actions. It does not measure a concurrent
+cancellation arriving during a successful reset.
