@@ -4,6 +4,14 @@
 #include "engine/ordered/experts.h"
 #ifdef IFN_EXPERT_A8_CONTROL
 #include "engine/ordered/scaled.h"
+
+static int ifn_nano_expert_quantize(float *values, size_t count, uint8_t *scales, void *stream) {
+#ifdef IFN_EXPERT_FULL_E8M0_CONTROL
+    return ifn_checked_mxfp8_groups(values, count, scales, count / 32, stream);
+#else
+    return ifn_checked_fp8_groups(values, count, 32, 0, scales, count / 32, stream);
+#endif
+}
 #endif
 
 static ifn_status ifn_nano_expert_product(const ifn_device_backend *b, void *s,
@@ -49,7 +57,7 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
 #ifdef IFN_EXPERT_A8_CONTROL
     /* Keep the pre-conversion projection available to the observer. */
     if (b->copy(b->context, d->rounded_latent, latent, sizeof d->latent, IFN_COPY_D2D, s) ||
-        ifn_checked_fp8_groups(d->rounded_latent, 768, 32, 0, d->activation_scales, 768 / 32, s))
+        ifn_nano_expert_quantize(d->rounded_latent, 768, d->activation_scales, s))
         return IFN_GPU_ERROR;
     latent = d->rounded_latent;
 #endif
@@ -63,8 +71,7 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         if (!status && ifn_checked_capped_square(d->hidden, 4096, 16, s))
             status = IFN_GPU_ERROR;
 #ifdef IFN_EXPERT_A8_CONTROL
-        if (!status &&
-            ifn_checked_fp8_groups(d->hidden, 4096, 32, 0, d->activation_scales, 4096 / 32, s))
+        if (!status && ifn_nano_expert_quantize(d->hidden, 4096, d->activation_scales, s))
             status = IFN_GPU_ERROR;
 #endif
         if (!status)

@@ -1470,3 +1470,10 @@ $(BUILD_DIR)/nano-matched-lane: test/nano_device_lane.c test/nano_trace_input.h 
 .PHONY: nano-matched-lane-check
 nano-matched-lane-check: $(BUILD_DIR)/nano-matched-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Paired with nano-matched-lane. Only the two expert activation conversions change.
+$(BUILD_DIR)/nano-e8m0-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_MATCHED_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -DIFN_EXPERT_FULL_E8M0_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_MATCHED_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-e8m0-lane-check
+nano-e8m0-lane-check: $(BUILD_DIR)/nano-e8m0-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
