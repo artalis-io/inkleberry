@@ -14,6 +14,80 @@ extern "C" {
 #include <cmath>
 #include <vector>
 
+struct ifn_dynamic_case {
+    float x[129 * 128];
+    uint8_t scales[129];
+};
+
+static int ifn_dynamic_trial(const ifn_device_backend &b, void *stream, ifn_dynamic_case *d) {
+    ifn_dynamic_case host = {}, expected = {};
+    for (unsigned width : {32u, 128u}) {
+        for (float floor_amax : {0.0f, 1e-10f}) {
+            for (unsigned i = 0; i < 129; i++) {
+                float *x = host.x + i * width;
+                for (unsigned j = 0; j < width; j++)
+                    x[j] = std::ldexp((j % 2 ? -1.0f : 1.0f) * (float)j, (int)i - 121);
+                if (i < 6) {
+                    const float peaks[] = {0, 0x1p-125f, 448, 448.00003f, 447.99997f, 1};
+                    for (unsigned j = 0; j < width; j++)
+                        x[j] = 0;
+                    x[0] = peaks[i];
+                    if (i == 2) {
+                        x[1] = -0.0f;
+                        x[2] = 0x1p-10f;
+                        x[3] = 3 * 0x1p-10f;
+                        x[4] = -1.0625f;
+                        x[5] = 1.1875f;
+                    }
+                }
+                if (ifn_cpu_dynamic_fp8(x, width, floor_amax, expected.x + i * width,
+                                        expected.scales + i))
+                    return 1;
+            }
+            size_t n = 129 * width;
+            auto run = [&](size_t count) {
+                return ifn_cuda::ifn_ordered_dynamic_fp8(d->x, count, width, floor_amax, d->scales,
+                                                         129, stream);
+            };
+            if (run(n - 1) != cudaErrorInvalidValue ||
+                b.copy(b.context, d, &host, sizeof host, IFN_COPY_H2D, stream) ||
+                run(n) != cudaSuccess ||
+                b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, stream) ||
+                b.sync(b.context, stream) || std::memcmp(host.scales, expected.scales, 129) ||
+                std::memcmp(host.x, expected.x, n * sizeof(float)))
+                return 1;
+            host.x[0] = NAN;
+            host.x[width] = FLT_MAX;
+            if (b.copy(b.context, d, &host, sizeof host, IFN_COPY_H2D, stream) ||
+                run(n) != cudaSuccess ||
+                b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, stream) ||
+                b.sync(b.context, stream) || host.scales[0] != 255 || host.scales[1] != 255 ||
+                !std::isnan(host.x[1]) || !std::isnan(host.x[width + 1]))
+                return 1;
+        }
+    }
+    std::puts("dynamic FP8 groups 32 and 128 bitwise pass");
+    return 0;
+}
+
+static int ifn_dynamic_check() {
+    ifn_device_backend b = ifn_cuda_device_backend();
+    ifn_device_scope scope = {-1, nullptr};
+    void *stream = nullptr, *storage = nullptr;
+    int failed = b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
+                 b.allocate(b.context, &storage, sizeof(ifn_dynamic_case)) ||
+                 ifn_dynamic_trial(b, stream, static_cast<ifn_dynamic_case *>(storage));
+    if (stream && b.sync(b.context, stream))
+        failed = 1;
+    if (storage && b.release(b.context, storage))
+        failed = 1;
+    if (stream && b.stream_destroy(b.context, stream))
+        failed = 1;
+    if (scope.device >= 0 && b.leave(b.context, &scope))
+        failed = 1;
+    return failed;
+}
+
 static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                        const uint8_t *scales = nullptr, bool fp4 = false) {
     float x[4096], actual[257], expected[257];
@@ -21,6 +95,8 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
         return 1;
     for (size_t j = 0; j < cols; j++)
         x[j] = (float)((int)(j % 97) - 48) / 97;
+    float original[4096];
+    std::memcpy(original, x, cols * sizeof(float));
     size_t bytes = rows * cols * 2;
     size_t scale_bytes = rows * cols / 32;
     std::vector<uint8_t> packed, powers;
@@ -67,10 +143,20 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                  b.allocate(b.context, &input, cols * sizeof(float)) ||
                  b.allocate(b.context, &output, rows * sizeof(float)) ||
                  b.copy(b.context, weights, matrix, bytes, IFN_COPY_H2D, stream) ||
-                 b.copy(b.context, input, x, cols * sizeof(float), IFN_COPY_H2D, stream);
+                 b.copy(b.context, input, original, cols * sizeof(float), IFN_COPY_H2D, stream);
     if (!failed && scales)
         failed = b.allocate(b.context, &device_scales, scale_bytes) ||
                  b.copy(b.context, device_scales, scales, scale_bytes, IFN_COPY_H2D, stream);
+    if (!failed && scales && !fp4) {
+        // Device output scratch can hold the temporary per-group scales only
+        // when there is enough space. They expire before projection.
+        failed = rows * sizeof(float) < cols / 32 ||
+                 ifn_cuda::ifn_ordered_dynamic_fp8(static_cast<float *>(input), cols, 32, 0,
+                                                   static_cast<uint8_t *>(output), cols / 32,
+                                                   stream) != cudaSuccess ||
+                 b.copy(b.context, original, input, cols * sizeof(float), IFN_COPY_D2H, stream) ||
+                 b.sync(b.context, stream) || std::memcmp(original, x, cols * sizeof(float));
+    }
     if (!failed) {
         auto launch = [&](size_t n) {
             if (scales)
@@ -118,7 +204,7 @@ int main(int argc, char **argv) {
         matrix[2 * i] = (unsigned char)(i * 13);
         matrix[2 * i + 1] = (unsigned char)(60 + i % 5 + (i % 7 ? 0 : 128));
     }
-    if (ifn_compare(matrix, 257, 33))
+    if (ifn_dynamic_check() || ifn_compare(matrix, 257, 33))
         return 1;
     uint8_t codes[256], powers[16];
     for (unsigned i = 0; i < 256; i++)

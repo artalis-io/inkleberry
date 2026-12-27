@@ -4,9 +4,26 @@
 #define IFN_CHECKED_ORDERED_MX_HPP
 #include "../../cuda/ordered_mx.cuh"
 #include <limits.h>
+#include <float.h>
 
 namespace ifn_cuda {
 enum class ifn_mx_kind { ifn_e2m1, ifn_e4m3fn };
+
+/* In-place dequantized values, one disjoint scale byte per group.
+ * Reject any scale 255 after synchronization. */
+static inline cudaError_t ifn_ordered_dynamic_fp8(float *values, size_t count, unsigned width,
+                                                  float floor_amax, uint8_t *scales, size_t groups,
+                                                  void *stream) {
+    if (!values || !scales || !stream || !groups || groups > INT_MAX ||
+        (width != 32 && width != 128) || count > SIZE_MAX / sizeof(float) || count % width ||
+        count / width != groups || !(floor_amax >= 0 && floor_amax <= FLT_MAX) ||
+        reinterpret_cast<uintptr_t>(values) % alignof(float))
+        return cudaErrorInvalidValue;
+    ifn_dynamic_fp8<<<(unsigned)((groups + 127) / 128), 128, 0,
+                      static_cast<cudaStream_t>(stream)>>>(values, width, floor_amax, scales,
+                                                           groups);
+    return cudaGetLastError();
+}
 
 /* Row-major packed weights and E8M0 scales. Caller supplies already
  * rounded activations, synchronizes, and rejects nonfinite outputs. */

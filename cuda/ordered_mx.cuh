@@ -3,9 +3,47 @@
 #ifndef IFN_ORDERED_MX_CUH
 #define IFN_ORDERED_MX_CUH
 #include <cuda_runtime.h>
+#include <cuda_fp8.h>
 #include <stdint.h>
 
 namespace ifn_cuda {
+/* Ordered activation and cache conversion. One thread owns a group.
+ * E8M0 zero here means an all-zero dynamic group. Code 255 and NaNs
+ * propagate invalid input or reconstruction overflow to the consumer. */
+static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
+                                       uint8_t *scales, size_t groups) {
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= groups)
+        return;
+    float *group = values + i * width;
+    float peak = floor_amax;
+    bool valid = true;
+    for (unsigned j = 0; j < width; ++j) {
+        valid = valid && isfinite(group[j]);
+        peak = fmaxf(peak, fabsf(group[j]));
+    }
+    int e = 0;
+    // 448 = 0.875 * 2^9. Avoid underflow when deciding the scale.
+    float fraction = frexpf(peak, &e);
+    e += fraction > 0.875f ? -8 : -9;
+    bool zero = !peak || e <= -127;
+    if (valid) {
+        for (unsigned j = 0; j < width; ++j) {
+            if (zero)
+                group[j] = 0;
+            else {
+                __nv_fp8_e4m3 code(ldexpf(group[j], -e));
+                group[j] = ldexpf(static_cast<float>(code), e);
+                valid = valid && isfinite(group[j]);
+            }
+        }
+    }
+    if (!valid)
+        for (unsigned j = 0; j < width; ++j)
+            group[j] = __uint_as_float(0x7fc00000u);
+    scales[i] = valid ? (zero ? 0 : (uint8_t)(127 + e)) : 255;
+}
+
 /* One E8M0 scale per 32 consecutive values. Code zero is 2^-127.
  * Reserved encodings must propagate a nonfinite row to the consumer. */
 template <bool ifn_four>
