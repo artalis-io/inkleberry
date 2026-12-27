@@ -11,7 +11,7 @@ import torch
 from nano_mistral_boundaries import bind_ops, bind_gdp
 from nano_nemo_blocks import methods, mixer
 from nano_nemo_probe import native_layout
-from nano_nemo_text import block, checkpoint
+from nano_nemo_text import block, checkpoint, intervene_qkv
 from nano_profile_delta import capture
 from nano_ordered import dot
 from nano_real import bf
@@ -82,6 +82,8 @@ def inspect(read, ref, expected, rows):
     compare('input', x)
     mix = mixer(ref, get)
     obj = mix.args[0]
+    if ref.intervene_qkv:
+        intervene_qkv(obj)
     _, packed, _, _ = obj.in_proj(x).split(obj.widths, -1)
     qkv = native_layout(*packed.split(obj.conv_blocks, -1))
     compare('projected', qkv)
@@ -122,6 +124,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'shortcut', 'mistral', 'blocks', 'trace'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--intervene-qkv', action='store_true',
+                        help='compare the sequential QKV counterfactual and its own saved blocks')
     args = parser.parse_args()
     uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
@@ -132,6 +136,7 @@ if __name__ == '__main__':
     torch.backends.cudnn.deterministic = True
     with torch.inference_mode():
         ref = methods(args.shortcut, True, True)
+        ref.intervene_qkv = args.intervene_qkv
         bind_ops(ref, args.mistral, True, True)
         bind_gdp(ref, args.mistral)
         blocks = np.fromfile(args.blocks, '<f4').reshape(5, 40, 9216)
