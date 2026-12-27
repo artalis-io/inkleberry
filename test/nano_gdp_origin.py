@@ -7,8 +7,13 @@ from pathlib import Path
 import numpy as np
 
 from nano_connected import bf, ordered, reader, sigmoid, write
-from nano_ordered import device_profile, dot
+from nano_ordered import device_profile
 from nano_profile_delta import capture
+
+
+def dot(a, b):
+    # Preserve the intervention dtype through both products and additions.
+    return np.cumsum(a*b, axis=-1, dtype=a.dtype)[..., -1]
 
 
 def origin(read, left, right):
