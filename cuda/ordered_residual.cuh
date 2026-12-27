@@ -48,8 +48,25 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
     __shared__ float inv;
     if (!threadIdx.x) {
         float sum = 0;
+#ifdef IFN_RMS_PAIRWISE_CONTROL
+        // Adjacent-pair FP32 tree. Occupied bins are the set bits of
+        // the prefix length. The checked adapter bounds width by INT_MAX.
+        float bins[32];
+        for (unsigned i = 0; i < width; ++i) {
+            float term = __fmul_rn(x[i], x[i]);
+            unsigned depth = 0;
+            for (unsigned n = i; n & 1u; n >>= 1)
+                term = __fadd_rn(bins[depth++], term);
+            bins[depth] = term;
+        }
+        // Fold the unpaired right suffix from smallest to largest.
+        for (unsigned n = width, depth = 0; n; n >>= 1, ++depth)
+            if (n & 1u)
+                sum = __fadd_rn(bins[depth], sum);
+#else
         for (unsigned i = 0; i < width; i++)
             sum = __fadd_rn(sum, __fmul_rn(x[i], x[i]));
+#endif
         inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
                             : __uint_as_float(0x7fc00000u);
     }
