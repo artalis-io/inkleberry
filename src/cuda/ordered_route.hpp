@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+/* Original checked adapter. Retained bridge unchanged. */
+#ifndef IFN_CHECKED_ORDERED_ROUTE_HPP
+#define IFN_CHECKED_ORDERED_ROUTE_HPP
+#include "../../cuda/ordered_route.cuh"
+#include <float.h>
+
+namespace ifn_cuda {
+/* Disjoint borrowed device spans. Require invalid == 0 after synchronization
+ * before consuming the first k indices and weights. */
+static inline cudaError_t ifn_ordered_route(const float *logits, const float *bias, unsigned n,
+                                            unsigned k, float gain, ifn_route_work *work,
+                                            void *stream) {
+    if (!logits || !bias || !work || !stream || !k || k > n || k > 10 || n > 512 ||
+        !(gain > 0 && gain <= FLT_MAX))
+        return cudaErrorInvalidValue;
+    ifn_sigmoid_topk<<<1, 1, 0, static_cast<cudaStream_t>(stream)>>>(logits, bias, n, k, gain,
+                                                                     work);
+    return cudaGetLastError();
+}
+} // namespace ifn_cuda
+#endif
