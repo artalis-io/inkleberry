@@ -372,6 +372,7 @@
     "test/nano_nemo_blocks.py",
     "test/nano_nemo_text.py",
     "test/nano_nemo_probe.py",
+    "test/nano_nemo_controls.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

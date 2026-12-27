@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Optional CPU-only NeMo binding controls. No model or external code required."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+import torch
+
+from nano_connected import dynamic
+from nano_nemo_blocks import methods, sdpa_inputs
+from nano_nemo_probe import native_layout
+from nano_nemo_text import fp4, fp8
+from nano_real import mxfp4
+
+
+class Controls(unittest.TestCase):
+    def test_householder(self):
+        # Distinguish all three update rows and both ends of the head axis.
+        triples = torch.arange(72).reshape(1, 1, 72)
+        values = triples+100
+        q = torch.tensor([[[999]]])
+        result = native_layout(values, triples, q).flatten()
+        self.assertEqual(result[:7].tolist(), [999, 0, 24, 48, 1, 25, 49])
+        self.assertEqual(result[-3:].tolist(), [123, 147, 171])
+
+    def test_expert(self):
+        data = {'x.weight': np.arange(256, dtype=np.uint8).reshape(4, 64),
+                'x.weight_scale': np.arange(119, 135, dtype=np.uint8).reshape(4, 4)}
+        def get(name):
+            return torch.from_numpy(data[name])
+        expected = mxfp4(data.__getitem__, 'x')
+        actual = fp4(get, 'x').float().numpy()
+        np.testing.assert_array_equal(actual, expected)
+        np.testing.assert_array_equal(np.signbit(actual), np.signbit(expected))
+        data['x.weight_scale'][0, 0] = 255
+        with self.assertRaises(ValueError):
+            fp4(get, 'x')
+
+    def test_fp8(self):
+        x = torch.linspace(-448, 448, 1024).bfloat16().reshape(2, 512)
+        x[0, :32] = 0
+        np.testing.assert_array_equal(fp8(x).float().numpy(), dynamic(x.float().numpy()))
+        with self.assertRaises(ValueError):
+            fp8(x, torch.zeros((2, 16)))
+
+    def test_scope(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path/'gdp.py').write_text('raise RuntimeError()')
+            with self.assertRaisesRegex(ValueError, 'unreviewed'):
+                methods(path)
+        dummy = torch.zeros(1, 2049, 1, 1)
+        with self.assertRaises(ValueError):
+            sdpa_inputs(dummy, dummy, dummy, None, 'sdpa')
+
+
+if __name__ == '__main__':
+    unittest.main()
