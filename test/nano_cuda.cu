@@ -2,35 +2,83 @@
 /* Single-device qualification consumer only. Run under run_cuda_smoke.py. */
 #include "cuda/ordered_bf16.hpp"
 #include "engine/device_cuda.h"
+#include "cuda/ordered_mx.hpp"
 extern "C" {
 #include "cpu/weights.h"
+#include "cpu/mxfp4.h"
+#include "cpu/mxfp8_encode.h"
 #include "model/nemochonk/text.h"
 }
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <vector>
 
-static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols) {
-    float x[3072], actual[257], expected[257];
-    if (!matrix || !rows || rows > 257 || !cols || cols > 3072)
+static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
+                       const uint8_t *scales = nullptr, bool fp4 = false) {
+    float x[4096], actual[257], expected[257];
+    if (!matrix || !rows || rows > 257 || !cols || cols > 4096 || (scales && cols % 32))
         return 1;
     for (size_t j = 0; j < cols; j++)
         x[j] = (float)((int)(j % 97) - 48) / 97;
-    for (size_t i = 0; i < rows; i++)
-        if (ifn_cpu_bf16_dot(matrix + i * cols * 2, cols * 2, x, cols, expected + i))
+    size_t bytes = rows * cols * 2;
+    size_t scale_bytes = rows * cols / 32;
+    std::vector<uint8_t> packed, powers;
+    if (scales && fp4) {
+        bytes = rows * cols / 2;
+        if (ifn_cpu_mxfp4_linear(matrix, bytes, scales, scale_bytes, x, cols, expected, rows))
             return 1;
+    } else if (scales) {
+        bytes = rows * cols;
+        packed.resize(bytes);
+        powers.resize(scale_bytes);
+        for (size_t j = 0; j < cols; j += 32) {
+            uint8_t power;
+            if (ifn_cpu_dynamic_fp8(x + j, 32, 0, x + j, &power))
+                return 1;
+        }
+        for (size_t r = 0; r < rows; r++) {
+            float sum = 0;
+            for (size_t j = 0; j < cols; j += 32) {
+                size_t k = r * cols + j;
+                float decoded[32];
+                if (ifn_cpu_pack_mxfp8(matrix + 2 * k, scales + 4 * (k / 32), packed.data() + k,
+                                       &powers[k / 32]) ||
+                    ifn_cpu_decode_mxfp8(packed.data() + k, powers[k / 32], decoded))
+                    return 1;
+                for (size_t t = 0; t < 32; t++)
+                    sum += decoded[t] * x[j + t];
+            }
+            expected[r] = sum;
+        }
+        matrix = packed.data();
+        scales = powers.data();
+    } else {
+        for (size_t i = 0; i < rows; i++)
+            if (ifn_cpu_bf16_dot(matrix + i * cols * 2, cols * 2, x, cols, expected + i))
+                return 1;
+    }
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
     void *stream = nullptr, *weights = nullptr, *input = nullptr, *output = nullptr;
-    size_t bytes = rows * cols * 2;
+    void *device_scales = nullptr;
     int failed = b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
                  b.allocate(b.context, &weights, bytes) ||
                  b.allocate(b.context, &input, cols * sizeof(float)) ||
                  b.allocate(b.context, &output, rows * sizeof(float)) ||
                  b.copy(b.context, weights, matrix, bytes, IFN_COPY_H2D, stream) ||
                  b.copy(b.context, input, x, cols * sizeof(float), IFN_COPY_H2D, stream);
+    if (!failed && scales)
+        failed = b.allocate(b.context, &device_scales, scale_bytes) ||
+                 b.copy(b.context, device_scales, scales, scale_bytes, IFN_COPY_H2D, stream);
     if (!failed) {
         auto launch = [&](size_t n) {
+            if (scales)
+                return ifn_cuda::ifn_ordered_mx_linear(
+                    fp4 ? ifn_cuda::ifn_mx_kind::ifn_e2m1 : ifn_cuda::ifn_mx_kind::ifn_e4m3fn,
+                    static_cast<uint8_t *>(weights), n, static_cast<uint8_t *>(device_scales),
+                    scale_bytes, static_cast<float *>(input), cols, static_cast<float *>(output),
+                    rows, stream);
             return ifn_cuda::ifn_ordered_linear(weights, n, static_cast<float *>(input), cols,
                                                 static_cast<float *>(output), rows, stream);
         };
@@ -38,6 +86,8 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols) {
                  b.copy(b.context, actual, output, rows * sizeof(float), IFN_COPY_D2H, stream);
     }
     if (stream && b.sync(b.context, stream))
+        failed = 1;
+    if (device_scales && b.release(b.context, device_scales))
         failed = 1;
     if (output && b.release(b.context, output))
         failed = 1;
@@ -57,7 +107,8 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols) {
                          (double)actual[i]);
             return 1;
         }
-    std::printf("ordered BF16 %zu x %zu bitwise pass\n", rows, cols);
+    std::printf("ordered %s %zu x %zu bitwise pass\n", scales ? (fp4 ? "MXFP4" : "MXFP8") : "BF16",
+                rows, cols);
     return 0;
 }
 
@@ -69,6 +120,13 @@ int main(int argc, char **argv) {
     }
     if (ifn_compare(matrix, 257, 33))
         return 1;
+    uint8_t codes[256], powers[16];
+    for (unsigned i = 0; i < 256; i++)
+        codes[i] = (uint8_t)i;
+    for (unsigned i = 0; i < 16; i++)
+        powers[i] = (uint8_t)(i == 0 ? 0 : 120 + i);
+    if (ifn_compare(codes, 8, 64, powers, true))
+        return 1;
     if (argc == 1)
         return 0;
     if (argc != 2)
@@ -79,6 +137,14 @@ int main(int argc, char **argv) {
                  ifn_compare(text.output, 257, 3072) ||
                  ifn_compare(text.blocks[0].gdp.q, 257, 3072) ||
                  ifn_compare(text.blocks[3].router.gate, 257, 3072);
+    ifn_nano_expert e = {};
+    if (!failed)
+        failed =
+            ifn_nano_bind_expert(owner.shards, 4, 5, 0, &e) ||
+            ifn_compare(e.w1.data, 257, 768, e.s1.data, true) ||
+            ifn_compare(e.w2.data, 257, 4096, e.s2.data, true) ||
+            ifn_compare(text.blocks[0].w1.weight, 257, 3072, text.blocks[0].w1.scale) ||
+            ifn_compare(text.blocks[3].sparse.o.weight, 257, 4096, text.blocks[3].sparse.o.scale);
     ifn_nano_close(&owner);
     return failed;
 }

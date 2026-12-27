@@ -279,6 +279,8 @@
     "cuda/ordered_bf16.cuh",
     "src/cuda/ordered_bf16.hpp",
     "test/nano_cuda.cu",
+    "cuda/ordered_mx.cuh",
+    "src/cuda/ordered_mx.hpp",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
