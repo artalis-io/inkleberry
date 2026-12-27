@@ -1237,3 +1237,11 @@ $(BUILD_DIR)/nano-capture$(EXE): test/nano_capture.c $(NANO_LANE) $(NANO_CPU_HEA
 .PHONY: nano-connected-check
 nano-connected-check: $(BUILD_DIR)/nano-capture$(EXE)
 	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $(PYTHON) -B test/nano_connected.py $< "$(NANO_CHECKPOINT)"
+
+NANO_TEKKEN = $(NANO_MODEL) src/model/nemochonk/tekken.c
+.PHONY: nano-tekken-check
+nano-check: nano-tekken-check
+nano-tekken-check: $(BUILD_DIR)/nano-tekken$(EXE)
+	$<
+$(BUILD_DIR)/nano-tekken$(EXE): test/nano_tekken.c $(NANO_TEKKEN) $(NANO_TEXT_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_TEKKEN) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)

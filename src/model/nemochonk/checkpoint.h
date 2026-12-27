@@ -23,4 +23,6 @@ ifn_status ifn_nano_configure(size_t context, size_t batch, ifn_nano_config *out
 ifn_status ifn_nano_open(const char *root, size_t context, const ifn_options *options,
                          ifn_nano_checkpoint *out);
 void ifn_nano_close(ifn_nano_checkpoint *owner);
+/* Verified vocabulary only. Caller supplies resolved options and closes the map. */
+ifn_status ifn_nano_map_tekken(const char *, const ifn_options *, ifn_file_map *);
 #endif

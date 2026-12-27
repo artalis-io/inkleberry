@@ -108,3 +108,19 @@ ifn_status ifn_nano_open(const char *root, size_t context, const ifn_options *op
         *out = candidate;
     return status;
 }
+
+ifn_status ifn_nano_map_tekken(const char *root, const ifn_options *resolved, ifn_file_map *map) {
+    if (!map)
+        return IFN_INVALID_ARGUMENT;
+    *map = (ifn_file_map){0};
+    if (!root || !*root || !resolved)
+        return IFN_INVALID_ARGUMENT;
+    const ifn_nano_pin *pin = ifn_nano_files + 2;
+    ifn_status status = ifn_nano_map(root, pin, resolved, map);
+    if (status)
+        return status;
+    status = ifn_nano_digest(map->data, map->size, pin->digest);
+    if (status)
+        ifn_file_map_close(map);
+    return status;
+}
