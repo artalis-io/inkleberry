@@ -191,11 +191,12 @@ if __name__ == '__main__':
     parser.add_argument('--fp32-conv', action='store_true', help='round after SiLU')
     parser.add_argument('--mistral', type=Path, help='reviewed CUDA router and dense activation')
     parser.add_argument('--w4a8', action='store_true', help='Torch routed W4A8 diagnostic')
+    parser.add_argument('--fla', action='store_true', help='Mistral fallback recurrence and gate')
     args = parser.parse_args()
     if args.mistral and not (args.device and args.scaled and args.fixed and args.causal):
         parser.error('Mistral operators require --device --scaled --fixed --causal')
-    if args.w4a8 and not args.mistral:
-        parser.error('--w4a8 requires --mistral')
+    if (args.w4a8 or args.fla) and not args.mistral:
+        parser.error('--w4a8 and --fla require --mistral')
     if args.device:
         uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
         if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
@@ -211,6 +212,9 @@ if __name__ == '__main__':
         if args.mistral:
             from nano_mistral_boundaries import bind_ops
             bind_ops(ref, args.mistral, args.w4a8)
+            if args.fla:
+                from nano_mistral_boundaries import bind_gdp
+                bind_gdp(ref, args.mistral)
         read = checkpoint(args.root, 'cuda' if args.device else 'cpu')
         args.output.mkdir(mode=0o700)
         results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)

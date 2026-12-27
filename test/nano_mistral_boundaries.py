@@ -51,3 +51,44 @@ def bind_ops(ref, directory, w4a8):
         quantize = nano_mistral_mx.reference(directory/'mxfp8_utils.py')
         ref.expert_term = lambda *args: weighted(quantize, *args)
         ref.aggregate = aggregate
+
+
+def bind_gdp(ref, directory):
+    import nano_mistral_gdp
+    kernels = nano_mistral_gdp.reference(directory)
+    offsets = torch.tensor([0, 3], device='cuda', dtype=torch.int32)
+    slots = torch.ones((1, 3), device='cuda', dtype=torch.int32)
+
+    def recur(query, key, value, decay, beta, segments):
+        if segments is not None or query.shape[0] != 1:
+            raise ValueError('only one unpadded sequence')
+        # NeMo has already placed the updates in token-major groups of three.
+        # Apply decay once and read the state on the last update only.
+        state = torch.zeros((2, 24, 64, 128), device=query.device, dtype=torch.float32)
+        outputs = []
+        for pos in range(query.shape[1]):
+            span = slice(3*pos, 3*pos+3)
+            args = kernels['_expand_householder_updates'](
+                query[:, pos], key[:, span].transpose(1, 2), value[:, span].transpose(1, 2),
+                decay[:, pos], beta[:, span].transpose(1, 2))
+            out, state = kernels['fused_recurrent_gated_delta_rule_fwd'](
+                *(t.contiguous() for t in args), scale=128**-0.5, initial_state=state,
+                cu_seqlens=offsets, ssm_state_indices=slots, use_qk_l2norm_in_kernel=True)
+            outputs.append(out[:, -1])
+        if state[0].count_nonzero().item() or not torch.isfinite(state).all():
+            raise ValueError('invalid GDP state')
+        return torch.stack(outputs, dim=1)
+
+    def gate(vector, z, gain):
+        n = vector.shape[1]
+        normed = torch.empty_like(vector, memory_format=torch.contiguous_format)
+        rms = torch.empty((24, n), device=vector.device, dtype=torch.float32)
+        kernels['layer_norm_fwd_kernel'][(n, 24)](
+            vector.contiguous(), normed, gain, None, z.contiguous(), None, rms,
+            1536, 1536, 1536, 64, n, 64, 1e-5, BLOCK_N=64, ROWS_PER_BLOCK=1,
+            NORM_BEFORE_GATE=False, IS_RMS_NORM=True, ACTIVATION='silu', num_warps=1)
+        return normed
+
+    ref.gdp_gate = gate
+    ref.gdp_recur = recur
+    ref.gdp_decay = kernels['compute_log_decay']

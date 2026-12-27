@@ -99,6 +99,10 @@ def mixer(ref, read):
         in_proj=partial(F.linear, weight=projection), _fp32_params=decay,
         kernel=ref.gated_delta_product_loop, norm=norm,
         out_proj=partial(F.linear, weight=read('attention.wo.weight')))
+    if hasattr(ref, 'gdp_recur'):
+        obj.kernel = ref.gdp_recur
+        obj.norm = partial(ref.gdp_gate, gain=norm.weight)
+        obj._fp32_params = lambda x: ref.gdp_decay(decay.A_log, x, decay.dt_bias, None)
     if ref.fp32_conv:
         # Keep the real NeMo loop and layer forward. Only defer narrowing
         # of the convolution result until after SiLU.
