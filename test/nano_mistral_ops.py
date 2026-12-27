@@ -91,7 +91,33 @@ def compare(read, ops, trace):
             weights, ids = ops['sigmoid_bias_topk'](
                 gpu(x['gate']).reshape(1, 512), param('router_biases'), 10, 3.16, 'score')
             record('ids', host(ids[0]), x['ids'])
-            record('weights', host(weights[0]), x['weights'], 2e-7)
+            if not np.array_equal(host(ids[0]), x['ids']):
+                raise ValueError('cannot compare weights across different ordered expert IDs')
+            official = host(weights[0])
+            record('weights', official, x['weights'], 2e-7)
+            # Keep the selected IDs fixed. Separate normalization order
+            # from sigmoid and division precision on the same ten scores.
+            selected = x['gate'][host(ids[0]).astype(np.int64)].astype(np.float64)
+            exact = 1/(1+np.exp(-selected))
+            reference = 3.16*exact/exact.sum()
+            record('native vs FP64 weights', x['weights'], reference, 2e-7)
+            record('official vs FP64 weights', official, reference, 2e-7)
+            small = np.exp(-abs(selected)).astype(np.float32)
+            scores = np.where(selected < 0, small, np.float32(1))/(1+small)
+            for label, row in [('stable', scores), ('direct', host(torch.sigmoid(gpu(selected))))]:
+                tree = np.pad(row, (0, 6))
+                for width in (8, 4, 2, 1):
+                    tree = tree[:width]+tree[width:]
+                for method, total in [('serial', np.cumsum(row)[-1]), ('tree', tree[0])]:
+                    candidate = np.float32(3.16)*(row/total)
+                    record(label+' '+method, candidate, official, 2e-7)
+                    if label == 'stable' and method == 'serial':
+                        record('weight replay', candidate, x['weights'])
+            if np.any(abs(official.astype(np.float64)-x['weights']) > 2e-7):
+                print('weight boundary', pos, layer,
+                      [(int(x['ids'][i]), float(x['weights'][i]), float(official[i]),
+                        float(reference[i])) for i in np.flatnonzero(
+                            abs(official.astype(np.float64)-x['weights']) > 2e-7)], flush=True)
 
         if layer == 0:
             previous = read('tok_embeddings.weight', (1, 42, 17, 42, 2047)[pos])
