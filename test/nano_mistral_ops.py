@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nano_connected import bf, reader, sigmoid
+from nano_connected import bf, mix, norm, reader
 from nano_profile_delta import capture
 
 
@@ -106,10 +106,27 @@ def compare(read, ops, trace):
                     num_warps=16, enable_fp_fusion=False)
                 actual = host(out)
                 record('read', actual, x['input'])
+                # Change only the order of the FP32 sum, keeping the
+                # captured residuals, BF16 mix, sqrt and products fixed.
+                mixed = mix(host(streams).reshape(3, 3072).astype(np.float64),
+                            host(logit).astype(np.float64))
+                weight = host(gain).astype(np.float64)
+                serial = norm(mixed, weight)
+                record('serial replay', serial, x['input'])
+                squares = np.square(mixed, dtype=np.float32)
+                tree = np.pad(squares, (0, 1024))
+                while tree.size > 1:
+                    tree = tree[::2]+tree[1::2]
+                mean = tree[0]/np.float32(mixed.size)
+                inv = np.float32(1)/np.sqrt(mean+np.float32(1e-5))
+                pairwise = bf((mixed*inv).astype(np.float32)*weight)
+                precise = bf(mixed*weight/np.sqrt(np.mean(mixed**2)+1e-5))
+                record('pairwise vs official', pairwise, actual)
+                record('FP64 vs official', precise, actual)
                 if pos == 0 and layer == 0:
-                    mix = bf(bf(sigmoid(host(logit).astype(np.float64))) @
-                             host(streams).reshape(3, 3072).astype(np.float64))
-                    precise = bf(mix*host(gain)/np.sqrt(np.mean(mix**2)+1e-5))
+                    print('first sums serial, pairwise, FP64', float(np.cumsum(squares)[-1]),
+                          float(tree[0]), float(mixed @ mixed))
+                    print('first read vs pairwise', np.count_nonzero(actual != pairwise))
                     print('first read vs FP64', np.count_nonzero(actual != precise))
                     print('first read vs native', [(int(i), float(actual[i]), float(x['input'][i]))
                                                     for i in np.flatnonzero(actual != x['input'])[:8]])
