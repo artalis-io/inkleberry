@@ -64,7 +64,12 @@ def norm(weight):
 
 def experts(ref, get, routes, fixed):
     def gate(x, valid, mesh):
-        scores = F.linear(x.float(), get('gate.weight').float()).sigmoid()
+        logits = F.linear(x.float(), get('gate.weight').float())
+        if hasattr(ref, 'route'):
+            weights, ids = ref.route(logits, get('router_biases'))
+            routes.append(ids)
+            return weights, ids, None
+        scores = logits.sigmoid()
         ranks = scores+get('router_biases')
         order = ranks.argsort(dim=1, descending=True, stable=True)
         ids = order[:, :10]
@@ -83,10 +88,16 @@ def experts(ref, get, routes, fixed):
             pad = x.shape[0]-token.numel() if fixed else 0
             values = F.pad(x[token], (0, 0, 0, pad))
             probs = F.pad(weights[token, slot, None], (0, 0, 0, pad))
-            up = F.linear(values, fp4(get, stem+'w1'))
-            hidden = ref._routed_clamped_relu2(up, probs, clamp_value=16.)
-            down = F.linear(hidden, fp4(get, stem+'w2'))
+            w1, w2 = fp4(get, stem+'w1'), fp4(get, stem+'w2')
+            if hasattr(ref, 'expert_term'):
+                down = ref.expert_term(values, probs, w1, w2)
+            else:
+                up = F.linear(values, w1)
+                hidden = ref._routed_clamped_relu2(up, probs, clamp_value=16.)
+                down = F.linear(hidden, w2)
             out[token, slot] = down[:token.numel()]
+        if hasattr(ref, 'aggregate'):
+            return ref.aggregate(out)
         return out.float().sum(1).to(x.dtype)
 
     return bind(ref, 'MoE', dim=3072, gate=gate, cp_mesh=None, experts=apply,
@@ -114,6 +125,9 @@ def block(ref, read, i, streams, scaled, routes, fixed):
                     retention_logit=get(base+'writer.discount.retention_logit'))
 
     def mlp(prefix):
+        if hasattr(ref, 'dense_activation'):
+            up, down = linear(prefix+'w1'), linear(prefix+'w2')
+            return lambda x: down(ref.dense_activation(up(x), 16.))
         return bind(ref, 'MLP', up_proj=linear(prefix+'w1'), down_proj=linear(prefix+'w2'),
                     compile_activation=False, clamp_value=16.)
 
@@ -175,7 +189,13 @@ if __name__ == '__main__':
     parser.add_argument('--fixed', action='store_true', help='pad each expert to prompt rows')
     parser.add_argument('--rounded-read', action='store_true', help='BF16 read coefficients')
     parser.add_argument('--fp32-conv', action='store_true', help='round after SiLU')
+    parser.add_argument('--mistral', type=Path, help='reviewed CUDA router and dense activation')
+    parser.add_argument('--w4a8', action='store_true', help='Torch routed W4A8 diagnostic')
     args = parser.parse_args()
+    if args.mistral and not (args.device and args.scaled and args.fixed and args.causal):
+        parser.error('Mistral operators require --device --scaled --fixed --causal')
+    if args.w4a8 and not args.mistral:
+        parser.error('--w4a8 requires --mistral')
     if args.device:
         uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
         if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
@@ -188,6 +208,9 @@ if __name__ == '__main__':
     torch.set_num_threads(4)
     with torch.inference_mode():
         ref = methods(args.source, args.rounded_read, args.fp32_conv)
+        if args.mistral:
+            from nano_mistral_boundaries import bind_ops
+            bind_ops(ref, args.mistral, args.w4a8)
         read = checkpoint(args.root, 'cuda' if args.device else 'cpu')
         args.output.mkdir(mode=0o700)
         results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)

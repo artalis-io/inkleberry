@@ -8,6 +8,7 @@ import numpy as np
 import torch
 
 from nano_connected import dynamic
+from nano_mistral_boundaries import aggregate, weighted
 from nano_nemo_blocks import methods, sdpa_inputs
 from nano_nemo_probe import native_layout
 from nano_nemo_compare import route_deltas
@@ -63,6 +64,22 @@ class Controls(unittest.TestCase):
             data[:-1].tofile(path)
             with self.assertRaises(ValueError):
                 list(route_deltas(path, source))
+
+    def test_expert_weight_boundary(self):
+        def unit(t):
+            return t, torch.full((*t.shape[:-1], 1), 127, dtype=torch.uint8)
+        x = torch.ones(1, 32)
+        # Exact identity quantizer leaves the arithmetic placement observable.
+        gain = torch.tensor([[0.3125]])
+        actual = weighted(unit, x, gain, torch.eye(32), torch.eye(32))
+        expected = (16*torch.tanh(x/16)).square()
+        self.assertTrue(torch.equal(actual, (expected*gain).bfloat16()))
+        self.assertFalse(torch.equal(actual, (expected*gain.square()).bfloat16()))
+        rows = torch.zeros(1, 10, 2, dtype=torch.bfloat16)
+        rows[:, 0] = 1.
+        rows[:, 1:3] = 2.**-8
+        self.assertTrue(torch.equal(aggregate(rows), rows[:, 0]))
+        self.assertFalse(torch.equal(aggregate(rows), rows.float().sum(1).bfloat16()))
 
     def test_scope(self):
         with TemporaryDirectory() as tmp:
