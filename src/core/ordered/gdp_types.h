@@ -14,6 +14,11 @@ typedef struct {
 
 typedef struct {
     float history[3][16896], state[24][64][128];
+#ifdef IFN_GDP_CARRY_CONTROL
+    /* Private comparison only. Keep the FP32 trace above for the same
+     * independent observer, but never feed that trace back to the carry. */
+    double carry[24][64][128];
+#endif
 } ifn_gdp_state;
 
 typedef struct {

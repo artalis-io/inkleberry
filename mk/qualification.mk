@@ -1289,8 +1289,8 @@ nano-session-fixture-check: $(BUILD_DIR)/nano-session-fixture$(EXE) $(BUILD_DIR)
 $(BUILD_DIR)/nano-session-fixture$(EXE): test/nano_executor.c test/nano_request_trial.h test/nano_callback.h $(NANO_EXECUTOR) $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_ADMISSION_ONLY -I$(BUILD_DIR)/nano-fixture-pins $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
-$(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/checked-ordered.o: src/cuda/checked_ordered.cu src/engine/ordered/checked.h src/core/ordered/gdp_types.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(BUILD_DIR)/config
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-gdp.o,$(@F)),-DIFN_GDP_WIDE_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/carry-gdp.o $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/checked-ordered.o: src/cuda/checked_ordered.cu src/engine/ordered/checked.h src/core/ordered/gdp_types.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-gdp.o carry-gdp.o,$(@F)),-DIFN_GDP_WIDE_CONTROL) $(if $(filter carry-gdp.o,$(@F)),-DIFN_GDP_CARRY_CONTROL) -Iinclude -c $< -o $@
 NANO_GDP_CONTROL = src/engine/nemochonk/gdp_step.c src/engine/nemochonk/history.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c $(NANO_BLOCK)
 $(BUILD_DIR)/nano-gdp-cuda.o: test/nano_gdp_cuda.cu src/engine/nemochonk/scaled_step.h src/engine/ordered/scaled.h src/engine/nemochonk/residual_step.h src/engine/ordered/residual.h src/engine/nemochonk/gdp_step.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h cuda/ordered_bf16.cuh src/cuda/ordered_bf16.hpp src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/core/state_layout.h src/cuda_abi.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
@@ -1398,4 +1398,12 @@ $(BUILD_DIR)/nano-a8-f32-lane: test/nano_device_lane.c test/nano_trace_input.h $
 	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_A8_F32_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-a8-f32-lane-check
 nano-a8-f32-lane-check: $(BUILD_DIR)/nano-a8-f32-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Diagnostic carry is private to the C lane and its checked GDP adapter.
+NANO_CARRY_OBJECTS = $(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/carry-gdp.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/wide-scaled.o
+$(BUILD_DIR)/nano-carry-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CARRY_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_CARRY_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-carry-lane-check
+nano-carry-lane-check: $(BUILD_DIR)/nano-carry-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)

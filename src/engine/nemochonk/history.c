@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "history.h"
+#ifdef IFN_GDP_CARRY_CONTROL
+#include "core/ordered/gdp_types.h"
+#endif
 #include "model/nemochonk/checkpoint.h"
 
 ifn_status ifn_nano_plan_history(size_t context, size_t limit, ifn_nano_history_plan *out) {
@@ -16,6 +19,11 @@ ifn_status ifn_nano_plan_history(size_t context, size_t limit, ifn_nano_history_
         return IFN_LIMIT;
     plan.capacity = context;
     plan.stride = bank / 32;
+#ifdef IFN_GDP_CARRY_CONTROL
+    if (plan.stride != offsetof(ifn_gdp_state, carry))
+        return IFN_FORMAT;
+    plan.stride = sizeof(ifn_gdp_state);
+#endif
     for (size_t i = 0; i < 2; i++)
         if (!ifn_state_append(&cursor, 32, plan.stride, plan.bank + i))
             return IFN_LIMIT;

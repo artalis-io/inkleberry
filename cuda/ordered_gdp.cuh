@@ -25,18 +25,30 @@ static __global__ void ifn_gdp_convolve(const ifn_gdp_coefficients *w, const ifn
     unsigned i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i >= 16896)
         return;
+#ifdef IFN_GDP_CARRY_CONTROL
+    double sum = 0;
+    for (unsigned j = 0; j < 3; j++)
+        sum += (double)w->taps[i][j] * current->history[j][i];
+    sum += (double)w->taps[i][3] * x->projected[i];
+    double e = exp(-fabs(sum));
+    result->conv[i] = ifn_gdp_round((float)(sum * ((sum < 0 ? e : 1.) / (1. + e))));
+#else
     float sum = 0;
     for (unsigned j = 0; j < 3; j++)
         sum += w->taps[i][j] * current->history[j][i];
     sum += w->taps[i][3] * x->projected[i];
+    result->conv[i] = ifn_gdp_round(sum * ifn_gdp_sigmoid(sum));
+#endif
     next->history[0][i] = current->history[1][i];
     next->history[1][i] = current->history[2][i];
     next->history[2][i] = x->projected[i];
-    result->conv[i] = ifn_gdp_round(sum * ifn_gdp_sigmoid(sum));
 }
 
-/* Only the diagnostic image widens local arithmetic. Both images store
- * the recurrent state in the original FP32 banks after the three writes. */
+/* Diagnostic images widen local arithmetic. Only the carry control
+ * also preserves the unrounded state between tokens. */
+#if defined(IFN_GDP_CARRY_CONTROL) && !defined(IFN_GDP_WIDE_CONTROL)
+#error "GDP carry diagnostic requires wide arithmetic"
+#endif
 #ifdef IFN_GDP_WIDE_CONTROL
 using ifn_gdp_acc = double;
 #else
@@ -89,6 +101,11 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
         beta[r] = ifn_gdp_gate(x->beta[group]);
     }
     __syncthreads();
+#ifdef IFN_GDP_CARRY_CONTROL
+    double *row = next->carry[h][r];
+    for (unsigned i = 0; i < 128; i++)
+        row[i] = decay * current->carry[h][r][i];
+#else
 #ifdef IFN_GDP_WIDE_CONTROL
     double row[128];
 #else
@@ -96,6 +113,7 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
 #endif
     for (unsigned i = 0; i < 128; i++)
         row[i] = decay * current->state[h][r][i];
+#endif
     for (unsigned j = 0; j < 3; j++) {
         float target = result->conv[12288 + (3 * h + j) * 64 + r];
         ifn_gdp_acc diff = beta[j] * (target - ifn_gdp_dot(row, k[j]));
