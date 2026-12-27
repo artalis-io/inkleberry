@@ -13,7 +13,7 @@ from nano_nemo_blocks import methods, mixer
 from nano_nemo_probe import native_layout
 from nano_nemo_text import block, checkpoint, fp8, intervene_qkv
 from nano_profile_delta import capture
-from nano_ordered import dot
+from nano_ordered import dot, ordered_read
 from nano_real import bf
 
 
@@ -52,6 +52,44 @@ def adjudicate(get, x, packed, rows):
     print('nearest on disputed rows', counts, flush=True)
 
 
+def gate_inputs(obj, get, rows):
+    from nano_mistral_gdp import gate_steps
+
+    normalize = obj.norm
+    weights = get('attention.wo_gate.weight').float().cpu().numpy()
+    gain = get('attention.o_norm.weight').float().cpu().numpy()
+    native = [rows[pos, 0] for pos in range(5)]
+    reads = np.stack([ordered_read(row) for row in native])
+    gates = np.stack([bf(dot(weights, row['input'])) for row in native])
+    target = np.stack([row['gated'] for row in native])
+
+    def observe(vector, z):
+        fixed_read = torch.from_numpy(reads)[None].to(vector)
+        fixed_gate = torch.from_numpy(gates)[None].to(z)
+        for pos, row in enumerate(native):
+            # Validate the reconstruction against the joint rsqrt image.
+            serial = gate_steps(reads[pos], fixed_gate[0, pos], gain)[1]
+            np.testing.assert_array_equal(serial, row['gated'])
+
+        def report(name, actual, expected):
+            data = actual[0].float().cpu().numpy()
+            if data.shape != expected.shape or not np.isfinite(data).all():
+                raise ValueError(name)
+            different = data != expected
+            print(name, different.sum(axis=1).tolist(), 'first head position 1',
+                  np.flatnonzero(different[1, :64]).tolist(), 'channel 50',
+                  float(data[1, 50]), float(expected[1, 50]), flush=True)
+
+        report('readout', vector, reads)
+        report('gate projection', z, gates)
+        report('fix readout', normalize(fixed_read, z), target)
+        report('fix projection', normalize(vector, fixed_gate), target)
+        report('fix both', normalize(fixed_read, fixed_gate), target)
+        return normalize(vector, z)
+
+    obj.norm = observe
+
+
 def inspect(read, ref, expected, rows):
     def get(name):
         return read('layers.0.'+name)
@@ -84,6 +122,7 @@ def inspect(read, ref, expected, rows):
     obj = mix.args[0]
     if ref.intervene_qkv:
         intervene_qkv(obj)
+        gate_inputs(obj, get, rows)
     _, packed, _, _ = obj.in_proj(x).split(obj.widths, -1)
     qkv = native_layout(*packed.split(obj.conv_blocks, -1))
     compare('projected', qkv)
@@ -139,6 +178,19 @@ def inspect(read, ref, expected, rows):
             print('dense row', i, 'exact', raw, 'nearest', rounded, 'native', float(native[i]),
                   'torch', float(other[i]), 'ordered', float(bf(dot(w, v))))
     compare('streams', result)
+    if ref.intervene_qkv:
+        def fixed(field):
+            data = np.stack([rows[pos, 0][field] for pos in range(5)])
+            return torch.from_numpy(data)[None].to(streams)
+
+        # The trace stores the two updates but only the final streams.
+        # Test both writes together, with the original embedding as input.
+        first = ref.regions.write(streams, fixed('update'), get('attention_connection.writer.write_logit'),
+                                  get('attention_connection.writer.discount.retention_logit'))
+        final = ref.regions.write(first, fixed('shared'), read(base+'write_logit'),
+                                  read(base+'discount.retention_logit'))
+        print('fixed writes', flush=True)
+        compare('streams', final)
     if misses:
         raise ValueError('first block discrepancies: '+', '.join(misses))
 
