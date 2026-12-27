@@ -43,6 +43,46 @@ static __global__ void ifn_mix_rows(const float *rows, const uint16_t *logits, u
     out[i] = ifn_row_round(sum);
 }
 
+#ifdef IFN_RESIDUAL_PACKED_CONTROL
+// Diagnostic for the observed 4096-element tile, eight values per lane.
+// Explicit FP32 reduction order. All 512 threads participate, even for
+// masked lanes. The final barrier also permits in-place normalization.
+static __global__ void ifn_rms_tile(const float *x, const uint16_t *gain, unsigned width,
+                                     float epsilon, float *out) {
+    __shared__ float partial[16], inverse;
+    const unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
+    const unsigned first = threadIdx.x * 8;
+    float squares[8];
+    for (unsigned j = 0; j < 8; ++j) {
+        float value = first + j < width ? x[first + j] : 0;
+        squares[j] = value * value;
+    }
+    float even = (squares[0] + squares[2]) + (squares[4] + squares[6]);
+    float odd = (squares[1] + squares[3]) + (squares[5] + squares[7]);
+    float sum = even + odd;
+    for (int mask = 16; mask; mask >>= 1)
+        sum += __shfl_xor_sync(0xffffffffu, sum, mask);
+    if (!lane)
+        partial[warp] = sum;
+    __syncthreads();
+    if (!warp) {
+        sum = partial[lane % 16];
+        for (int mask = 8; mask; mask >>= 1)
+            sum += __shfl_xor_sync(0xffffffffu, sum, mask);
+        if (!lane)
+            inverse = isfinite(sum) ? rsqrtf(sum / (float)width + epsilon)
+                                      : __uint_as_float(0x7fc00000u);
+    }
+    __syncthreads();
+    for (unsigned j = first; j < first + 8 && j < width; ++j)
+        out[j] = ifn_row_round(x[j] * inverse * ifn_row_weight(gain[j]));
+}
+
+static __device__ float ifn_row_fast_sigmoid(float x) {
+    return __fdividef(1.0f, 1.0f + __expf(-x));
+}
+#endif
+
 static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigned width,
                                    float epsilon, float *out) {
     __shared__ float inv;
@@ -122,6 +162,9 @@ static __global__ void ifn_write_rows(const float *rows, const float *update, co
 #ifdef IFN_RESIDUAL_WIDE_CONTROL
         float keep = (float)(1 - 0.1 * ifn_row_wide_sigmoid(-ifn_row_weight(retention[j])));
         float gain = (float)(2 * ifn_row_wide_sigmoid(ifn_row_weight(write[j])));
+#elif defined(IFN_RESIDUAL_PACKED_CONTROL)
+        float keep = __fmaf_rn(-0.1f, ifn_row_fast_sigmoid(-ifn_row_weight(retention[j])), 1.0f);
+        float gain = 2 * ifn_row_fast_sigmoid(ifn_row_weight(write[j]));
 #else
         float keep = __fmaf_rn(-0.1f, ifn_row_sigmoid(-ifn_row_weight(retention[j])), 1.0f);
         float gain = 2 * ifn_row_sigmoid(ifn_row_weight(write[j]));

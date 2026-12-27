@@ -31,6 +31,13 @@ extern "C" int ifn_checked_rms(const float *x, const uint16_t *gain, unsigned wi
                                float *out, void *s) {
     if (!x || !gain || !out || !(epsilon > 0 && epsilon <= FLT_MAX) || !ifn_row_extent(width, 1, s))
         return cudaErrorInvalidValue;
+#ifdef IFN_RESIDUAL_PACKED_CONTROL
+    if (width > 2048 && width <= 4096) {
+        ifn_cuda::ifn_rms_tile<<<1, 512, 0, static_cast<cudaStream_t>(s)>>>(x, gain, width, epsilon,
+                                                                           out);
+        return cudaGetLastError();
+    }
+#endif
     ifn_cuda::ifn_rms_row<<<1, 128, 0, static_cast<cudaStream_t>(s)>>>(x, gain, width, epsilon,
                                                                        out);
     return cudaGetLastError();
