@@ -194,7 +194,7 @@ def routed(read, check, streams, scalar, expert_a8=None, rms=norm):
     for i in ids:
         base = f'experts.{i}.'
         first = ordered(mxfp4(read, base+'w1'), latent)
-        if expert_a8 == 'fp32':
+        if expert_a8 in ('fp32', 'preweighted'):
             y = np.maximum(0., 16*np.tanh(first/16))
             if scalar:
                 y = y.astype(np.float32)
@@ -205,9 +205,17 @@ def routed(read, check, streams, scalar, expert_a8=None, rms=norm):
                       bf(np.maximum(bf(16*np.tanh(first/16)), 0)**2))
         if expert_a8:
             hidden = dynamic(hidden)
-        outputs.append(bf(ordered(mxfp4(read, base+'w2'), hidden)))
-    individual = check('individual', np.stack(outputs))
-    total = check('sum', bf(ordered(individual.T, weights)))
+        outputs.append(ordered(mxfp4(read, base+'w2'), hidden))
+    raw = np.stack(outputs)
+    individual = check('individual', bf(raw))
+    if expert_a8 == 'preweighted':
+        # Use full W2 results, never reconstructed BF16 observation rows.
+        total = np.zeros(raw.shape[1])
+        for term in bf(raw*weights[:, None]):
+            total = bf(total+term)
+    else:
+        total = bf(ordered(individual.T, weights))
+    total = check('sum', total)
     normalized = check('norm', rms(total, read('routed_expert_norm.weight')))
     return check('up', bf(ordered(read('routed_expert_up_proj.weight'), normalized)))
 
@@ -303,6 +311,8 @@ if __name__ == '__main__':
                         help='dynamic groups of 32 at both routed expert inputs')
     expert.add_argument('--expert-a8-f32', dest='expert_a8', action='store_const', const='fp32',
                         help='also retain the FP32 first projection through the square')
+    expert.add_argument('--expert-a8-sum', dest='expert_a8', action='store_const', const='preweighted',
+                        help='weight FP32 W2 before rounding and add in BF16 selection order')
     parser.add_argument('--free-running', action='store_true',
                         help='propagate reference outputs only, including through all tokens')
     parser.add_argument('--five', action='store_true', help='exercise four-tap eviction')
