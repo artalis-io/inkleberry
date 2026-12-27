@@ -14,7 +14,7 @@ from nano_connected import norm, pairwise_norm
 from nano_mistral_ops import packed_sum
 from nano_state_rounding import evolve, nearest
 from nano_profile_delta import route
-from nano_logits import describe, rows
+from nano_logits import block_deltas, describe, rows
 
 from nano_compare_device import PATTERN, Trace, compare, fields
 from nano_trace_summary import summarize
@@ -35,6 +35,25 @@ class CaptureControls(unittest.TestCase):
         self.assertEqual(packed_sum(row), 285.)
         with self.assertRaises(ValueError):
             packed_sum(row[:-1])
+
+    def test_block_mapping(self):
+        with TemporaryDirectory() as root:
+            native = Path(root)/'native'
+            blocks = Path(root)/'blocks'
+            with native.open('wb') as stream:
+                stream.truncate(sum(4*n for p in range(5) for _, _, n in fields(PATTERN, p)))
+            data = np.zeros((5, 40, 9216), dtype='<f4')
+            data[4, 39, -1] = -1
+            data.tofile(blocks)
+            differences = [row for row in block_deltas(blocks, native) if row['changes']]
+            self.assertEqual(len(differences), 1)
+            row, = differences
+            self.assertEqual((row['position'], row['block'], row['first']), (4, 39, 9215))
+            self.assertEqual(row['layer'], max(PATTERN.rfind('M'), PATTERN.rfind('*')))
+            with blocks.open('ab') as stream:
+                stream.write(b'x')
+            with self.assertRaises(ValueError):
+                list(block_deltas(blocks, native))
 
     def test_decisions_and_arithmetic(self):
         offsets = {}
