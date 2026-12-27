@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Adjudicate a one-value gate change with fixed BF16 inputs and decimal RMS."""
 import argparse
+import os
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -18,7 +19,7 @@ def gate_value(x, z, gain, i):
     return u[i]*dec(gain)/(sum(a*a for a in u)/len(u)+Decimal('0.00001')).sqrt()
 
 
-def inspect(read, base, donor):
+def inspect(read, base, donor, device=False):
     key, index, before, after = first_gate(base, donor)
     row = base[key]
     start, i = divmod(index, 64)
@@ -49,17 +50,29 @@ def inspect(read, base, donor):
         u = x.astype(f)*(z.astype(f)*device_profile().logistic(z))
         variance = f(dot(u[None], u[None])[0]/f(64)+f(1e-5))
         inv = 1/dec(variance).sqrt()
-        for name, factor in [('divide', f(1)/np.sqrt(variance)), ('nearest', nearest(inv))]:
+        factors = [('divide', f(1)/np.sqrt(variance)), ('nearest', nearest(inv))]
+        if device:
+            import torch
+            t = torch.tensor([variance], dtype=torch.float32, device='cuda')
+            factors.append(('rsqrt', torch.rsqrt(t).cpu().numpy()[0]))
+        for name, factor in factors:
             raw = f(f(u[i]*factor)*f(gain))
             print(name, 'inverse bits', hex(int(factor.view('u4'))),
                   'raw', float(raw), 'offset', dec(raw)-midpoint, 'BF16', float(bf(raw)))
             if name == 'divide' and bf(raw) != before[index]:
                 raise ValueError('ordered gate did not reproduce')
+            if name == 'rsqrt' and bf(raw) != after:
+                raise ValueError('device inverse did not reproduce donor')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'ordered', 'donor'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--device', action='store_true', help='check guarded Torch CUDA rsqrt')
     args = parser.parse_args()
-    inspect(reader(args.root), capture(args.ordered)[0], capture(args.donor)[0])
+    if args.device:
+        uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
+        if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
+            parser.error('launch through tools/run_cuda_smoke.py')
+    inspect(reader(args.root), capture(args.ordered)[0], capture(args.donor)[0], args.device)
