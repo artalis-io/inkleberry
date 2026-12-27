@@ -37,6 +37,7 @@ static ifn_status ifn_nano_history_clear(ifn_nano_device_history *h) {
     if (code || h->memory.sync(h->memory.context, h->stream))
         return IFN_GPU_ERROR;
     h->position = 0;
+    h->staged_rows = 0;
     h->ready = true;
     return IFN_OK;
 }
@@ -95,6 +96,7 @@ ifn_status ifn_nano_history_finish(ifn_nano_device_history *h, bool (*cancel)(vo
     }
     if (h->position >= h->plan.capacity)
         return IFN_LIMIT;
+    h->staged_rows = 0;
     if (cancel && cancel(context))
         return IFN_CANCELLED;
     h->position++;

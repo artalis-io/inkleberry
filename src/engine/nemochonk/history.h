@@ -28,6 +28,7 @@ typedef struct {
     void *stream, *base;
     int32_t (*fill)(void *, int32_t, size_t, void *);
     size_t position;
+    unsigned staged_rows;
     bool ready;
 } ifn_nano_device_history;
 

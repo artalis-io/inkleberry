@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* Compare every head against the scalar control on checkpoint basis rows. */
-#include "cuda/ordered_sparse.hpp"
+#include <cuda_runtime.h>
+#include "cuda_abi.h"
 #include "engine/device_cuda.h"
 extern "C" {
 #include "cpu/nemochonk/sparse.h"
+#include "engine/nemochonk/sparse_step.h"
 }
 #include <cmath>
 #include <cstdio>
@@ -16,28 +18,43 @@ struct ifn_rows {
 
 struct ifn_sparse_buffers {
     ifn_rows rows;
-    ifn_cuda::ifn_sparse_work work;
+    ifn_sparse_work work;
     float out[4096];
 };
 
 static int ifn_trial(const ifn_device_backend &b, void *stream, ifn_sparse_buffers *device,
-                     ifn_sparse_buffers &host) {
+                     ifn_sparse_buffers &host, ifn_nano_device_history &h) {
     auto &x = host.rows;
     auto &d = device->rows;
     auto launch = [&](unsigned n) {
-        return ifn_cuda::ifn_ordered_sparse(n, d.index, d.iq, d.coeff, d.keys, d.values, d.q,
-                                            &device->work, device->out, stream);
+        return ifn_checked_sparse(n, d.index, d.iq, d.coeff, d.keys, d.values, d.q, &device->work,
+                                  device->out, stream);
     };
     if (launch(0) != cudaErrorInvalidValue || launch(8193) != cudaErrorInvalidValue ||
         b.copy(b.context, &d, &x, sizeof x, IFN_COPY_H2D, stream))
         return 1;
+    auto stage = [&](size_t i) {
+        return ifn_nano_stage_row(&h, 7, d.index + 128 * i, d.keys + 256 * i, d.values + 256 * i);
+    };
+    auto attend = [&]() {
+        return ifn_nano_sparse_step(&h, 7, d.iq, d.coeff, d.q, &device->work, device->out);
+    };
+    auto cancel = [](void *) { return true; };
+    if (attend() != IFN_INVALID_ARGUMENT || stage(1) ||
+        ifn_nano_history_finish(&h, cancel, nullptr) != IFN_CANCELLED ||
+        attend() != IFN_INVALID_ARGUMENT || h.position)
+        return 1;
     const unsigned lengths[] = {1, 2047, 2048, 2049};
     for (unsigned n : lengths) {
+        while (h.position + 1 < n) {
+            if (stage(h.position) || ifn_nano_history_finish(&h, nullptr, nullptr))
+                return 1;
+        }
         float scratch[2049], expected[4096];
         uint32_t ids[2048];
         if (ifn_nano_sparse(n, x.index, x.iq, x.coeff, x.keys, x.values, x.q, scratch, ids,
                             expected) ||
-            launch(n) != cudaSuccess ||
+            stage(h.position) || attend() ||
             b.copy(b.context, &host.work, &device->work, sizeof host.work, IFN_COPY_D2H, stream) ||
             b.copy(b.context, host.out, device->out, sizeof host.out, IFN_COPY_D2H, stream) ||
             b.sync(b.context, stream) || host.work.invalid)
@@ -55,12 +72,15 @@ static int ifn_trial(const ifn_device_backend &b, void *stream, ifn_sparse_buffe
             mean += err / 4096;
         }
         std::printf("visible %u rank misses %zu max %.9g mean %.9g\n", n, bad, max_error, mean);
-        if (bad || max_error > 5e-5)
+        if (bad || max_error > 5e-5 || ifn_nano_history_finish(&h, nullptr, nullptr))
             return 1;
     }
+    if (stage(0) != IFN_LIMIT || attend() != IFN_LIMIT || ifn_nano_history_reset(&h) ||
+        attend() != IFN_INVALID_ARGUMENT)
+        return 1;
     x.index[0] = NAN;
-    return b.copy(b.context, d.index, x.index, sizeof(float), IFN_COPY_H2D, stream) ||
-           launch(1) != cudaSuccess ||
+    return b.copy(b.context, d.index, x.index, sizeof(float), IFN_COPY_H2D, stream) || stage(0) ||
+           attend() ||
            b.copy(b.context, &host.work, &device->work, sizeof host.work, IFN_COPY_D2H, stream) ||
            b.sync(b.context, stream) || !(host.work.invalid & 1u);
 }
@@ -74,9 +94,14 @@ int main() {
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
     void *stream = nullptr, *storage = nullptr;
-    int failed = b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
-                 b.allocate(b.context, &storage, sizeof *host) ||
-                 ifn_trial(b, stream, static_cast<ifn_sparse_buffers *>(storage), *host);
+    ifn_nano_device_history h = {};
+    int failed =
+        b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
+        b.allocate(b.context, &storage, sizeof *host) ||
+        ifn_nano_history_prepare(&h, 2049, 128u << 20, &b, stream, ifn_cuda_memset_async) ||
+        ifn_trial(b, stream, static_cast<ifn_sparse_buffers *>(storage), *host, h);
+    if (ifn_nano_history_close(&h))
+        return 1;
     if (stream && b.sync(b.context, stream))
         failed = 1;
     if (storage && b.release(b.context, storage))

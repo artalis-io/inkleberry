@@ -6,13 +6,9 @@
 #include <math_constants.h>
 #include <stdint.h>
 
-namespace ifn_cuda {
-struct ifn_sparse_work {
-    float scores[8192], prob[16][2048], mass[16];
-    uint32_t ids[2048];
-    unsigned invalid;
-};
+#include "core/ordered/sparse_types.h"
 
+namespace ifn_cuda {
 static __device__ float ifn_sparse_dot(const float *a, const float *b, unsigned n) {
     float sum = 0;
     for (unsigned i = 0; i < n; i++)
