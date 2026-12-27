@@ -1222,3 +1222,11 @@ nano-attention-check: $(BUILD_DIR)/nano-attention$(EXE)
 	$<
 $(BUILD_DIR)/nano-attention$(EXE): test/nano_attention.c $(NANO_ATTENTION) $(NANO_CPU_HEADERS) $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_ATTENTION) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_LANE = $(sort $(NANO_BLOCK) $(NANO_ATTENTION) src/cpu/nemochonk/lane.c)
+.PHONY: nano-lane-check
+nano-check: nano-lane-check
+nano-lane-check: $(BUILD_DIR)/nano-lane$(EXE)
+	$<
+$(BUILD_DIR)/nano-lane$(EXE): test/nano_lane.c $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_LANE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
