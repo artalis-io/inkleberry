@@ -336,6 +336,7 @@
     "src/engine/nemochonk/device_lane.c",
     "test/nano_device_lane.c",
     "test/nano_compare_device.py",
+    "cuda/ordered_math.cuh",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

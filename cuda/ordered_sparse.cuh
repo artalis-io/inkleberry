@@ -8,6 +8,8 @@
 
 #include "core/ordered/sparse_types.h"
 
+#include "ordered_math.cuh"
+
 namespace ifn_cuda {
 static __device__ float ifn_sparse_dot(const float *a, const float *b, unsigned n) {
     float sum = 0;
@@ -59,7 +61,7 @@ static __global__ void ifn_sparse_softmax(const float *keys, const float *q, uns
     }
     float mass = 0;
     for (unsigned j = 0; j < count; j++) {
-        prob[j] = expf(prob[j] - peak);
+        prob[j] = ifn_ordered_exp(prob[j] - peak);
         mass += prob[j];
     }
     work->mass[h] = mass;

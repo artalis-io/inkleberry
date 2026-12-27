@@ -6,6 +6,8 @@
 #include <cuda_runtime.h>
 #include <stdint.h>
 
+#include "ordered_math.cuh"
+
 namespace ifn_cuda {
 static __device__ float ifn_row_weight(uint16_t code) {
     return __uint_as_float((unsigned)code << 16);
@@ -16,7 +18,7 @@ static __device__ float ifn_row_round(float x) {
 }
 
 static __device__ float ifn_row_sigmoid(float x) {
-    float e = expf(-fabsf(x));
+    float e = ifn_ordered_exp(-fabsf(x));
     return (x < 0 ? e : 1.0f) / (1 + e);
 }
 

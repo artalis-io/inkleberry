@@ -7,13 +7,15 @@
 
 #include "core/ordered/gdp_types.h"
 
+#include "ordered_math.cuh"
+
 namespace ifn_cuda {
 static __device__ float ifn_gdp_round(float x) {
     return __bfloat162float(__float2bfloat16_rn(x));
 }
 
 static __device__ float ifn_gdp_sigmoid(float x) {
-    float e = expf(-fabsf(x));
+    float e = ifn_ordered_exp(-fabsf(x));
     return (x < 0 ? e : 1.0f) / (1 + e);
 }
 
@@ -53,7 +55,9 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
     __shared__ float q[128], k[3][128], beta[3], decay, u[64], inv;
     if (r == 0) {
         float d = x->decay[h] + w->bias[h];
-        decay = expf(-expf(w->a_log[h]) * (fmaxf(d, 0) + log1pf(expf(-fabsf(d)))));
+        decay = ifn_ordered_exp(
+            -ifn_ordered_exp(w->a_log[h]) *
+            (fmaxf(d, 0) + __double2float_rn(log1p((double)ifn_ordered_exp(-fabsf(d))))));
         ifn_gdp_unit(result->conv + 128 * h, q);
     }
     if (r < 3) {

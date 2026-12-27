@@ -7,6 +7,8 @@
 
 #include "core/ordered/route_types.h"
 
+#include "ordered_math.cuh"
+
 namespace ifn_cuda {
 /* Single ordered reduction. Bias changes rank only. Lower indices win ties. */
 static __global__ void ifn_sigmoid_topk(const float *logits, const float *bias, unsigned n,
@@ -16,7 +18,7 @@ static __global__ void ifn_sigmoid_topk(const float *logits, const float *bias, 
         float x = logits[i];
         if (!isfinite(x) || !isfinite(bias[i]))
             return;
-        float e = expf(-fabsf(x));
+        float e = ifn_ordered_exp(-fabsf(x));
         work->scores[i] = (x < 0 ? e : 1.0f) / (1 + e);
         work->ranks[i] = work->scores[i] + bias[i];
     }
