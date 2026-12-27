@@ -10,6 +10,7 @@ import torch
 from nano_connected import dynamic
 from nano_nemo_blocks import methods, sdpa_inputs
 from nano_nemo_probe import native_layout
+from nano_nemo_compare import route_deltas
 from nano_nemo_text import fp4, fp8
 from nano_real import mxfp4
 
@@ -43,6 +44,25 @@ class Controls(unittest.TestCase):
         np.testing.assert_array_equal(fp8(x).float().numpy(), dynamic(x.float().numpy()))
         with self.assertRaises(ValueError):
             fp8(x, torch.zeros((2, 16)))
+
+    def test_routes(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'routes'
+            data = np.tile(np.arange(10, dtype='<i4'), (140, 1))
+            source = {(i//28, i%28): {'ids': row.copy()} for i, row in enumerate(data)}
+            data[1, :2] = [1, 0]
+            data[2, -1] = 511
+            data.tofile(path)
+            rows = list(route_deltas(path, source))
+            self.assertEqual((rows[1]['slots'], rows[1]['lost']), (2, []))
+            self.assertEqual((rows[2]['lost'], rows[2]['gained']), ([9], [511]))
+            data[2, -1] = 1
+            data.tofile(path)
+            with self.assertRaises(ValueError):
+                list(route_deltas(path, source))
+            data[:-1].tofile(path)
+            with self.assertRaises(ValueError):
+                list(route_deltas(path, source))
 
     def test_scope(self):
         with TemporaryDirectory() as tmp:
