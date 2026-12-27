@@ -11,7 +11,7 @@ import torch
 import torch.nn.functional as F
 
 from nano_nemo_blocks import attention, bind, methods, mixer
-from nano_real import inventory
+from nano_real import TURN_TOKENS, inventory
 from nano_ordered import device_profile, dot
 from mistral_layout import PATTERN
 
@@ -244,7 +244,7 @@ def block(ref, read, i, streams, scaled, routes, fixed):
 
 
 def decode(ref, read, tokens, scaled=False, fixed=False):
-    if not 1 <= len(tokens) <= 5 or any(t < 0 or t >= 262144 for t in tokens):
+    if not 1 <= len(tokens) <= len(TURN_TOKENS) or any(t < 0 or t >= 262144 for t in tokens):
         raise ValueError('invalid short control')
     blocks, routes = [], []
 
@@ -284,6 +284,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'source', 'output'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
     parser.add_argument('--serial-recurrence', action='store_true',
                         help='replace FLA recurrence only with sequential FP32 reductions')
     parser.add_argument('--serial-route', action='store_true',
@@ -310,6 +311,8 @@ if __name__ == '__main__':
     intervention.add_argument('--intervene-query', action='store_true',
                         help='replace one disputed Q value in the mixed reference')
     args = parser.parse_args()
+    if args.turns and (args.intervene_query or args.intervene_qkv):
+        parser.error('projection interventions require the original five inputs')
     if args.serial_recurrence and not args.serial_route:
         parser.error('serial recurrence requires --serial-route')
     if args.serial_route and not (args.serial_mixers and args.router_detail):
@@ -357,10 +360,11 @@ if __name__ == '__main__':
                 bind_attention(ref, args.mistral)
         read = checkpoint(args.root, 'cuda' if args.device else 'cpu')
         args.output.mkdir(mode=0o700)
-        results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)
+        tokens = TURN_TOKENS if args.turns else (1, 42, 17, 42, 2047)
+        results = decode(ref, read, tokens, args.scaled, args.fixed)
         if args.causal:
-            alternate = decode(ref, read, [1, 42, 17, 42, 2048], args.scaled, args.fixed)
-            repeat = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)
+            alternate = decode(ref, read, (*tokens[:-1], tokens[-1]+1), args.scaled, args.fixed)
+            repeat = decode(ref, read, tokens, args.scaled, args.fixed)
             failed = False
             for name, x, y, z in zip(names, results, alternate, repeat,
                                      strict=True):

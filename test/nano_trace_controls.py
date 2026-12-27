@@ -22,6 +22,7 @@ from nano_gdp_reductions import variants
 from nano_logits import block_deltas, describe, rows
 
 from nano_compare_device import PATTERN, Trace, compare, fields
+from nano_nemo_compare import report as compare_mixed
 from nano_trace_summary import summarize
 
 
@@ -155,6 +156,67 @@ class CaptureControls(unittest.TestCase):
                 stream.write(b'x')
             with self.assertRaises(ValueError):
                 list(block_deltas(blocks, native))
+
+    def test_conversation_suffix(self):
+        # Sparse files keep the full 26-position layout without resident captures.
+        extent = 0
+        faults = {'23.0.state': 3e-6, '25.final.logits': 0.125}
+        with TemporaryDirectory() as root:
+            cpu, gpu = (Path(root)/name for name in ('cpu', 'gpu'))
+            with cpu.open('wb') as ref, gpu.open('wb') as candidate:
+                for pos in range(26):
+                    for layer, field, size in fields(PATTERN, pos):
+                        name = f'{pos}.{layer}.{field}'
+                        if name in faults:
+                            candidate.seek(extent+4*(size-1))
+                            candidate.write(struct.pack('=f', faults[name]))
+                        extent += 4*size
+                self.assertEqual(extent, 956832864)
+                ref.truncate(extent)
+                candidate.truncate(extent)
+            with cpu.open('rb') as ref, gpu.open('rb') as candidate:
+                device = Trace(candidate)
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'failed'):
+                    compare(PATTERN, Trace(ref), device, 26)
+                self.assertEqual(ref.tell(), extent)
+                self.assertEqual(candidate.tell(), extent)
+                self.assertEqual({k for k, v in device.results.items() if v['misses']},
+                                 set(faults) | {'25.top'})
+
+    def test_mixed_conversation(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            native = root/'native'
+            with native.open('wb') as stream:
+                for pos in range(26):
+                    for _, field, size in fields(PATTERN, pos):
+                        if field in ('ids', 'selected'):
+                            stream.write(np.arange(size, dtype='=u4').tobytes())
+                        else:
+                            stream.seek(4*size, 1)
+                stream.truncate()
+            ids = np.tile(np.arange(10, dtype='<i4'), (728, 1))
+            ids[-1, -1] = 511
+            ids.tofile(root/'routes.i32')
+            details = np.zeros((728, 1034), dtype='<f4')
+            details[-1, 511] = 1
+            details.tofile(root/'router.f32')
+            for name, count in [('blocks.f32', 26*40*9216), ('logits.f32', 26*262144)]:
+                with (root/name).open('wb') as stream:
+                    stream.seek(4*(count-1))
+                    stream.write(struct.pack('<f', 1.))
+            with self.assertRaises(ValueError):
+                compare_mixed(native, root, True)
+            report = compare_mixed(native, root, True, turns=True)
+            self.assertEqual(len(report['predictions']), 26)
+            self.assertEqual(len(report['blocks']), 1040)
+            self.assertEqual(len(report['routes']), 728)
+            self.assertEqual(report['predictions'][-1]['greedy'], [0, 262143])
+            self.assertEqual(report['blocks'][-1]['first'], 9215)
+            self.assertEqual(report['routes'][-1]['lost'], [9])
+            self.assertEqual(report['routes'][-1]['gained'], [511])
+            self.assertEqual(report['routes'][-1]['logit_error'], 1.)
+            self.assertTrue(all(not r['slots'] for r in report['routes'][:-1]))
 
     def test_decisions_and_arithmetic(self):
         offsets = {}

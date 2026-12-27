@@ -15,11 +15,11 @@ from nano_logits import describe
 from nano_ordered import device_profile
 
 
-def capture(path):
+def capture(path, *, positions=5):
     data = np.memmap(path, dtype='=f4', mode='r')
     result = {}
     offset = 0
-    for pos in range(5):
+    for pos in range(positions):
         for layer, name, size in fields(PATTERN, pos):
             v = data[offset:offset+size]
             offset += size

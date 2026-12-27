@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare unsampled five-position logits. Diagnostics only, no promotion threshold."""
+"""Compare unsampled logits. Diagnostics only, no promotion threshold."""
 import argparse
 import json
 from pathlib import Path
@@ -9,10 +9,10 @@ import numpy as np
 from nano_compare_device import PATTERN, fields
 
 
-def rows(path, raw=False):
+def rows(path, raw=False, *, positions=5):
     offsets = []
     end = 0
-    for pos in range(5):
+    for pos in range(positions):
         for layer, name, size in fields(PATTERN, pos):
             final = layer == 'final' and name == 'logits'
             if final:
@@ -21,7 +21,7 @@ def rows(path, raw=False):
                 end += size * 4
     with path.open('rb') as stream:
         if stream.seek(0, 2) != end:
-            raise ValueError('incorrect five-position file size')
+            raise ValueError('incorrect logit capture size')
         for offset, size in offsets:
             stream.seek(offset)
             data = np.fromfile(stream, dtype='<f4' if raw else '=f4', count=size)
@@ -30,11 +30,11 @@ def rows(path, raw=False):
             yield data.astype(np.float64)
 
 
-def block_deltas(path, candidate):
+def block_deltas(path, candidate, *, positions=5):
     # Same position-major order as the official decoder layer hooks.
-    if path.stat().st_size != 5*40*9216*4:
+    if path.stat().st_size != positions*40*9216*4:
         raise ValueError('incorrect block file size')
-    reference = np.fromfile(path, dtype='<f4').reshape(5, 40, 9216)
+    reference = np.fromfile(path, dtype='<f4').reshape(positions, 40, 9216)
     if not np.isfinite(reference).all():
         raise ValueError('nonfinite block capture')
     with candidate.open('rb') as stream:

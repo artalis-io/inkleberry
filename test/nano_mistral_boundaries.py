@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Optional Mistral operator bindings for the five-position decoder differential."""
+"""Optional Mistral operator bindings for the short decoder differential."""
 import numpy as np
 import torch
 import torch.nn.functional as F
 
 import nano_mistral_mx
 import nano_mistral_ops
+from nano_real import TURN_TOKENS
 
 
 def dequantize(quantize, x):
@@ -60,7 +61,7 @@ def serial_recurrence(query, key, value, decay, beta, segments):
     """Replace only the FLA recurrence. Preserve upstream decay, beta and gate."""
     from nano_ordered import dot
     batch, length, heads, width = query.shape
-    if batch != 1 or segments is not None or not 1 <= length <= 5:
+    if batch != 1 or segments is not None or not 1 <= length <= len(TURN_TOKENS):
         raise ValueError('expected one short unpadded sequence')
     updates = (1, 3*length, heads)
     if (key.shape != (*updates, width) or value.shape[:3] != updates
@@ -136,7 +137,7 @@ def bind_attention(ref, directory):
         return ((blocks/divisor).to(torch.float8_e4m3fn).float()*divisor).flatten(-2)
 
     def sparse(get, linear, x):
-        if x.shape[0] != 1 or not 1 <= x.shape[1] <= 5:
+        if x.shape[0] != 1 or not 1 <= x.shape[1] <= len(TURN_TOKENS):
             raise ValueError('only short causal controls')
         base = 'attention.indexer.'
 
