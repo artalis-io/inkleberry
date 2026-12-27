@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from nano_connected import dynamic
+from nano_gdp_factors import sweep
 from nano_latent_rms import decimal_rms
 from nano_mistral_first import exact_dot
 from nano_mistral_boundaries import aggregate, serial_recurrence, weighted
@@ -65,6 +66,31 @@ class Controls(unittest.TestCase):
         ref['_loop_with_state'] = lambda *args: step(*args[:-1], None)
         with self.assertRaisesRegex(ValueError, 'output changed'):
             chunk_states(ref, q, keys, keys, log, beta)
+
+    def test_gdp_factor_endpoints(self):
+        # Three orthogonal writes per step. Only the second key has a signal.
+        keys = np.tile(np.eye(3, dtype=np.float32)[None, :, None], (2, 1, 1, 1))
+        v = np.zeros((2, 3, 1, 1), dtype=np.float32)
+        v[:, 1, 0, 0] = [4, 2]
+        rate = np.ones((2, 1), dtype=np.float32)
+        beta = np.full((2, 3, 1), .5, dtype=np.float32)
+        native = np.zeros((2, 1, 1, 3), dtype=np.float32)
+        native[:, 0, 0, 1] = [2, 2]
+        other = native.copy()
+        other[:, 0, 0, 1] = [1, 0.875]
+        args = (keys, keys), v, (rate, rate/2), (beta, beta/2)
+        local = other.copy()
+        local[1, 0, 0, 1] = 1.25
+        reports = sweep(*args, native, other, native.astype(np.float64), local)
+        self.assertEqual(reports[0][0], (0, 0., 0.))
+        self.assertEqual(reports[4][0][:2], (1, .5))
+        self.assertEqual(reports[8][0][:2], (2, 1.))
+        self.assertEqual(reports[15][0][:2], (2, 1.125))
+        self.assertEqual(reports[15][1][:2], (2, 1.))
+        with self.assertRaises(AssertionError):
+            sweep(*args, native, native, native, local)
+        with self.assertRaises(AssertionError):
+            sweep(*args, other, other, native, local)
 
     def test_native_history_step(self):
         q = torch.ones(1, 3, 1, 2)
