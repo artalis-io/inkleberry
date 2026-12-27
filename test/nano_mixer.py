@@ -64,11 +64,14 @@ def fixture(path, bad=False):
             put('wo.weight', h, [0.5], 64*h)
 
 
-def reference():
+SIGNAL = [1, 0.5, -1, 2, 0.25]*5 + [1]
+
+
+def reference(sequence=False):
     states = [[[0, 0]] for _ in range(24)]
     history = []
-    for step, x in enumerate([1, 0.5, -1, 2, 0.25, 1]):
-        if step == 5:
+    for step, x in enumerate(SIGNAL if sequence else SIGNAL[:6]):
+        if not sequence and step == 5:
             states = [[[0, 0]] for _ in range(24)]
             history.clear()
         history.append(x)
@@ -87,8 +90,9 @@ def reference():
             yield [bf(x*(1+h/32)), q, *states[h][0], gated, bf(gated/2)]
 
 
-def compare(rows):
-    expected = list(reference())
+def compare(rows, expected=None):
+    if expected is None:
+        expected = list(reference())
     if len(rows) != len(expected):
         raise ValueError('incomplete trace')
     errors = []
@@ -104,15 +108,56 @@ def compare(rows):
     print(f'GDP state max abs {max(errors):.4g}, mean abs {sum(errors)/len(errors):.4g}')
 
 
+def nemo_rows(source):
+    import torch
+    from nano_nemo_gdp import chunk_states, reference as load_gdp
+    ref = load_gdp(source)
+    with torch.inference_mode():
+        x = torch.tensor(SIGNAL)
+        length = len(x)
+
+        def channel(weights):
+            # Each physical channel has its own causal history and the same taps.
+            data = (weights.reshape(-1, 1)*x).bfloat16().float()
+            taps = torch.tensor(TAPS).view(1, 1, 4)
+            conv = torch.nn.functional.conv1d(data[:, None], taps, padding=3)
+            return torch.nn.functional.silu(conv[:, 0, :length].T).bfloat16()
+
+        gain = 1 + torch.arange(24)/32
+        q = torch.zeros(1, length, 24, 128, dtype=torch.bfloat16)
+        k = torch.zeros(1, 3*length, 24, 128, dtype=torch.bfloat16)
+        v = torch.zeros(1, 3*length, 24, 64, dtype=torch.bfloat16)
+        q[0, :, :, 0] = channel(gain)
+        k[0, :, :, :2] = channel(torch.tensor(KEYS)).reshape(-1, 1, 2)
+        v[0, :, :, 0] = channel(torch.tensor(VALUES)).reshape(-1, 1)
+        beta = (x[:, None]*torch.tensor([-1, 0, 1])).sigmoid().reshape(1, -1, 1)
+        decay = ref['Nemotron4GDPDecay'](24, None)
+        decay.A_log.fill_(0.25)
+        decay.dt_bias.fill_(-0.25)
+        log = decay((x/2).reshape(1, length, 1).expand(-1, -1, 24).bfloat16())
+        out, states = chunk_states(ref, q, k, v, log, beta.expand(-1, -1, 24))
+        gate = torch.zeros(length, 1536, dtype=torch.bfloat16)
+        gate[:, ::64] = x[:, None].bfloat16()
+        norm = ref['Nemotron4GatedRMSNorm'](1536, 64, 1e-5, torch.bfloat16)
+        gated = norm(out.reshape(length, 1536), gate)[:, ::64]
+        active = torch.cat(states)[:, :, 0, :2]
+        return torch.stack(((x[:, None]*gain).bfloat16(), q[0, :, :, 0],
+                            active[..., 0], active[..., 1], gated, gated/2), -1).reshape(-1, 6).tolist()
+
+
+def read_rows(args):
+    trace = subprocess.check_output(args, text=True)
+    return [[struct.unpack('f', struct.pack('f', float(x)))[0] for x in line.split()]
+            for line in trace.splitlines()]
+
+
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)/'slice.safetensors'
     fixture(path, True)
     if subprocess.run([sys.argv[1], path], stdout=subprocess.DEVNULL).returncode != 1:
         raise ValueError('transposed projection admitted')
     fixture(path)
-    trace = subprocess.check_output([sys.argv[1], path], text=True)
-    rows = [[struct.unpack('f', struct.pack('f', float(x)))[0] for x in line.split()]
-            for line in trace.splitlines()]
+    rows = read_rows([sys.argv[1], path])
     compare(rows)
     for row, field in [(24, 2), (120, 3), (0, 5)]:
         rows[row][field] += 0.25
@@ -122,3 +167,10 @@ with tempfile.TemporaryDirectory() as tmp:
             rows[row][field] -= 0.25
         else:
             raise ValueError('corruption undetected')
+
+    if len(sys.argv) > 2:
+        if len(sys.argv) != 4 or sys.argv[2] != '--nemo-gdp':
+            raise ValueError('expected binary [--nemo-gdp source]')
+        rows = read_rows([sys.argv[1], '--sequence', path])
+        compare(rows, list(reference(sequence=True)))
+        compare(rows, nemo_rows(Path(sys.argv[3])))
