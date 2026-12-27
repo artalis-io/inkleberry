@@ -1,45 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* Private single-turn qualification consumer. Never print raw model bytes. */
-#include "cpu/nemochonk/lane.h"
+#include "infer/cpu/nemochonk/executor.h"
 #include "nemochonk/tekken.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-static ifn_status ifn_reply(const ifn_nano_vocab *v, ifn_nano_lane *lane, const uint32_t *tokens,
-                            size_t n, float *logits) {
-    for (size_t i = 0; i < n; i++) {
-        bool last = i + 1 == n;
-        ifn_status status = ifn_nano_step(lane, tokens[i], last ? logits : NULL, last ? 262144u : 0,
-                                          NULL, NULL, NULL, NULL);
-        if (status)
-            return status;
+static uint32_t IFN_INFER_CALL ifn_reply(void *ctx, const ifn_infer_event_v1 *event) {
+    if (event->kind != IFN_EVENT_TOKENS || event->token_count != 1 || !event->tokens ||
+        event->tokens[0] < 0)
+        return IFN_CALLBACK_CANCEL;
+    uint32_t id = (uint32_t)event->tokens[0];
+    printf("token %u", (unsigned)id);
+    if (id >= 1000) {
+        const void *bytes;
+        size_t length;
+        if (ifn_nano_decode(ctx, id, &bytes, &length))
+            return IFN_CALLBACK_CANCEL;
+        printf(" bytes ");
+        for (size_t j = 0; j < length; j++)
+            printf("%02x", (unsigned)((const unsigned char *)bytes)[j]);
     }
-    for (size_t i = 0; i < 8; i++) {
-        uint32_t best = 0;
-        for (uint32_t id = 1; id < 262144; id++)
-            if (logits[id] > logits[best])
-                best = id;
-        printf("token %u", (unsigned)best);
-        if (best >= 1000) {
-            const void *bytes;
-            size_t length;
-            ifn_status status = ifn_nano_decode(v, best, &bytes, &length);
-            if (status)
-                return status;
-            printf(" bytes ");
-            for (size_t j = 0; j < length; j++)
-                printf("%02x", (unsigned)((const unsigned char *)bytes)[j]);
-        }
-        puts("");
-        fflush(stdout);
-        if (best == 2 || i == 7)
-            break;
-        ifn_status status = ifn_nano_step(lane, best, logits, 262144, NULL, NULL, NULL, NULL);
-        if (status)
-            return status;
-    }
-    return IFN_OK;
+    return puts("") < 0 || fflush(stdout) ? IFN_CALLBACK_CANCEL : IFN_CALLBACK_CONTINUE;
 }
 
 int main(int argc, char **argv) {
@@ -47,34 +28,45 @@ int main(int argc, char **argv) {
         return 1;
     ifn_nano_vocab *v = NULL;
     ifn_tokenizer_scratch *s = NULL;
-    ifn_nano_checkpoint owner = {0};
-    ifn_nano_lane *lane = NULL;
+    ifn_infer_model *model = NULL;
+    ifn_infer_session *session = NULL;
+    ifn_infer_request *request = NULL;
     uint32_t tokens[8192];
+    int32_t ids[8192];
     size_t n = 0;
     ifn_status status = ifn_nano_vocab_open(argv[1], NULL, &v);
     if (!status)
         status = ifn_tokenizer_scratch_create(NULL, &s);
     if (!status)
-        status = ifn_nano_prompt(v, s, argv[2], strlen(argv[2]), tokens, 8192 - 7, &n);
+        status = ifn_nano_prompt(v, s, argv[2], strlen(argv[2]), tokens, 8192 - 8, &n);
     ifn_tokenizer_scratch_destroy(s);
+    ifn_infer_input_v1 input;
+    IFN_INFER_INIT(input);
+    for (size_t i = 0; !status && i < n; i++)
+        ids[i] = (int32_t)tokens[i];
+    input.kind = IFN_INPUT_TOKENS;
+    input.tokens = ids;
+    input.token_count = n;
+    ifn_infer_request_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
     if (!status)
-        status = ifn_nano_open(argv[1], n + 7, NULL, &owner);
+        status = ifn_infer_defaults(IFN_DEFAULT_REQUEST, &cfg, NULL);
+    cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
+    cfg.max_output_tokens = 8;
+    ifn_infer_allocator allocator = {0};
     if (!status)
-        status = ifn_nano_lane_create(&owner, NULL, &lane);
-    float *logits = NULL;
-    if (!status) {
-        logits = malloc(262144 * sizeof *logits);
-        if (!logits)
-            status = IFN_OUT_OF_MEMORY;
-    }
+        status = ifn_nano_model_open(argv[1], n + 8, allocator, UINT64_MAX, &model);
     if (!status)
-        status = ifn_reply(v, lane, tokens, n, logits);
+        status = ifn_nano_session_open(model, UINT64_MAX, &session);
+    if (!status)
+        status = ifn_nano_request_create(session, &input, &cfg, &request, NULL);
+    if (!status)
+        status = ifn_nano_request_run(request, ifn_reply, v, NULL);
     if (status)
-        fprintf(stderr, "Nano chat status %u at %zu\n", (unsigned)status,
-                ifn_nano_lane_position(lane));
-    free(logits);
-    ifn_nano_lane_destroy(lane);
-    ifn_nano_close(&owner);
+        fprintf(stderr, "Nano chat status %u\n", (unsigned)status);
+    int failed = ifn_infer_request_close(&request, NULL) != IFN_OK;
+    failed |= ifn_nano_session_close(&session) != IFN_OK;
+    failed |= ifn_nano_model_close(&model) != IFN_OK;
     ifn_nano_vocab_close(v);
-    return status != IFN_OK;
+    return status || failed;
 }
