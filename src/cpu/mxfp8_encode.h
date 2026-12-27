@@ -9,4 +9,9 @@
 ifn_status ifn_cpu_pack_mxfp8(const uint8_t input[2 * IFN_CPU_MXFP8_BLOCK],
                               const uint8_t divisor[4], uint8_t values[IFN_CPU_MXFP8_BLOCK],
                               uint8_t *scale);
+/* Round-trip one activation or cache group through E4M3FN with the
+ * smallest enclosing power-of-two scale. Count is 32 or 128. Allows
+ * in-place conversion. Failure leaves output and scale unchanged. */
+ifn_status ifn_cpu_dynamic_fp8(const float *input, size_t count, float floor_amax, float *out,
+                               uint8_t *scale);
 #endif

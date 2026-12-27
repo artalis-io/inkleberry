@@ -40,7 +40,32 @@ static int ifn_check(unsigned raw, int exponent) {
     return 0;
 }
 
+static int ifn_dynamic(void) {
+    float x[128] = {0};
+    uint8_t scale = 255;
+    if (ifn_cpu_dynamic_fp8(x, 32, 0, x, &scale) || scale != 0)
+        return 1;
+    if (ifn_cpu_dynamic_fp8(x, 32, 448, x, &scale) || scale != 127)
+        return 1;
+    x[0] = 1.0625f;
+    x[1] = -1.1875f;
+    x[2] = 0x1p-10f;
+    x[127] = 448;
+    if (ifn_cpu_dynamic_fp8(x, 128, 0, x, &scale) || scale != 127 || x[0] != 1 || x[1] != -1.25f ||
+        x[2] != 0 || x[127] != 448)
+        return 1;
+    x[127] = nextafterf(448, INFINITY);
+    if (ifn_cpu_dynamic_fp8(x, 128, 0, x, &scale) || scale != 128 || x[127] != 448)
+        return 1;
+    x[127] = NAN;
+    if (ifn_cpu_dynamic_fp8(x, 128, 0, x, &scale) != IFN_FORMAT || scale != 128 || x[0] != 1)
+        return 1;
+    return ifn_cpu_dynamic_fp8(x, 64, 0, x, &scale) != IFN_INVALID_ARGUMENT;
+}
+
 int main(void) {
+    if (ifn_dynamic())
+        return 1;
     for (unsigned raw = 0; raw < 65536; raw++)
         if ((raw & 0x7f80u) != 0x7f80u && ifn_check(raw, 0))
             return 1;
