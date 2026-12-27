@@ -4,11 +4,13 @@ import contextlib
 import io
 import struct
 import unittest
+from decimal import Decimal, localcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from nano_state_rounding import evolve, nearest
 from nano_logits import describe, rows
 
 from nano_compare_device import PATTERN, Trace, compare, fields
@@ -51,6 +53,21 @@ class CaptureControls(unittest.TestCase):
         self.assertEqual(totals['logits']['count'], 2)
         with self.assertRaises(ValueError):
             summarize({'0.logits': row(1, float('nan'))})
+
+    def test_midpoint(self):
+        with localcontext() as ctx:
+            ctx.prec = 100
+            step = Decimal(2)**-23
+            half = 1+step/2
+            tiny = Decimal(2)**-80
+            for sign in (-1, 1):
+                self.assertEqual(nearest(sign*half), sign)
+                self.assertEqual(nearest(sign*(half+tiny)), sign*(1+2**-23))
+                self.assertEqual(nearest(sign*(half-tiny)), sign)
+                self.assertEqual(nearest(sign*(half+step)), sign*(1+2**-22))
+            # Zero keys preserve the decayed bank even for nonzero targets.
+            row = evolve([2., -4.], [[0., 0.]]*3, [1., 2., 3.], [0.]*3, 0., 0., 0.)
+            self.assertEqual(list(map(nearest, row)), [1., -2.])
 
     def test_external_logits(self):
         with TemporaryDirectory() as tmp:

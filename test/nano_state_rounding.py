@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Adjudicate one wide GDP state entry with decimal arithmetic and fixed inputs."""
+import argparse
+from decimal import Decimal, localcontext
+from pathlib import Path
+
+import numpy as np
+
+from nano_gdp_precision import PATTERN, positions, reader, ordered, bf
+
+
+def dec(value):
+    return Decimal.from_float(float(value))
+
+
+def nearest(value):
+    # Compare distances directly. Converting through binary64 alone can
+    # incorrectly round an entry just to one side of an FP32 midpoint.
+    center = np.float32(float(value))
+    if not np.isfinite(center):
+        raise ValueError('state outside FP32')
+    neighbors = [np.nextafter(center, np.float32(side)) for side in (-np.inf, np.inf)]
+    candidates = [center] + [n for n in neighbors if np.isfinite(n)]
+    return min(candidates, key=lambda x: (abs(value-dec(x)), int(x.view('u4')) & 1))
+
+
+def evolve(bank, keys, values, beta, rate, bias, scale):
+    decay = (-(dec(scale).exp() * (1 + (dec(rate)+dec(bias)).exp()).ln())).exp()
+    row = [dec(x)*decay for x in bank]
+    for features, target, logit in zip(keys, values, beta, strict=True):
+        norm = (sum(dec(x)**2 for x in features) + Decimal('0.000001')).sqrt()
+        key = [dec(x)/norm for x in features]
+        weight = 1/(1+(-dec(logit)).exp())
+        prediction = sum(x*y for x, y in zip(row, key, strict=True))
+        error = weight*(dec(target)-prediction)
+        row = [x+error*y for x, y in zip(row, key, strict=True)]
+    return row
+
+
+def inspect(read, trace, pos, layer, entry):
+    steps = list(positions(trace))
+    block = steps[pos][layer]
+    head, row, col = np.unravel_index(entry, (24, 64, 128))
+    old = steps[pos-1][layer]['state'] if pos else np.zeros(24*64*128)
+    bank = old.reshape(24, 64, 128)[head, row]
+    conv = block['conv']
+    keys = conv[3072:12288].reshape(24, 3, 128)[head]
+    values = conv[12288:].reshape(24, 3, 64)[head, :, row]
+
+    def weight(name):
+        return read(f'layers.{layer}.attention.'+name)
+
+    def project(name):
+        return bf(ordered(weight(name+'.weight'), block['input'].astype(np.float64)))
+
+    args = (bank, keys, values, project('w_beta').reshape(24, 3)[head],
+            project('w_decay')[head], weight('decay.dt_bias')[head], weight('decay.A_log')[head])
+    observed = block['state'].reshape(24, 64, 128)[head, row]
+    with localcontext() as ctx:
+        ctx.prec = 60
+        lower = list(map(nearest, evolve(*args)))
+        ctx.prec = 100
+        result = evolve(*args)
+        expected = np.array(list(map(nearest, result)))
+        if not np.array_equal(lower, expected):
+            raise ValueError('decimal precision unresolved')
+        direction = np.inf if result[col] >= dec(expected[col]) else -np.inf
+        adjacent = np.nextafter(expected[col], np.float32(direction))
+        distance = abs(result[col]-dec(expected[col]))/abs(dec(adjacent)-dec(expected[col]))
+        print('entry', entry, 'distance from rounding midpoint in ulps', float(Decimal('0.5')-distance),
+              'row misses', np.count_nonzero(expected != observed))
+        if not np.array_equal(expected, observed):
+            raise ValueError('stored row differs from decimal rounding')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('trace', type=Path)
+    parser.add_argument('position', type=int, choices=range(5))
+    parser.add_argument('layer', type=int)
+    parser.add_argument('entry', type=int)
+    args = parser.parse_args()
+    if not (0 <= args.layer < len(PATTERN) and PATTERN[args.layer] == 'M'
+            and 0 <= args.entry < 24*64*128):
+        parser.error('expected a GDP sublayer and valid flat state index')
+    inspect(reader(args.root), args.trace, args.position, args.layer, args.entry)
