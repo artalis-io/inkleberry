@@ -341,6 +341,7 @@
     "src/infer/nemochonk/request.h",
     "src/infer/nemochonk/device_session.h",
     "src/infer/nemochonk/device_session.c",
+    "test/nano_trace_controls.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

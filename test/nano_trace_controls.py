@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Optional NumPy negative controls. Never read or alter private captures."""
+import contextlib
+import io
+import struct
+import unittest
+
+from nano_compare_device import PATTERN, Trace, compare, fields
+
+
+class CaptureControls(unittest.TestCase):
+    def test_decisions_and_arithmetic(self):
+        offsets = {}
+        size = 0
+        for pos in range(2):
+            for layer, field, count in fields(PATTERN, pos):
+                offsets[f'{pos}.{layer}.{field}'] = size
+                size += count*4
+        self.assertEqual(size, 73601760)
+        # Exact ties must choose lower IDs. Introduce independent faults
+        # on both sides of the token boundary, including near-tie logits.
+        data = bytearray(size)
+        changes = {'0.0.conv': 1., '1.0.state': 3e-6, '0.5.weights': 3e-7,
+                   '1.5.streams': 1., '1.5.selected': 1, '0.5.ids': 9,
+                   '1.final.logits': 1e-8}
+        for name, value in changes.items():
+            skip = 4 if name.endswith('logits') else 0
+            struct.pack_into('=I' if isinstance(value, int) else '=f', data,
+                             offsets[name]+skip, value)
+        device = Trace(data)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'failed'):
+            compare(PATTERN, Trace(bytes(size)), device)
+        self.assertEqual({k for k, v in device.results.items() if v['misses']},
+                         set(changes) | {'1.top'})
+        self.assertEqual(device.results['1.top']['misses'], 2)
+
+    def test_truncation(self):
+        with self.assertRaises(ValueError):
+            compare(PATTERN, Trace(b''), Trace(b''))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from nano_real import Trace
+from mistral_layout import PATTERN
 
 
 def fields(pattern, pos):
@@ -75,6 +76,6 @@ if __name__ == '__main__':
     if args.cpu.samefile(args.device):
         parser.error('expected distinct reference and device files')
     pattern = json.loads(args.params.read_bytes())['hybrid_layer_pattern']
-    if len(pattern) != 72 or pattern.count('M') != 32 or pattern.count('*') != 8:
+    if pattern != PATTERN:
         parser.error('unexpected topology')
     compare(pattern, Trace(args.cpu.read_bytes()), Trace(args.device.read_bytes()))
