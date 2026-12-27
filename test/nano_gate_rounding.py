@@ -16,7 +16,12 @@ from nano_state_rounding import dec, nearest
 
 def gate_value(x, z, gain, i):
     u = [dec(a)*dec(b)/(1+(-dec(b)).exp()) for a, b in zip(x, z, strict=True)]
-    return u[i]*dec(gain)/(sum(a*a for a in u)/len(u)+Decimal('0.00001')).sqrt()
+    # Keep the sum of squares from rounding at each addition. Otherwise
+    # even four identical terms can perturb the final decimal digit.
+    with localcontext() as accumulator:
+        accumulator.prec = 2*accumulator.prec + 8
+        mean = sum(a*a for a in u)/len(u)
+    return u[i]*dec(gain)/(mean+Decimal('0.00001')).sqrt()
 
 
 def bracket(a, b):
