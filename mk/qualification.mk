@@ -1289,9 +1289,8 @@ nano-session-fixture-check: $(BUILD_DIR)/nano-session-fixture$(EXE) $(BUILD_DIR)
 $(BUILD_DIR)/nano-session-fixture$(EXE): test/nano_executor.c test/nano_request_trial.h $(NANO_EXECUTOR) $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_ADMISSION_ONLY -I$(BUILD_DIR)/nano-fixture-pins $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
-$(BUILD_DIR)/wide-gdp.o: CUDAFLAGS += -DIFN_GDP_WIDE_CONTROL
 $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/checked-ordered.o: src/cuda/checked_ordered.cu src/engine/ordered/checked.h src/core/ordered/gdp_types.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(BUILD_DIR)/config
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-gdp.o,$(@F)),-DIFN_GDP_WIDE_CONTROL) -Iinclude -c $< -o $@
 NANO_GDP_CONTROL = src/engine/nemochonk/gdp_step.c src/engine/nemochonk/history.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c $(NANO_BLOCK)
 $(BUILD_DIR)/nano-gdp-cuda.o: test/nano_gdp_cuda.cu src/engine/nemochonk/scaled_step.h src/engine/ordered/scaled.h src/engine/nemochonk/residual_step.h src/engine/ordered/residual.h src/engine/nemochonk/gdp_step.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h cuda/ordered_bf16.cuh src/cuda/ordered_bf16.hpp src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/core/state_layout.h src/cuda_abi.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
