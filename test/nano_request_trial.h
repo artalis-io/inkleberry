@@ -39,10 +39,11 @@ static int ifn_trial(ifn_infer_session *s, size_t count, bool cancel) {
     ifn_status status = ifn_nano_request_run(r, ifn_collect, &id, NULL);
     ifn_infer_result_v1 result;
     IFN_INFER_INIT(result);
-    failed |= status != (cancel ? IFN_CANCELLED : IFN_OK) ||
-              ifn_infer_request_result(r, &result, NULL) ||
+    const ifn_status expected_status = cancel ? IFN_CANCELLED : IFN_OK;
+    const uint32_t expected_finish = cancel ? IFN_FINISH_CANCELLED_V1 : IFN_FINISH_CALLBACK_V1;
+    failed |= status != expected_status || ifn_infer_request_result(r, &result, NULL) ||
               result.generated_tokens != (cancel ? 0u : 1u) ||
-              result.finish_reason != (cancel ? IFN_FINISH_CANCELLED_V1 : IFN_FINISH_CALLBACK_V1) ||
+              result.finish_reason != expected_finish ||
               id != (cancel       ? -1
                      : count == 1 ? 1468
                                   : 1010) ||

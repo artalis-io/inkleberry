@@ -52,8 +52,9 @@ static int ifn_trial(ifn_nano_device_history h, ifn_launch_storage *d) {
             h.ready = true;
             ifn_status status = ifn_nano_gdp_step(&h, 31, &d->matrices, &d->weights, d->input,
                                                   &d->x, &d->y, d->output);
+            const ifn_status expected_status = fail ? IFN_GPU_ERROR : IFN_OK;
             if (probe.bad || h.position != t || probe.calls != (fail ? fail : 8) ||
-                h.ready != (fail == 0) || status != (fail ? IFN_GPU_ERROR : IFN_OK))
+                h.ready != (fail == 0) || status != expected_status)
                 return 1;
             if (fail && (ifn_nano_gdp_step(&h, 31, &d->matrices, &d->weights, d->input, &d->x,
                                            &d->y, d->output) != IFN_INVALID_ARGUMENT ||
@@ -103,12 +104,13 @@ static int ifn_sparse_trial(ifn_nano_device_history h) {
             return 1;
         ifn_status run = ifn_nano_sparse_step(&h, 7, iq, weights, query, &work, out);
         bool copy_failed = fail && fail <= 3;
-        if (status != (copy_failed ? IFN_GPU_ERROR : IFN_OK) ||
-            run != (copy_failed ? IFN_INVALID_ARGUMENT
-                    : fail      ? IFN_GPU_ERROR
-                                : IFN_OK) ||
-            probe.bad || probe.calls != (fail ? fail : 4) || h.position != 1 ||
-            h.ready != (fail == 0) || h.staged_rows != (copy_failed ? 0u : 128u))
+        const ifn_status expected_copy = copy_failed ? IFN_GPU_ERROR : IFN_OK;
+        const ifn_status expected_run = copy_failed ? IFN_INVALID_ARGUMENT
+                                        : fail      ? IFN_GPU_ERROR
+                                                    : IFN_OK;
+        if (status != expected_copy || run != expected_run || probe.bad ||
+            probe.calls != (fail ? fail : 4) || h.position != 1 || h.ready != (fail == 0) ||
+            h.staged_rows != (copy_failed ? 0u : 128u))
             return 1;
     }
     return 0;
