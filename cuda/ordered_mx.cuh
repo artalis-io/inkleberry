@@ -8,8 +8,10 @@
 
 namespace ifn_cuda {
 /* Ordered activation and cache conversion. One thread owns a group.
- * E8M0 zero here means an all-zero dynamic group. Code 255 and NaNs
+ * The default reserves zero for cleared groups. Full E8M0 instead
+ * clamps the minimum scale to 2^-127. Code 255 and NaNs
  * propagate invalid input or reconstruction overflow to the consumer. */
+template <bool ifn_full_e8m0>
 static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
                                        uint8_t *scales, size_t groups) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -27,6 +29,11 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
     float fraction = frexpf(peak, &e);
     e += fraction > 0.875f ? -8 : -9;
     bool zero = !peak || e <= -127;
+    if constexpr (ifn_full_e8m0) {
+        if (zero)
+            e = -127;
+        zero = false;
+    }
     if (valid) {
         for (unsigned j = 0; j < width; ++j) {
             if (zero)

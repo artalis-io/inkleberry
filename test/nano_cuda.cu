@@ -71,13 +71,47 @@ static int ifn_dynamic_trial(const ifn_device_backend &b, void *stream, ifn_dyna
     return 0;
 }
 
+static int ifn_minimum_scale_trial(const ifn_device_backend &b, void *stream, ifn_dynamic_case *d) {
+    // All finite E4M3 codes, including both zeros, at the smallest E8M0 scale.
+    ifn_dynamic_case host = {}, expected = {};
+    for (unsigned i = 0; i < 256; ++i) {
+        unsigned code = i & 127u;
+        if (code == 127u)
+            continue;
+        int exponent = (int)(code >> 3);
+        float value = exponent ? std::ldexp(float(8 + code % 8), exponent - 137)
+                               : std::ldexp(float(code), -136);
+        host.x[i] = expected.x[i] = i & 128u ? -value : value;
+    }
+    host.x[256] = 0x1p-137f;
+    host.x[257] = 3 * 0x1p-137f;
+    expected.x[257] = 0x1p-135f;
+    // The first value above the boundary selects scale 1, rounding back to the peak.
+    host.x[288] = std::nextafter(448 * 0x1p-127f, 1.0f);
+    expected.x[288] = 448 * 0x1p-127f;
+    expected.scales[9] = 1;
+    auto run = [&](size_t n) {
+        return ifn_cuda::ifn_ordered_dynamic_fp8<true>(d->x, n, 32, 0, d->scales, 11, stream);
+    };
+    if (run(351) != cudaErrorInvalidValue ||
+        b.copy(b.context, d, &host, sizeof host, IFN_COPY_H2D, stream) ||
+        run(352) != cudaSuccess ||
+        b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, stream) ||
+        b.sync(b.context, stream) || std::memcmp(host.scales, expected.scales, 11) ||
+        std::memcmp(host.x, expected.x, 352 * sizeof(float)))
+        return 1;
+    std::puts("full E8M0 minimum scale, ties and boundary bitwise pass");
+    return 0;
+}
+
 static int ifn_dynamic_check() {
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
     void *stream = nullptr, *storage = nullptr;
     int failed = b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
                  b.allocate(b.context, &storage, sizeof(ifn_dynamic_case)) ||
-                 ifn_dynamic_trial(b, stream, static_cast<ifn_dynamic_case *>(storage));
+                 ifn_dynamic_trial(b, stream, static_cast<ifn_dynamic_case *>(storage)) ||
+                 ifn_minimum_scale_trial(b, stream, static_cast<ifn_dynamic_case *>(storage));
     if (stream && b.sync(b.context, stream))
         failed = 1;
     if (storage && b.release(b.context, storage))
