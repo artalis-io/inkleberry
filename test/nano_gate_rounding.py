@@ -19,6 +19,21 @@ def gate_value(x, z, gain, i):
     return u[i]*dec(gain)/(sum(a*a for a in u)/len(u)+Decimal('0.00001')).sqrt()
 
 
+def bracket(a, b):
+    # BF16 values have zero low words as FP32. Count signed steps from
+    # zero so the check also works at subnormal and binade boundaries.
+    def code(x):
+        bits = int(np.float32(x).view('u4'))
+        if not np.isfinite(x) or bits & 65535 or float(np.float32(x)) != float(x):
+            raise ValueError('not finite BF16')
+        magnitude = (bits >> 16) & 32767
+        return -magnitude if bits >> 31 else magnitude
+
+    if abs(code(a)-code(b)) != 1:
+        raise ValueError('expected adjacent BF16 values')
+    return sorted([dec(a), dec(b)])
+
+
 def inspect(read, base, donor, device=False):
     key, index, before, after = first_gate(base, donor)
     row = base[key]
@@ -28,9 +43,7 @@ def inspect(read, base, donor, device=False):
     x = ordered_read(row)[group]
     z = bf(ordered(read(prefix+'wo_gate.weight')[group], row['input'].astype(np.float64)))
     gain = read(prefix+'o_norm.weight').ravel()[index]
-    low, high = sorted([dec(before[index]), dec(after)])
-    if not low.is_finite() or not high.is_finite() or low == high:
-        raise ValueError('invalid rounding candidates')
+    low, high = bracket(before[index], after)
     with localcontext() as ctx:
         ctx.prec = 80
         value = gate_value(x, z, gain, i)

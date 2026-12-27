@@ -12,6 +12,7 @@ import numpy as np
 
 from nano_connected import norm, pairwise_norm
 from nano_gate_intervention import first_gate
+from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import evolve, nearest
 from nano_profile_delta import route
@@ -135,6 +136,18 @@ class CaptureControls(unittest.TestCase):
         bias[10] = 1e-5
         with self.assertRaisesRegex(ValueError, 'selection'):
             route(row, gate, bias)
+
+    def test_gate_midpoint(self):
+        for sign in (-1, 1):
+            for a, b in ((0., 2.**-133), (1.-2.**-8, 1.), (1., 1.+2.**-7)):
+                self.assertEqual(bracket(sign*a, sign*b), sorted([sign*a, sign*b]))
+        for a, b in ((0., -0.), (1., 1.+2.**-6), (1., 1.+2.**-8), (1., np.inf)):
+            with self.assertRaises(ValueError):
+                bracket(a, b)
+        self.assertEqual(gate_value([1., 2.], [0., 0.], 2., 1), 0)
+        # Uniform inputs make the RMS independent of the number of copies.
+        self.assertEqual(gate_value([1.], [1.], 1., 0),
+                         gate_value([1.]*4, [1.]*4, 1., 3))
 
     def test_midpoint(self):
         with localcontext() as ctx:
