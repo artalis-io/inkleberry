@@ -353,6 +353,7 @@
     "test/nano_profile_delta.py",
     "test/nano_nemo_gdp.py",
     "test/nano_nemo_replay.py",
+    "test/nano_gdp_origin.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
