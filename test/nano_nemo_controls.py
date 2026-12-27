@@ -16,6 +16,7 @@ from nano_nemo_blocks import methods, sdpa_inputs
 from nano_nemo_probe import native_layout
 from nano_nemo_compare import route_deltas
 from nano_nemo_text import fp4, fp8, intervene_query, intervene_qkv
+from nano_nemo_text import serial_convolution, serial_linear
 from nano_real import mxfp4
 
 
@@ -53,6 +54,20 @@ class Controls(unittest.TestCase):
         self.assertEqual(y[0, 0, 1:514].count_nonzero(), 0)
         self.assertEqual(y[0, 1, 512:].tolist(), [3, 6, 7, 7])
         self.assertEqual(y[0, :, 0].tolist(), [7, 7])
+
+    def test_serial(self):
+        x = torch.tensor([[[2**30, 1, -2**30], [0, 3, 0]]], dtype=torch.bfloat16)
+        y = serial_linear(x, torch.ones((1, 3), dtype=x.dtype))
+        self.assertEqual(y.flatten().tolist(), [0., 3.])
+        with self.assertRaises(ValueError):
+            serial_linear(x, torch.ones(3, 2))
+        taps = torch.tensor([[[1., 2., 3., 4.]]])
+        obj = SimpleNamespace(conv1d=partial(torch.nn.functional.conv1d, weight=taps),
+                              conv_blocks=(1,))
+        x = torch.tensor([1., 2., 0., 0., -1.]).bfloat16().view(1, 5, 1)
+        result, = serial_convolution(obj, x, None)
+        expected = torch.nn.functional.silu(torch.tensor([4., 11., 8., 5., -2.]))
+        self.assertTrue(torch.equal(result.flatten(), expected.bfloat16()))
 
     def test_householder(self):
         # Distinguish all three update rows and both ends of the head axis.

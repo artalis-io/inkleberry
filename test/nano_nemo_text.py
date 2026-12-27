@@ -12,6 +12,7 @@ import torch.nn.functional as F
 
 from nano_nemo_blocks import attention, bind, methods, mixer
 from nano_real import inventory
+from nano_ordered import device_profile, dot
 from mistral_layout import PATTERN
 
 
@@ -131,21 +132,38 @@ def intervene_query(obj, row):
     obj.in_proj = apply
 
 
+def serial_linear(x, weight):
+    if x.ndim != 3 or x.shape[0] != 1 or weight.ndim != 2 or x.shape[-1] != weight.shape[1]:
+        raise ValueError('incompatible short projection')
+    weights = weight.float().cpu().numpy()
+    ordered = np.empty((1, x.shape[1], len(weights)), dtype=np.float32)
+    for pos, vector in enumerate(x[0].float().cpu().numpy()):
+        for start in range(0, len(weights), 512):
+            rows = slice(start, start+512)
+            ordered[0, pos, rows] = dot(weights[rows], vector)
+    return torch.from_numpy(ordered).to(x)
+
+
+def serial_convolution(obj, x, rows):
+    if rows is not None or x.ndim != 3 or x.shape[0] != 1:
+        raise ValueError('only one unpadded sequence')
+    taps = obj.conv1d.keywords['weight'].squeeze(1).float().cpu().numpy()
+    if taps.shape != (x.shape[2], 4):
+        raise ValueError('expected four taps per channel')
+    history = np.pad(x[0].float().cpu().numpy(), ((3, 0), (0, 0)))
+    pre = np.stack([dot(history[i:i+4].T, taps) for i in range(x.shape[1])])
+    return torch.from_numpy(pre*device_profile().logistic(pre))[None].to(x).split(obj.conv_blocks, -1)
+
+
 def intervene_qkv(obj):
     """Preserve Torch gate, beta and decay outputs and the packed row layout."""
     project = obj.in_proj
-    weights = project.keywords['weight'].split(obj.widths, 0)[1].float().cpu().numpy()
+    weight = project.keywords['weight'].split(obj.widths, 0)[1]
 
     def apply(x):
         result = project(x)
         packed = result.split(obj.widths, -1)[1]
-        ordered = np.empty(packed.shape, dtype=np.float32)
-        for pos, vector in enumerate(x[0].float().cpu().numpy()):
-            for start in range(0, len(weights), 512):
-                rows = slice(start, start+512)
-                ordered[0, pos, rows] = np.cumsum(
-                    weights[rows]*vector, axis=1, dtype=np.float32)[:, -1]
-        replacement = torch.from_numpy(ordered).to(packed)
+        replacement = serial_linear(x, weight)
         print('QKV differences', (packed != replacement).count_nonzero().item(), flush=True)
         packed.copy_(replacement)
         return result
@@ -162,6 +180,8 @@ def block(ref, read, i, streams, scaled, routes, fixed):
         if not scaled:
             return partial(F.linear, weight=weight)
         w = fp8(weight, get(stem+'.qscale_weight'))
+        if i == 1 and getattr(ref, 'serial_first', False):
+            return lambda x: serial_linear(fp8(x), w)
         return lambda x: F.linear(fp8(x), w)
 
     def connection(branch):
@@ -189,6 +209,11 @@ def block(ref, read, i, streams, scaled, routes, fixed):
             return ref.sparse(get, linear, x)
     else:
         mix = attention(ref, linear) if kind == '*' else mixer(ref, get)
+    if i == 0 and getattr(ref, 'serial_first', False):
+        obj = mix.args[0]
+        obj.in_proj = partial(serial_linear, weight=obj.in_proj.keywords['weight'])
+        obj.out_proj = partial(serial_linear, weight=obj.out_proj.keywords['weight'])
+        obj._convolve = partial(serial_convolution, obj)
     if i == 0 and getattr(ref, 'intervene', False):
         intervene_query(mix.args[0], get('attention.wq.weight')[468])
     if i == 0 and getattr(ref, 'intervene_qkv', False):
@@ -252,12 +277,14 @@ if __name__ == '__main__':
     parser.add_argument('--sparse', action='store_true', help='FP8 cache and Triton sparse MQA')
     parser.add_argument('--wide', action='store_true', help='Mistral residual reads and writes')
     intervention = parser.add_mutually_exclusive_group()
+    intervention.add_argument('--serial-first', action='store_true',
+                              help='sequential FP32 projections and taps in block zero')
     intervention.add_argument('--intervene-qkv', action='store_true',
                               help='sequential FP32 on the entire first QKV projection')
     intervention.add_argument('--intervene-query', action='store_true',
                         help='replace one disputed Q value in the mixed reference')
     args = parser.parse_args()
-    if (args.intervene_query or args.intervene_qkv) and not all((
+    if (args.serial_first or args.intervene_query or args.intervene_qkv) and not all((
             args.w4a8, args.fla, args.sparse, args.wide,
             args.rounded_read, args.fp32_conv)):
         parser.error('query intervention requires the full mixed reference')
@@ -277,6 +304,7 @@ if __name__ == '__main__':
     torch.set_num_threads(4)
     with torch.inference_mode():
         ref = methods(args.source, args.rounded_read, args.fp32_conv)
+        ref.serial_first = args.serial_first
         ref.intervene = args.intervene_query
         ref.intervene_qkv = args.intervene_qkv
         if args.mistral:
