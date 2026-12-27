@@ -88,14 +88,19 @@ def compare(ref, path, bf16_p):
         kv = torch.tensor(rows, device='cuda')
         plain, packed = (attention(ref, x['query'], kv, ids, flag) for flag in (False, True))
         keys, values = np.split(rows[ids].astype(np.float64), 2, axis=1)
-        replay = device_profile().attend(x['query'].reshape(16, 256), keys, values, bf16_p=bf16_p)
-        np.testing.assert_array_equal(bf(replay.ravel()), x['attended'],
+        ordered, rounded_native = [
+            bf(device_profile().attend(x['query'].reshape(16, 256), keys, values,
+                                       bf16_p=mode).ravel()) for mode in (False, True)]
+        np.testing.assert_array_equal(rounded_native if bf16_p else ordered, x['attended'],
                                       err_msg=f'native attention replay {pos} {layer}')
         scores = x['query'].reshape(16, 256).astype(np.float64) @ keys.T/16
         p = np.exp(scores-scores.max(axis=1, keepdims=True))
         exact = bf(((p @ values)/p.sum(axis=1, keepdims=True)).ravel())
         rounded = bf(((bf(p) @ values)/p.sum(axis=1, keepdims=True)).ravel())
         for label, a, b in [('cache', packed, plain), ('native', packed, x['attended']),
+                            ('ordered vs FP8', ordered, packed),
+                            ('rounded native vs FP8', rounded_native, packed),
+                            ('rounded native vs BF16', rounded_native, plain),
                             ('native vs FP64', x['attended'], exact),
                             ('official vs FP64', packed, exact), ('rounded P', packed, rounded)]:
             delta = abs(a.astype(np.float64)-b)
