@@ -4,6 +4,7 @@ import contextlib
 import io
 import struct
 import unittest
+from types import SimpleNamespace
 from decimal import Decimal, localcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,7 +17,8 @@ from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16
 from nano_profile_delta import route
-from nano_ordered import dot, tree128
+from nano_ordered import device_profile, dot, ordered_read, tree128
+from nano_gdp_reductions import variants
 from nano_logits import block_deltas, describe, rows
 
 from nano_compare_device import PATTERN, Trace, compare, fields
@@ -24,6 +26,26 @@ from nano_trace_summary import summarize
 
 
 class CaptureControls(unittest.TestCase):
+    def test_reduction_masks(self):
+        conv = np.random.default_rng(42).standard_normal(16896).astype(np.float32)
+        params = {'_beta': np.zeros(72), '_decay': np.zeros(24), 'o_gate': np.ones(1536),
+                  'decay.dt_bias': np.zeros(24), 'decay.A_log': np.zeros(24),
+                  'o_norm.weight': np.ones(1536)}
+        get = lambda name: params[name].astype(np.float32)
+        controls = [SimpleNamespace(), SimpleNamespace()]
+        banks = [SimpleNamespace() for _ in range(4)]
+        for _ in range(2):
+            serial, tree = [device_profile().gated(conv, get, get, bank, contraction=op)[0]
+                            for bank, op in zip(controls, (dot, tree128))]
+            row = dict(conv=conv, state=serial.ravel())
+            reads = variants(row, get, get, banks)
+            np.testing.assert_array_equal(reads[0], ordered_read(row))
+            np.testing.assert_array_equal(banks[3].scalar, tree)
+            np.testing.assert_array_equal(reads[15], ordered_read(dict(conv=conv, state=tree), tree128))
+        row['state'] = np.zeros_like(row['state'])
+        with self.assertRaises(AssertionError):
+            variants(row, get, get, banks)
+
     def test_tree128(self):
         a = np.zeros((2, 128), dtype=np.float32)
         a[0, :4] = [2**30, 1, -2**30, 2]

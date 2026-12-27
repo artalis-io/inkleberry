@@ -59,25 +59,25 @@ def tree128(a, b):
     return total[..., 0]
 
 
-def ordered_read(row, contraction=dot):
+def ordered_read(row, contraction=dot, *, query_norm=None):
     # Reconstruct the ordinary query contraction before the BF16 gate.
     # Only valid for FP32 state with the selected contraction order.
     q = row['conv'][:3072].reshape(24, 128)
-    norm2 = contraction(q, q)
+    norm2 = (query_norm or contraction)(q, q)
     unit = q*(np.float32(1)/np.sqrt(norm2+np.float32(1e-6)))[:, None]
     state = row['state'].reshape(24, 64, 128)
     dots = contraction(state, unit[:, None])
     return bf(dots.ravel()/np.float32(np.sqrt(128)))
 
 
-def gated(conv, project, weight, history, library=math32, contraction=dot):
-    def unit(a):
-        s = 1/np.sqrt(contraction(a, a)+np.float32(1e-6))
+def gated(conv, project, weight, history, library=math32, contraction=dot, *, key_norm=None):
+    def unit(a, reduce=contraction):
+        s = 1/np.sqrt(reduce(a, a)+np.float32(1e-6))
         return s[..., None]*a
 
     q, k, v = np.split(conv.astype(np.float32), [3072, 12288])
     q = unit(q.reshape(24, 128))
-    k = unit(k.reshape(24, 3, 128))
+    k = unit(k.reshape(24, 3, 128), key_norm or contraction)
     v = v.reshape(24, 3, 64)
     beta = logistic(project('_beta'), library).reshape(24, 3)
     x = (project('_decay')+weight('decay.dt_bias')).astype(np.float32)
