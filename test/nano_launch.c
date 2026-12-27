@@ -2,7 +2,9 @@
 /* Link the C engine against failing launch stubs. No device access. */
 #include "engine/nemochonk/gdp_step.h"
 #include "engine/ordered/checked.h"
+#include "engine/nemochonk/sparse_step.h"
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct {
     unsigned calls, fail;
@@ -62,6 +64,56 @@ static int ifn_trial(ifn_nano_device_history h, ifn_launch_storage *d) {
     return 0;
 }
 
+static int ifn_copy_row(void *ctx, void *dst, const void *src, size_t n, int kind, void *stream) {
+    ifn_launch_probe *p = stream;
+    if (ctx != p || kind != IFN_COPY_D2D || n != (p->calls ? 256u : 128u) * sizeof(float))
+        p->bad = true;
+    if (++p->calls == p->fail || p->bad)
+        return 1;
+    memcpy(dst, src, n);
+    return 0;
+}
+
+int ifn_checked_sparse(unsigned visible, const float *index, const float *iq, const float *weights,
+                       const float *keys, const float *values, const float *q,
+                       ifn_sparse_work *work, float *out, void *stream) {
+    ifn_launch_probe *p = stream;
+    if (!iq || !weights || !q || !work || !out || visible != 2 || index[128] != 3 ||
+        keys[256] != 5 || values[256] != 7 || p->calls != 3)
+        p->bad = true;
+    return ++p->calls == p->fail;
+}
+
+static int ifn_sparse_trial(ifn_nano_device_history h) {
+    ifn_launch_probe probe = {0};
+    h.stream = &probe;
+    h.memory.context = &probe;
+    h.memory.copy = ifn_copy_row;
+    h.position = 1;
+    float index[128] = {3}, key[256] = {5}, value[256] = {7};
+    float iq[512] = {0}, weights[4] = {0}, query[4096] = {0}, out[4096];
+    ifn_sparse_work work;
+    for (unsigned fail = 0; fail <= 4; ++fail) {
+        h.ready = true;
+        h.staged_rows = 0;
+        probe.fail = fail;
+        probe.calls = 0;
+        ifn_status status = ifn_nano_stage_row(&h, 7, index, key, value);
+        if (ifn_nano_sparse_step(&h, 0, iq, weights, query, &work, out) != IFN_INVALID_ARGUMENT)
+            return 1;
+        ifn_status run = ifn_nano_sparse_step(&h, 7, iq, weights, query, &work, out);
+        bool copy_failed = fail && fail <= 3;
+        if (status != (copy_failed ? IFN_GPU_ERROR : IFN_OK) ||
+            run != (copy_failed ? IFN_INVALID_ARGUMENT
+                    : fail      ? IFN_GPU_ERROR
+                                : IFN_OK) ||
+            probe.bad || probe.calls != (fail ? fail : 4) || h.position != 1 ||
+            h.ready != (fail == 0) || h.staged_rows != (copy_failed ? 0u : 128u))
+            return 1;
+    }
+    return 0;
+}
+
 int main(void) {
     ifn_nano_device_history h = {0};
     if (ifn_nano_plan_history(2, SIZE_MAX, &h.plan))
@@ -69,7 +121,7 @@ int main(void) {
     /* Reserve the real spans for pointer arithmetic. Stubs never read weights. */
     h.base = malloc(h.plan.bytes);
     ifn_launch_storage *d = malloc(sizeof *d);
-    int failed = !d || !h.base || ifn_trial(h, d);
+    int failed = !d || !h.base || ifn_trial(h, d) || ifn_sparse_trial(h);
     free(d);
     free(h.base);
     return failed;
