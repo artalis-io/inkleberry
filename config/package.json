@@ -346,6 +346,7 @@
     "test/nano_device_executor.c",
     "test/nano_trace_input.h",
     "test/nano_trace_summary.py",
+    "test/nano_gdp_precision.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
