@@ -1250,3 +1250,97 @@ passed the 2e-6 bound (peak 1.431e-6). The full fallback still
 differed at 48 gated outputs, including four discrepancies when only
 the gate was replaced. This comparison therefore fails. No arithmetic
 profile was promoted.
+
+### One FP32 step to a BF16 tie
+
+`test/nano_gate_rounding.py` takes the checkpoint root, ordered
+capture and rsqrt capture. It locates the first observed difference
+and requires a single gated output. At 0d2d9f2 the two values must
+also be adjacent finite BF16 numbers. Hold the BF16 contraction,
+projected gate and gain fixed. Evaluate all 64 SiLU products, RMS
+with decimal epsilon 0.00001 and final gain at 80 and 140 decimal
+digits. Both evaluations agreed within 1e-70. This isolates the gate
+and does not certify the inputs or the full model.
+
+At (0, 38, 43), the result begins −0.182128911961434303658457168155420.
+It lies 0.00000584851 BF16 spacings below the midpoint −0.18212890625.
+Nearest BF16 on those fixed inputs is the ordered value. A second
+calculation retains the native serial FP32 variance and separate FP32
+multiplications. The guarded `--device` probe at 34a0608 used Torch
+CUDA rsqrt on SM120a and reproduced the donor output.
+
+| Inverse of RMS | FP32 bits | Pre-round value minus midpoint | BF16 |
+|---|---|---:|---:|
+| Divide after sqrt | 0x439397e8 | −2.98023223876953125e−8 | −0.1826171875 |
+| Nearest FP32 to decimal reciprocal of sqrt | 0x439397e8 | −2.98023223876953125e−8 | −0.1826171875 |
+| Device rsqrt | 0x439397e7 | 0 | −0.181640625 |
+
+The device result lands **on** the midpoint and ties to even.
+Agreement with the Mistral gate at this coordinate and agreement
+with the more precise calculation give different answers. None
+of these observations justifies changing the existing tolerances.
+
+### Propagating only one changed value
+
+At e20f958 run `test/nano_gate_intervention.py` with the checkpoint
+root, ordered capture, rsqrt capture and a new private destination.
+The fixed input IDs are 1, 42, 17, 42 and 2047. The first different
+field must be a gate with exactly one changed channel. The independent
+NumPy ordered replay checks its entire pre-intervention gate vector
+against the ordered capture. It substitutes only that one output,
+then continues ordinary arithmetic with its own recurrent states,
+streams, routing and cache. No subsequent donor value enters the
+calculation. The normal comparator must still fail on differences.
+Use `test/nano_profile_delta.py` on the complete saved output to
+check its layout and quantify propagation separately.
+
+On core-1, the complete 184004640-byte private trace has SHA-256
+`940952a01aa1a2043eed137306e543731eed85304de8d615a31ede2b0eeaa2eb`.
+The original comparator failed as expected. Against ordered, the first
+observed differences are gate, projection and streams at (0, 38).
+The first expert membership change at (0, 50) exchanges 194 for 130.
+Across 140 groups, 26 change membership with 30 substitutions. There
+are 174 changed ordered expert slots and two changed attention slots.
+
+| Position | Ordered greedy | Single substitution greedy | KL from ordered | Top ten overlap |
+|---:|---:|---:|---:|---:|
+|0|1468|1468|0.00023124|10|
+|1|1010|1010|0.07530219|9|
+|2|1032|1032|0.00269020|9|
+|3|1010|1010|0.07087841|9|
+|4|3980|33852|0.00615755|8|
+
+The fifth margin changes from 0.01156616 to 0.20134211. Absolute
+logit error has maximum 0.60106528 and mean 0.09726294. Maximum
+relative error over nonzero references is 2935.19, sensitive to
+near-zero denominators. No zero reference changed.
+
+| Rank | Single substitution ID | Fifth logit |
+|---:|---:|---:|
+|1|33852|8.017659|
+|2|1096|7.816317|
+|3|2104|7.811217|
+|4|1097|7.803536|
+|5|1049|7.795734|
+|6|3704|7.795634|
+|7|3980|7.792012|
+|8|1110|7.761466|
+|9|1266|7.689487|
+|10|35909|7.570091|
+
+**One changed BF16 output is sufficient to flip the fifth decision**
+in the independent replay. All observed fields match the full rsqrt
+image until position 2 sublayer 56. Against that image only one expert
+set differs, at (4, 66), exchanging 205 for 63. The fifth top-ten set
+agrees with that image, with KL 0.00369256 from it. The experiment
+demonstrates sensitivity under the fixed sequence. It does not show
+necessity, settle the separate wide trajectory or select an official
+full-model answer.
+
+At 0d2d9f2 the repeated-input control found a one-unit difference
+in the last decimal digit at precision 28. At 4718c05 extra accumulator
+precision removed that artifact with the assertion unchanged. All 11
+Linux trace controls passed and the checkpoint-backed decimal result
+retained the reported digits. At 5eb01a9 Linux Clang ASan/UBSan
+passed Nano and ordered shard checks including pinned Tekken input
+probes. Linux reference-free and extracted release checks also passed.
