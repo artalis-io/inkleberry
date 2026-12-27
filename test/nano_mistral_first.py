@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Locate discrepancies in the first block of the connected Mistral control."""
+import argparse
+import os
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from nano_mistral_boundaries import bind_ops, bind_gdp
+from nano_nemo_blocks import methods, mixer
+from nano_nemo_probe import native_layout
+from nano_nemo_text import block, checkpoint
+from nano_profile_delta import capture
+
+
+def inspect(read, ref, expected, rows):
+    def get(name):
+        return read('layers.0.'+name)
+
+    misses = []
+
+    def compare(field, values):
+        reference = values[0].float().cpu().numpy()
+        native = np.stack([rows[pos, 0][field] for pos in range(5)])
+        if reference.shape != native.shape or not np.isfinite(reference).all():
+            raise ValueError(field)
+        error = abs(reference.astype(np.float64)-native)
+        indices = np.argwhere(error)
+        first = []
+        if len(indices):
+            misses.append(field)
+            p, i = indices[0]
+            first = [int(p), int(i), float(reference[p, i]), float(native[p, i])]
+        print(field, 'position0', int(np.count_nonzero(error[0])), 'all', len(indices),
+              'max', float(error.max()), 'mean', float(error.mean()), 'first', first, flush=True)
+
+    def inputs(x, name):
+        return ref.regions.read_norm(x, read(name+'_connection.reader.read_logit'),
+                                     read(name+'_norm.weight'))
+
+    streams = read('tok_embeddings.weight')[[1, 42, 17, 42, 2047]][None].repeat(1, 1, 3)
+    x = inputs(streams, 'layers.0.attention')
+    compare('input', x)
+    mix = mixer(ref, get)
+    obj = mix.args[0]
+    _, packed, _, _ = obj.in_proj(x).split(obj.widths, -1)
+    compare('projected', native_layout(*packed.split(obj.conv_blocks, -1)))
+    compare('conv', native_layout(*obj._convolve(packed, None)))
+    project = obj.out_proj
+
+    def observe(gated):
+        compare('gated', gated)
+        return project(gated)
+
+    obj.out_proj = observe
+    update = mix(x)
+    compare('update', update)
+    # Reuse the full unmodified block and validate the observer's projection.
+    middle = block(ref, read, 0, streams, True, [], True)
+    replay = ref.regions.write(streams, update, get('attention_connection.writer.write_logit'),
+                               get('attention_connection.writer.discount.retention_logit'))
+    if not torch.equal(middle, replay):
+        raise ValueError('observation changed block output')
+    compare('feed', inputs(middle, 'layers.1.ffn'))
+    activate = ref.dense_activation
+
+    def observe_activation(y, cap):
+        result = activate(y, cap)
+        compare('activation', result)
+        return result
+
+    ref.dense_activation = observe_activation
+    result = block(ref, read, 1, middle, True, [], True)
+    np.testing.assert_array_equal(result[0].float().cpu().numpy(), expected)
+    compare('streams', result)
+    if misses:
+        raise ValueError('first block discrepancies: '+', '.join(misses))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('root', 'shortcut', 'mistral', 'blocks', 'trace'):
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args()
+    uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
+    if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
+        parser.error('launch through tools/run_cuda_smoke.py')
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
+    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cudnn.deterministic = True
+    with torch.inference_mode():
+        ref = methods(args.shortcut, True, True)
+        bind_ops(ref, args.mistral, True, True)
+        bind_gdp(ref, args.mistral)
+        blocks = np.fromfile(args.blocks, '<f4').reshape(5, 40, 9216)
+        inspect(checkpoint(args.root, 'cuda'), ref, blocks[:, 0], capture(args.trace)[0])

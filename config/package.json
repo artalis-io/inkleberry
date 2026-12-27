@@ -375,6 +375,7 @@
     "test/nano_nemo_controls.py",
     "test/nano_nemo_compare.py",
     "test/nano_mistral_boundaries.py",
+    "test/nano_mistral_first.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
