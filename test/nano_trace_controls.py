@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from nano_state_rounding import evolve, nearest
+from nano_profile_delta import route
 from nano_logits import describe, rows
 
 from nano_compare_device import PATTERN, Trace, compare, fields
@@ -53,6 +54,21 @@ class CaptureControls(unittest.TestCase):
         self.assertEqual(totals['logits']['count'], 2)
         with self.assertRaises(ValueError):
             summarize({'0.logits': row(1, float('nan'))})
+
+    def test_router_reconstruction(self):
+        gate = np.zeros((512, 2))
+        bias = np.zeros(512)
+        row = dict(shortcut=np.ones(2), gate=np.zeros(512, dtype=np.float32),
+                   ids=np.arange(10), weights=np.full(10, np.float32(3.16)*np.float32(0.1)))
+        self.assertEqual(route(row, gate, bias)['margin'], 0)
+        for key in ('gate', 'ids', 'weights'):
+            changed = row[key].copy()
+            changed[0] += 1
+            with self.assertRaises(ValueError):
+                route({**row, key: changed}, gate, bias)
+        bias[10] = 1e-5
+        with self.assertRaisesRegex(ValueError, 'selection'):
+            route(row, gate, bias)
 
     def test_midpoint(self):
         with localcontext() as ctx:
