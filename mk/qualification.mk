@@ -1319,8 +1319,8 @@ nano-history-check: $(BUILD_DIR)/nano-history$(EXE)
 $(BUILD_DIR)/nano-history$(EXE): test/nano_history.c $(NANO_HISTORY) src/engine/nemochonk/history.h src/engine/device_backend.h src/core/state_layout.h src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
-$(BUILD_DIR)/bf16-sum.o $(BUILD_DIR)/tree-route.o $(BUILD_DIR)/f32-experts.o $(BUILD_DIR)/checked-experts.o: src/cuda/checked_experts.cu src/engine/ordered/experts.h src/core/ordered/route_types.h src/cuda/ordered_expert.hpp cuda/ordered_expert.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_route.hpp cuda/ordered_route.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter f32-experts.o bf16-sum.o,$(@F)),-DIFN_EXPERT_F32_CONTROL) $(if $(filter bf16-sum.o,$(@F)),-DIFN_EXPERT_BF16_SUM_CONTROL) $(if $(filter tree-route.o,$(@F)),-DIFN_ROUTE_TREE_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/matched-experts.o $(BUILD_DIR)/bf16-sum.o $(BUILD_DIR)/tree-route.o $(BUILD_DIR)/f32-experts.o $(BUILD_DIR)/checked-experts.o: src/cuda/checked_experts.cu src/engine/ordered/experts.h src/core/ordered/route_types.h src/cuda/ordered_expert.hpp cuda/ordered_expert.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_route.hpp cuda/ordered_route.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter f32-experts.o bf16-sum.o matched-experts.o,$(@F)),-DIFN_EXPERT_F32_CONTROL) $(if $(filter bf16-sum.o matched-experts.o,$(@F)),-DIFN_EXPERT_BF16_SUM_CONTROL) $(if $(filter tree-route.o matched-experts.o,$(@F)),-DIFN_ROUTE_TREE_CONTROL) -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-route-cuda.o: test/nano_route_cuda.cu src/engine/nemochonk/route_step.h src/engine/ordered/experts.h src/core/ordered/route_types.h src/cuda/ordered_expert.hpp cuda/ordered_expert.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_route.hpp cuda/ordered_route.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
 NANO_ROUTE_CONTROL = src/engine/nemochonk/route_step.c $(sort $(NANO_TEXT) $(NANO_ROUTED))
@@ -1460,4 +1460,13 @@ $(BUILD_DIR)/nano-rsqrt-lane: test/nano_device_lane.c test/nano_trace_input.h $(
 	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_RSQRT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-rsqrt-lane-check
 nano-rsqrt-lane-check: $(BUILD_DIR)/nano-rsqrt-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Joint precision diagnostic for the independent Mistral operator capture.
+# Keep the ordinary lane and all single-variable images separate.
+NANO_MATCHED_OBJECTS = $(BUILD_DIR)/rsqrt-gdp.o $(BUILD_DIR)/packed-residual.o $(BUILD_DIR)/checked-scaled.o $(BUILD_DIR)/bf16-p.o $(BUILD_DIR)/matched-experts.o
+$(BUILD_DIR)/nano-matched-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_MATCHED_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_MATCHED_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-matched-lane-check
+nano-matched-lane-check: $(BUILD_DIR)/nano-matched-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
