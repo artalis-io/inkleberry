@@ -3830,7 +3830,7 @@ static size_t ifn_am_safetensors_ifn_safetensors_local_lookup(const ifn_safetens
     const uint16_t *table = file->ordered ? file->directory.large : file->directory.standard;
     size_t mask = file->ordered ? UINT16_MAX : 4095u;
     size_t slot = (size_t)(ifn_am_safetensors_ifn_safetensors_local_hash_name(name, length) & mask);
-    for (size_t probe = 0; probe <= mask; probe++, slot = (slot + 1) & 4095u) {
+    for (size_t probe = 0; probe <= mask; probe++, slot = (slot + 1) & mask) {
         uint16_t index = table[slot];
         if (index == UINT16_MAX)
             break;

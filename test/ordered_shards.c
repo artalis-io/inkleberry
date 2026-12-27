@@ -55,6 +55,18 @@ static int ifn_trial(unsigned char *buf, size_t count, int reverse) {
                                                               : IFN_OK))
             return 1;
         if (!status) {
+            /* Every entry must remain reachable after a collision. Check
+             * the original offset too, since all payload bytes are equal. */
+            for (size_t j = 0; j < count; j++) {
+                char name[32];
+                int n = snprintf(name, sizeof name, "t%zu", j);
+                const ifn_tensor_info *info = NULL;
+                if (n < 1 || (size_t)n >= sizeof name ||
+                    ifn_safetensors_find(file, name, (size_t)n, &info) || info->offset != j) {
+                    fprintf(stderr, "ordered lookup failed at %zu\n", j);
+                    return 1;
+                }
+            }
             ifn_tensor_binding view;
             uint64_t width = 1;
             if (ifn_safetensors_count(file) != count ||
