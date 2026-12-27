@@ -29,13 +29,18 @@ def tap(stream, name, count, fp32=False):
     return values(stream, count, fp32)
 
 
-def load(stream, read):
+def load(stream, read, early=None):
     ordinary = values(stream, 5*262144, True).reshape(5, -1)
     blocks = {}
     observed = []
     for pos, token in enumerate((1, 42, 17, 42, 2047)):
         np.testing.assert_array_equal(tap(stream, 'prefill_embed', 3072),
                                       read('tok_embeddings.weight', token))
+        if early is not None:
+            early.append({name: tap(stream, 'first_'+name, size, name == 'state')
+                          for name, size in [('input', 3072), ('projection', 18432),
+                                             ('ab', 96), ('state', 196608),
+                                             ('gated', 1536), ('update', 3072)]})
         block = -1
         for layer, letter in enumerate(PATTERN):
             block += int(letter in 'M*')
