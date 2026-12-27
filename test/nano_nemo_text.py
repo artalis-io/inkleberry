@@ -284,6 +284,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'source', 'output'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--serial-recurrence', action='store_true',
+                        help='replace FLA recurrence only with sequential FP32 reductions')
     parser.add_argument('--serial-route', action='store_true',
                         help='sequential FP32 router logits and latent down/up projections')
     parser.add_argument('--router-detail', action='store_true', help='save router operands and weights')
@@ -308,6 +310,8 @@ if __name__ == '__main__':
     intervention.add_argument('--intervene-query', action='store_true',
                         help='replace one disputed Q value in the mixed reference')
     args = parser.parse_args()
+    if args.serial_recurrence and not args.serial_route:
+        parser.error('serial recurrence requires --serial-route')
     if args.serial_route and not (args.serial_mixers and args.router_detail):
         parser.error('serial route requires --serial-mixers and --router-detail')
     if (args.serial_mixers or args.serial_first or args.intervene_query or args.intervene_qkv) and not all((
@@ -345,6 +349,9 @@ if __name__ == '__main__':
             if args.fla:
                 from nano_mistral_boundaries import bind_gdp
                 bind_gdp(ref, args.mistral)
+                if args.serial_recurrence:
+                    from nano_mistral_boundaries import serial_recurrence
+                    ref.gdp_recur = serial_recurrence
             if args.sparse:
                 from nano_mistral_boundaries import bind_attention
                 bind_attention(ref, args.mistral)

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Optional Mistral operator bindings for the five-position decoder differential."""
+import numpy as np
 import torch
 import torch.nn.functional as F
 
@@ -53,6 +54,34 @@ def bind_ops(ref, directory, w4a8, wide):
         quantize = nano_mistral_mx.reference(directory/'mxfp8_utils.py')
         ref.expert_term = lambda *args: weighted(quantize, *args)
         ref.aggregate = aggregate
+
+
+def serial_recurrence(query, key, value, decay, beta, segments):
+    """Replace only the FLA recurrence. Preserve upstream decay, beta and gate."""
+    from nano_ordered import dot
+    batch, length, heads, width = query.shape
+    if batch != 1 or segments is not None or not 1 <= length <= 5:
+        raise ValueError('expected one short unpadded sequence')
+    updates = (1, 3*length, heads)
+    if (key.shape != (*updates, width) or value.shape[:3] != updates
+            or decay.shape != (1, length, heads) or beta.shape != updates):
+        raise ValueError('expected token-major GDP triplets')
+
+    def unit(x):
+        return x*(np.float32(1)/np.sqrt(dot(x, x)+np.float32(1e-6)))[..., None]
+
+    q, k, v, log_decay, b = [t[0].float().cpu().numpy() for t in (query, key, value, decay, beta)]
+    q, k = unit(q), unit(k)
+    state = np.zeros((heads, value.shape[-1], width), dtype=np.float32)
+    result = []
+    for pos in range(length):
+        state *= np.exp(log_decay[pos].astype(np.float64)).astype(np.float32)[:, None, None]
+        for j in range(3*pos, 3*pos+3):
+            direction = k[j, :, None, :]
+            delta = (v[j]-dot(state, direction))*b[j, :, None]
+            state += delta[..., None]*direction
+        result.append(dot(state, q[pos, :, None, :])/np.float32(np.sqrt(width)))
+    return torch.from_numpy(np.stack(result)[None]).to(query)
 
 
 def bind_gdp(ref, directory):

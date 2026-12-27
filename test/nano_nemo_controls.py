@@ -11,7 +11,7 @@ import torch
 
 from nano_connected import dynamic
 from nano_mistral_first import exact_dot
-from nano_mistral_boundaries import aggregate, weighted
+from nano_mistral_boundaries import aggregate, serial_recurrence, weighted
 from nano_nemo_blocks import methods, sdpa_inputs
 from nano_nemo_probe import native_layout
 from nano_nemo_compare import route_deltas, router_details
@@ -21,6 +21,20 @@ from nano_real import mxfp4
 
 
 class Controls(unittest.TestCase):
+    def test_serial_recurrence(self):
+        q = torch.ones(1, 2, 1, 1).bfloat16()
+        k = torch.ones(1, 6, 1, 1).bfloat16()
+        v = torch.tensor([2., 4., 8., 99., 99., 99.]).reshape_as(k).bfloat16()
+        beta = torch.tensor([1., .5, .5, 0., 0., 0.]).view(1, 6, 1)
+        decay = torch.tensor([0., -np.log(2.)]).view(1, 2, 1).float()
+        for _ in range(2):
+            out = serial_recurrence(q, k, v, decay, beta, None)
+            self.assertEqual(out.flatten().tolist(), [5.5, 2.75])
+        with self.assertRaises(ValueError):
+            serial_recurrence(q, k, v, decay, beta[:, :-1], None)
+        with self.assertRaises(ValueError):
+            serial_recurrence(q, k, v, decay, beta, [0, 2])
+
     def test_projection_rounding(self):
         for sign in (-1, 1):
             # Two ties with opposite parity and a tiny increment invisible in FP64.
