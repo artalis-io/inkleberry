@@ -12,6 +12,7 @@ import torch
 
 from nano_connected import bf, ordered, reader
 from nano_profile_delta import capture
+from nano_real import TURN_TOKENS
 from nano_compare_device import PATTERN
 
 DIGEST = 'f8220455d4584e67e7eafdde797c7e3728ff05ed44ac01cf4848a9bc067922bc'
@@ -35,13 +36,37 @@ def reference(path):
     return env
 
 
-def compare(read, ref, trace):
-    blocks, digest = capture(trace)
+def chunk_states(ref, q, k, v, log, beta):
+    """Compare every output and each restored boundary against token stepping."""
+    batch = ref['gated_delta_product_loop'](q, k, v, log, beta)
+    length = q.shape[1]
+    states = []
+    for width in dict.fromkeys((1, 3, 4, 5, 16, length)):
+        state = None
+        for start in range(0, length, width):
+            end = min(start+width, length)
+            tokens, updates = slice(start, end), slice(3*start, 3*end)
+            out, state = ref['_loop_with_state'](
+                q[:, tokens], k[:, updates], v[:, updates], log[:, tokens], beta[:, updates],
+                None, state)
+            if not torch.equal(batch[:, tokens], out):
+                raise ValueError(f'NeMo output changed in chunk [{start}, {end})')
+            if width == 1:
+                states.append(state.clone())
+            elif not torch.equal(state, states[end-1]):
+                raise ValueError(f'NeMo state changed at boundary {end} with width {width}')
+    return batch, states
+
+
+def compare(read, ref, trace, *, turns=False):
+    length = len(TURN_TOKENS) if turns else 5
+    blocks, digest = capture(trace, positions=length)
     print('trace', digest, 'torch', torch.__version__, flush=True)
+    failed = False
     for layer, letter in enumerate(PATTERN):
         if letter != 'M':
             continue
-        rows = [blocks[t, layer] for t in range(5)]
+        rows = [blocks[t, layer] for t in range(length)]
 
         def weight(name):
             return read(f'layers.{layer}.attention.'+name)
@@ -52,11 +77,11 @@ def compare(read, ref, trace):
                                           for r in rows]), dtype=torch.bfloat16)
 
         def updates(t, width):
-            return t.reshape(5, 24, 3, width).transpose(1, 2).reshape(1, 15, 24, width)
+            return t.reshape(length, 24, 3, width).transpose(1, 2).reshape(1, 3*length, 24, width)
 
         conv = torch.tensor(np.stack([r['conv'] for r in rows]), dtype=torch.bfloat16)
         q, k, v = conv.split([3072, 9216, 4608], -1)
-        q, k, v = q.reshape(1, 5, 24, 128), updates(k, 128), updates(v, 64)
+        q, k, v = q.reshape(1, length, 24, 128), updates(k, 128), updates(v, 64)
         beta = updates(project('_beta').float().sigmoid(), 1).squeeze(-1)
         decay = ref['Nemotron4GDPDecay'](24, None)
         decay.A_log.copy_(torch.tensor(weight('decay.A_log')))
@@ -65,22 +90,17 @@ def compare(read, ref, trace):
         norm = ref['Nemotron4GatedRMSNorm'](1536, 64, 1e-5, torch.bfloat16)
         norm.weight.copy_(torch.tensor(weight('o_norm.weight')).reshape(-1))
         gate = project('o_gate')
-        batch = ref['gated_delta_product_loop'](q, k, v, log, beta)
-        state = None
-        for t, row in enumerate(rows):
-            token = slice(t, t+1)
-            steps = slice(3*t, 3*t+3)
-            out, state = ref['_loop_with_state'](q[:, token], k[:, steps], v[:, steps],
-                                                  log[:, token], beta[:, steps], None, state)
-            if not torch.equal(batch[:, token], out):
-                raise ValueError('NeMo one-step and batch outputs disagree')
-            gated = norm(out.reshape(-1), gate[t]).float().numpy()
+        batch, states = chunk_states(ref, q, k, v, log, beta)
+        for t, (row, state) in enumerate(zip(rows, states, strict=True)):
+            gated = norm(batch[:, t].reshape(-1), gate[t]).float().numpy()
             diff = abs(state.numpy().ravel().astype(np.float64)-row['state'])
             errors = abs(gated-row['gated'])
             if not np.isfinite(diff).all() or not np.isfinite(errors).all():
                 raise ValueError('nonfinite comparison')
+            failed |= bool(np.any(diff > 2e-6) or np.any(errors != 0))
             print(t, layer, float(diff.max()), float(diff.mean()), int(sum(diff > 2e-6)),
                   int(sum(errors != 0)), float(errors.max()), flush=True)
+    return failed
 
 
 if __name__ == '__main__':
@@ -88,10 +108,12 @@ if __name__ == '__main__':
     parser.add_argument('root', type=Path)
     parser.add_argument('source', type=Path)
     parser.add_argument('traces', nargs='+', type=Path)
+    parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
     args = parser.parse_args()
     torch.set_num_threads(1)
     with torch.inference_mode():
         ref = reference(args.source)
         read = reader(args.root)
-        for trace in args.traces:
-            compare(read, ref, trace)
+        failed = [compare(read, ref, trace, turns=args.turns) for trace in args.traces]
+        if any(failed):
+            raise SystemExit('NeMo GDP differential failed')

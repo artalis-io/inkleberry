@@ -14,6 +14,7 @@ from nano_latent_rms import decimal_rms
 from nano_mistral_first import exact_dot
 from nano_mistral_boundaries import aggregate, serial_recurrence, weighted
 from nano_nemo_blocks import methods, sdpa_inputs
+from nano_nemo_gdp import chunk_states
 from nano_nemo_probe import native_layout
 from nano_nemo_compare import route_deltas, router_details
 from nano_nemo_text import fp4, fp8, intervene_query, intervene_qkv
@@ -30,6 +31,40 @@ class Controls(unittest.TestCase):
             np.testing.assert_array_equal(decimal_rms([0., 0.], [1., 1.], precision), [0., 0.])
             with self.assertRaises(ValueError):
                 decimal_rms(row, [1.], precision)
+
+    def test_chunk_restoration(self):
+        # A running sum has an exact closed form and exposes state resets.
+        q = torch.arange(1, 27).reshape(1, 26, 1, 1).float()
+        keys = torch.ones(1, 78, 1, 1)
+        log = torch.zeros(1, 26, 1)
+        beta = torch.ones(1, 78, 1)
+
+        def step(x, k, v, rate, b, offsets, state):
+            n = x.shape[1]
+            self.assertEqual((k.shape[1], v.shape[1], rate.shape[1], b.shape[1]),
+                             (3*n, 3*n, n, 3*n))
+            out = x.cumsum(1)
+            if state is not None:
+                out += state
+            return out, out[:, -1:].clone()
+
+        ref = {'gated_delta_product_loop': lambda x, *args: x*(x+1)/2, '_loop_with_state': step}
+        result, states = chunk_states(ref, q, keys, keys, log, beta)
+        self.assertEqual(states[-1].item(), 351)
+        self.assertEqual(result[0, 22].item(), 276)
+
+        def corrupt(*args):
+            out, bank = step(*args)
+            if out.shape[1] > 1:
+                bank += 1
+            return out, bank
+
+        ref['_loop_with_state'] = corrupt
+        with self.assertRaisesRegex(ValueError, 'state changed at boundary 3'):
+            chunk_states(ref, q, keys, keys, log, beta)
+        ref['_loop_with_state'] = lambda *args: step(*args[:-1], None)
+        with self.assertRaisesRegex(ValueError, 'output changed'):
+            chunk_states(ref, q, keys, keys, log, beta)
 
     def test_serial_recurrence(self):
         q = torch.ones(1, 2, 1, 1).bfloat16()
