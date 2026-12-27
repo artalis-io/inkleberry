@@ -92,3 +92,45 @@ def bind_gdp(ref, directory):
     ref.gdp_gate = gate
     ref.gdp_recur = recur
     ref.gdp_decay = kernels['compute_log_decay']
+
+
+def bind_attention(ref, directory):
+    import nano_mistral_sparse
+    kernels = nano_mistral_sparse.reference(directory/'sparse_mqa_triton.py')
+
+    def group128(x, floor=0.):
+        blocks = x.float().unflatten(-1, (-1, 128))
+        peak = blocks.abs().amax(-1, keepdim=True).clamp_min(floor)
+        divisor = torch.exp2(torch.ceil(torch.log2(torch.where(peak == 0, 448., peak)/448.)))
+        return ((blocks/divisor).to(torch.float8_e4m3fn).float()*divisor).flatten(-2)
+
+    def sparse(get, linear, x):
+        if x.shape[0] != 1 or not 1 <= x.shape[1] <= 5:
+            raise ValueError('only short causal controls')
+        base = 'attention.indexer.'
+
+        def norm(key, value):
+            return F.layer_norm(value, (value.shape[-1],), get(base+key+'.weight'),
+                                get(base+key+'.bias'), eps=1e-6)
+
+        q = linear('attention.wq')(x)[0]
+        cache = torch.cat([group128(linear('attention.w'+k)(x)[0]) for k in 'kv'], dim=1)
+        iq = linear(base+'wq_b')(norm('q_input_norm', x))[0]
+        iq = group128(iq, 1e-10).reshape(-1, 4, 128)
+        index = norm('k_norm', F.linear(x, get(base+'wk.weight')))[0]
+        index = group128(index, 1e-10)
+        coeff = F.linear(x, get(base+'weights_proj.weight'))[0].float()
+        values = []
+        for pos, query in enumerate(q):
+            # Score and sort all visible rows. Below the threshold there
+            # is no pruning. Keep stable position order for exact ties.
+            scores = torch.relu(index[:pos+1] @ iq[pos].T) @ coeff[pos] / (512**0.5)
+            if not torch.isfinite(scores).all():
+                raise ValueError('nonfinite indexer')
+            ids = scores.argsort(descending=True, stable=True).cpu().numpy()
+            v = nano_mistral_sparse.attention(kernels, query.float().cpu().numpy(),
+                                              cache[:pos+1], ids, True)
+            values.append(torch.as_tensor(v, device=x.device, dtype=x.dtype))
+        return linear('attention.wo')(torch.stack(values)[None])
+
+    ref.sparse = sparse

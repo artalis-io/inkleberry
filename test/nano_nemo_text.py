@@ -135,7 +135,13 @@ def block(ref, read, i, streams, scaled, routes, fixed):
     if kind == '-':
         return bind(ref, 'Block', regions=None, input_layernorm=norm(get('ffn_norm.weight')),
                     residual_connection=connection('ffn'), mlp=mlp('ffn.ffn.'))(streams)
-    mix = attention(ref, linear) if kind == '*' else mixer(ref, get)
+    if kind == '*' and hasattr(ref, 'sparse'):
+        def mix(x, mask, rows):
+            if mask is not None or rows is not None:
+                raise ValueError('unpadded input only')
+            return ref.sparse(get, linear, x)
+    else:
+        mix = attention(ref, linear) if kind == '*' else mixer(ref, get)
     incoming = norm(get('attention_norm.weight'))
     if PATTERN[i+1] != 'E':
         return bind(ref, 'Block', regions=None, input_layernorm=incoming, mlp=None,
@@ -192,11 +198,12 @@ if __name__ == '__main__':
     parser.add_argument('--mistral', type=Path, help='reviewed CUDA router and dense activation')
     parser.add_argument('--w4a8', action='store_true', help='Torch routed W4A8 diagnostic')
     parser.add_argument('--fla', action='store_true', help='Mistral fallback recurrence and gate')
+    parser.add_argument('--sparse', action='store_true', help='FP8 cache and Triton sparse MQA')
     args = parser.parse_args()
     if args.mistral and not (args.device and args.scaled and args.fixed and args.causal):
         parser.error('Mistral operators require --device --scaled --fixed --causal')
-    if (args.w4a8 or args.fla) and not args.mistral:
-        parser.error('--w4a8 and --fla require --mistral')
+    if (args.w4a8 or args.fla or args.sparse) and not args.mistral:
+        parser.error('Mistral operator flags require --mistral')
     if args.device:
         uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
         if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
@@ -215,6 +222,9 @@ if __name__ == '__main__':
             if args.fla:
                 from nano_mistral_boundaries import bind_gdp
                 bind_gdp(ref, args.mistral)
+            if args.sparse:
+                from nano_mistral_boundaries import bind_attention
+                bind_attention(ref, args.mistral)
         read = checkpoint(args.root, 'cuda' if args.device else 'cpu')
         args.output.mkdir(mode=0o700)
         results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)
