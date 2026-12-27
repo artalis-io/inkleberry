@@ -1197,3 +1197,12 @@ nano-residual-check: $(BUILD_DIR)/nano-residual$(EXE)
 	$<
 $(BUILD_DIR)/nano-residual$(EXE): test/nano_residual.c $(NANO_RESIDUAL) $(NANO_TEXT_HEADERS) src/cpu/nemochonk/round.h src/cpu/nemochonk/residual.h $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_RESIDUAL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_PROJECTION = src/cpu/nemochonk/projection.c src/cpu/mxfp8_encode.c src/cpu/weight_decode.c
+NANO_CPU_HEADERS = $(NANO_TEXT_HEADERS) $(wildcard src/cpu/nemochonk/*.h) src/cpu/mxfp8_encode.h
+.PHONY: nano-projection-check
+nano-check: nano-projection-check
+nano-projection-check: $(BUILD_DIR)/nano-projection$(EXE)
+	$<
+$(BUILD_DIR)/nano-projection$(EXE): test/nano_projection.c $(NANO_PROJECTION) $(NANO_CPU_HEADERS) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_PROJECTION) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
