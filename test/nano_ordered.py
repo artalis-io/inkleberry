@@ -62,3 +62,11 @@ def gated(conv, project, weight, history):
     u = output*(z*logistic(z))
     inv = 1/np.sqrt(dot(u, u)/64+np.float32(1e-5))
     return state, bf((u*inv[:, None]).ravel()*weight('o_norm.weight'))
+
+
+def attend(query, keys, values):
+    scores = dot(query.astype(np.float32)[:, None, :],
+                 keys.astype(np.float32)[None, :, :])/16
+    weights = math32('expf')(scores-scores.max(axis=1, keepdims=True))
+    sums = dot(values.astype(np.float32).T[None, :, :], weights[:, None, :])
+    return sums/weights.sum(axis=1, keepdims=True)

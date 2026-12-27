@@ -141,6 +141,8 @@ def attention(read, check, x, history, scalar):
     scores = query @ keys[ids].T/16
     probs = np.exp(scores-scores.max(axis=1, keepdims=True))
     out = (probs/probs.sum(axis=1, keepdims=True)) @ values[ids]
+    if scalar:
+        out = scalar.attend(query, keys[ids], values[ids])
     return scaled(read, 'attention.wo', check('attended', bf(out.ravel())))
 
 
@@ -211,7 +213,7 @@ def run(read, pattern, trace, scalar=None):
                 hidden = check('activation', activation)
                 shared = check('shared', scaled(feed, base+'w2', hidden))
                 if moe:
-                    shared += routed(get, check, streams)
+                    shared += routed(get, check, streams, scalar)
                 mixed = writer(feed, 'ffn', mixed, shared)
             streams = check('streams', mixed)
             misses = [k for k, v in trace.results.items() if k.startswith(prefix) and v['misses']]
