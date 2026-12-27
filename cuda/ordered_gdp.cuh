@@ -74,10 +74,28 @@ static __device__ ifn_gdp_acc ifn_gdp_decay(float decay, float bias, float a) {
 }
 
 template <class T> static __device__ ifn_gdp_acc ifn_gdp_dot(const T *a, const T *b) {
+#ifdef IFN_GDP_TREE_CONTROL
+    // Isolate summation order for 128-wide FP32 contractions. Four
+    // consecutive elements per partial, even and odd pairs first.
+    float partial[32];
+#pragma unroll
+    for (unsigned lane = 0; lane < 32; ++lane) {
+        const unsigned i = lane * 4;
+        float even = a[i] * b[i] + a[i + 2] * b[i + 2];
+        float odd = a[i + 1] * b[i + 1] + a[i + 3] * b[i + 3];
+        partial[lane] = even + odd;
+    }
+#pragma unroll
+    for (unsigned stride = 16; stride; stride >>= 1)
+        for (unsigned i = 0; i < stride; ++i)
+            partial[i] += partial[i + stride];
+    return partial[0];
+#else
     ifn_gdp_acc sum = 0;
     for (unsigned i = 0; i < 128; i++)
         sum += (ifn_gdp_acc)a[i] * b[i];
     return sum;
+#endif
 }
 
 static __device__ void ifn_gdp_unit(const float *src, ifn_gdp_acc *dst) {
