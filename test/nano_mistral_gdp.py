@@ -52,6 +52,28 @@ def ordered_read(row):
     return bf(dots.ravel()/np.float32(np.sqrt(128)))
 
 
+def gate_steps(native, gate, gain):
+    # Independent interventions on the ordinary pre-gate contraction.
+    # First vary only sigmoid, then the reduction, then reciprocal sqrt.
+    z = gate.float().cpu().numpy()
+    u = (native.astype(np.float32)*(z*torch.sigmoid(gate.float()).cpu().numpy())).reshape(24, 64)
+
+    def finish(inv):
+        return bf((u*inv[:, None]).ravel()*gain)
+
+    variance = dot(u, u)/64+np.float32(1e-5)
+    direct = finish(np.float32(1)/np.sqrt(variance))
+    # One rounded odd square, fused even square plus that addend.
+    even = u[:, ::2].astype(np.float64)
+    partial = (even*even+np.square(u[:, 1::2])).astype(np.float32)
+    for stride in (16, 8, 4, 2, 1):
+        partial = partial[:, :stride]+partial[:, stride:]
+    variance = partial[:, 0]/np.float32(64)+np.float32(1e-5)
+    tree = finish(np.float32(1)/np.sqrt(variance))
+    inverse = torch.rsqrt(torch.tensor(variance, device=gate.device)).cpu().numpy()
+    return direct, tree, finish(inverse)
+
+
 def compare(read, ref, path, split=False):
     blocks, digest = capture(path)
     print('trace', digest, flush=True)
@@ -119,13 +141,18 @@ def compare(read, ref, path, split=False):
                 np.testing.assert_array_equal(restored, row['gated'])
                 same_state = query[0, -1].reshape(-1)
                 stages = [row['gated'], normalize(gpu(native)), normalize(same_state), result]
-                if not all(np.isfinite(v).all() for v in stages):
+                steps = [restored, *gate_steps(native, gate, weight('o_norm.weight')), stages[1]]
+                if not all(np.isfinite(v).all() for v in steps+stages):
                     raise ValueError('nonfinite GDP intervention')
+                print('gate', pos, layer,
+                      *[int(np.count_nonzero(a != b)) for a, b in zip(steps, steps[1:])],
+                      flush=True)
                 print('split', pos, layer,
                       *[int(np.count_nonzero(a != b)) for a, b in zip(stages, stages[1:])],
                       int(np.count_nonzero(same_state.float().cpu().numpy() != native)),
                       int(torch.count_nonzero(out != same_state).item()), flush=True)
                 if pos == 0 and layer == 38:
+                    print('gate43', [float(v[43]) for v in steps], flush=True)
                     print('split43', [float(v[43]) for v in stages], flush=True)
             error = abs(state[1].cpu().numpy().ravel().astype(np.float64)-row['state'])
             gated = abs(result-row['gated'])
