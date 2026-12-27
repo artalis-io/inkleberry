@@ -6,7 +6,9 @@
 #include "engine/ordered/scaled.h"
 
 static int ifn_nano_expert_quantize(float *values, size_t count, uint8_t *scales, void *stream) {
-#ifdef IFN_EXPERT_FULL_E8M0_CONTROL
+#if defined(IFN_EXPERT_LOG2_CONTROL)
+    return ifn_checked_log2_groups(values, count, scales, count / 32, stream);
+#elif defined(IFN_EXPERT_FULL_E8M0_CONTROL)
     return ifn_checked_mxfp8_groups(values, count, scales, count / 32, stream);
 #else
     return ifn_checked_fp8_groups(values, count, 32, 0, scales, count / 32, stream);
