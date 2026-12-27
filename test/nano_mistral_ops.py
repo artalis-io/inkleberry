@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nano_connected import bf, mix, norm, reader
+from nano_connected import bf, mix, norm, pairwise_norm, reader
 from nano_profile_delta import capture
 
 
@@ -113,19 +113,14 @@ def compare(read, ops, trace):
                 weight = host(gain).astype(np.float64)
                 serial = norm(mixed, weight)
                 record('serial replay', serial, x['input'])
-                squares = np.square(mixed, dtype=np.float32)
-                tree = np.pad(squares, (0, 1024))
-                while tree.size > 1:
-                    tree = tree[::2]+tree[1::2]
-                mean = tree[0]/np.float32(mixed.size)
-                inv = np.float32(1)/np.sqrt(mean+np.float32(1e-5))
-                pairwise = bf((mixed*inv).astype(np.float32)*weight)
+                pairwise = pairwise_norm(mixed, weight)
                 precise = bf(mixed*weight/np.sqrt(np.mean(mixed**2)+1e-5))
                 record('pairwise vs official', pairwise, actual)
                 record('FP64 vs official', precise, actual)
                 if pos == 0 and layer == 0:
-                    print('first sums serial, pairwise, FP64', float(np.cumsum(squares)[-1]),
-                          float(tree[0]), float(mixed @ mixed))
+                    squares = np.square(mixed, dtype=np.float32)
+                    print('first sums serial, FP64', float(np.cumsum(squares)[-1]),
+                          float(mixed @ mixed))
                     print('first read vs pairwise', np.count_nonzero(actual != pairwise))
                     print('first read vs FP64', np.count_nonzero(actual != precise))
                     print('first read vs native', [(int(i), float(actual[i]), float(x['input'][i]))

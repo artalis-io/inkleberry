@@ -55,13 +55,24 @@ def norm(x, gain):
     return bf((x*factor).astype(np.float32)*gain)
 
 
+def pairwise_norm(x, gain):
+    # Zero pad to a complete tree. The CUDA control uses a binary carry.
+    width = x.size
+    tree = np.pad(np.square(x, dtype=np.float32), (0, (1 << (width-1).bit_length())-width))
+    while tree.size > 1:
+        tree = tree[::2]+tree[1::2]
+    mean = tree[0]/np.float32(width)
+    factor = np.float32(1)/np.sqrt(mean+np.float32(1e-5))
+    return bf((x*factor).astype(np.float32)*gain)
+
+
 def mix(streams, params):
     weights = bf(sigmoid(params))
     return bf(np.cumsum(weights[:, None]*streams, axis=0, dtype=np.float32)[-1])
 
 
-def receive(read, name, streams):
-    return norm(mix(streams, read(name+'_connection.reader.read_logit')),
+def receive(read, name, streams, rms=norm):
+    return rms(mix(streams, read(name+'_connection.reader.read_logit')),
                 read(name+'_norm.weight'))
 
 
@@ -161,9 +172,9 @@ def attention(read, check, x, history, scalar):
     return scaled(read, 'attention.wo', check('attended', bf(out.ravel())))
 
 
-def routed(read, check, streams, scalar, expert_a8=None):
+def routed(read, check, streams, scalar, expert_a8=None, rms=norm):
     shortcut = mix(streams, read('shortcut_moe_reader.read_logit'))
-    x = check('shortcut', norm(shortcut, read('shortcut_moe_pre_norm.weight')))
+    x = check('shortcut', rms(shortcut, read('shortcut_moe_pre_norm.weight')))
     logits = check('logits', ordered(read('gate.weight'), x))
     scores = sigmoid(logits)
     ranks = scores+read('router_biases')
@@ -197,7 +208,7 @@ def routed(read, check, streams, scalar, expert_a8=None):
         outputs.append(bf(ordered(mxfp4(read, base+'w2'), hidden)))
     individual = check('individual', np.stack(outputs))
     total = check('sum', bf(ordered(individual.T, weights)))
-    normalized = check('norm', norm(total, read('routed_expert_norm.weight')))
+    normalized = check('norm', rms(total, read('routed_expert_norm.weight')))
     return check('up', bf(ordered(read('routed_expert_up_proj.weight'), normalized)))
 
 
@@ -208,7 +219,7 @@ class History(list):
 
 
 def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False,
-        expert_a8=None, carry=False):
+        expert_a8=None, carry=False, rms=norm):
     if carry and not wide:
         raise ValueError('carry requires wide arithmetic')
     writer = scalar.writer if scalar and not wide else write
@@ -229,7 +240,7 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
             def get(name):
                 return read(f'layers.{layer}.'+name)
 
-            x = check('input', receive(get, 'attention', streams))
+            x = check('input', receive(get, 'attention', streams, rms))
             if kind == 'M':
                 update = recurrence(get, check, x, histories[layer], scalar, wide, carry)
             else:
@@ -243,7 +254,7 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
                 def feed(name):
                     return read(f'layers.{layer if moe else layer+1}.'+name)
 
-                y = check('feed', receive(feed, 'ffn', mixed))
+                y = check('feed', receive(feed, 'ffn', mixed, rms))
                 base = 'shared_experts.' if moe else 'ffn.ffn.'
                 hidden = scaled(feed, base+'w1', y)
                 activation = (scalar.activate(hidden) if scalar and not wide else
@@ -251,13 +262,13 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
                 hidden = check('activation', activation)
                 shared = check('shared', scaled(feed, base+'w2', hidden))
                 if moe:
-                    shared = shared + routed(get, check, streams, scalar, expert_a8)
+                    shared = shared + routed(get, check, streams, scalar, expert_a8, rms)
                 mixed = writer(feed, 'ffn', mixed, shared)
             streams = check('streams', mixed)
             misses = [k for k, v in trace.results.items() if k.startswith(prefix) and v['misses']]
             if misses:
                 print(prefix, [(k, trace.results[k]['misses']) for k in misses], flush=True)
-        x = norm(mix(streams, read('wide_residual_readout.read_logit')), read('norm.weight'))
+        x = rms(mix(streams, read('wide_residual_readout.read_logit')), read('norm.weight'))
         expected = np.concatenate([ordered(read('output.weight', slice(i, i+1024)), x)
                                    for i in range(0, 262144, 1024)])
         actual = trace.take(262144)
@@ -295,7 +306,12 @@ if __name__ == '__main__':
     parser.add_argument('--free-running', action='store_true',
                         help='propagate reference outputs only, including through all tokens')
     parser.add_argument('--five', action='store_true', help='exercise four-tap eviction')
+    parser.add_argument('--pairwise-rms', action='store_true',
+                        help='adjacent-pair FP32 sum in residual RMS operators')
     args = parser.parse_args()
+    if args.pairwise_rms and (not args.trace or args.expert_a8 or args.scalar_diagnostic
+                              or args.wide_diagnostic or args.carry_diagnostic):
+        parser.error('pairwise RMS requires its own ordered device trace')
     args.wide_diagnostic |= args.carry_diagnostic
     if args.expert_a8 and (args.scalar_diagnostic or args.wide_diagnostic or not args.trace):
         parser.error('expert A8 requires a separate device trace and compatible profile')
@@ -315,4 +331,4 @@ if __name__ == '__main__':
     command = [args.probe, args.root] + (['--five'] if args.five else [])
     data = args.trace.read_bytes() if args.trace else subprocess.check_output(command)
     run(weights, pattern, Trace(data), scalar, args.free_running, args.wide_diagnostic, args.five,
-        args.expert_a8, args.carry_diagnostic)
+        args.expert_a8, args.carry_diagnostic, pairwise_norm if args.pairwise_rms else norm)
