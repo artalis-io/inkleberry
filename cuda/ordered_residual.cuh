@@ -60,17 +60,25 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
 
 static __global__ void ifn_normalize_row(const float *x, const uint16_t *gain, const uint16_t *bias,
                                          unsigned width, float epsilon, float *out) {
-    __shared__ float mean, inv;
+#ifdef IFN_RESIDUAL_WIDE_CONTROL
+    using ifn_norm_acc = double;
+#else
+    using ifn_norm_acc = float;
+#endif
+    __shared__ ifn_norm_acc mean, inv;
     if (!threadIdx.x) {
-        float sum = 0, variance = 0;
+        ifn_norm_acc sum = 0, variance = 0;
         for (unsigned i = 0; i < width; ++i)
             sum += x[i];
-        mean = sum / (float)width;
+        mean = sum / (ifn_norm_acc)width;
         for (unsigned i = 0; i < width; ++i) {
-            float delta = x[i] - mean;
-            variance = __fadd_rn(variance, __fmul_rn(delta, delta));
+            ifn_norm_acc delta = x[i] - mean;
+            if constexpr (sizeof(ifn_norm_acc) == sizeof(float))
+                variance = __fadd_rn(variance, __fmul_rn(delta, delta));
+            else
+                variance += delta * delta;
         }
-        inv = isfinite(variance) ? 1.0f / sqrtf(variance / (float)width + epsilon)
+        inv = isfinite(variance) ? 1 / sqrt(variance / (ifn_norm_acc)width + epsilon)
                                  : __uint_as_float(0x7fc00000u);
     }
     __syncthreads();
