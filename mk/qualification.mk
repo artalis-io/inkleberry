@@ -1303,3 +1303,11 @@ $(BUILD_DIR)/nano-sparse-cuda: $(BUILD_DIR)/nano-sparse-cuda.o $(NANO_SPARSE) $(
 .PHONY: nano-sparse-cuda-check
 nano-sparse-cuda-check: $(BUILD_DIR)/nano-sparse-cuda $(BUILD_DIR)/nano-real$(EXE)
 	$(PYTHON) -B test/nano_sparse_device.py $(BUILD_DIR)/nano-real$(EXE) "$(NANO_CHECKPOINT)" "$(CUDA_RUNTIME_PATH)" $<
+
+NANO_HISTORY = $(NANO_MODEL) src/engine/nemochonk/history.c
+.PHONY: nano-history-check
+nano-check: nano-history-check
+nano-history-check: $(BUILD_DIR)/nano-history$(EXE)
+	$<
+$(BUILD_DIR)/nano-history$(EXE): test/nano_history.c $(NANO_HISTORY) src/engine/nemochonk/history.h src/engine/device_backend.h src/core/state_layout.h src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
