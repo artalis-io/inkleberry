@@ -53,25 +53,23 @@ def ordered_read(row):
 
 
 def gate_steps(native, gate, gain):
-    # Independent interventions on the ordinary pre-gate contraction.
-    # First vary only sigmoid, then the reduction, then reciprocal sqrt.
+    # Factorial order: stable/direct sigmoid, serial/tree sum and
+    # sqrt-then-divide/device rsqrt. Keep all other operands fixed.
     z = gate.float().cpu().numpy()
-    u = (native.astype(np.float32)*(z*torch.sigmoid(gate.float()).cpu().numpy())).reshape(24, 64)
-
-    def finish(inv):
-        return bf((u*inv[:, None]).ravel()*gain)
-
-    variance = dot(u, u)/64+np.float32(1e-5)
-    direct = finish(np.float32(1)/np.sqrt(variance))
-    # One rounded odd square, fused even square plus that addend.
-    even = u[:, ::2].astype(np.float64)
-    partial = (even*even+np.square(u[:, 1::2])).astype(np.float32)
-    for stride in (16, 8, 4, 2, 1):
-        partial = partial[:, :stride]+partial[:, stride:]
-    variance = partial[:, 0]/np.float32(64)+np.float32(1e-5)
-    tree = finish(np.float32(1)/np.sqrt(variance))
-    inverse = torch.rsqrt(torch.tensor(variance, device=gate.device)).cpu().numpy()
-    return direct, tree, finish(inverse)
+    variants = []
+    for factor in (device_profile().logistic(z), torch.sigmoid(gate.float()).cpu().numpy()):
+        u = (native.astype(np.float32)*(z*factor)).reshape(24, 64)
+        # One rounded odd square, fused even square plus that addend.
+        even = u[:, ::2].astype(np.float64)
+        partial = (even*even+np.square(u[:, 1::2])).astype(np.float32)
+        for stride in (16, 8, 4, 2, 1):
+            partial = partial[:, :stride]+partial[:, stride:]
+        for total in (dot(u, u), partial[:, 0]):
+            variance = total/np.float32(64)+np.float32(1e-5)
+            inverse = torch.rsqrt(torch.tensor(variance, device=gate.device)).cpu().numpy()
+            for inv in (np.float32(1)/np.sqrt(variance), inverse):
+                variants.append(bf((u*inv[:, None]).ravel()*gain))
+    return variants
 
 
 def compare(read, ref, path, split=False):
@@ -134,15 +132,14 @@ def compare(read, ref, path, split=False):
                 if not torch.equal(saved, after):
                     raise ValueError('query intervention changed state')
                 native = ordered_read(row)
-                z = gate.float().cpu().numpy()
-                u = (native.astype(np.float32)*(z*device_profile().logistic(z))).reshape(24, 64)
-                inv = np.float32(1)/np.sqrt(dot(u, u)/64+np.float32(1e-5))
-                restored = bf((u*inv[:, None]).ravel()*weight('o_norm.weight'))
-                np.testing.assert_array_equal(restored, row['gated'])
+                variants = gate_steps(native, gate, weight('o_norm.weight'))
+                np.testing.assert_array_equal(variants[0], row['gated'])
                 same_state = query[0, -1].reshape(-1)
                 stages = [row['gated'], normalize(gpu(native)), normalize(same_state), result]
-                steps = [restored, *gate_steps(native, gate, weight('o_norm.weight')), stages[1]]
-                if not all(np.isfinite(v).all() for v in steps+stages):
+                steps = [variants[i] for i in (0, 4, 6, 7)]+[stages[1]]
+                print('factorial', pos, layer,
+                      *[int(np.count_nonzero(v != stages[1])) for v in variants], flush=True)
+                if not all(np.isfinite(v).all() for v in variants+stages):
                     raise ValueError('nonfinite GDP intervention')
                 print('gate', pos, layer,
                       *[int(np.count_nonzero(a != b)) for a, b in zip(steps, steps[1:])],
@@ -152,6 +149,7 @@ def compare(read, ref, path, split=False):
                       int(np.count_nonzero(same_state.float().cpu().numpy() != native)),
                       int(torch.count_nonzero(out != same_state).item()), flush=True)
                 if pos == 0 and layer == 38:
+                    print('factorial43', [float(v[43]) for v in variants], flush=True)
                     print('gate43', [float(v[43]) for v in steps], flush=True)
                     print('split43', [float(v[43]) for v in stages], flush=True)
             error = abs(state[1].cpu().numpy().ravel().astype(np.float64)-row['state'])
