@@ -1,19 +1,20 @@
 # Mistral 5 Nano preview inventory and offline preflight
 
-26 December 2026. A [private CPU qualification path](nano-port.md)
-now checks checkpoint identity and exercises three synthetic text slices.
+27 December 2026. A [private CPU qualification path](nano-port.md)
+now checks checkpoint identity and exercises three CPU slices with synthetic and real weights.
 There is no runnable model provider. The initial target remains greedy
 text on a single 96 GB RTX PRO 6000, one request and an 8,192-token
-context. Device fit and numerical parity remain untested.
+context. Device fit and full-model numerical parity remain untested.
 
 ## Checkpoint evidence
 
 The [preview revision](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/tree/001e8a39c5a0559a4da5683056bcc5547f0a2a18)
 contains four consolidated safetensors shards. [Pins](../../config/mistral-nano-pins.json)
 record file sizes and SHA-256 digests. The complete shard digests come from
-the publisher's LFS metadata. Only the metadata files, tokenizer and four
-length-prefixed headers were independently hashed here. Bounded range reads
-included some bytes past the headers. No tensor values were evaluated.
+the publisher's LFS metadata. The initial inventory used only metadata and headers.
+On 27 December 2026 the full private checkpoint passed all nine file
+digests and the mapped native gate. See the [M4d measurements](nano-port.md#m4d-results)
+for what the real-weight tests cover.
 
 The [offline inventory](../../tools/mistral_inventory.py) reconciled every
 index key against its owning shard, shape, physical dtype and contiguous
@@ -130,6 +131,8 @@ cannot establish the identity of the weights.
 Run `make nano-check ordered-shard-check` for synthetic coverage.
 With an immutable local checkpoint on a qualified host, run
 `.build/nano-checkpoint "$CHECKPOINT"` for native digest admission.
+For all three real-weight comparisons run
+`make nano-real-check NANO_CHECKPOINT="$CHECKPOINT"` on Linux with NumPy.
 The separate `.build/nano-mixer --checkpoint "$CHECKPOINT"` verifies
 the same files again and emits a layer-zero diagnostic trace on synthetic
 normalized inputs. It does not tokenize, run a whole block or verify the

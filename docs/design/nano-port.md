@@ -122,10 +122,10 @@ and pinned params. Neither engine has produced an oracle run here.
 
 | Component | Owner and allowed interface | Independent check and gate | Production and performance |
 | --- | --- | --- | --- |
-| Identity, schedule and roles | src/model/nemochonk via ifn_safetensors and ifn_tensor_bind | pinned index, header, dtype, scale and extent exact | native private owner tested on synthetic shards |
+| Identity, schedule and roles | src/model/nemochonk via ifn_safetensors and ifn_tensor_bind | pinned index, header, dtype, scale and extent exact | private owner tested with synthetic and pinned shards |
 | MXFP4 | src/cpu/mxfp4.h and .c, no model names | every code and exponent vs binary64, exact finite results | scalar CPU decode and projection tested |
-| GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state and intermediate vectors vs scalar and Mistral | mixer tested, residuals scalar only |
-| DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047/8/9 | FP32 core tested, cache and projections pending |
+| GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state vs scalar, Mistral execution pending | mixer tested, residuals scalar only |
+| DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | FP32 core and real column conversion tested, activation and cache casts pending |
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | routed core tested, shortcut and shared path pending |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | no backend yet |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
@@ -171,7 +171,7 @@ No model weights or derived artifacts are included.
   check typed shapes at use. The separate synthetic executable checks all
   four counts and rejects metadata, header, payload and missing-file faults.
   The real executable rejects the synthetic identities. Tests inject all
-  three private reader allocation failures. No real payload admission yet.
+  three private reader allocation failures. Full checkpoint verification followed in M4d.
 * The FP32 reference budget at 8192 is 25165824 bytes of recurrence,
   6488064 history, 134217728 KV, 33554432 index keys and 40960 score/ID
   scratch. These figures exclude weights, projections, temporary state,
@@ -225,8 +225,7 @@ No model weights or derived artifacts are included.
   All three CPU slices are qualification code. No provider dispatch,
   scheduling or sampling changed.
 
-Next qualify these slices on real weights with independent intermediate
-captures. Validate conversion order and rounding, then join the shortcut,
+Next compare against official intermediate captures and join the shortcut,
 residual and shared paths. Bind index projections and verify FP8
 KV and index state before constructing the ordinary graph. Chunked evaluation,
 full restoration, independent concurrent sessions, real routing margins,
@@ -250,8 +249,7 @@ With M4c at a50bc5f, Linux passed audit, generated, ordered directory and
 Nano tests, including the latter two under Clang ASan/UBSan. Local macOS
 passed check and both install checks at ab09384, then lint, audit and
 focused tests at a50bc5f. The earlier macOS sanitizer archive predates the
-manifest correction and cannot serve as a passing gate. Hosted Linux CI,
-Windows, CUDA and model-backed Inkling and Nano comparisons remain
+manifest correction and cannot serve as a passing gate. Hosted CI, GPU qualification and model-backed comparisons are
 separate gates. No deployment, device reservation or service change.
 
 ## M4d real-weight protocol
@@ -290,3 +288,49 @@ tokenization, a provider or GPU execution.
   even and finite E4M3FN saturation. The standalone mxfp8-pack-check
   compares every finite BF16 encoding at unit scale with a codebook
   midpoint search, then exercises all normal scale exponents.
+
+## M4d results
+
+27 December 2026, 49c4fcbe3ab890522e7b54bcbb164ed20e35cebb, rtx-85b4,
+Linux x86-64, GCC 13.3, -O2 -fno-fast-math -ffp-contract=off, NumPy
+1.26.4, one BLAS thread, CUDA hidden. All nine pinned files passed
+SHA-256. The independent full inventory verified 60861 descriptors and
+63283851710 payload bytes. Native admission separately verified the
+immutable mappings. No weights or raw traces are included here.
+
+The first run at 3b157c9 failed after GDP. Large-directory lookup used
+a 4095 wrap mask after a collision, while insertion used 65535. This
+made selected roles unreachable, including layer 5 expert 166's W2 scale.
+The new all-name/offset regression reproduced the issue at entry 694.
+After matching the probe masks it passes all 32768 entries. The public
+reader continues using 4095. The Linux host, install, Small CPU controls,
+focused ASan/UBSan and unchanged formal extent fixtures passed on the fix.
+
+The 44 comparison fields covered 2741912 values with zero gate misses.
+Relative errors use a denominator floor of 1e-12 and can be large on
+near-zero states. Bounds above were fixed before measurement.
+
+| Comparison | Count | Max absolute | Mean absolute | Max relative |
+| --- | ---: | ---: | ---: | ---: |
+| GDP input projections | 101376 | 0 | 0 | 0 |
+| Convolution and SiLU vs unrounded reference | 101376 | 3.022e-5 | 4.450e-7 | 0.003891 |
+| Recurrent state | 1179648 | 3.232e-10 | 2.730e-12 | 0.07894 |
+| Gated RMS vs unrounded reference | 9216 | 8.172e-7 | 1.606e-8 | 0.003831 |
+| Output projection vs ordered arithmetic | 18432 | 0 | 0 | 0 |
+| Expert weights | 10 | 3.383e-8 | 1.535e-8 | 1.066e-7 |
+| Individual experts | 7680 | 2.213e-6 | 2.462e-7 | 0.002863 |
+| Routed aggregate | 768 | 1.072e-6 | 2.369e-7 | 0.0001921 |
+| Sparse attention outputs | 4096 | 4.624e-9 | 4.633e-10 | 0.0001725 |
+
+Gate logits and down projection matched ordered FP32 exactly. All ten
+expert IDs matched FP64 in order with cutoff margin 0.002513. All 1315972
+sparse column values matched. All 2048 selected positions matched FP64
+as a set and the ordered FP32 reference exactly. Ranks 170 and 171
+reversed relative to FP64. Scores for positions 796 and 974 both round
+to 3.0989776e-7 in FP32, with lower ID first. FP64 separates them by
+about 9.93e-15. The last selected and first excluded scores were
+approximately -6.07345e-7 and -6.18754e-7. The tie did not change membership.
+
+This evidence covers CPU operators on controlled inputs. It does not
+qualify an official model run, connected decoder block, autoregressive
+inference, accuracy, GPU memory, performance or production deployment.
