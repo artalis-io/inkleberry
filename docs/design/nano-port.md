@@ -880,3 +880,41 @@ tests at 0813c9d. Commit 5b76db1 uses the ABI types for expected status
 and finish reason without changing the assertions or warning policy.
 Hosted checks are still required. The HS comparison is deferred until
 access is configured. Both Spark nodes had active vLLM engines.
+
+### Independent five-position logits
+
+The [pinned Mistral reference hardware list](https://github.com/mistral/Mistral5-NemoChonk-Preview/blob/16916ca8d880553d3fa46e40715654c1b6d2f2c3/README.md#hardware)
+covers SM90, SM100 and SM103. Neither an RTX SM120a result nor a GB10
+SM121a result establishes agreement with that reference.
+
+For an independent capture, start a fresh batch-one session on the
+pinned Nano revision. Supply exactly the IDs in `test/nano_trace_input.h`
+(1, 42, 17, 42, 2047), one at a time, retaining the state. Disable MTP,
+sampling transforms, template insertion and automatic special tokens.
+Save the full vocabulary logits after each input before sampling in token
+ID order. Use five contiguous rows of 262144 little-endian FP32 values,
+no header (5242880 bytes). Keep the file private. Record its SHA-256,
+checkpoint and reference commits, driver, GPU, kernel choices, arithmetic
+and cache dtypes, and exact invocation alongside it. Verify this provenance
+separately. The binary format cannot authenticate the input or engine.
+
+```sh
+python3 -B test/nano_logits.py --raw-reference "$REFERENCE_F32" "$DEVICE_FIVE_TRACE"
+```
+
+Without the flag both arguments are native five-position traces.
+The tool reports KL(reference || candidate), absolute errors, relative
+errors for nonzero references, changes at zeros, top-ten overlap and
+rank matches. Ties use lower IDs first. The tool reports both top-two
+margins and exits unsuccessfully on a greedy split. A zero exit alone
+does not qualify arithmetic or intermediate decisions.
+
+At b692bb5 all four NumPy controls passed on core-1. Repacking the
+scalar trace as raw logits and reading it back matched the ordered RTX
+trace at all 1310720 logits. This checks the reader only. Comparing
+ordered RTX to wide RTX, KL was already 0.000402219 at position zero
+and reached 0.0581803 at position one. At position four KL was
+0.0125044, maximum absolute error 0.981423, mean absolute error
+0.137882 and eight top-ten IDs overlapped with none at the same rank.
+The tool rejected the first greedy split there as expected. Independent
+Mistral logits remain pending.
