@@ -82,6 +82,21 @@ class Trace:
             raise ValueError('real-weight comparison failed')
 
 
+class Recording(Trace):
+    """Preserve the comparator and record only the independently propagated side."""
+
+    def __init__(self, data, destination):
+        super().__init__(data)
+        self.destination = destination
+
+    def check(self, key, actual, expected, limit=0):
+        super().check(key, actual, expected, limit)
+        field = key.split('.')[-1]
+        if field != 'top':
+            dtype = '=u4' if field in ('ids', 'selected') else '=f4'
+            expected.astype(dtype).tofile(self.destination)
+
+
 def gdp(read, trace):
     def weight(key):
         return read('layers.0.attention.'+key)
