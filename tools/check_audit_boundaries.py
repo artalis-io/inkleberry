@@ -159,7 +159,8 @@ def model_edges(root):
                 forbidden.update(('model', 'mini', 'small', 'serving', 'cuda', 'engine', 'infer'))
             if path.parent in (Path('cuda'), Path('src/cuda')):
                 forbidden.add('nemochonk')
-                if path.stem in ('ordered_bf16', 'ordered_mx', 'ordered_gdp', 'ordered_sparse', 'ordered_route'):
+                if path.stem in ('ordered_bf16', 'ordered_mx', 'ordered_gdp', 'ordered_sparse',
+                                 'ordered_route', 'ordered_expert'):
                     forbidden.update(('model', 'mini', 'small', 'infer', 'inkling.h'))
             nano_model = path.parts[:3] == ('src', 'model', 'nemochonk')
             if 'nemochonk' in path.parts:
