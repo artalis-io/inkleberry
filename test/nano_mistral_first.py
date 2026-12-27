@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Locate discrepancies in the first block of the connected Mistral control."""
 import argparse
+import math
 import os
 from pathlib import Path
 
@@ -12,6 +13,43 @@ from nano_nemo_blocks import methods, mixer
 from nano_nemo_probe import native_layout
 from nano_nemo_text import block, checkpoint
 from nano_profile_delta import capture
+from nano_ordered import dot
+from nano_real import bf
+
+
+def exact_dot(a, b):
+    """Integer products in units of 2^-266, rounded once to nearest even BF16."""
+    def units(x):
+        n, d = float(x).as_integer_ratio()
+        return (n << 133)//d
+
+    total = sum(units(x)*units(y) for x, y in zip(a, b, strict=True))
+    shift = max(133, abs(total).bit_length()-8)
+    q, r = divmod(abs(total), 1 << shift)
+    half = 1 << (shift-1)
+    q += r > half or (r == half and q % 2 == 1)
+    return math.ldexp(total, -266), math.ldexp(-q if total < 0 else q, shift-266)
+
+
+def adjudicate(get, x, packed, rows):
+    # Use original checkpoint rows, without the NeMo head/update permutations.
+    original = torch.cat([get('attention.w'+k+'.weight') for k in 'qkv'])
+    if original.dtype != torch.bfloat16 or x.dtype != torch.bfloat16:
+        raise ValueError('expected BF16 operands')
+    weights = original.float().cpu().numpy()
+    inputs = x[0].float().cpu().numpy()
+    counts = dict(native=0, torch=0, neither=0)
+    for pos, ref in enumerate(packed[0].float().cpu().numpy()):
+        native = rows[pos, 0]['projected']
+        replay = bf(dot(weights, inputs[pos]))
+        np.testing.assert_array_equal(replay, native)
+        for i in np.flatnonzero(native != ref):
+            raw, rounded = exact_dot(weights[i], inputs[pos])
+            if not any(counts.values()):
+                print('first exact dot', pos, i, raw, 'nearest', rounded)
+            counts['native' if native[i] == rounded else
+                   'torch' if ref[i] == rounded else 'neither'] += 1
+    print('nearest on disputed rows', counts, flush=True)
 
 
 def inspect(read, ref, expected, rows):
@@ -45,7 +83,9 @@ def inspect(read, ref, expected, rows):
     mix = mixer(ref, get)
     obj = mix.args[0]
     _, packed, _, _ = obj.in_proj(x).split(obj.widths, -1)
-    compare('projected', native_layout(*packed.split(obj.conv_blocks, -1)))
+    qkv = native_layout(*packed.split(obj.conv_blocks, -1))
+    compare('projected', qkv)
+    adjudicate(get, x, qkv, rows)
     compare('conv', native_layout(*obj._convolve(packed, None)))
     project = obj.out_proj
 

@@ -8,6 +8,7 @@ import numpy as np
 import torch
 
 from nano_connected import dynamic
+from nano_mistral_first import exact_dot
 from nano_mistral_boundaries import aggregate, weighted
 from nano_nemo_blocks import methods, sdpa_inputs
 from nano_nemo_probe import native_layout
@@ -17,6 +18,15 @@ from nano_real import mxfp4
 
 
 class Controls(unittest.TestCase):
+    def test_projection_rounding(self):
+        for sign in (-1, 1):
+            # Two ties with opposite parity and a tiny increment invisible in FP64.
+            for base, extra, expected in ((128, 0, 128), (129, 0, 130), (128, 2**-90, 129)):
+                _, value = exact_dot([base, 0.5, extra], [sign]*3)
+                self.assertEqual(value, sign*expected)
+        self.assertEqual(exact_dot([2**-133], [0.5]), (2**-134, 0))
+        self.assertEqual(exact_dot([2**90, 1, -2**90], [1]*3), (1, 1))
+
     def test_householder(self):
         # Distinguish all three update rows and both ends of the head axis.
         triples = torch.arange(72).reshape(1, 1, 72)
