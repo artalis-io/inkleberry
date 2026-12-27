@@ -1270,3 +1270,11 @@ $(BUILD_DIR)/nano-cuda: $(BUILD_DIR)/nano-cuda.o $(NANO_GPU_CONTROL) $(BUILD_DIR
 .PHONY: nano-cuda-check
 nano-cuda-check: $(BUILD_DIR)/nano-cuda
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+NANO_EXECUTOR = $(NANO_LANE) src/infer/cpu/nemochonk/executor.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c
+.PHONY: nano-executor-check
+nano-check: nano-executor-check
+nano-executor-check: $(BUILD_DIR)/nano-executor$(EXE)
+	$<
+$(BUILD_DIR)/nano-executor$(EXE): test/nano_executor.c $(NANO_EXECUTOR) $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
