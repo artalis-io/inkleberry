@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nano_connected import reader
+from nano_connected import bf, reader, sigmoid
 from nano_profile_delta import capture
 
 
@@ -94,6 +94,25 @@ def compare(read, ops, trace):
             new = torch.empty_like(streams)
             logit = param(base+'reader.read_logit', index)
             gain = param(branch+'_norm.weight', index, torch.bfloat16)
+            if not feed:
+                # Read captured streams before any branch write. Compare
+                # independently of the fused writer below.
+                ops['_fused_wide_read_rms_norm_kernel'][(1,)](
+                    streams, logit, gain, out, streams, streams, logit, gain, out, streams, streams,
+                    update, update, logit, logit, new, 1, 9216, 3072, 3072, 3072, 0,
+                    1e-5, 1e-5, 0.1, NUM_STREAMS=3, HIDDEN_SIZE=3072, BLOCK_SIZE=4096,
+                    STORE_NORMED=True, QUANTIZE=False, READ2=False, STORE_NORMED2=False,
+                    QUANTIZE2=False, WRITE=False, EXTRA_UPDATE=False, launch_pdl=False,
+                    num_warps=16, enable_fp_fusion=False)
+                actual = host(out)
+                record('read', actual, x['input'])
+                if pos == 0 and layer == 0:
+                    mix = bf(bf(sigmoid(host(logit).astype(np.float64))) @
+                             host(streams).reshape(3, 3072).astype(np.float64))
+                    precise = bf(mix*host(gain)/np.sqrt(np.mean(mix**2)+1e-5))
+                    print('first read vs FP64', np.count_nonzero(actual != precise))
+                    print('first read vs native', [(int(i), float(actual[i]), float(x['input'][i]))
+                                                    for i in np.flatnonzero(actual != x['input'])[:8]])
             ops['_fused_wide_read_rms_norm_kernel'][(1,)](
                 streams, logit, gain, out, streams, streams, logit, gain, out, streams, streams,
                 update, update if extra is None else extra, param(base+'writer.write_logit', index),
