@@ -111,6 +111,26 @@ def experts(ref, get, routes, fixed):
                 fc2_latent_proj=project)
 
 
+def intervene_query(obj, row):
+    """Change only position zero, Q channel 468 to a sequential FP32 dot."""
+    project = obj.in_proj
+
+    def apply(x):
+        result = project(x)
+        _, qkv, _, _ = result.split(obj.widths, -1)
+        query = qkv.split(obj.conv_blocks, -1)[2]
+        products = (x[0, 0].float()*row.float()).cpu().numpy()
+        value = torch.tensor(np.cumsum(products, dtype=np.float32)[-1],
+                             device=x.device).bfloat16()
+        if query[0, 0, 468] == value:
+            raise ValueError('query intervention had no effect')
+        print('query intervention', query[0, 0, 468].item(), value.item(), flush=True)
+        query[0, 0, 468] = value
+        return result
+
+    obj.in_proj = apply
+
+
 def block(ref, read, i, streams, scaled, routes, fixed):
     def get(name):
         return read(f'layers.{i}.'+name)
@@ -147,6 +167,8 @@ def block(ref, read, i, streams, scaled, routes, fixed):
             return ref.sparse(get, linear, x)
     else:
         mix = attention(ref, linear) if kind == '*' else mixer(ref, get)
+    if i == 0 and getattr(ref, 'intervene', False):
+        intervene_query(mix.args[0], get('attention.wq.weight')[468])
     incoming = norm(get('attention_norm.weight'))
     if PATTERN[i+1] != 'E':
         return bind(ref, 'Block', regions=getattr(ref, 'regions', None), input_layernorm=incoming, mlp=None,
@@ -205,7 +227,12 @@ if __name__ == '__main__':
     parser.add_argument('--fla', action='store_true', help='Mistral fallback recurrence and gate')
     parser.add_argument('--sparse', action='store_true', help='FP8 cache and Triton sparse MQA')
     parser.add_argument('--wide', action='store_true', help='Mistral residual reads and writes')
+    parser.add_argument('--intervene-query', action='store_true',
+                        help='replace one disputed Q value in the mixed reference')
     args = parser.parse_args()
+    if args.intervene_query and not all((args.w4a8, args.fla, args.sparse, args.wide,
+                                         args.rounded_read, args.fp32_conv)):
+        parser.error('query intervention requires the full mixed reference')
     if args.mistral and not (args.device and args.scaled and args.fixed and args.causal):
         parser.error('Mistral operators require --device --scaled --fixed --causal')
     if (args.w4a8 or args.fla or args.sparse or args.wide) and not args.mistral:
@@ -222,6 +249,7 @@ if __name__ == '__main__':
     torch.set_num_threads(4)
     with torch.inference_mode():
         ref = methods(args.source, args.rounded_read, args.fp32_conv)
+        ref.intervene = args.intervene_query
         if args.mistral:
             from nano_mistral_boundaries import bind_ops
             bind_ops(ref, args.mistral, args.w4a8, args.wide)
