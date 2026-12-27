@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
-/* Private single-turn qualification consumer. Never print raw model bytes. */
+/* Private plain text qualification consumer. Never print raw model bytes. */
 #ifdef IFN_NANO_DEVICE_CHAT
 #include "infer/nemochonk/device_session.h"
 #include "engine/device_cuda.h"
@@ -87,11 +87,23 @@ static ifn_status ifn_render_answer(const ifn_chat_events *events) {
     return status ? status : close;
 }
 
+/* Keep the current user text at argv[2] for the original short fixture.
+ * After --effort accept a system prompt then zero or more completed turns.
+ * These are normalized input spans, never preformatted marker strings. */
+static ifn_chat_message ifn_turn(uint32_t role, const char *content) {
+    ifn_chat_message message = {role, 0, content, strlen(content), NULL, 0, NULL, 0};
+    return message;
+}
+
 int main(int argc, char **argv) {
+    if (argc < 3)
+        return 1;
+    ifn_chat_message conversation[1024];
+    size_t turns = 0;
     bool require_eos = argc >= 4 && !strcmp(argv[3], "--until-eos");
     int next = require_eos ? 4 : 3;
     uint32_t effort = IFN_THINK_NONE;
-    if (argc == next + 2 && !strcmp(argv[next], "--effort")) {
+    if (argc >= next + 2 && !strcmp(argv[next], "--effort")) {
         const char *value = argv[next + 1];
         if (!strcmp(value, "low"))
             effort = IFN_THINK_LOW;
@@ -101,6 +113,21 @@ int main(int argc, char **argv) {
             effort = IFN_THINK_MAX;
         else
             return 1;
+        next += 2;
+        if (argc > next && !strcmp(argv[next], "--system")) {
+            if (argc - next < 2)
+                return 1;
+            conversation[turns++] = ifn_turn(IFN_CHAT_SYSTEM, argv[next + 1]);
+            next += 2;
+        }
+        while (next < argc) {
+            if (argc - next < 3 || strcmp(argv[next], "--turn") || turns > 1021)
+                return 1;
+            conversation[turns++] = ifn_turn(IFN_CHAT_USER, argv[next + 1]);
+            conversation[turns++] = ifn_turn(IFN_CHAT_ASSISTANT, argv[next + 2]);
+            next += 3;
+        }
+        conversation[turns++] = ifn_turn(IFN_CHAT_USER, argv[2]);
     } else if (argc != next)
         return 1;
     ifn_nano_vocab *v = NULL;
@@ -116,8 +143,7 @@ int main(int argc, char **argv) {
     if (!status)
         status = ifn_tokenizer_scratch_create(NULL, &s);
     if (!status && effort != IFN_THINK_NONE) {
-        ifn_chat_message message = {IFN_CHAT_USER, 0, argv[2], strlen(argv[2]), NULL, 0, NULL, 0};
-        status = ifn_nano_conversation(v, s, &message, 1, effort, tokens, 8192 - limit, &n);
+        status = ifn_nano_conversation(v, s, conversation, turns, effort, tokens, 8192 - limit, &n);
     } else if (!status)
         status = ifn_nano_prompt(v, s, argv[2], strlen(argv[2]), tokens, 8192 - limit, &n);
     ifn_tokenizer_scratch_destroy(s);
