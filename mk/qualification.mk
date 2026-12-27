@@ -1322,3 +1322,10 @@ $(BUILD_DIR)/nano-route-cuda: $(BUILD_DIR)/nano-route-cuda.o $(NANO_ROUTE_CONTRO
 .PHONY: nano-route-cuda-check
 nano-route-cuda-check: $(BUILD_DIR)/nano-route-cuda
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+.PHONY: nano-launch-check
+nano-history-check: nano-launch-check
+nano-launch-check: $(BUILD_DIR)/nano-launch$(EXE)
+	$(BUILD_DIR)/nano-launch$(EXE)
+$(BUILD_DIR)/nano-launch$(EXE): test/nano_launch.c src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_step.h src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h $(NANO_HISTORY) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< src/engine/nemochonk/gdp_step.c $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
