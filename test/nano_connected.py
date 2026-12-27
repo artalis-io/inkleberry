@@ -251,16 +251,22 @@ if __name__ == '__main__':
     parser.add_argument('probe')
     parser.add_argument('root', type=Path)
     parser.add_argument('--trace', type=Path)
-    parser.add_argument('--scalar-diagnostic', action='store_true')
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument('--scalar-diagnostic', action='store_true')
+    profiles.add_argument('--device-diagnostic', action='store_true')
     parser.add_argument('--free-running', action='store_true',
                         help='propagate reference outputs only, including through both tokens')
     args = parser.parse_args()
-    if args.free_running and not args.scalar_diagnostic:
+    if args.free_running and not (args.scalar_diagnostic or args.device_diagnostic):
         parser.error('free-running requires the rounded arithmetic profile')
     scalar = None
     if args.scalar_diagnostic:
         import nano_ordered as scalar
         print('Linux FP32 arithmetic diagnostic only', flush=True)
+    if args.device_diagnostic:
+        from nano_ordered import device_profile
+        scalar = device_profile()
+        print('Ordered device arithmetic diagnostic only', flush=True)
     weights = reader(args.root)
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
     data = args.trace.read_bytes() if args.trace else subprocess.check_output([args.probe, args.root])

@@ -2,6 +2,8 @@
 """Linux scalar arithmetic diagnostic, separate from the FP64 acceptance pass."""
 import ctypes
 import math
+from functools import partial
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -15,8 +17,14 @@ def math32(name):
     return np.vectorize(function, otypes=[np.float32])
 
 
-def logistic(x):
-    z = math32('expf')(-abs(x))
+def device_math(name):
+    """Approximate the device libm with independent NumPy binary64 ufuncs."""
+    op = {'expf': np.exp, 'log1pf': np.log1p}[name]
+    return lambda x: op(np.asarray(x, dtype=np.float64)).astype(np.float32)
+
+
+def logistic(x, library=math32):
+    z = library('expf')(-abs(x))
     return np.where(x < 0, z, np.float32(1))/(1+z)
 
 
@@ -25,11 +33,11 @@ def activate(x, routed=False):
     return bf((bf(a) if routed else a)**2)
 
 
-def writer(read, name, streams, update):
+def writer(read, name, streams, update, library=math32):
     base = name+'_connection.writer.'
-    gain = 2*logistic(read(base+'write_logit'))
+    gain = 2*logistic(read(base+'write_logit'), library)
     keep = (1-float(np.float32(0.1))*logistic(-read(
-        base+'discount.retention_logit')).astype(np.float64)).astype(np.float32)
+        base+'discount.retention_logit'), library).astype(np.float64)).astype(np.float32)
     return bf((streams*keep[:, None]).astype(np.float32)+gain[:, None]*update)
 
 
@@ -37,7 +45,7 @@ def dot(a, b):
     return np.cumsum(a*b, axis=-1, dtype=np.float32)[..., -1]
 
 
-def gated(conv, project, weight, history):
+def gated(conv, project, weight, history, library=math32):
     def unit(a):
         s = 1/np.sqrt(dot(a, a)+np.float32(1e-6))
         return s[..., None]*a
@@ -46,10 +54,10 @@ def gated(conv, project, weight, history):
     q = unit(q.reshape(24, 128))
     k = unit(k.reshape(24, 3, 128))
     v = v.reshape(24, 3, 64)
-    beta = logistic(project('_beta')).reshape(24, 3)
+    beta = logistic(project('_beta'), library).reshape(24, 3)
     x = (project('_decay')+weight('decay.dt_bias')).astype(np.float32)
-    exp = math32('expf')
-    rate = exp(weight('decay.A_log'))*(np.maximum(0, x)+math32('log1pf')(exp(-abs(x))))
+    exp = library('expf')
+    rate = exp(weight('decay.A_log'))*(np.maximum(0, x)+library('log1pf')(exp(-abs(x))))
     previous = getattr(history, 'scalar', np.zeros((24, 64, 128), np.float32))
     state = previous*exp(-rate)[:, None, None]
     for key, value, b in zip(k.transpose(1, 0, 2), v.transpose(1, 0, 2), beta.T):
@@ -59,14 +67,21 @@ def gated(conv, project, weight, history):
     history.scalar = state
     output = bf(dot(state, q[:, None, :])/np.float32(math.sqrt(128))).astype(np.float32)
     z = project('o_gate').astype(np.float32).reshape(24, 64)
-    u = output*(z*logistic(z))
+    u = output*(z*logistic(z, library))
     inv = 1/np.sqrt(dot(u, u)/64+np.float32(1e-5))
     return state, bf((u*inv[:, None]).ravel()*weight('o_norm.weight'))
 
 
-def attend(query, keys, values):
+def attend(query, keys, values, library=math32):
     scores = dot(query.astype(np.float32)[:, None, :],
                  keys.astype(np.float32)[None, :, :])/16
-    weights = math32('expf')(scores-scores.max(axis=1, keepdims=True))
+    weights = library('expf')(scores-scores.max(axis=1, keepdims=True))
     sums = dot(values.astype(np.float32).T[None, :, :], weights[:, None, :])
     return sums/weights.sum(axis=1, keepdims=True)
+
+
+def device_profile():
+    # The dense activation table is supplied by the host, even on device.
+    return SimpleNamespace(activate=activate, **{
+        f.__name__: partial(f, library=device_math) for f in (logistic, writer, gated, attend)
+    })
