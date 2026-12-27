@@ -70,7 +70,8 @@ def ordered_read(row, contraction=dot, *, query_norm=None):
     return bf(dots.ravel()/np.float32(np.sqrt(128)))
 
 
-def gated(conv, project, weight, history, library=math32, contraction=dot, *, key_norm=None):
+def gated(conv, project, weight, history, library=math32, contraction=dot, *, key_norm=None,
+          beta_math=None, gate_math=None):
     def unit(a, reduce=contraction):
         s = 1/np.sqrt(reduce(a, a)+np.float32(1e-6))
         return s[..., None]*a
@@ -79,7 +80,7 @@ def gated(conv, project, weight, history, library=math32, contraction=dot, *, ke
     q = unit(q.reshape(24, 128))
     k = unit(k.reshape(24, 3, 128), key_norm or contraction)
     v = v.reshape(24, 3, 64)
-    beta = logistic(project('_beta'), library).reshape(24, 3)
+    beta = logistic(project('_beta'), beta_math or library).reshape(24, 3)
     x = (project('_decay')+weight('decay.dt_bias')).astype(np.float32)
     exp = library('expf')
     rate = exp(weight('decay.A_log'))*(np.maximum(0, x)+library('log1pf')(exp(-abs(x))))
@@ -92,7 +93,7 @@ def gated(conv, project, weight, history, library=math32, contraction=dot, *, ke
     history.scalar = state
     output = bf(contraction(state, q[:, None, :])/np.float32(math.sqrt(128))).astype(np.float32)
     z = project('o_gate').astype(np.float32).reshape(24, 64)
-    u = output*(z*logistic(z, library))
+    u = output*(z*logistic(z, gate_math or library))
     inv = 1/np.sqrt(dot(u, u)/64+np.float32(1e-5))
     return state, bf((u*inv[:, None]).ravel()*weight('o_norm.weight'))
 

@@ -19,6 +19,8 @@ from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16
 from nano_profile_delta import route
 from nano_ordered import device_profile, dot, ordered_read, tree128
 from nano_gdp_reductions import variants
+from nano_gdp_math import variants as math_variants
+from nano_ordered import device_math
 from nano_logits import block_deltas, describe, rows
 
 from nano_compare_device import PATTERN, Trace, compare, fields
@@ -46,6 +48,24 @@ class CaptureControls(unittest.TestCase):
         row['state'] = np.zeros_like(row['state'])
         with self.assertRaises(AssertionError):
             variants(row, get, get, banks)
+
+    def test_math_endpoints(self):
+        conv = np.random.default_rng(42).standard_normal(16896).astype(np.float32)
+        params = {'_beta': np.zeros(72), '_decay': np.zeros(24), 'o_gate': np.ones(1536),
+                  'decay.dt_bias': np.zeros(24), 'decay.A_log': np.zeros(24),
+                  'o_norm.weight': np.ones(1536)}
+        get = params.__getitem__
+        state, gate = device_profile().gated(conv, get, get, SimpleNamespace())
+        row = dict(input=np.zeros(3072), conv=conv, state=state.ravel(), gated=gate)
+
+        def evaluate(other):
+            return math_variants(row, other, get, get, [SimpleNamespace() for _ in range(8)],
+                                 (device_math, device_math))
+
+        np.testing.assert_array_equal(evaluate(row), np.tile(gate, (8, 1)))
+        for key in row:
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                evaluate({**row, key: row[key]+1})
 
     def test_tree128(self):
         a = np.zeros((2, 128), dtype=np.float32)
