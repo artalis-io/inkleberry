@@ -29,18 +29,39 @@ def reference(path):
     return env[name]
 
 
-def convert(ref, x):
+def convert(ref, x, report, key):
     x = x.float().reshape(1, -1)
     codes, scales = ref(x)
     restored = torch.ldexp(codes.float().reshape(-1, 32),
                            scales.int().reshape(-1, 1)-127).flatten().double().numpy()
-    np.testing.assert_array_equal(restored, dynamic(x.double().numpy().ravel()))
+    # Compare three distinct policies without replacing the Torch result.
+    # The mathematical replay allows unbounded exponents. The device
+    # dynamic codec clears groups whose biased exponent would be zero.
+    raw = x.double().numpy().reshape(-1, 32)
+    expected = dynamic(raw)
+    device = expected.copy()
+    device[abs(raw).max(axis=1) <= np.ldexp(448., -127)] = 0
+    for name, candidate in [('mathematical', expected), ('device', device)]:
+        diff = abs(candidate.ravel()-restored)
+        summary = report[name]
+        summary['count'] += diff.size
+        summary['misses'] += int(np.count_nonzero(diff))
+        summary['maximum'] = max(summary['maximum'], float(diff.max()))
+        if diff.any() and 'first' not in summary:
+            i = int(np.flatnonzero(diff)[0])
+            group = i//32
+            summary['first'] = dict(key=key, index=i, peak=float(abs(raw[group]).max()),
+                                    scale=int(scales[0, group]), value=float(restored[i]),
+                                    compared=float(candidate.ravel()[i]))
+            print(name, summary['first'], flush=True)
     return restored
 
 
 def probe(read, ref, trace):
     blocks, digest = capture(trace)
     print(torch.__version__, digest, flush=True)
+    report = {name: dict(count=0, misses=0, maximum=0.)
+              for name in ('mathematical', 'device')}
     total = 0
     for (pos, layer), block in blocks.items():
         if 'ids' not in block:
@@ -49,13 +70,13 @@ def probe(read, ref, trace):
         def get(name):
             return read(f'layers.{layer}.'+name)
 
-        latent = convert(ref, torch.tensor(block['latent']))
+        latent = convert(ref, torch.tensor(block['latent']), report, (pos, layer, 'w1'))
         for i, expert in enumerate(block['ids']):
             prefix = f'experts.{expert}.'
             first = torch.from_numpy(ordered(mxfp4(get, prefix+'w1'), latent))
             # The FP32 diagnostic computes tanh in binary64 before casting.
             active = torch.relu(16*torch.tanh(first/16).float()).square()
-            hidden = convert(ref, active)
+            hidden = convert(ref, active, report, (pos, layer, 'w2', i))
             result = torch.from_numpy(ordered(mxfp4(get, prefix+'w2'), hidden))
             expected = result.bfloat16().float().numpy()
             np.testing.assert_array_equal(expected, block['individual'].reshape(10, 768)[i],
@@ -63,6 +84,9 @@ def probe(read, ref, trace):
             total += 1
         if layer == max(k for p, k in blocks if p == pos and 'ids' in blocks[p, k]):
             print('position', pos, 'cumulative experts', total, flush=True)
+    print(report, flush=True)
+    if any(row['misses'] for row in report.values()):
+        raise ValueError('MXFP8 conversion mismatch')
     if total != 1400:
         raise ValueError('incomplete routed coverage')
 
