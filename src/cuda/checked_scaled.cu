@@ -60,3 +60,12 @@ extern "C" int ifn_checked_round_row(float *x, unsigned width, void *s) {
         x, width);
     return cudaGetLastError();
 }
+
+extern "C" int ifn_checked_curve_square(float *x, unsigned width, const float *curve, size_t count,
+                                        void *s) {
+    if (!x || !width || width > INT_MAX || !s || !curve || count != 0x7f80u)
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_curve_square<<<(width + 127) / 128, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        x, width, curve);
+    return cudaGetLastError();
+}

@@ -1,6 +1,28 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "scaled_step.h"
 #include "engine/ordered/scaled.h"
+#include <math.h>
+#include <string.h>
+
+ifn_status ifn_nano_prepare_curve(const ifn_device_backend *b, void *stream,
+                                  ifn_nano_scaled_scratch *w) {
+    if (!b || !b->copy || !stream || !w)
+        return IFN_INVALID_ARGUMENT;
+    float chunk[256];
+    const size_t count = sizeof w->curve / sizeof(float);
+    for (size_t base = 0; base < count; base += 256) {
+        size_t n = count - base < 256 ? count - base : 256;
+        for (size_t j = 0; j < n; ++j) {
+            uint32_t bits = (uint32_t)(base + j) << 16;
+            float x;
+            memcpy(&x, &bits, sizeof x);
+            chunk[j] = 16 * tanhf(x / 16);
+        }
+        if (b->copy(b->context, w->curve + base, chunk, n * sizeof(float), IFN_COPY_H2D, stream))
+            return IFN_GPU_ERROR;
+    }
+    return IFN_OK;
+}
 
 ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_scaled *m,
                                   const float *x, size_t cols, float *y, size_t rows,
@@ -42,7 +64,8 @@ ifn_status ifn_nano_device_dense(ifn_nano_device_history *h, const ifn_nano_bloc
         ifn_nano_device_scaled(h, &b->w1, input, 3072, d->hidden, width, w, host_invalid);
     if (status)
         return status;
-    if (ifn_checked_dense_square(d->hidden, width, 16, h->stream)) {
+    if (ifn_checked_curve_square(d->hidden, width, w->curve, sizeof w->curve / sizeof(float),
+                                 h->stream)) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }

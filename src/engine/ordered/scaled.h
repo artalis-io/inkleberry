@@ -16,6 +16,7 @@ int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t
 int ifn_checked_fp8_groups(float *x, size_t count, unsigned width, float floor_amax,
                            uint8_t *scales, size_t groups, void *);
 int ifn_checked_round_row(float *x, unsigned width, void *);
+int ifn_checked_curve_square(float *, unsigned width, const float *curve, size_t count, void *);
 int ifn_checked_dense_square(float *, unsigned width, float cap, void *);
 #ifdef __cplusplus
 }

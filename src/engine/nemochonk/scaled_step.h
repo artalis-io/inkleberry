@@ -14,6 +14,7 @@ typedef struct {
     float input[12288];
     uint8_t activation_scales[12288 / 32];
     unsigned invalid;
+    float curve[0x7f80];
 } ifn_nano_scaled_scratch;
 
 /* Borrow the admitted matrix, disjoint device spans and a host status
@@ -25,6 +26,11 @@ ifn_status ifn_nano_device_scaled(ifn_nano_device_history *, const ifn_nano_scal
 typedef struct {
     float hidden[12288], shared[3072];
 } ifn_nano_dense_scratch;
+
+/* Call once before dense/shared execution. The curve matches the host
+ * libm profile at every representable nonnegative BF16 W1 output. */
+ifn_status ifn_nano_prepare_curve(const ifn_device_backend *, void *stream,
+                                  ifn_nano_scaled_scratch *);
 
 ifn_status ifn_nano_device_dense(ifn_nano_device_history *, const ifn_nano_block *,
                                  const float *input, ifn_nano_dense_scratch *,

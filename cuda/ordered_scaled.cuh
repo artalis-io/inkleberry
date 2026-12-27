@@ -50,5 +50,20 @@ static __global__ void ifn_dense_square(float *x, unsigned width, float cap) {
     float y = fmaxf(0, cap * (float)tanh((double)(x[i] / cap)));
     x[i] = __bfloat162float(__float2bfloat16_rn(y * y));
 }
+
+/* Finite BF16 input and nonnegative half of the session activation
+ * curve. A non-BF16 input is a misplaced rounding boundary. */
+static __global__ void ifn_curve_square(float *x, unsigned width, const float *curve) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= width)
+        return;
+    unsigned bits = __float_as_uint(x[i]);
+    if ((bits & 65535u) || !isfinite(x[i])) {
+        x[i] = __uint_as_float(0x7fc00000u);
+        return;
+    }
+    float y = (bits >> 31) ? 0.0f : curve[bits >> 16];
+    x[i] = __bfloat162float(__float2bfloat16_rn(y * y));
+}
 } // namespace ifn_cuda
 #endif
