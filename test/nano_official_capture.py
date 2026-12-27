@@ -48,10 +48,59 @@ def collect(model):
     return b''.join(records)
 
 
+def install_blocks(model):
+    import torch
+
+    if hasattr(model, '_ifn_blocks'):
+        raise RuntimeError('block capture already active')
+    layers = getattr(model, 'language_model', model).model.layers
+    if len(layers) != 40:
+        raise ValueError('unexpected block count')
+    records = []
+    handles = []
+
+    def observe(index):
+        def hook(module, inputs, output):
+            if index != len(records) % 40 or len(records) >= 200:
+                raise ValueError('unexpected block sequence')
+            if not isinstance(output, tuple) or len(output) != 2:
+                raise ValueError('unexpected decoder output')
+            row = output[0]
+            if tuple(row.shape) != (1, 9216) or row.dtype != torch.bfloat16:
+                raise ValueError('unexpected residual layout')
+            snapshot = row.detach().float().cpu()
+            if not torch.isfinite(snapshot).all():
+                raise ValueError('nonfinite residual')
+            records.append(snapshot.numpy().astype('<f4').tobytes())
+        return hook
+
+    try:
+        for index, layer in enumerate(layers):
+            handles.append(layer.register_forward_hook(observe(index)))
+    except Exception:
+        for handle in handles:
+            handle.remove()
+        raise
+    model._ifn_blocks = records, handles
+    return len(handles)
+
+
+def collect_blocks(model):
+    records, handles = model._ifn_blocks
+    for handle in handles:
+        handle.remove()
+    del model._ifn_blocks
+    if len(records) != 200:
+        raise ValueError('incomplete block capture')
+    return b''.join(records)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('output', type=Path, help='new private directory')
+    parser.add_argument('--blocks', action='store_true',
+                        help='repeat with block taps and require identical logits')
     args = parser.parse_args()
     gpu = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not gpu.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != gpu:
@@ -94,6 +143,19 @@ def main():
                 gpu=gpu, name=torch.cuda.get_device_name(), model=names[0], options=options,
                 inputs=TOKENS, last=sampled[-1], sha256=hashlib.sha256(data).hexdigest())
     (args.output/'logits.f32').write_bytes(data)
+    if args.blocks:
+        if engine.apply_model(install_blocks) != [40] or engine.apply_model(install) != names:
+            raise ValueError('unexpected capture workers')
+        tapped, = engine.generate([dict(prompt_token_ids=[TOKENS[0]])], params, use_tqdm=False)
+        replay, = engine.apply_model(collect)
+        blocks, = engine.apply_model(collect_blocks)
+        if (list(tapped.prompt_token_ids) != [TOKENS[0]] or
+                list(tapped.outputs[0].token_ids) != sampled or data != replay or
+                len(blocks) != 5*40*9216*4):
+            raise ValueError('instrumented trajectory changed')
+        meta['blocks'] = dict(shape=[5, 40, 9216], dtype='<f4',
+                              sha256=hashlib.sha256(blocks).hexdigest())
+        (args.output/'blocks.f32').write_bytes(blocks)
     (args.output/'manifest.json').write_text(json.dumps(meta, indent=2)+'\n')
 
 

@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 import torch
 
-from nano_official_capture import TOKENS, collect, install
+from nano_official_capture import TOKENS, collect, collect_blocks, install, install_blocks
 
 
 class CaptureTest(unittest.TestCase):
@@ -25,6 +25,31 @@ class CaptureTest(unittest.TestCase):
             for i in range(5):
                 np.testing.assert_array_equal(data[i], row.numpy()[0]+i)
             self.assertIs(decoder.logits_processor(row), row)
+
+    def test_block_sequence_and_snapshot(self):
+        model = torch.nn.Module()
+        model.model = torch.nn.Module()
+        layers = torch.nn.ModuleList(torch.nn.Identity() for _ in range(40))
+        model.model.layers = layers
+        self.assertEqual(install_blocks(model), 40)
+        row = torch.zeros((1, 9216), dtype=torch.bfloat16)
+        with self.assertRaises(ValueError):
+            layers[1]((row, None))
+        with self.assertRaises(ValueError):
+            layers[0]((row.float(), None))
+        with self.assertRaises(ValueError):
+            layers[0]((row+float('nan'), None))
+        for index in range(200):
+            row.fill_(index)
+            self.assertIs(layers[index % 40]((row, None))[0], row)
+        data = np.frombuffer(collect_blocks(model), '<f4').reshape(200, 9216)
+        np.testing.assert_array_equal(data[:, 0], np.arange(200))
+        for layer in layers:
+            self.assertIs(layer(row), row)
+        install_blocks(model)
+        with self.assertRaises(ValueError):
+            collect_blocks(model)
+        self.assertIs(layers[0](row), row)
 
     def test_incomplete(self):
         model = torch.nn.Module()
