@@ -127,9 +127,9 @@ and pinned params. Neither engine has produced an oracle run here.
 | GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state vs scalar, Mistral execution pending | all 32 GDP mixers and three residual streams in the scalar lane |
 | DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | eight connected mixers, short FP8 cache histories checked |
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks, ten ordered choices each |
-| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a controls for BF16, MXFP4, MXFP8, GDP, expert routing and sparse attention. Full graph and performance pending |
+| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, two-token differential and eight chat events. Higher-precision gate failed. Performance pending |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
-| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | single-turn CPU probe, full template pending |
+| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | single-turn CPU and GPU probes, full template pending |
 
 No model dependency on CUDA, runtime lookup by checkpoint key, private
 Inkling access or new scheduler. include/ifn_core.h limits files to 2048
@@ -478,7 +478,7 @@ and linked the SM121a image. Both GB10 hosts were serving HS models.
 No native GB10 test or matched HS measurement ran. On an approved idle
 device only, use the normal reservation and `INKLEBERRY_TEST_GPU_UUID`
 with `make nano-cuda-check CUDA_ARCH=120a NANO_CHECKPOINT="$CHECKPOINT"`.
-Full GPU execution, hardware-specific memory planning, official-reference
+Hardware-specific memory planning, official-reference
 traces, long context, matched Mini and Small GPU controls and performance
 qualification are open. Keep optimizations and speculative execution off.
 
@@ -610,8 +610,7 @@ The C engine rerun at 22074b5 reproduced the earlier layer-zero GPU
 comparison on SM120a, including cancellation and reset. Maximum FP32
 state error was 2.329e-10, mean 1.009e-12 and the projected, convolution
 and gated values matched. The device returned to 2 MiB with no compute
-process. SM121a compiled on x86. The full graph, non-basis prompts and
-state across all layers still need device qualification.
+process. SM121a compiled on x86. This basis probe alone covers one mixer. See the connected run below.
 
 GCC rejected the initial fault probe because the mock stream address
 escaped through the caller's history. Commit 001ed7e keeps both in
@@ -647,10 +646,86 @@ at d92fc97. At e2e1c20 GCC and Clang ASan/UBSan passed additional
 failure injection for each row copy, wrong mixer and failed launch.
 No compute processes remained on either RTX GPU at teardown.
 
-The C engine steps remain private qualification targets. The next
-connected comparison needs the real embedding, residual reader and
-normalization before GDP, residual writer, dense feed-forward and final
-stream values. Keep the CPU and higher-precision comparisons separate.
-Full sparse projection and cache conversion, shortcut normalization
-and expansion, model-wide weight lifetime, readout, GPU provider and
-matched hardware regression measurements remain open.
+### M5 connected device control
+
+This is a private, single-device, batch-one qualification build. All
+kernels here were written independently. No spark.cu code was incorporated.
+Use the same guarded RTX device, driver and compiler as above. The ordered
+kernels remove fast math and use `--fmad=false --ftz=false`, with explicit
+fused operations where required by the residual contract.
+
+* At 9ef0911, 92,160 values matched through the first feed input on IDs
+  1 and 42. At 8654b0c the MXFP8 pack control matched 1,842,176 codes
+  and 57,568 scales from dense W1 and sparse output rows. At ca3ab3a the
+  sparse sublayer 5 control matched both direct embedding inputs through
+  cache conversion, ordered positions and output projection.
+* The first complete dense control at 7720a0d missed one activation by
+  0.125. At input 5.53125 CUDA tanhf changed the rounded square. Using
+  binary64 tanh fixed that case but differed from Linux tanhf on two
+  second-token activations. At 421fd35 the session builds a curve from
+  host tanhf over the 32,640 finite nonnegative BF16 codes. The device
+  uses it for dense and shared feeds. Exhaustive curve checks and all
+  141,312 first-block comparisons passed. Host libm remains a dependency
+  of this arithmetic profile.
+* `src/engine/nemochonk/forward.c` sequences the two mixers, residual
+  reads and writes, dense path and latent shortcut. `device_lane.c`
+  borrows a bound text view, device callbacks and stream. It stages
+  weights per operation on each token. It reads out 8,192 vocabulary
+  rows at a time on demand. A finite-state scan and synchronization
+  precede history commit. The two-token plan requested 254,931,088 bytes
+  of workspace and 63,348,736 bytes of history. These exclude context,
+  driver overhead and mapped weights. They are not peak measurements.
+* At 09062b6 `src/infer/nemochonk/request.c` took over the private
+  checkpoint owner and greedy generation loop. The CPU adapter and
+  `device_session.c` bind the existing inference executor at session
+  attachment. The device consumer owns the active scope and stream
+  through close. No installed backend or serving path changed.
+
+The initial 29e3a37 run matched both greedy IDs but failed against the
+scalar capture. The first out-of-bound value was convolution channel
+15488 at position zero, sublayer 16. There were 111 unequal ordered
+expert slots. Top-ten overlaps were 10 and 9 with KL 0.00026616 and
+0.067067. At a426523 the ordered kernels evaluate exp and decay log1p
+in binary64 before rounding each result to FP32. Limits were unchanged.
+
+| Two-token control on core-1 | Result |
+| --- | --- |
+| 0406bd0 scalar vs a426523 device, 18,400,460 values | Passed. Only recurrent state differed. Max absolute 1.49012e-8, mean absolute 8.50425e-13, max relative 0.001486 against an absolute limit of 2e-6 |
+| Discrete choices and readout | 560 expert slots, 24 sparse positions, both ordered top tens and all 524,288 logits matched. Greedy 1468 and 1010. KL zero at both positions |
+| Free-running device diagnostic at 8e082d9 | All 18,400,460 values exact with independent NumPy binary64 exp and log1p rounded to FP32. Host tanhf shared for the dense curve. KL zero at both positions |
+| Independent higher-precision replay | **Failed** at 32 entries with the same counts as the scalar run above. First miss at position zero, sublayer 4. Eleven gated, seven activations, ten stream values and four attention outputs. No thresholds changed |
+| Device lane transaction | Cancellation, retry, context bound, reset, prefill without readout then decode reproduced the second logit vector exactly |
+| Private Tekken request at c12277e | All eight token events and decoded bytes for the four-token Hi prompt matched the saved CPU executor output |
+
+The guarded 697facb `nano-device-executor-check` passed pre-cancellation
+before and after preparation, callback stop, busy handle checks, rejection
+of a second device session, alternating one- and two-token requests and
+close retry after an injected release refusal. Both GPUs returned to
+2 and 26 MiB with no remaining compute processes.
+
+For reproduction, use the reservation and guard described above with
+`nano-device-lane-check NANO_PRIVATE_TRACE=/private/new-file` and
+`nano-device-chat-check`. Choose a fresh restricted file outside Git.
+On the isolated Linux host with NumPy and one BLAS thread, run
+`python3 -B test/nano_compare_device.py "$CHECKPOINT/params.json" "$CPU_TRACE" "$GPU_TRACE"`.
+The two traces must be distinct. Run `test/nano_trace_controls.py`
+for isolated corruption and near-tie tests. Use
+`python3 -B test/nano_connected.py unused "$CHECKPOINT" --trace "$GPU_TRACE"`
+for the higher-precision gate. Run separately with
+`--device-diagnostic --free-running` for the rounded device arithmetic.
+Only the latter propagates independently computed boundaries throughout.
+Keep traces, decoded output and derived artifacts private.
+
+At c12277e the Linux host and both installation checks, Small preflight,
+admission, GCC and Clang protocols, recovery and 66 HTTP cases passed.
+Reference-free and extracted distribution checks passed. At 697facb
+focused Clang ASan/UBSan, architecture and generated checks passed.
+At 7ffb675 a binary64 affine GDP scan agreed with sequential updates for
+17 steps at chunk sizes 1, 2, 3, 4, 8, 16 and 17. This synthetic control
+does not qualify a batched prefill kernel.
+
+The decoder and chat linked for SM121a on x86. Both GB10s were serving
+vLLM and were left alone. Official execution parity, long prompts,
+matched Inkling GPU regressions and performance remain open. No M6
+optimizations, production registration or deployment are authorized
+by these measurements.

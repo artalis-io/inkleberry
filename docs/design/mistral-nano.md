@@ -1,10 +1,11 @@
 # Mistral 5 Nano preview inventory and offline preflight
 
-27 December 2026. A [private CPU qualification path](nano-port.md)
-checks checkpoint identity and runs ordinary token steps through all 40 mixers.
-There is no runnable model provider. The initial target remains greedy
-text on a single 96 GB RTX PRO 6000, one request and an 8,192-token
-context. Device fit and full-model numerical parity remain untested.
+27 December 2026. The [private qualification build](nano-port.md#m5-connected-device-control)
+runs ordinary greedy text through all 40 mixers on CPU and one RTX PRO
+6000. The GPU matched the CPU on a two-token logit trace and eight
+single-turn chat events. The independent higher-precision gate failed.
+The 8,192-token admission limit remains unqualified for full inference.
+No installed provider is advertised.
 
 ## Checkpoint evidence
 
