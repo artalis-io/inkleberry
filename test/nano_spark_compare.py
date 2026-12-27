@@ -46,6 +46,8 @@ def load(stream, read, early=None):
             block += int(letter in 'M*')
             op = {'M': 'gdp', '*': 'dsa', '-': 'dense', 'E': 'moe'}[letter]
             row = tap(stream, f'prefill_block{block:02d}_after_{op}', 9216)
+            if early is not None and layer == 0:
+                early[-1]['after_gdp'] = row
             if layer+1 == len(PATTERN) or PATTERN[layer+1] in 'M*':
                 blocks[pos, layer if letter in 'M*' else layer-1] = row
         np.testing.assert_array_equal(tap(stream, 'prefill_final_streams', 9216), row)

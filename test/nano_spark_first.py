@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nano_connected import bf, ordered, reader, sigmoid, write
+from nano_connected import bf, mix, norm, ordered, reader, receive, sigmoid, write
 from nano_profile_delta import capture, delta
 from nano_spark_compare import load
 
@@ -29,13 +29,23 @@ def audit(read, ordinary, instrumented, trace):
     native = capture(trace)[0][0, 0]
     upstream = early[0]
     streams = np.tile(read('tok_embeddings.weight', 1), (3, 1))
-    mix = bf(bf(sigmoid(layer('attention_connection.reader.read_logit'))) @ streams)
-    x = bf(mix*layer('attention_norm.weight')/np.sqrt(np.mean(mix**2)+1e-5))
+    logits = layer('attention_connection.reader.read_logit')
+    mixed = bf(bf(sigmoid(logits)) @ streams)
+    np.testing.assert_array_equal(mixed, mix(streams, logits))
+    np.testing.assert_array_equal(norm(mixed, layer('attention_norm.weight')), native['input'])
+    x = bf(mixed*layer('attention_norm.weight')/np.sqrt(np.mean(mixed**2)+1e-5))
     for label, block in [('native', native), ('external', upstream)]:
         print(label, 'input vs FP64', delta(x, block['input']))
-        print(label, 'writer on captured update', delta(
-            write(layer, 'attention', streams, block['update'].astype(np.float64)).ravel(),
-            native['streams'] if label == 'native' else a[3][0, 0]))
+        after = write(layer, 'attention', streams, block['update'].astype(np.float64))
+        if label == 'external':
+            print(label, 'GDP writer', delta(after.ravel(), block['after_gdp']))
+        else:
+            def feed(name):
+                return read('layers.1.'+name)
+
+            print(label, 'dense input', delta(receive(feed, 'ffn', after), native['feed']))
+            endpoint = write(feed, 'ffn', after, native['shared'].astype(np.float64))
+            print(label, 'combined writers', delta(endpoint.ravel(), native['streams']))
 
     def project(name, start, end, recorded):
         w = layer('attention.w'+name+'.weight')
