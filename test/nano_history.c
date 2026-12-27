@@ -86,9 +86,16 @@ int main(void) {
     if (ifn_nano_history_prepare(&h, 2, full, &b, &f, ifn_fill) ||
         f.allocated != 2 * bank + 8 * 2 * 640 * 4 || f.cleared != bank || h.position || !h.ready)
         return 1;
+    const void *current = NULL;
+    void *next = NULL;
+    if (ifn_nano_history_gdp(&h, 32, p.stride, &current, &next) != IFN_INVALID_ARGUMENT ||
+        ifn_nano_history_gdp(&h, 0, p.stride - 1, &current, &next) != IFN_INVALID_ARGUMENT ||
+        current || next)
+        return 1;
     if (ifn_nano_history_finish(&h, NULL, NULL) || h.position != 1 ||
         ifn_nano_history_finish(&h, ifn_cancel, &f) != IFN_CANCELLED || h.position != 1 ||
         ifn_nano_history_finish(&h, NULL, NULL) || h.position != 2 ||
+        ifn_nano_history_gdp(&h, 0, p.stride, &current, &next) != IFN_LIMIT ||
         ifn_nano_history_finish(&h, NULL, NULL) != IFN_LIMIT || ifn_nano_history_reset(&h) ||
         h.position)
         return 1;

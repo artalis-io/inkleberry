@@ -35,6 +35,10 @@ ifn_status ifn_nano_history_prepare(ifn_nano_device_history *, size_t context, s
                                     const ifn_device_backend *, void *stream,
                                     int32_t (*fill)(void *, int32_t, size_t, void *));
 ifn_status ifn_nano_history_reset(ifn_nano_device_history *);
+/* Borrow disjoint mixer spans until finish, reset or close. The caller
+ * must fully overwrite next before publishing the token. */
+ifn_status ifn_nano_history_gdp(const ifn_nano_device_history *, size_t mixer, size_t bytes,
+                                const void **current, void **next);
 /* Advance only after successful synchronization. Discard on cancellation,
  * overwriting the unpublished bank and current cache row on retry. */
 ifn_status ifn_nano_history_finish(ifn_nano_device_history *, bool (*cancel)(void *), void *);

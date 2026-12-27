@@ -71,6 +71,20 @@ ifn_status ifn_nano_history_prepare(ifn_nano_device_history *h, size_t context, 
     return ifn_nano_history_clear(h);
 }
 
+ifn_status ifn_nano_history_gdp(const ifn_nano_device_history *h, size_t mixer, size_t bytes,
+                                const void **current, void **next) {
+    if (!h || !h->ready || !current || !next || mixer >= 32 || bytes != h->plan.stride)
+        return IFN_INVALID_ARGUMENT;
+    if (h->position >= h->plan.capacity)
+        return IFN_LIMIT;
+    /* The plan has checked both complete banks, including the last mixer. */
+    unsigned char *slot = (unsigned char *)h->base + mixer * bytes;
+    size_t read = h->position % 2;
+    *current = slot + h->plan.bank[read].offset;
+    *next = slot + h->plan.bank[1 - read].offset;
+    return IFN_OK;
+}
+
 ifn_status ifn_nano_history_finish(ifn_nano_device_history *h, bool (*cancel)(void *),
                                    void *context) {
     if (!h || !h->ready)

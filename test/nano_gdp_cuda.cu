@@ -4,6 +4,8 @@
 #include "engine/device_cuda.h"
 extern "C" {
 #include "cpu/nemochonk/mixer.h"
+#include "engine/nemochonk/history.h"
+#include "cuda_abi.h"
 }
 #include <cmath>
 #include <cstdio>
@@ -13,7 +15,6 @@ extern "C" {
 struct ifn_gdp_buffers {
     ifn_cuda::ifn_gdp_coefficients weights;
     ifn_cuda::ifn_gdp_input x;
-    ifn_cuda::ifn_gdp_state state[2];
     ifn_cuda::ifn_gdp_result result;
 };
 
@@ -38,7 +39,8 @@ static bool ifn_coefficients(const ifn_nano_gdp &g, ifn_cuda::ifn_gdp_coefficien
 
 static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *stream,
                       ifn_gdp_buffers *device, ifn_gdp_buffers &host, ifn_nano_history *lanes,
-                      ifn_nano_workspace &w) {
+                      ifn_nano_workspace &w, ifn_nano_device_history &history) {
+    auto state = std::make_unique<ifn_cuda::ifn_gdp_state>();
     if (!ifn_coefficients(g, host.weights) || b.copy(b.context, &device->weights, &host.weights,
                                                      sizeof host.weights, IFN_COPY_H2D, stream))
         return 1;
@@ -46,14 +48,18 @@ static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *
     double maximum = 0, total = 0;
     size_t bad = 0, conv = 0, gate = 0;
     for (size_t t = 0; t < 6; t++) {
-        size_t old = t % 2, fresh = 1 - old;
         if (t == 0 || t == 5) {
             std::memset(lanes, 0, 2 * sizeof *lanes);
-            std::memset(&host.state[old], 0, sizeof host.state[old]);
-            if (b.copy(b.context, &device->state[old], &host.state[old], sizeof host.state[old],
-                       IFN_COPY_H2D, stream))
+            if (t && ifn_nano_history_reset(&history))
                 return 1;
         }
+        size_t old = history.position % 2, fresh = 1 - old;
+        const void *current = nullptr;
+        void *next = nullptr;
+        if (ifn_nano_history_gdp(&history, 0, sizeof *state, &current, &next))
+            return 1;
+        auto src = static_cast<const ifn_cuda::ifn_gdp_state *>(current);
+        auto dst = static_cast<ifn_cuda::ifn_gdp_state *>(next);
         float input[3072] = {};
         input[channels[t]] = 1;
         if (ifn_nano_mixer(&g, ifn_cpu_bf16_dot, input, lanes + old, lanes + fresh, &w, false))
@@ -62,17 +68,30 @@ static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *
         std::memcpy(host.x.gate, w.gate, sizeof w.gate);
         std::memcpy(host.x.beta, w.beta, sizeof w.beta);
         std::memcpy(host.x.decay, w.decay, sizeof w.decay);
-        auto launch = [&](size_t dest) {
-            return ifn_cuda::ifn_ordered_gdp(&device->weights, &device->x, &device->state[old],
-                                             &device->state[dest], &device->result, stream);
+        auto launch = [&](ifn_cuda::ifn_gdp_state *dest) {
+            return ifn_cuda::ifn_ordered_gdp(&device->weights, &device->x, src, dest,
+                                             &device->result, stream);
         };
+        if (t == 2) {
+            // Cancel a different input after the device has written its candidate.
+            // Retrying must read the previously committed bank.
+            auto cancel = [](void *) { return true; };
+            if (ifn_cuda_memset_async(&device->x, 0, sizeof host.x, stream) ||
+                launch(dst) != cudaSuccess ||
+                ifn_nano_history_finish(&history, cancel, nullptr) != IFN_CANCELLED ||
+                history.position != t ||
+                ifn_nano_history_gdp(&history, 0, sizeof *state, &current, &next) ||
+                current != src || next != dst)
+                return 1;
+        }
         if (b.copy(b.context, &device->x, &host.x, sizeof host.x, IFN_COPY_H2D, stream) ||
-            launch(old) != cudaErrorInvalidValue || launch(fresh) != cudaSuccess ||
-            b.copy(b.context, &host.state[fresh], &device->state[fresh], sizeof host.state[fresh],
-                   IFN_COPY_D2H, stream) ||
+            launch(const_cast<ifn_cuda::ifn_gdp_state *>(src)) != cudaErrorInvalidValue ||
+            launch(dst) != cudaSuccess ||
+            b.copy(b.context, state.get(), dst, sizeof *state, IFN_COPY_D2H, stream) ||
             b.copy(b.context, &host.result, &device->result, sizeof host.result, IFN_COPY_D2H,
                    stream) ||
-            b.sync(b.context, stream))
+            ifn_nano_history_finish(&history, nullptr, nullptr) ||
+            history.position != (t == 5 ? 1 : t + 1))
             return 1;
         for (size_t i = 0; i < 16896; i++)
             conv += host.result.conv[i] != w.conv[i];
@@ -81,8 +100,8 @@ static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *
         for (size_t h = 0; h < 24; h++)
             for (size_t r = 0; r < 64; r++)
                 for (size_t k = 0; k < 128; k++) {
-                    double error = std::fabs((double)host.state[fresh].state[h][r][k] -
-                                             lanes[fresh].state[h][r][k]);
+                    double error =
+                        std::fabs((double)state->state[h][r][k] - lanes[fresh].state[h][r][k]);
                     if (!std::isfinite(error))
                         return 1;
                     bad += error > 2e-6;
@@ -106,12 +125,16 @@ int main(int argc, char **argv) {
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
     void *stream = nullptr, *storage = nullptr;
-    int failed = ifn_nano_open(argv[1], 6, nullptr, &owner) ||
-                 ifn_nano_bind_gdp(owner.shards, 4, 0, &g) || b.enter(b.context, 0, &scope) ||
-                 b.stream_create(b.context, &stream) ||
-                 b.allocate(b.context, &storage, sizeof *host) ||
-                 ifn_replay(g, b, stream, static_cast<ifn_gdp_buffers *>(storage), *host,
-                            lanes.get(), *work);
+    ifn_nano_device_history history = {};
+    int failed =
+        ifn_nano_open(argv[1], 6, nullptr, &owner) || ifn_nano_bind_gdp(owner.shards, 4, 0, &g) ||
+        b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
+        b.allocate(b.context, &storage, sizeof *host) ||
+        ifn_nano_history_prepare(&history, 5, 64u << 20, &b, stream, ifn_cuda_memset_async) ||
+        ifn_replay(g, b, stream, static_cast<ifn_gdp_buffers *>(storage), *host, lanes.get(), *work,
+                   history);
+    if (ifn_nano_history_close(&history))
+        return 1;
     if (stream && b.sync(b.context, stream))
         failed = 1;
     if (storage && b.release(b.context, storage))
