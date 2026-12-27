@@ -54,6 +54,9 @@ def origin(read, left, right):
         vec = q.astype(dtype)
         vec *= (1/np.sqrt(dot(vec, vec)+dtype(1e-6)))[:, None]
         out = bf(dot(states[state].astype(dtype), vec[:, None, :])/dtype(np.sqrt(128)))
+        if state == query == norm == 0:
+            baseline = out
+        np.testing.assert_array_equal(out, baseline)
         dtype = np.float64 if norm else np.float32
         gate = z.astype(dtype)
         gate *= sigmoid(gate) if norm else profile.logistic(gate)
@@ -64,6 +67,16 @@ def origin(read, left, right):
             np.testing.assert_array_equal(result, (x, y)[norm]['gated'])
         print('bank/query/norm', state, query, norm, 'channel43', result[43],
               'different from ordered', int(sum(result != x['gated'])))
+    # Split the gate (SiLU and multiplication), RMS reduction and final
+    # scaling. Use a single shared readout at the BF16 boundary.
+    for activation, rms, scale in product((np.float32, np.float64), repeat=3):
+        value = z.astype(activation)
+        sig = sigmoid(value) if activation == np.float64 else profile.logistic(value)
+        gated = (out.astype(activation)*(value*sig)).astype(rms)
+        inv = 1/np.sqrt(dot(gated, gated)/64+rms(1e-5))
+        raw = gated.astype(scale)*inv[:, None].astype(scale)*gain.astype(scale)
+        print('activation/rms/scale', activation.__name__, rms.__name__, scale.__name__,
+              'raw', float(raw[0, 43]), 'bf16', bf(raw)[0, 43])
     streams = a[0, 36]['streams'].astype(np.float64).reshape(3, 3072)
     wo = w('wo.weight')
     for source, block in enumerate((x, y)):
