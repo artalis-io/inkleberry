@@ -16,7 +16,7 @@ from nano_nemo_blocks import methods, sdpa_inputs
 from nano_nemo_probe import native_layout
 from nano_nemo_compare import route_deltas, router_details
 from nano_nemo_text import fp4, fp8, intervene_query, intervene_qkv
-from nano_nemo_text import serial_convolution, serial_linear
+from nano_nemo_text import experts, serial_convolution, serial_linear
 from nano_real import mxfp4
 
 
@@ -120,6 +120,25 @@ class Controls(unittest.TestCase):
             data[:-1].tofile(path)
             with self.assertRaises(ValueError):
                 list(route_deltas(path, source))
+
+    def test_serial_route(self):
+        def read(name):
+            if name == 'gate.weight':
+                return torch.tensor([[1., 1., 1.]]*512).bfloat16()
+            if name == 'router_biases':
+                return torch.zeros(512)
+            return torch.eye(3).bfloat16()
+        routes = []
+        ref = SimpleNamespace(serial_route=True, router_detail=True,
+                              Nemotron4MoE_forward=lambda obj: obj)
+        obj = experts(ref, read, routes, True)()
+        x = torch.tensor([[2**30, 1, -2**30], [0, 3, 0]], dtype=torch.bfloat16)
+        weights, ids, _ = obj.gate(x, None, None)
+        self.assertTrue(torch.equal(obj.fc2_latent_proj(obj.fc1_latent_proj(x)), x))
+        self.assertEqual(ids[0].tolist(), list(range(10)))
+        self.assertEqual(routes[0][1].shape, (2, 1034))
+        self.assertEqual(routes[0][1][:, 0].tolist(), [0., 3.])
+        self.assertTrue(torch.equal(routes[0][1][:, -10:], weights))
 
     def test_router_details(self):
         with TemporaryDirectory() as tmp:

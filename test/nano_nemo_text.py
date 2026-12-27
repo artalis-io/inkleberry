@@ -64,8 +64,10 @@ def norm(weight):
 
 
 def experts(ref, get, routes, fixed):
+    projection = serial_linear if getattr(ref, 'serial_route', False) else F.linear
+
     def gate(x, valid, mesh):
-        logits = F.linear(x.float(), get('gate.weight').float())
+        logits = projection(x.float(), get('gate.weight').float())
         bias = get('router_biases')
         if hasattr(ref, 'route'):
             weights, ids = ref.route(logits, bias)
@@ -106,12 +108,12 @@ def experts(ref, get, routes, fixed):
         return out.float().sum(1).to(x.dtype)
 
     def project(x):
-        up = F.linear(x, get('routed_expert_up_proj.weight'))
+        up = projection(x, get('routed_expert_up_proj.weight'))
         # Mistral combines the two BF16 updates in FP32 before writing.
         return up.float() if hasattr(ref, 'regions') else up
 
     return bind(ref, 'MoE', dim=3072, gate=gate, cp_mesh=None, experts=apply,
-                fc1_latent_proj=partial(F.linear, weight=get('routed_expert_down_proj.weight')),
+                fc1_latent_proj=partial(projection, weight=get('routed_expert_down_proj.weight')),
                 fc2_norm=norm(get('routed_expert_norm.weight')),
                 fc2_latent_proj=project)
 
@@ -282,6 +284,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'source', 'output'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--serial-route', action='store_true',
+                        help='sequential FP32 router logits and latent down/up projections')
     parser.add_argument('--router-detail', action='store_true', help='save router operands and weights')
     parser.add_argument('--scaled', action='store_true', help='MXFP8 attention and feed projections')
     parser.add_argument('--device', action='store_true', help='guarded CUDA reference')
@@ -304,6 +308,8 @@ if __name__ == '__main__':
     intervention.add_argument('--intervene-query', action='store_true',
                         help='replace one disputed Q value in the mixed reference')
     args = parser.parse_args()
+    if args.serial_route and not (args.serial_mixers and args.router_detail):
+        parser.error('serial route requires --serial-mixers and --router-detail')
     if (args.serial_mixers or args.serial_first or args.intervene_query or args.intervene_qkv) and not all((
             args.w4a8, args.fla, args.sparse, args.wide,
             args.rounded_read, args.fp32_conv)):
@@ -324,6 +330,7 @@ if __name__ == '__main__':
     torch.set_num_threads(4)
     with torch.inference_mode():
         ref = methods(args.source, args.rounded_read, args.fp32_conv)
+        ref.serial_route = args.serial_route
         ref.router_detail = args.router_detail
         names = ('logits.f32', 'blocks.f32', 'routes.i32')
         if args.router_detail:
