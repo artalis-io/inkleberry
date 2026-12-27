@@ -1180,3 +1180,12 @@ mxfp8-pack-check: $(BUILD_DIR)/mxfp8-pack$(EXE)
 	$<
 $(BUILD_DIR)/mxfp8-pack$(EXE): test/mxfp8_pack.c src/cpu/mxfp8_encode.c src/cpu/mxfp8_encode.h src/cpu/weight_decode.c src/cpu/weight_decode.h $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/mxfp8_encode.c src/cpu/weight_decode.c,$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_TEXT = $(NANO_MODEL) src/model/nemochonk/gdp.c src/model/nemochonk/experts.c src/model/nemochonk/text.c
+NANO_TEXT_HEADERS = $(wildcard src/model/nemochonk/*.h)
+.PHONY: nano-bind-check
+nano-check: nano-bind-check
+nano-bind-check: $(BUILD_DIR)/nano-text-bind$(EXE)
+	$<
+$(BUILD_DIR)/nano-text-bind$(EXE): test/nano_text_bind.c $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_TEXT) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
