@@ -2,8 +2,9 @@
 
 27 December 2026. The [private qualification build](nano-port.md#m5-connected-device-control)
 runs ordinary greedy text through all 40 mixers on CPU and one RTX PRO
-6000. The GPU matched the CPU on a two-token logit trace and eight
-single-turn chat events. The independent higher-precision gate failed.
+6000. The ordered GPU matched the CPU on five logit vectors and eight
+single-turn chat events. The [wider diagnostic](nano-port.md#m5-arithmetic-diagnostics-and-four-tap-history)
+chose a different fifth token. Both five-token higher-precision gates failed.
 The 8,192-token admission limit remains unqualified for full inference.
 No installed provider is advertised.
 

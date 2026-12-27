@@ -784,6 +784,36 @@ KL from ordered to wider was 0.0125044 there. Preserve both traces and
 obtain independent official evidence before selecting a precision
 profile. The diagnostic remains opt-in.
 
+The two-token result did not carry over to five tokens. Keep the
+original higher-precision gates separate from the exact free-running
+arithmetic checks.
+
+| Five-token comparison | Ordered GPU | Wider diagnostic |
+| --- | ---: | ---: |
+| Higher-precision misses / 46,001,210 | 98 | 4 |
+| Convolution / gated GDP | 1 / 33 | 1 / 3 |
+| Feed inputs / dense activations / streams | 3 / 17 / 24 | 0 / 0 / 0 |
+| Attention outputs / expert weights | 19 / 1 | 0 / 0 |
+| State maximum absolute error vs binary64 recurrence | 1.87745e-6 | 3.67740e-7 |
+| Exact free-running misses / 46,001,210 | 0 | 1 |
+
+The ordered weight miss was 2.54345e-7 against 2e-7. The wider
+free-running replay differed at position 3, sublayer 41, state entry
+127037 by 9.09495e-13. Both arithmetic replays matched their respective
+logits, ordered top tens and greedy choices at every position. The
+wider diagnostic cannot replace the ordered lane based on this evidence.
+
+To isolate the four higher-precision misses, run
+`python3 -B test/nano_gdp_precision.py "$CHECKPOINT" "$WIDE_FIVE_TRACE" 0 41 43 61 63`.
+At 993d531 restoring the previous captured FP32 state removed the three
+gated misses at position 2 sublayer 61 and position 3 sublayers 43 and
+63. Holding that state fixed left the position 3 sublayer 0 convolution
+miss at channel 1278. Using the FP32 tap sum removed it even with
+binary64 SiLU. Widening SiLU alone introduced a difference at position
+4 sublayer 63 channel 10000. These interventions explain sensitivity.
+They do not change the acceptance comparator or select a production
+arithmetic profile.
+
 ### Matched Inkling controls
 
 The Linux builds compare clean archives of release base 8d7f3ee and
