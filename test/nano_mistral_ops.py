@@ -116,8 +116,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('source', type=Path)
-    parser.add_argument('traces', nargs='+', type=Path)
+    parser.add_argument('traces', nargs='*', type=Path)
+    parser.add_argument('--curve', type=Path, help='new private FP32 activation table')
     args = parser.parse_args()
+    if not args.traces and not args.curve:
+        parser.error('specify at least one trace or --curve')
     gpu_id = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not gpu_id.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != gpu_id:
         parser.error('launch through tools/run_cuda_smoke.py')
@@ -132,7 +135,10 @@ if __name__ == '__main__':
         expected = activate(domain.float().cpu().numpy())
         errors = np.flatnonzero(observed.float().cpu().numpy() != expected)
         print('activation misses', len(errors), 'first codes', errors[:10], flush=True)
-        weights = reader(args.checkpoint)
+        if args.curve:
+            with args.curve.open('xb') as f:
+                observed.float().cpu().numpy().astype('<f4').tofile(f)
+        weights = reader(args.checkpoint) if args.traces else None
         failed = [compare(weights, kernels, path) for path in args.traces]
         if len(errors) or any(failed):
             raise SystemExit('official operator differential failed')
