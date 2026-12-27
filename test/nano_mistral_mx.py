@@ -57,7 +57,7 @@ def convert(ref, x, report, key):
     return restored
 
 
-def probe(read, ref, trace):
+def probe(read, ref, trace, bf16_sum=False):
     blocks, digest = capture(trace)
     print(torch.__version__, digest, flush=True)
     report = {name: dict(count=0, misses=0, maximum=0.)
@@ -71,6 +71,7 @@ def probe(read, ref, trace):
             return read(f'layers.{layer}.'+name)
 
         latent = convert(ref, torch.tensor(block['latent']), report, (pos, layer, 'w1'))
+        aggregate = torch.zeros(768, dtype=torch.bfloat16)
         for i, expert in enumerate(block['ids']):
             prefix = f'experts.{expert}.'
             first = torch.from_numpy(ordered(mxfp4(get, prefix+'w1'), latent))
@@ -78,10 +79,16 @@ def probe(read, ref, trace):
             active = torch.relu(16*torch.tanh(first/16).float()).square()
             hidden = convert(ref, active, report, (pos, layer, 'w2', i))
             result = torch.from_numpy(ordered(mxfp4(get, prefix+'w2'), hidden))
+            if bf16_sum:
+                term = result.float()*float(block['weights'][i])
+                aggregate.add_(term.bfloat16())
             expected = result.bfloat16().float().numpy()
             np.testing.assert_array_equal(expected, block['individual'].reshape(10, 768)[i],
                                           err_msg=f'{pos} {layer} {i}')
             total += 1
+        if bf16_sum:
+            np.testing.assert_array_equal(aggregate.float().numpy(), block['sum'],
+                                          err_msg=f'aggregate {pos} {layer}')
         if layer == max(k for p, k in blocks if p == pos and 'ids' in blocks[p, k]):
             print('position', pos, 'cumulative experts', total, flush=True)
     print(report, flush=True)
@@ -95,6 +102,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'root', 'trace'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--bf16-sum', action='store_true',
+                        help='verify pre-rounding weights and ordered BF16 accumulation')
     args = parser.parse_args()
     ref = reference(args.source)
-    probe(reader(args.root), ref, args.trace)
+    probe(reader(args.root), ref, args.trace, args.bf16_sum)
