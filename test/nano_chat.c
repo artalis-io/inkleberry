@@ -40,8 +40,20 @@ static uint32_t IFN_INFER_CALL ifn_reply(void *ctx, const ifn_infer_event_v1 *ev
 }
 
 int main(int argc, char **argv) {
-    bool require_eos = argc == 4 && !strcmp(argv[3], "--until-eos");
-    if (argc != 3 && !require_eos)
+    bool require_eos = argc >= 4 && !strcmp(argv[3], "--until-eos");
+    int next = require_eos ? 4 : 3;
+    uint32_t effort = IFN_THINK_NONE;
+    if (argc == next + 2 && !strcmp(argv[next], "--effort")) {
+        const char *value = argv[next + 1];
+        if (!strcmp(value, "low"))
+            effort = IFN_THINK_LOW;
+        else if (!strcmp(value, "high"))
+            effort = IFN_THINK_HIGH;
+        else if (!strcmp(value, "max"))
+            effort = IFN_THINK_MAX;
+        else
+            return 1;
+    } else if (argc != next)
         return 1;
     ifn_nano_vocab *v = NULL;
     ifn_tokenizer_scratch *s = NULL;
@@ -55,7 +67,10 @@ int main(int argc, char **argv) {
     ifn_status status = ifn_nano_vocab_open(argv[1], NULL, &v);
     if (!status)
         status = ifn_tokenizer_scratch_create(NULL, &s);
-    if (!status)
+    if (!status && effort != IFN_THINK_NONE) {
+        ifn_chat_message message = {IFN_CHAT_USER, 0, argv[2], strlen(argv[2]), NULL, 0, NULL, 0};
+        status = ifn_nano_conversation(v, s, &message, 1, effort, tokens, 8192 - limit, &n);
+    } else if (!status)
         status = ifn_nano_prompt(v, s, argv[2], strlen(argv[2]), tokens, 8192 - limit, &n);
     ifn_tokenizer_scratch_destroy(s);
     ifn_infer_input_v1 input;

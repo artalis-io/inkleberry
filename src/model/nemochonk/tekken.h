@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_NANO_TEKKEN_H
 #define IFN_NANO_TEKKEN_H
-#include "ifn_core.h"
+#include "ifn_chat.h"
 typedef struct ifn_nano_vocab ifn_nano_vocab;
 /* Immutable ordinary byte vocabulary. Control IDs are handled by the prompt
  * adapter. Decoded byte spans borrow the vocabulary through close. */
@@ -16,4 +16,11 @@ ifn_status ifn_nano_encode(const ifn_nano_vocab *, ifn_tokenizer_scratch *, cons
 /* One user turn, no tools, settings, system message or assistant prefix. */
 ifn_status ifn_nano_prompt(const ifn_nano_vocab *, ifn_tokenizer_scratch *, const char *, size_t,
                            uint32_t *, size_t, size_t *);
+/* Normalized v15 plain text. Optional system, then alternating user and
+ * assistant ending in user. Low/high/max only. At most 1024 messages and
+ * 65536 content bytes. Input spans must remain immutable and disjoint from
+ * exclusive scratch/output through both passes. Short outputs are untouched. */
+ifn_status ifn_nano_conversation(const ifn_nano_vocab *, ifn_tokenizer_scratch *,
+                                 const ifn_chat_message *, size_t, uint32_t effort, uint32_t *,
+                                 size_t, size_t *);
 #endif

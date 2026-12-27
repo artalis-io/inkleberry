@@ -192,3 +192,88 @@ ifn_status ifn_nano_prompt(const ifn_nano_vocab *v, ifn_tokenizer_scratch *s, co
     ids[n + 2] = 4;
     return IFN_OK;
 }
+
+static ifn_status ifn_nano_segment(const ifn_nano_vocab *v, ifn_tokenizer_scratch *s,
+                                   ifn_nano_sink *sink, uint32_t begin, const char *text,
+                                   size_t length, uint32_t end) {
+    if (begin)
+        ifn_nano_emit(sink, begin);
+    size_t n = 0;
+    size_t room = sink->ids ? sink->capacity - sink->count : 0;
+    ifn_status status =
+        ifn_nano_encode(v, s, text, length, room ? sink->ids + sink->count : NULL, room, &n);
+    if (status && (sink->ids || status != IFN_BUFFER_TOO_SMALL))
+        return status;
+    sink->count += n;
+    ifn_nano_emit(sink, end);
+    return IFN_OK;
+}
+
+ifn_status ifn_nano_conversation(const ifn_nano_vocab *v, ifn_tokenizer_scratch *s,
+                                 const ifn_chat_message *messages, size_t count, uint32_t effort,
+                                 uint32_t *ids, size_t capacity, size_t *needed) {
+    if (!needed)
+        return IFN_INVALID_ARGUMENT;
+    *needed = 0;
+    if (!v || !s || !messages || !count || (!ids && capacity))
+        return IFN_INVALID_ARGUMENT;
+    if (count > 1024)
+        return IFN_LIMIT;
+    const char *settings;
+    switch (effort) {
+    case IFN_THINK_LOW:
+        settings = "{\"reasoning_effort\": \"low\"}";
+        break;
+    case IFN_THINK_HIGH:
+        settings = "{\"reasoning_effort\": \"high\"}";
+        break;
+    case IFN_THINK_MAX:
+        settings = "{\"reasoning_effort\": \"max\"}";
+        break;
+    default:
+        return IFN_INVALID_ARGUMENT;
+    }
+    size_t first = messages[0].role == IFN_CHAT_SYSTEM ? 1u : 0u;
+    if ((count - first) % 2 == 0)
+        return IFN_INVALID_ARGUMENT;
+    size_t remaining = 65536;
+    for (size_t i = 0; i < count; i++) {
+        const ifn_chat_message *m = messages + i;
+        uint32_t role = i < first         ? IFN_CHAT_SYSTEM
+                        : (i - first) % 2 ? IFN_CHAT_ASSISTANT
+                                          : IFN_CHAT_USER;
+        if (m->role != role || m->reserved || !m->content || !m->content_bytes || m->reasoning ||
+            m->reasoning_bytes || m->name || m->name_bytes)
+            return IFN_INVALID_ARGUMENT;
+        if (m->content_bytes > remaining)
+            return IFN_LIMIT;
+        remaining -= m->content_bytes;
+    }
+    /* At most one ordinary ID per byte plus two controls per message,
+     * one bounded settings record and BOS. Measure before touching output. */
+    ifn_nano_sink sink = {0};
+    for (unsigned pass = 0; pass < 2; pass++) {
+        ifn_nano_emit(&sink, 1);
+        for (size_t i = 0; i < count; i++) {
+            const ifn_chat_message *m = messages + i;
+            if (i == first) {
+                ifn_status status =
+                    ifn_nano_segment(v, s, &sink, 36, settings, strlen(settings), 37);
+                if (status)
+                    return status;
+            }
+            uint32_t begin = m->role == IFN_CHAT_SYSTEM ? 17u : m->role == IFN_CHAT_USER ? 3u : 0u;
+            ifn_status status = ifn_nano_segment(v, s, &sink, begin, m->content, m->content_bytes,
+                                                 begin ? begin + 1 : 2);
+            if (status)
+                return status;
+        }
+        *needed = sink.count;
+        if (sink.count > capacity)
+            return IFN_BUFFER_TOO_SMALL;
+        sink.ids = ids;
+        sink.capacity = capacity;
+        sink.count = 0;
+    }
+    return IFN_OK;
+}
