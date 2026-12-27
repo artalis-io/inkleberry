@@ -43,13 +43,16 @@ class Controls(unittest.TestCase):
     def test_qkv_intervention(self):
         weight = torch.ones(516, 3).bfloat16()
         weight[513, 1] = 2
+        def original(x, weight):
+            return torch.full((*x.shape[:2], len(weight)), 7., dtype=x.dtype)
         obj = SimpleNamespace(widths=(1, 513, 1, 1),
-                              in_proj=partial(torch.nn.functional.linear, weight=weight))
+                              in_proj=partial(original, weight=weight))
         intervene_qkv(obj)
         x = torch.tensor([[[2**30, 1, -2**30], [0, 3, 0]]], dtype=torch.bfloat16)
         y = obj.in_proj(x)
         self.assertEqual(y[0, 0, 1:514].count_nonzero(), 0)
-        self.assertEqual(y[0, 1, 512:].tolist(), [3, 6, 3, 3])
+        self.assertEqual(y[0, 1, 512:].tolist(), [3, 6, 7, 7])
+        self.assertEqual(y[0, :, 0].tolist(), [7, 7])
 
     def test_householder(self):
         # Distinguish all three update rows and both ends of the head axis.
