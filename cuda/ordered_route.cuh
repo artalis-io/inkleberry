@@ -5,12 +5,9 @@
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
-namespace ifn_cuda {
-struct ifn_route_work {
-    float scores[512], ranks[512], weights[10];
-    unsigned ids[10], invalid;
-};
+#include "core/ordered/route_types.h"
 
+namespace ifn_cuda {
 /* Single ordered reduction. Bias changes rank only. Lower indices win ties. */
 static __global__ void ifn_sigmoid_topk(const float *logits, const float *bias, unsigned n,
                                         unsigned k, float gain, ifn_route_work *work) {
