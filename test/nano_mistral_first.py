@@ -11,7 +11,7 @@ import torch
 from nano_mistral_boundaries import bind_ops, bind_gdp
 from nano_nemo_blocks import methods, mixer
 from nano_nemo_probe import native_layout
-from nano_nemo_text import block, checkpoint, intervene_qkv
+from nano_nemo_text import block, checkpoint, fp8, intervene_qkv
 from nano_profile_delta import capture
 from nano_ordered import dot
 from nano_real import bf
@@ -107,14 +107,37 @@ def inspect(read, ref, expected, rows):
     compare('feed', inputs(middle, 'layers.1.ffn'))
     activate = ref.dense_activation
 
+    observed = []
+
     def observe_activation(y, cap):
         result = activate(y, cap)
         compare('activation', result)
+        observed.append(result)
         return result
 
     ref.dense_activation = observe_activation
     result = block(ref, read, 1, middle, True, [], True)
     np.testing.assert_array_equal(result[0].float().cpu().numpy(), expected)
+    activation, = observed
+    prefix = 'layers.1.ffn.ffn.w2.'
+    weight = fp8(read(prefix+'weight'), read(prefix+'qscale_weight'))
+    vector = fp8(activation)
+    dense = torch.nn.functional.linear(vector, weight)
+    compare('shared', dense)
+    base = 'layers.1.ffn_connection.writer.'
+    replay = ref.regions.write(middle, dense, read(base+'write_logit'),
+                               read(base+'discount.retention_logit'))
+    if not torch.equal(replay, result):
+        raise ValueError('dense projection replay changed block output')
+    if torch.equal(activation[0, 0].float().cpu(), torch.from_numpy(rows[0, 0]['activation'].copy())):
+        native = rows[0, 0]['shared']
+        other = dense[0, 0].float().cpu().numpy()
+        v = vector[0, 0].float().cpu().numpy()
+        for i in np.flatnonzero(native != other)[:10]:
+            w = weight[int(i)].float().cpu().numpy()
+            raw, rounded = exact_dot(w, v)
+            print('dense row', i, 'exact', raw, 'nearest', rounded, 'native', float(native[i]),
+                  'torch', float(other[i]), 'ordered', float(bf(dot(w, v))))
     compare('streams', result)
     if misses:
         raise ValueError('first block discrepancies: '+', '.join(misses))
