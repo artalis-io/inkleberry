@@ -173,6 +173,8 @@ if __name__ == '__main__':
     parser.add_argument('--device', action='store_true', help='guarded CUDA reference')
     parser.add_argument('--causal', action='store_true', help='perturb only the final token')
     parser.add_argument('--fixed', action='store_true', help='pad each expert to prompt rows')
+    parser.add_argument('--rounded-read', action='store_true', help='BF16 read coefficients')
+    parser.add_argument('--fp32-conv', action='store_true', help='round after SiLU')
     args = parser.parse_args()
     if args.device:
         uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
@@ -185,7 +187,7 @@ if __name__ == '__main__':
         print(torch.cuda.get_device_name(), flush=True)
     torch.set_num_threads(4)
     with torch.inference_mode():
-        ref = methods(args.source)
+        ref = methods(args.source, args.rounded_read, args.fp32_conv)
         read = checkpoint(args.root, 'cuda' if args.device else 'cpu')
         args.output.mkdir(mode=0o700)
         results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled, args.fixed)

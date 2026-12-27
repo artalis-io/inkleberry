@@ -39,7 +39,7 @@ def sdpa_inputs(q, k, v, mask, backend):
             dict(is_causal=True, enable_gqa=True))
 
 
-def methods(directory):
+def methods(directory, rounded_read=False, fp32_conv=False):
     env = reference(directory/'gdp.py')
     for stem, (digest, names) in SOURCES.items():
         path = directory/(stem+'.py')
@@ -61,7 +61,11 @@ def methods(directory):
         tree.body = selected
         exec(compile(tree, str(path), 'exec'),
              env)
-    env.update(_READ=env['read_chain'], _WRITE=env['write_factors_chain'],
+    def read(streams, weights):
+        factors = weights.bfloat16().float() if rounded_read else weights
+        return env['read_chain'](streams, factors)
+
+    env.update(_READ=read, _WRITE=env['write_factors_chain'], fp32_conv=fp32_conv,
                preprocess_args_and_kwargs_for_attn=sdpa_inputs,
                postprocess_output_for_attn=lambda x, backend: x.transpose(1, 2))
     return SimpleNamespace(**env)
@@ -95,7 +99,20 @@ def mixer(ref, read):
         in_proj=partial(F.linear, weight=projection), _fp32_params=decay,
         kernel=ref.gated_delta_product_loop, norm=norm,
         out_proj=partial(F.linear, weight=read('attention.wo.weight')))
-    obj._convolve = partial(ref.Nemotron4GDPMixer__convolve, obj)
+    if ref.fp32_conv:
+        # Keep the real NeMo loop and layer forward. Only defer narrowing
+        # of the convolution result until after SiLU.
+        widths = obj.conv_blocks
+
+        def convolve(x, rows):
+            if rows is not None:
+                raise ValueError('only unpadded sequences')
+            y = F.conv1d(x.float().transpose(1, 2), taps.float(), padding=3, groups=16896)
+            return F.silu(y[..., :x.shape[1]]).transpose(1, 2).to(x.dtype).split(widths, -1)
+
+        obj._convolve = convolve
+    else:
+        obj._convolve = partial(ref.Nemotron4GDPMixer__convolve, obj)
     return partial(ref.Nemotron4GDPMixer_forward, obj)
 
 
