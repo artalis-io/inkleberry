@@ -5,6 +5,8 @@
 #include "engine/device_cuda.h"
 extern "C" {
 #include "cpu/nemochonk/mixer.h"
+#include "cpu/nemochonk/residual.h"
+#include "engine/nemochonk/residual_step.h"
 #include "engine/nemochonk/history.h"
 #include "engine/nemochonk/gdp_step.h"
 #include "cuda_abi.h"
@@ -19,6 +21,9 @@ struct ifn_gdp_buffers {
     float input[3072], output[3072];
     ifn_gdp_input x;
     ifn_gdp_result result;
+    ifn_nano_residual_scratch scratch;
+    ifn_nano_device_rows embedding, mixed;
+    float feed[3072];
 };
 
 static bool ifn_decode(const uint8_t *data, float *out, size_t count) {
@@ -132,6 +137,70 @@ static int ifn_replay(const ifn_nano_gdp &g, const ifn_device_backend &b, void *
     return bad || conv || gate;
 }
 
+static int ifn_match(const char *label, unsigned t, const float *actual, const float *expected,
+                     size_t count) {
+    size_t bad = 0;
+    double peak = 0, mean = 0;
+    for (size_t i = 0; i < count; ++i) {
+        double err = std::fabs((double)actual[i] - expected[i]);
+        if (!std::isfinite(err))
+            return 1;
+        peak = std::fmax(peak, err);
+        mean += err / (double)count;
+        bad += actual[i] != expected[i];
+    }
+    std::printf("token %u %s misses %zu/%zu max %.9g mean %.9g\n", t, label, bad, count, peak,
+                mean);
+    return bad != 0;
+}
+
+/* Reuse the already uploaded layer-zero weights after the basis controls. */
+static int ifn_connected(const ifn_nano_text &text, ifn_nano_device_history &h, ifn_gdp_buffers *d,
+                         ifn_gdp_buffers &host, ifn_nano_gdp_matrices *m, ifn_nano_workspace &ref,
+                         ifn_nano_history *lanes) {
+    auto &b = h.memory;
+    auto &block = text.blocks[0];
+    const uint32_t ids[] = {1, 42};
+    if (ifn_nano_history_reset(&h) || ifn_nano_device_embed(&h, &text, 262144, &d->scratch,
+                                                            &d->embedding) != IFN_INVALID_ARGUMENT)
+        return 1;
+    std::memset(lanes, 0, 2 * sizeof *lanes);
+    for (unsigned t = 0; t < 2; ++t) {
+        ifn_nano_streams embedding, mixed;
+        float input[3072], feed[3072];
+        if (ifn_nano_embed(&text, ids[t], &embedding) ||
+            ifn_nano_read(&block.attention, &embedding, input) ||
+            ifn_nano_mixer(&block.gdp, ifn_cpu_bf16_dot, input, lanes + t, lanes + 1 - t, &ref,
+                           false) ||
+            ifn_nano_write(&block.attention, &embedding, ref.output, nullptr, &mixed) ||
+            ifn_nano_read(&block.feed, &mixed, feed))
+            return 1;
+        if (ifn_nano_device_embed(&h, &text, ids[t], &d->scratch, &d->embedding) ||
+            ifn_nano_device_read(&h, &block.attention, &d->scratch, &d->embedding, d->input) ||
+            ifn_nano_gdp_step(&h, 0, m, &d->weights, d->input, &d->x, &d->result, d->output) ||
+            ifn_nano_device_write(&h, &block.attention, &d->scratch, &d->embedding, d->output,
+                                  nullptr, &d->mixed) ||
+            ifn_nano_device_read(&h, &block.feed, &d->scratch, &d->mixed, d->feed) ||
+            b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, h.stream) ||
+            b.sync(b.context, h.stream))
+            return 1;
+        int failed = ifn_match("embedding", t, host.embedding.data, embedding.x[0], 3072);
+        for (size_t j = 1; j < 3; j++)
+            failed |=
+                ifn_match("broadcast", t, host.embedding.data + 3072 * j, embedding.x[j], 3072);
+        failed |= ifn_match("normalized", t, host.input, input, 3072);
+        failed |= ifn_match("conv", t, host.result.conv, ref.conv, 16896);
+        failed |= ifn_match("gated", t, host.result.output, ref.gated, 1536);
+        failed |= ifn_match("mixer", t, host.output, ref.output, 3072);
+        for (size_t j = 0; j < 3; j++)
+            failed |= ifn_match("mixed", t, host.mixed.data + 3072 * j, mixed.x[j], 3072);
+        failed |= ifn_match("feed", t, host.feed, feed, 3072);
+        if (failed || ifn_nano_history_finish(&h, nullptr, nullptr))
+            return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2)
         return 1;
@@ -139,19 +208,21 @@ int main(int argc, char **argv) {
     auto lanes = std::make_unique<ifn_nano_history[]>(2);
     auto work = std::make_unique<ifn_nano_workspace>();
     ifn_nano_checkpoint owner = {};
-    ifn_nano_gdp g = {};
+    ifn_nano_text text = {};
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
     void *stream = nullptr, *storage = nullptr, *matrices = nullptr;
     ifn_nano_device_history history = {};
     int failed =
-        ifn_nano_open(argv[1], 6, nullptr, &owner) || ifn_nano_bind_gdp(owner.shards, 4, 0, &g) ||
+        ifn_nano_open(argv[1], 6, nullptr, &owner) || ifn_nano_bind_text(&owner, &text) ||
         b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
         b.allocate(b.context, &storage, sizeof *host) ||
         b.allocate(b.context, &matrices, sizeof(ifn_nano_gdp_matrices)) ||
         ifn_nano_history_prepare(&history, 5, 64u << 20, &b, stream, ifn_cuda_memset_async) ||
-        ifn_replay(g, b, stream, static_cast<ifn_gdp_buffers *>(storage), *host, lanes.get(), *work,
-                   history, static_cast<ifn_nano_gdp_matrices *>(matrices));
+        ifn_replay(text.blocks[0].gdp, b, stream, static_cast<ifn_gdp_buffers *>(storage), *host,
+                   lanes.get(), *work, history, static_cast<ifn_nano_gdp_matrices *>(matrices)) ||
+        ifn_connected(text, history, static_cast<ifn_gdp_buffers *>(storage), *host,
+                      static_cast<ifn_nano_gdp_matrices *>(matrices), *work, lanes.get());
     if (ifn_nano_history_close(&history))
         return 1;
     if (stream && b.sync(b.context, stream))
