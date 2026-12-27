@@ -10,7 +10,7 @@ from nano_gdp_precision import PATTERN, positions, reader, ordered, bf
 
 
 def dec(value):
-    return Decimal.from_float(float(value))
+    return value if isinstance(value, Decimal) else Decimal.from_float(float(value))
 
 
 def nearest(value):
@@ -37,30 +37,43 @@ def evolve(bank, keys, values, beta, rate, bias, scale):
     return row
 
 
-def inspect(read, trace, pos, layer, entry):
+def inspect(read, trace, pos, layer, entry, carry=False):
     steps = list(positions(trace))
     block = steps[pos][layer]
     head, row, col = np.unravel_index(entry, (24, 64, 128))
-    old = steps[pos-1][layer]['state'] if pos else np.zeros(24*64*128)
-    bank = old.reshape(24, 64, 128)[head, row]
-    conv = block['conv']
-    keys = conv[3072:12288].reshape(24, 3, 128)[head]
-    values = conv[12288:].reshape(24, 3, 64)[head, :, row]
-
     def weight(name):
         return read(f'layers.{layer}.attention.'+name)
 
-    def project(name):
-        return bf(ordered(weight(name+'.weight'), block['input'].astype(np.float64)))
+    inputs = []
+    first = 0 if carry else pos
+    bank = (steps[first-1][layer]['state'].reshape(24, 64, 128)[head, row]
+            if first else np.zeros(128))
+    for step in steps[first:pos+1]:
+        current = step[layer]
+        conv = current['conv']
+        keys = conv[3072:12288].reshape(24, 3, 128)[head]
+        values = conv[12288:].reshape(24, 3, 64)[head, :, row]
 
-    args = (bank, keys, values, project('w_beta').reshape(24, 3)[head],
-            project('w_decay')[head], weight('decay.dt_bias')[head], weight('decay.A_log')[head])
+        def project(name):
+            return bf(ordered(weight(name+'.weight'), current['input'].astype(np.float64)))
+
+        inputs.append((keys, values, project('w_beta').reshape(24, 3)[head],
+                       project('w_decay')[head], weight('decay.dt_bias')[head],
+                       weight('decay.A_log')[head]))
+
+    def replay():
+        # Keep the entire row at the active Decimal precision across tokens.
+        state = bank
+        for args in inputs:
+            state = evolve(state, *args)
+        return state
+
     observed = block['state'].reshape(24, 64, 128)[head, row]
     with localcontext() as ctx:
         ctx.prec = 60
-        lower = list(map(nearest, evolve(*args)))
+        lower = list(map(nearest, replay()))
         ctx.prec = 100
-        result = evolve(*args)
+        result = replay()
         expected = np.array(list(map(nearest, result)))
         if not np.array_equal(lower, expected):
             raise ValueError('decimal precision unresolved')
@@ -80,8 +93,10 @@ if __name__ == '__main__':
     parser.add_argument('position', type=int, choices=range(5))
     parser.add_argument('layer', type=int)
     parser.add_argument('entry', type=int)
+    parser.add_argument('--carry', action='store_true',
+                        help='start from zero and retain decimal state across all positions')
     args = parser.parse_args()
     if not (0 <= args.layer < len(PATTERN) and PATTERN[args.layer] == 'M'
             and 0 <= args.entry < 24*64*128):
         parser.error('expected a GDP sublayer and valid flat state index')
-    inspect(reader(args.root), args.trace, args.position, args.layer, args.entry)
+    inspect(reader(args.root), args.trace, args.position, args.layer, args.entry, args.carry)
