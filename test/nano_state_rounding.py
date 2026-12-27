@@ -37,6 +37,21 @@ def evolve(bank, keys, values, beta, rate, bias, scale):
     return row
 
 
+def decimal_readout(steps, head, channel, precision):
+    """Fixed convolution and projected beta/decay, no feedback from recorded states."""
+    with localcontext() as ctx:
+        ctx.prec = precision
+        bank = [Decimal(0)]*128
+        for conv, beta, rate, bias, scale in steps:
+            keys = conv[3072:12288].reshape(24, 3, 128)[head]
+            values = conv[12288:].reshape(24, 3, 64)[head, :, channel]
+            bank = evolve(bank, keys, values, beta.reshape(24, 3)[head],
+                          rate[head], bias[head], scale[head])
+        query = [dec(x) for x in conv[:3072].reshape(24, 128)[head]]
+        divisor = ((sum(x*x for x in query)+Decimal('0.000001'))*128).sqrt()
+        return sum(x*y for x, y in zip(bank, query, strict=True))/divisor
+
+
 def inspect(read, trace, pos, layer, entry, carry=False):
     steps = list(positions(trace))
     block = steps[pos][layer]

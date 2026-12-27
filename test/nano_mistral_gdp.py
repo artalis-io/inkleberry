@@ -14,6 +14,8 @@ import triton.language as tl
 from nano_compare_device import PATTERN
 from nano_connected import bf, ordered, reader
 from nano_profile_delta import capture
+from nano_state_rounding import decimal_readout, dec
+from nano_gate_rounding import bracket
 from nano_ordered import device_profile, dot, ordered_read
 
 
@@ -61,7 +63,30 @@ def gate_steps(native, gate, gain):
     return variants
 
 
-def compare(read, ref, path, split=False, rsqrt=False):
+def adjudicate(steps, native, other, pos, layer):
+    for i in np.flatnonzero(native != other):
+        head, channel = divmod(int(i), 64)
+        lo = decimal_readout(steps, head, channel, 60)
+        hi = decimal_readout(steps, head, channel, 100)
+        if abs(hi-lo) > dec(1e-50):
+            raise ValueError('unstable decimal read')
+        a, b = native[i], other[i]
+        try:
+            left, right = bracket(a, b)
+        except ValueError:
+            verdict = 'nonadjacent'
+        else:
+            midpoint = (left+right)/2
+            if hi < left-(right-left)/2 or hi > right+(right-left)/2:
+                verdict = 'outside'
+            elif hi == midpoint:
+                verdict = 'tie'
+            else:
+                verdict = 'native' if abs(hi-dec(a)) < abs(hi-dec(b)) else 'fallback'
+        print('decimal', pos, layer, i, float(a), float(b), float(hi), verdict, flush=True)
+
+
+def compare(read, ref, path, split=False, rsqrt=False, decimal=False):
     blocks, digest = capture(path)
     print('trace', digest, flush=True)
     offsets = torch.tensor([0, 3], device='cuda', dtype=torch.int32)
@@ -78,6 +103,7 @@ def compare(read, ref, path, split=False, rsqrt=False):
 
         state = torch.zeros((2, 24, 64, 128), device='cuda', dtype=torch.float32)
         gain = gpu(weight('o_norm.weight'))
+        steps = []
         for pos in range(5):
             row = blocks[pos, layer]
 
@@ -124,6 +150,18 @@ def compare(read, ref, path, split=False, rsqrt=False):
                 variants = gate_steps(native, gate, weight('o_norm.weight'))
                 np.testing.assert_array_equal(variants[int(rsqrt)], row['gated'])
                 same_state = query[0, -1].reshape(-1)
+                if decimal:
+                    steps.append((row['conv'], project('_beta').float().cpu().numpy(),
+                                  project('_decay').float().cpu().numpy(),
+                                  weight('decay.dt_bias'), weight('decay.A_log')))
+                    adjudicate(steps, native, out.float().cpu().numpy(), pos, layer)
+                    if layer == 14 and pos == 2:
+                        w = weight('wo.weight')
+                        update = bf(ordered(w, result.astype(np.float64)))
+                        np.testing.assert_array_equal(bf(ordered(w, row['gated'].astype(np.float64))),
+                                                      row['update'])
+                        print('projection', np.flatnonzero(update != row['update']).tolist(),
+                              float(update[2080]), float(row['update'][2080]), flush=True)
                 stages = [row['gated'], normalize(gpu(native)), normalize(same_state), result]
                 steps = [variants[i] for i in (0, 4, 6, 7)]+[stages[1]]
                 print('factorial', pos, layer,
@@ -163,7 +201,10 @@ if __name__ == '__main__':
                         help='isolate gate, query and state on ordinary FP32 traces')
     parser.add_argument('--split-rsqrt', action='store_true',
                         help='require device rsqrt in the native gated read reconstruction')
+    parser.add_argument('--decimal', action='store_true', help='replay disputed reads from zero')
     args = parser.parse_args()
+    if args.decimal and not (args.split_ordered or args.split_rsqrt):
+        parser.error('decimal replay requires a split control')
     if args.split_ordered and args.split_rsqrt:
         parser.error('choose one native gate policy')
     gpu_id = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
@@ -173,6 +214,6 @@ if __name__ == '__main__':
         ref = reference(args.source)
         read = reader(args.checkpoint)
         failed = [x for path in args.traces for x in compare(
-            read, ref, path, args.split_ordered or args.split_rsqrt, args.split_rsqrt)]
+            read, ref, path, args.split_ordered or args.split_rsqrt, args.split_rsqrt, args.decimal)]
         if len(failed) != 160*len(args.traces) or any(failed):
             raise SystemExit('Mistral fallback GDP differential failed')

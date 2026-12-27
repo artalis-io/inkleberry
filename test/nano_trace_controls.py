@@ -14,7 +14,7 @@ from nano_connected import norm, pairwise_norm
 from nano_gate_intervention import first_gate
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
-from nano_state_rounding import evolve, nearest
+from nano_state_rounding import decimal_readout, evolve, nearest
 from nano_profile_delta import route
 from nano_logits import block_deltas, describe, rows
 
@@ -23,6 +23,20 @@ from nano_trace_summary import summarize
 
 
 class CaptureControls(unittest.TestCase):
+    def test_decimal_readout(self):
+        conv = np.zeros(16896)
+        conv[0] = conv[3072] = conv[12288] = 1.
+        zeros = np.zeros(24)
+        step = (conv, np.zeros(72), zeros, zeros, zeros)
+        expected = 0.5/(1.000001*np.sqrt(128))
+        self.assertAlmostEqual(float(decimal_readout([step], 0, 0, 60)), expected)
+        self.assertEqual(decimal_readout([step], 0, 1, 60), 0)
+        self.assertEqual(decimal_readout([step], 1, 0, 60), 0)
+        blank = conv.copy()
+        blank[3072:] = 0
+        self.assertAlmostEqual(float(decimal_readout([step, (blank, *step[1:])], 0, 0, 60)),
+                               expected/2)
+
     def test_single_gate(self):
         key = (0, 38)
         original = {key: {'state': np.zeros(2), 'gated': np.zeros(2)}}
