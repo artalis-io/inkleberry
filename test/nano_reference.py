@@ -114,6 +114,42 @@ class Nano(unittest.TestCase):
         self.assertAlmostEqual(write(streams, [4], [0]*3, [0]*3)[2][0], 6.85)
         self.assertNotEqual(read(streams, [0]*3), read(streams[:2], [0]*2))
 
+    def test_chunked_delta(self):
+        # A separate affine scan for one value row and two key features.
+        # Recover each token map on basis vectors, then compose whole chunks
+        # without reading the incoming state until the chunk boundary.
+        def step(row, i):
+            keys = [[1, i/7], [-0.5, 1], [1, -0.75]]
+            vals = [[i/8], [1-i/9], [-0.5]]
+            result, _ = delta([row], [1, -1], keys, vals, -2, 0.1, -i/10, [-1, 0, 2])
+            return result[0]
+
+        def transform(i):
+            bias = step([0., 0.], i)
+            rows = [step(v, i) for v in ([1., 0.], [0., 1.])]
+            return [[x-b for x, b in zip(row, bias)] + [0.] for row in rows] + [bias+[1.]]
+
+        def apply(row, matrix):
+            return [dot(row, column) for column in zip(*matrix)]
+
+        maps = [transform(i) for i in range(17)]
+        initial = [0.25, -0.75]
+        reference = [initial]
+        for i in range(len(maps)):
+            reference.append(step(reference[-1], i))
+        for width in (1, 2, 3, 4, 8, 16, 17):
+            state = initial+[1.]
+            for start in range(0, len(maps), width):
+                chunk = maps[start:start+width]
+                product = chunk[0]
+                for matrix in chunk[1:]:
+                    product = [apply(row, matrix) for row in product]
+                state = apply(state, product)
+                for actual, expected in zip(state, reference[start+len(chunk)]+[1.]):
+                    self.assertAlmostEqual(actual, expected, delta=1e-13)
+        self.assertNotEqual(apply(apply(initial+[1.], maps[1]), maps[0])[:2], reference[2])
+        self.assertNotEqual(step(initial, 16), reference[17])
+
     def test_recurrence(self):
         self.assertAlmostEqual(conv([1, 2], [5, 6, 3, -1]), sigmoid(1))
         args = ([1, 0], [[1, 0], [0, 1], [1, 0]], [[2], [1], [0]], 0, 0, 0, [0]*3)
