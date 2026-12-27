@@ -14,7 +14,7 @@ from nano_latent_rms import decimal_rms
 from nano_mistral_first import exact_dot
 from nano_mistral_boundaries import aggregate, serial_recurrence, weighted
 from nano_nemo_blocks import methods, sdpa_inputs
-from nano_nemo_gdp import chunk_states
+from nano_nemo_gdp import chunk_states, restored_step
 from nano_nemo_probe import native_layout
 from nano_nemo_compare import route_deltas, router_details
 from nano_nemo_text import fp4, fp8, intervene_query, intervene_qkv
@@ -65,6 +65,37 @@ class Controls(unittest.TestCase):
         ref['_loop_with_state'] = lambda *args: step(*args[:-1], None)
         with self.assertRaisesRegex(ValueError, 'output changed'):
             chunk_states(ref, q, keys, keys, log, beta)
+
+    def test_native_history_step(self):
+        q = torch.ones(1, 3, 1, 2)
+        k = torch.arange(18).reshape(1, 9, 1, 2)
+        v = torch.arange(27).reshape(1, 9, 1, 3)
+        beta = torch.arange(9).reshape(1, 9, 1)
+        log = torch.arange(3).reshape(1, 3, 1)
+        rows = [dict(state=np.arange(6, dtype=np.float32)+i*100) for i in range(3)]
+
+        def step(x, keys, values, rate, b, offsets, state):
+            t = int(rate.item())
+            self.assertEqual(keys.flatten().tolist(), list(range(6*t, 6*t+6)))
+            self.assertEqual(values.flatten().tolist(), list(range(9*t, 9*t+9)))
+            self.assertEqual(b.flatten().tolist(), list(range(3*t, 3*t+3)))
+            if t:
+                self.assertEqual(state.shape, (1, 1, 3, 2))
+                self.assertEqual(state[0, 0, 1, 0].item(), (t-1)*100+2)
+                state.zero_()
+            else:
+                self.assertIsNone(state)
+            return x, state
+
+        ref = {'_loop_with_state': step}
+        for t in (0, 2, 1):
+            restored_step(ref, q, k, v, log, beta, t, rows)
+        self.assertEqual(rows[1]['state'][2], 102)
+        rows[1]['state'][2] = np.nan
+        with self.assertRaisesRegex(ValueError, 'nonfinite'):
+            restored_step(ref, q, k, v, log, beta, 2, rows)
+        with self.assertRaisesRegex(ValueError, 'position'):
+            restored_step(ref, q, k, v, log, beta, 3, rows)
 
     def test_serial_recurrence(self):
         q = torch.ones(1, 2, 1, 1).bfloat16()
