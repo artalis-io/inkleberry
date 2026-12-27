@@ -14,4 +14,7 @@ ifn_status ifn_nano_route(const float logits[512], const uint8_t bias[2048], ifn
 /* Supply the ten validated expert bindings in route order. */
 ifn_status ifn_nano_reduce(const ifn_nano_expert experts[10], const float latent[768],
                            ifn_nano_routed *work);
+/* Connected BF16 profile. Keep the unrounded control above independent. */
+ifn_status ifn_nano_reduce_bf16(const ifn_nano_expert experts[10], const float latent[768],
+                                ifn_nano_routed *work);
 #endif

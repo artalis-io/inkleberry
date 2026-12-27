@@ -1155,7 +1155,7 @@ NANO_ROUTED = $(NANO_MODEL) src/model/nemochonk/experts.c src/cpu/nemochonk/rout
 nano-check: nano-routed-check
 nano-routed-check: $(BUILD_DIR)/nano-routed$(EXE)
 	$(PYTHON) -B test/nano_routed.py $<
-$(BUILD_DIR)/nano-routed$(EXE): test/nano_routed.c $(NANO_ROUTED) src/model/nemochonk/experts.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/routed.h src/cpu/mxfp4.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/nano-routed$(EXE): test/nano_routed.c $(NANO_ROUTED) src/model/nemochonk/experts.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/routed.h src/cpu/nemochonk/round.h src/cpu/mxfp4.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_ROUTED) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
 NANO_SPARSE = src/cpu/nemochonk/sparse.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
@@ -1206,3 +1206,11 @@ nano-projection-check: $(BUILD_DIR)/nano-projection$(EXE)
 	$<
 $(BUILD_DIR)/nano-projection$(EXE): test/nano_projection.c $(NANO_PROJECTION) $(NANO_CPU_HEADERS) $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_PROJECTION) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_BLOCK = $(sort $(NANO_TEXT) $(NANO_REAL) $(NANO_PROJECTION) $(NANO_RESIDUAL) src/cpu/nemochonk/block.c)
+.PHONY: nano-block-check
+nano-check: nano-block-check
+nano-block-check: $(BUILD_DIR)/nano-block$(EXE)
+	$<
+$(BUILD_DIR)/nano-block$(EXE): test/nano_block.c $(NANO_BLOCK) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_BLOCK) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)

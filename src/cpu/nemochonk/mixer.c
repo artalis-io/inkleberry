@@ -4,21 +4,6 @@
 #include <math.h>
 #include <string.h>
 
-static ifn_status ifn_nano_project(ifn_cpu_bf16_dot_fn dot, const uint8_t *matrix, size_t rows,
-                                   const float *x, size_t cols, float *y) {
-    if (!matrix)
-        return IFN_INVALID_ARGUMENT;
-    ifn_status status = ifn_cpu_linear(dot, matrix, rows, x, cols, y);
-    if (status)
-        return status;
-    for (size_t i = 0; i < rows; i++) {
-        y[i] = ifn_nano_round(y[i]);
-        if (!isfinite(y[i]))
-            return IFN_FORMAT;
-    }
-    return IFN_OK;
-}
-
 static ifn_status ifn_nano_conv(const uint8_t *taps, size_t base, size_t width,
                                 const ifn_nano_history *s, ifn_nano_workspace *w) {
     for (size_t c = 0; c < width; c++) {
