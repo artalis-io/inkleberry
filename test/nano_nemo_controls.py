@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Optional CPU-only NeMo binding controls. No model or external code required."""
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
@@ -14,7 +15,7 @@ from nano_mistral_boundaries import aggregate, weighted
 from nano_nemo_blocks import methods, sdpa_inputs
 from nano_nemo_probe import native_layout
 from nano_nemo_compare import route_deltas
-from nano_nemo_text import fp4, fp8, intervene_query
+from nano_nemo_text import fp4, fp8, intervene_query, intervene_qkv
 from nano_real import mxfp4
 
 
@@ -38,6 +39,17 @@ class Controls(unittest.TestCase):
         self.assertEqual(y[0, 0, 475].item(), 14)
         with self.assertRaises(ValueError):
             obj.in_proj(x*0)
+
+    def test_qkv_intervention(self):
+        weight = torch.ones(516, 3).bfloat16()
+        weight[513, 1] = 2
+        obj = SimpleNamespace(widths=(1, 513, 1, 1),
+                              in_proj=partial(torch.nn.functional.linear, weight=weight))
+        intervene_qkv(obj)
+        x = torch.tensor([[[2**30, 1, -2**30], [0, 3, 0]]], dtype=torch.bfloat16)
+        y = obj.in_proj(x)
+        self.assertEqual(y[0, 0, 1:514].count_nonzero(), 0)
+        self.assertEqual(y[0, 1, 512:].tolist(), [3, 6, 3, 3])
 
     def test_householder(self):
         # Distinguish all three update rows and both ends of the head axis.

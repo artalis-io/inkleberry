@@ -131,6 +131,28 @@ def intervene_query(obj, row):
     obj.in_proj = apply
 
 
+def intervene_qkv(obj):
+    """Preserve Torch gate, beta and decay outputs and the packed row layout."""
+    project = obj.in_proj
+    weights = project.keywords['weight'].split(obj.widths, 0)[1].float().cpu().numpy()
+
+    def apply(x):
+        result = project(x)
+        packed = result.split(obj.widths, -1)[1]
+        ordered = np.empty(packed.shape, dtype=np.float32)
+        for pos, vector in enumerate(x[0].float().cpu().numpy()):
+            for start in range(0, len(weights), 512):
+                rows = slice(start, start+512)
+                ordered[0, pos, rows] = np.cumsum(
+                    weights[rows]*vector, axis=1, dtype=np.float32)[:, -1]
+        replacement = torch.from_numpy(ordered).to(packed)
+        print('QKV differences', (packed != replacement).count_nonzero().item(), flush=True)
+        packed.copy_(replacement)
+        return result
+
+    obj.in_proj = apply
+
+
 def block(ref, read, i, streams, scaled, routes, fixed):
     def get(name):
         return read(f'layers.{i}.'+name)
@@ -169,6 +191,8 @@ def block(ref, read, i, streams, scaled, routes, fixed):
         mix = attention(ref, linear) if kind == '*' else mixer(ref, get)
     if i == 0 and getattr(ref, 'intervene', False):
         intervene_query(mix.args[0], get('attention.wq.weight')[468])
+    if i == 0 and getattr(ref, 'intervene_qkv', False):
+        intervene_qkv(mix.args[0])
     incoming = norm(get('attention_norm.weight'))
     if PATTERN[i+1] != 'E':
         return bind(ref, 'Block', regions=getattr(ref, 'regions', None), input_layernorm=incoming, mlp=None,
@@ -227,11 +251,15 @@ if __name__ == '__main__':
     parser.add_argument('--fla', action='store_true', help='Mistral fallback recurrence and gate')
     parser.add_argument('--sparse', action='store_true', help='FP8 cache and Triton sparse MQA')
     parser.add_argument('--wide', action='store_true', help='Mistral residual reads and writes')
-    parser.add_argument('--intervene-query', action='store_true',
+    intervention = parser.add_mutually_exclusive_group()
+    intervention.add_argument('--intervene-qkv', action='store_true',
+                              help='sequential FP32 on the entire first QKV projection')
+    intervention.add_argument('--intervene-query', action='store_true',
                         help='replace one disputed Q value in the mixed reference')
     args = parser.parse_args()
-    if args.intervene_query and not all((args.w4a8, args.fla, args.sparse, args.wide,
-                                         args.rounded_read, args.fp32_conv)):
+    if (args.intervene_query or args.intervene_qkv) and not all((
+            args.w4a8, args.fla, args.sparse, args.wide,
+            args.rounded_read, args.fp32_conv)):
         parser.error('query intervention requires the full mixed reference')
     if args.mistral and not (args.device and args.scaled and args.fixed and args.causal):
         parser.error('Mistral operators require --device --scaled --fixed --causal')
@@ -250,6 +278,7 @@ if __name__ == '__main__':
     with torch.inference_mode():
         ref = methods(args.source, args.rounded_read, args.fp32_conv)
         ref.intervene = args.intervene_query
+        ref.intervene_qkv = args.intervene_qkv
         if args.mistral:
             from nano_mistral_boundaries import bind_ops
             bind_ops(ref, args.mistral, args.w4a8, args.wide)
