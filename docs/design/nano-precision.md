@@ -916,3 +916,80 @@ respectively on pairwise. The 2e-7 gate remains unchanged. These
 counterfactuals establish sensitivity to normalization order. They do
 not justify picking a router by its result on one trace or changing the
 ordinary path.
+
+## Router arithmetic through the connected lane
+
+At 773c27d the private `nano-packed-route-lane-check` target reuses
+the packed residual image and substitutes only the checked router
+object. It uses fast FP32 sigmoid and division and a zero-padded
+16-element FP32 reduction in descending strides 8, 4, 2, 1. Selection
+is still serial with score-space bias, lower ID first on ties and no
+bias in the weights. This emulates the arithmetic seen in the pinned
+Triton kernel without importing any source or changing the ordinary
+router. The separate `nano-tree-route-cuda-check` runs the existing
+M4d fixture, including invalid counts, nonfinite bias, a near tie,
+cancellation and retry. SM120a and SM121a compiled with CUDA 13.5 on
+x86-64. Only SM120a executed, guarded on core-1.
+
+The M4d fixture passed all 512 logits and ten ordered IDs. Weight
+maximum absolute error 2.98e-8, mean 1.79e-8. All 7680 individual
+and 768 aggregate BF16 values matched. The five-token lane passed
+cancellation, retry, context bound, reset and exact prefill/decode.
+Compared with the packed residual image it preserved all five greedy
+IDs and all 120 selected sparse slots. The fifth margin fell from
+0.15562344 to 0.05976486. KL from packed residual was 0.00259332,
+with nine fifth top-ten IDs shared.
+
+| Rank | Router control token | Fifth logit |
+|---|---:|---:|
+|1|1050|8.070917|
+|2|1682|8.011152|
+|3|3704|7.872730|
+|4|1049|7.855388|
+|5|1266|7.852959|
+|6|1115|7.591867|
+|7|1097|7.590499|
+|8|35909|7.517449|
+|9|2286|7.473165|
+|10|1332|7.415928|
+
+Weight values differed at 910 slots across all 140 groups, including
+downstream changes. At position 0 sublayer 14 one aggregate element
+changed and normalized values differed, but the up projection agreed.
+At position 1 sublayer 52 one aggregate element changed, 32 projected
+values differed and six stream values changed. Expert outputs first
+differed at position 1 sublayer 54. Nine groups changed order or
+membership. Four of those changed membership.
+
+| Position | Sublayer | Removed | Added |
+|---:|---:|---:|---:|
+|1|57|52|307|
+|1|61|320|92|
+|2|64|338|256|
+|4|61|299|68|
+
+At b3f83c4 the pinned Triton kernels ran against the new trajectory
+on SM120a. All 614400 mixer inputs, 491520 feed inputs, 1843200 output
+stream elements, 1400 expert IDs and 1400 weights matched exactly on
+fixed inputs. Peak weight error against FP64 was 1.40631e-7 for both
+implementations. This is local operator agreement. It cannot certify
+the upstream inputs, full model or FP64 agreement on other traces.
+
+The intervention in `test/nano_mistral_ops.py` first reproduces each
+native sum from the stored BF16 W2 outputs and the captured weights,
+including the exact sequence of FP32 additions. Substitute the official
+weights, then separately FP64 reference weights rounded to FP32, leaving
+all ten expert rows fixed. Each column of sums compares 107520 BF16
+elements. The fixture catches a one-ulp weight perturbation on a BF16
+rounding midpoint. All nine CPU controls passed.
+
+| Inputs | Weight differences vs official / 1400 | Changed sums, official weights | Changed sums, reference weights |
+|---|---:|---:|---:|
+| Ordered |827|11|13|
+| Packed residual |823|3|2|
+| Packed residual and router |0|0|4|
+
+The multi-profile test still exits nonzero. Its original independent
+serial checks, alternate arithmetic comparisons and activation test
+remain active. This experiment keeps the ordinary expert reduction
+and does not simulate the FlashInfer atomic finalizer.
