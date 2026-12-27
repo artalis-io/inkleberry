@@ -977,3 +977,28 @@ also passed. Device memory returned to 2 and 26 MiB, with no compute
 processes and unchanged inference and metrics service states. This
 covers synchronous callback actions. It does not measure a concurrent
 cancellation arriving during a successful reset.
+
+## M5 ordinary chat through natural termination
+
+At c136730 the private chat consumer accepted an opt-in
+`--until-eos` bound of 128 generated tokens. The default short check
+is unchanged. With the pinned checkpoint on core-1, the CPU and guarded
+CUDA 13.5 SM120a executors both completed the same single request
+“What is 2 + 2? Reply with only the digit.” The 25 token event lines
+matched byte for byte including the final digit 4 and EOS 2. SHA-256
+of the newline-terminated event lines was
+`fca51c68b24f7294d037eb1c888b53fba2aca85152139c39d13c932ebe893ac9`.
+No model transcript is committed. This exercises the tokenizer, template,
+decoder and terminal callback on one short prompt. It does not settle
+the cross-precision disagreement or qualify general chat quality.
+
+The macOS host and both installation checks passed. The standalone
+release check passed on retry after two failures reading HTTP metrics
+in the equal-deadline test. Four separate 100-iteration runs alternating
+base and branch passed. The intermittent failure remains unexplained.
+Linux CPU host, both install checks, Small preflight and admission,
+both protocol compilers, recovery and 66 HTTP cases passed at c136730.
+Linux sanitizer and both fuzz smoke checks passed at d47923b. The
+Linux extracted release, reference-free, audit and generated checks
+passed at a138596. These local runs do not replace the required hosted
+checks. Native SM121a qualification still requires an idle Spark.
