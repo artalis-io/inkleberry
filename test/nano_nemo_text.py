@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Short, teacher-forced NeMo-method CPU reference. No native trace as input."""
+"""Short, teacher-forced NeMo-method reference. No native trace as input."""
 import argparse
+import os
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from nano_real import inventory
 from mistral_layout import PATTERN
 
 
-def checkpoint(root):
+def checkpoint(root, device='cpu'):
     locations = {}
     report = inventory(root, full=True, locations=locations)
     print(report['revision'], report['tensor_count'], torch.__version__, flush=True)
@@ -24,7 +25,7 @@ def checkpoint(root):
         data = np.memmap(root/path, dtype={'BF16': '<u2', 'F32': '<f4', 'U8': 'u1'}[kind],
                          mode='c', offset=offset, shape=shape)
         t = torch.from_numpy(data)
-        return t.view(torch.bfloat16) if kind == 'BF16' else t
+        return (t.view(torch.bfloat16) if kind == 'BF16' else t).to(device)
 
     return read
 
@@ -34,7 +35,7 @@ def fp4(get, stem):
     scale = get(stem+'.weight_scale')
     if (scale == 255).any():
         raise ValueError('reserved E8M0 scale')
-    levels = torch.tensor([0., .5, 1., 1.5, 2., 3., 4., 6.])
+    levels = torch.tensor([0., .5, 1., 1.5, 2., 3., 4., 6.], device=data.device)
     lut = torch.cat((levels, -levels))
     packed = torch.stack((data & 15, data >> 4), dim=-1).reshape(*scale.shape, 32)
     weights = torch.ldexp(lut[packed.long()], scale.int().unsqueeze(-1)-127)
@@ -73,7 +74,7 @@ def experts(ref, get, routes):
 
     def apply(x, valid, weights, ids):
         # Stream just the selected weights. Retain all ten expert contributions.
-        out = torch.empty((*ids.shape, x.shape[-1]), dtype=x.dtype)
+        out = torch.empty((*ids.shape, x.shape[-1]), dtype=x.dtype, device=x.device)
         for expert in ids.unique().tolist():
             token, slot = torch.where(ids == expert)
             stem = f'experts.{expert}.'
@@ -143,14 +144,15 @@ def decode(ref, read, tokens, scaled=False):
             blocks.append(result[0].float())
         return result
 
+    embedding = read('tok_embeddings.weight')
     model = bind(ref, 'TextModel', layers={i: partial(step, i) for i, c in enumerate(PATTERN)
                                            if c != 'E'}, regions=None,
                  config=SimpleNamespace(residual_in_fp32=False, wide_residual_num_streams=3),
-                 embed_tokens=partial(F.embedding, weight=read('tok_embeddings.weight')),
+                 embed_tokens=partial(F.embedding, weight=embedding),
                  residual_readout=bind(ref, 'WideResidualRead',
                                        logit=read('wide_residual_readout.read_logit')),
                  norm=norm(read('norm.weight')))
-    hidden = model(torch.tensor([tokens]))[0]
+    hidden = model(torch.tensor([tokens], device=embedding.device))[0]
     logits = F.linear(hidden.float(), read('output.weight').float())
     if not torch.isfinite(logits).all() or len(blocks) != 40 or len(routes) != 28:
         raise ValueError('incomplete decoder capture')
@@ -162,14 +164,31 @@ if __name__ == '__main__':
     for name in ('root', 'source', 'output'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--scaled', action='store_true', help='MXFP8 attention and feed projections')
+    parser.add_argument('--device', action='store_true', help='guarded CUDA reference')
+    parser.add_argument('--causal', action='store_true', help='perturb only the final token')
     args = parser.parse_args()
+    if args.device:
+        uuid = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
+        if not uuid.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != uuid:
+            parser.error('launch through tools/run_cuda_smoke.py')
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
+        torch.backends.cudnn.allow_tf32 = False
+        torch.backends.cudnn.deterministic = True
+        print(torch.cuda.get_device_name(), flush=True)
     torch.set_num_threads(4)
     with torch.inference_mode():
         ref = methods(args.source)
-        read = checkpoint(args.root)
+        read = checkpoint(args.root, 'cuda' if args.device else 'cpu')
         args.output.mkdir(mode=0o700)
         results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled)
+        if args.causal:
+            alternate = decode(ref, read, [1, 42, 17, 42, 2048], args.scaled)
+            for x, y in zip(results, alternate, strict=True):
+                if not torch.equal(x[:-1], y[:-1]) or torch.equal(x[-1], y[-1]):
+                    raise ValueError('causal control failed')
+            print('causal control passed', flush=True)
         for name, result in zip(('logits.f32', 'blocks.f32', 'routes.i32'), results, strict=True):
             with (args.output/name).open('xb') as stream:
-                result.contiguous().numpy().tofile(stream)
+                result.cpu().contiguous().numpy().tofile(stream)
         print('greedy', results[0].argmax(1).tolist())

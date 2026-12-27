@@ -15,7 +15,7 @@ from nano_nemo_gdp import reference
 
 # NVIDIA-NeMo/Automodel 24c5cfc7bb12a0f4007d78cdc04c0a12f220b549
 # Apache-2.0. Use only separately supplied originals. Methods run unbound
-# on CPU fixtures. No decorators, distributed or accelerator initialization.
+# on isolated fixtures. No decorators, distributed or accelerator initialization.
 SOURCES = {
     'regions': ('fd4861f894291b65eb03e1d082ab7d2077951089e076085e30fc2c61e638e038',
                 '_mix _written read_chain write_factors_chain'),
@@ -82,10 +82,10 @@ def mixer(ref, read):
         ('wo_gate', False), ('wv', True), ('wk', True), ('wq', False),
         ('w_beta', True), ('w_decay', False))])
     taps = torch.cat([rows(k+'_conv1d', k != 'q') for k in 'vkq']).unsqueeze(1)
-    decay = ref.Nemotron4GDPDecay(24, None)
+    decay = ref.Nemotron4GDPDecay(24, None).to(taps.device)
     for name in ('dt_bias', 'A_log'):
         getattr(decay, name).copy_(read('attention.decay.'+name))
-    norm = ref.Nemotron4GatedRMSNorm(1536, 64, 1e-5, torch.bfloat16)
+    norm = ref.Nemotron4GatedRMSNorm(1536, 64, 1e-5, torch.bfloat16).to(taps.device)
     norm.weight.copy_(read('attention.o_norm.weight'))
     obj = SimpleNamespace(
         widths=(1536, 16896, 72, 24), num_heads=24, num_groups=24, num_householder=3,
