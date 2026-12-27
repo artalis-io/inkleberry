@@ -846,6 +846,37 @@ Small passed admission and both throughput builds linked the native
 provider, companions, boundary probe and client. CUDA disassembly of
 frame and persistent differed only on function name lines. The staging
 library matched byte for byte. Host text changed in the checkpoint load
-and safetensors routines. The archived fixtures and shared lock were
-inaccessible to the lab account. Dual-GPU execution and timing remain
-pending. No substitute lock or alternate golden was used.
+and safetensors routines.
+
+For the matched [P1 worker](../performance/small-decode/persistent-worker.md)
+runs, the operator provided private read-only copies of both fixtures
+and access to the existing shared locks. The serialized panel matched
+the published SHA-256. Both locks were held across the release run,
+branch run and teardown. Each run checked both RTX UUIDs for idleness.
+The P1 worker is a separate qualification target from the throughput
+provider. The two processes used the same pinned 885d78bfca61 checkpoint,
+six OpenMP threads and no serving endpoint. Both passed the P1 checker,
+including fault injection, reset, retirement and memory budgets. All
+113 request digests matched across builds, including 13 long requests
+and 100 short requests.
+
+| Small P1 | Base | Branch |
+| --- | ---: | ---: |
+| Six warm 8192-token prompts, median TTFT s | 8.2652 | 7.5001 |
+| Warm pooled decode tokens/s | 41.8196 | 44.0671 |
+| Short median TTFT s | 1.55344 | 1.54886 |
+| Short pooled decode tokens/s | 26.9211 | 27.9640 |
+| Maximum reported device usage MiB, GPU 0 / 1 | 91907.25 / 93249.31 | 91907.25 / 93249.31 |
+
+TTFT includes first-token work. It does not isolate prefill kernel
+throughput. The release ran first. CPU-only reference work overlapped
+parts of the measurements and file cache warmth can differ. The data
+show no slowdown on these cases and do not establish a speedup.
+Both GPUs returned to 2 and 26 MiB with no compute processes. The
+inference service remained inactive and metrics remained running.
+
+MSVC flagged signed/unsigned comparisons in the Nano request and launch
+tests at 0813c9d. Commit 5b76db1 uses the ABI types for expected status
+and finish reason without changing the assertions or warning policy.
+Hosted checks are still required. The HS comparison is deferred until
+access is configured. Both Spark nodes had active vLLM engines.
