@@ -337,6 +337,8 @@
     "test/nano_device_lane.c",
     "test/nano_compare_device.py",
     "cuda/ordered_math.cuh",
+    "src/infer/nemochonk/request.c",
+    "src/infer/nemochonk/request.h",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
