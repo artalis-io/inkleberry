@@ -993,3 +993,207 @@ The multi-profile test still exits nonzero. Its original independent
 serial checks, alternate arithmetic comparisons and activation test
 remain active. This experiment keeps the ordinary expert reduction
 and does not simulate the FlashInfer atomic finalizer.
+
+## Weighted W2 before BF16 rounding
+
+The 9d300ab `nano-a8-sum-lane-check` image pairs with
+`nano-a8-f32-lane-check`. Both use dynamic MXFP8 expert inputs,
+MXFP4 checkpoint weights and FP32 W1 and clamp. Only the W2 reduction
+changes. Multiply the FP32 W2 result by its route weight before
+rounding to BF16, then round each addition to BF16 in selection order.
+Keep the unweighted BF16 row as an observation. This is one possible
+addition order, without claiming the scheduling or accumulation
+behavior of any particular FlashInfer launch. Neither image is an
+installed provider.
+
+At 2cd1a3f the guarded SM120a five-token run passed cancellation,
+retry, context bound, reset and exact prefill/decode, using 254934288
+workspace and 63410176 history bytes. CUDA 13.5 produced both SM120a
+and SM121a images on x86-64. On the first routed block the inputs,
+IDs, weights and unweighted outputs agreed, while 455 aggregate
+elements changed, followed by 2291 projected values and 1503 stream
+elements. The first changed ID vector was at position zero, sublayer
+7. Across five positions 70/140 groups changed membership, 585/1400
+expert slots changed and 10/120 selected sparse slots changed.
+Greedy IDs were 1468, 1010, 1032, 1010, 1097. Fifth margin 0.11252213,
+KL from A8 FP32 0.07769321, six common top-ten IDs.
+
+| Rank | Weighted W2 token | Fifth logit |
+|---|---:|---:|
+|1|1097|8.248730|
+|2|1049|8.136208|
+|3|33852|8.116922|
+|4|1073|8.059939|
+|5|2104|8.022178|
+|6|1120|7.979626|
+|7|1110|7.970711|
+|8|21424|7.944126|
+|9|8683|7.899750|
+|10|1115|7.884768|
+
+CPU Torch 2.12.1 with `test/nano_mistral_mx.py --bf16-sum` rejected
+the earlier A8 FP32 trace on 455 of 768 values at the first sum.
+With the new trace, the pinned Torch quantizer and independent BF16
+addition replay matched all 1400 expert rows and all 140 sums.
+The conversion test still failed. Of 5841920 inputs, the mathematical
+reference had zero mismatches against Torch and the reconstructed
+device zero-group policy had eight (maximum 2.257e-36). First at
+position zero, sublayer 7, expert slot 0, W2 input 1776. This is
+a comparison of encoding policies using reconstructed operands,
+not a capture of every device scale byte.
+
+The a58632b NumPy replay using `--expert-a8-sum --five` with
+`--device-diagnostic --free-running` reproduced all 46001210 observed
+values exactly, including all five top tens, with zero KL. The
+higher-precision comparison failed on 151 values (84 gated, 20 index
+queries, 19 activations, 17 stream elements, nine attended, one feed
+read and one convolution). Peak state error 1.420e-6 and peak weight
+error 1.844e-7 passed their respective gates.
+
+## GDP query and gate interventions
+
+At 585e8de `test/nano_mistral_gdp.py --split-ordered` compared
+ordinary FP32-state traces with the pinned Mistral FLA fallback
+on SM120a. Reconstruct the native BF16 query contraction from the
+captured state and convolution, verifying the native gated result
+exactly. Apply the official gated RMS to that contraction. Next apply
+the official query and gate to the native post-update state, forcing
+zero beta and zero log decay and verifying both state slots are
+unchanged. Finally substitute the official recurrence from reset.
+All comparisons use identical convolution and projection inputs,
+32 GDP layers by five positions. Counts in the middle three columns
+are adjacent interventions, so cancellations can occur.
+
+| Trace | Gate only | Then official query | Then official state | Native vs official gated / 245760 | Peak state error |
+|---|---:|---:|---:|---:|---:|
+| Ordered |5|26|38|47|1.90735e-6|
+| Packed residual and router |1|36|34|53|1.43051e-6|
+
+All 31457280 state entries per trace passed the 2e-6 gate. Exact
+gated comparisons failed. At position zero, sublayer 38, channel 43,
+the ordered trace changes from −0.1826171875 to −0.181640625 on the
+gate intervention alone. Both further substitutions retain the latter
+value. The pre-gate contractions agree there. On the packed residual
+and router trajectory the same coordinate stays at −0.1826171875
+through all interventions. This isolates the gate on the original
+inputs and demonstrates why its result cannot be extrapolated to a
+different trajectory.
+
+## Sparse kernel comparison on SM120a
+
+At 4a6ed86, `test/nano_mistral_sparse.py` verified SHA-256
+`be480627a7927882ecd835fcc35dce887139dd99ddee4c7099666adc8dc5155b`
+of the pinned Mistral NVIDIA `sparse_mqa_triton.py` (Apache-2.0) and
+loaded only the five reviewed definitions for online softmax, BF16
+and FP8 tiles and their final kernels. The external source stayed
+outside the repository. The guarded core-1 run used Torch 2.14.0+cu130
+and Triton 3.8.0. The optional command after the usual reservation,
+guard and private cache setup is
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_mistral_sparse.py "$MISTRAL_OPS/sparse_mqa_triton.py" \
+    "$ORDERED" "$PACKED_ROUTE"
+```
+
+For each of 40 sparse steps, use the captured BF16 query, selected
+positions and causal keys and values. Repack each FP8 row as four
+groups of 128 E4M3FN codes followed by four FP32 power-of-two scales.
+Verify every reconstructed element against the captured cache before
+launch. This recovers equivalent values, without proving identical
+original scale bytes. Launch one unsplit tile with 16 heads and 64
+positions. The trace has at most five visible positions. No conclusions
+about long-context selection, split-K or the official indexer follow.
+
+Both official kernels round unnormalized softmax weights to BF16 in
+the value product and retain the FP32 denominator (lines 108–118,
+195–213). The FP8 kernel also moves scales outside the two key products
+and inside the rounded probability operand for each value group.
+Counts below are differences across 163840 BF16 output elements per
+trace. The FP64 control rounds only the final attention vector. The
+rounded numerator control also rounds the exponential before the value
+product, retaining FP64 summation.
+
+| Inputs | FP8 vs BF16 kernel | FP8 vs native | Native vs FP64 | FP8 vs FP64 | FP8 vs rounded numerator |
+|---|---:|---:|---:|---:|---:|
+| Ordered |4|20153|19|20148|63|
+| Packed residual and router |58|19669|18|19666|2|
+
+The first FP8 versus ordered difference was position 1, sublayer 5,
+channel 5. Peak 0.03125, mean absolute 0.0002132825. At that same
+position and sublayer the packed residual and router trace first
+differed at channel 1, peak 0.015625 and mean absolute 0.0001931691
+over its full comparison. All exact cross-engine checks remain enforced.
+The ordered implementation is substantially closer to FP64 on these
+inputs. Reproducing the external rounding boundary is a separate
+experiment from choosing the production arithmetic.
+
+At b121e5f `nano-bf16-p-lane-check` paired with the ordinary lane
+changes only the numerator operand after adding the full exponential
+to the FP32 denominator. It preserves index scoring, selection and
+value accumulation order. Both SM120a and SM121a images compiled on
+x86-64. The guarded core-1 run passed the same five-position lifecycle
+and prefill/decode controls, using 254931088 workspace and 63410176
+history bytes. Repeating the sparse differential with `--bf16-p`
+verified all 163840 native results against the ordered NumPy replay
+of this arithmetic. On these new inputs the official FP8 kernel
+differed in five entries, first at position 1 sublayer 5 channel 126,
+maximum 0.0078125. The native control differed from FP64 in 20046
+entries and the official FP8 kernel in 20049.
+
+The first stream change versus ordinary was at position 1 sublayer 5
+(7165 entries). Membership changed in 66/140 groups and 529/1400
+expert slots differed, with four sparse slots reordered. All five
+greedy IDs were preserved. Fifth margin 0.05029488, KL from ordinary
+0.03429579 and eight shared top-ten IDs.
+
+| Rank | Rounded numerator token | Fifth logit |
+|---|---:|---:|
+|1|3980|8.355096|
+|2|33852|8.304801|
+|3|1097|8.208818|
+|4|2104|8.150230|
+|5|1096|8.025414|
+|6|3704|8.005552|
+|7|1049|8.003315|
+|8|1050|7.866789|
+|9|1120|7.719787|
+|10|1065|7.719198|
+
+At 532c2fa both numerator policies were replayed on identical inputs
+for each earlier trace, verifying all original native outputs before
+the intervention. On ordered inputs the number of differences against
+official FP8 fell from 20153 to five, peak 0.0078125. On packed
+residual and router inputs it fell from 19669 to four, peak 0.00390625.
+The rounded replay differed from the official BF16 kernel three and
+60 times respectively. Both comparisons still fail exact agreement.
+
+## Which gate operation changes channel 43?
+
+At 897d137 the same SM120a FLA differential used
+`--split-ordered` to test all eight combinations of three arithmetic
+choices with the native contraction held fixed. The stable sigmoid
+uses the native negative absolute exponent, direct uses Torch GPU
+sigmoid. The serial sum uses the original 64 FP32 squares. The tree
+emulates an odd square rounded first, a fused even square plus that
+addend, then a 32-lane XOR reduction with strides 16 through 1.
+The inverse is either division by a rounded FP32 square root or
+GPU reciprocal square root. Counts against Mistral's gated RMS on
+the same input cover 245760 elements per column.
+
+| Sigmoid | Reduction | Inverse | Ordered | Packed residual and router |
+|---|---|---|---:|---:|
+| Stable | Serial | Divide |5|1|
+| Stable | Serial | rsqrt |3|0|
+| Stable | Tree | Divide |4|1|
+| Stable | Tree | rsqrt |2|0|
+| Direct | Serial | Divide |2|1|
+| Direct | Serial | rsqrt |1|0|
+| Direct | Tree | Divide |2|1|
+| Direct | Tree | rsqrt |1|0|
+
+At position zero, sublayer 38, channel 43 on ordered inputs, all four
+divide variants gave −0.1826171875. All four rsqrt variants gave
+−0.181640625, which equals Mistral's value. This identifies the
+decisive operation for this coordinate on these inputs. It does not
+imply that every GDP disagreement has that cause.
