@@ -370,6 +370,7 @@
     "test/nano_gate_intervention.py",
     "test/nano_gate_rounding.py",
     "test/nano_nemo_blocks.py",
+    "test/nano_nemo_text.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",

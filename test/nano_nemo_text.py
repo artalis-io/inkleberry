@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Short, teacher-forced NeMo-method CPU reference. No native trace as input."""
+import argparse
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from nano_nemo_blocks import attention, bind, methods, mixer
+from nano_real import inventory
+from mistral_layout import PATTERN
+
+
+def checkpoint(root):
+    locations = {}
+    report = inventory(root, full=True, locations=locations)
+    print(report['revision'], report['tensor_count'], torch.__version__, flush=True)
+
+    def read(name):
+        path, offset, kind, shape = locations[name]
+        data = np.memmap(root/path, dtype={'BF16': '<u2', 'F32': '<f4', 'U8': 'u1'}[kind],
+                         mode='c', offset=offset, shape=shape)
+        t = torch.from_numpy(data)
+        return t.view(torch.bfloat16) if kind == 'BF16' else t
+
+    return read
+
+
+def fp4(get, stem):
+    data = get(stem+'.weight')
+    scale = get(stem+'.weight_scale')
+    if (scale == 255).any():
+        raise ValueError('reserved E8M0 scale')
+    levels = torch.tensor([0., .5, 1., 1.5, 2., 3., 4., 6.])
+    lut = torch.cat((levels, -levels))
+    packed = torch.stack((data & 15, data >> 4), dim=-1).reshape(*scale.shape, 32)
+    weights = torch.ldexp(lut[packed.long()], scale.int().unsqueeze(-1)-127)
+    return weights.flatten(1).bfloat16()
+
+
+def fp8(tensor, scale=None):
+    x = tensor.float().unflatten(-1, (-1, 32))
+    if scale is None:
+        peak = x.abs().amax(dim=-1)
+        scale = torch.exp2(torch.ceil(torch.log2(torch.where(peak == 0, 448., peak)/448.)))
+    if not (torch.isfinite(scale) & (scale > 0)).all():
+        raise ValueError('invalid MXFP8 scale')
+    s = scale.unsqueeze(-1)
+    rounded = (x/s).clamp(-448, 448).to(torch.float8_e4m3fn).float()
+    return (rounded*s).flatten(-2).bfloat16()
+
+
+def norm(weight):
+    def apply(x):
+        return F.rms_norm(x.float(), (weight.numel(),), weight.float(), eps=1e-5).to(x.dtype)
+
+    apply.weight = weight
+    return apply
+
+
+def experts(ref, get, routes):
+    def gate(x, valid, mesh):
+        scores = F.linear(x.float(), get('gate.weight').float()).sigmoid()
+        ranks = scores+get('router_biases')
+        order = ranks.argsort(dim=1, descending=True, stable=True)
+        ids = order[:, :10]
+        routes.append(ids)
+        weights = scores.gather(1, ids)
+        return 3.16*(weights/weights.sum(1, keepdim=True)), ids, None
+
+    def apply(x, valid, weights, ids):
+        # Stream just the selected weights. Retain all ten expert contributions.
+        out = torch.empty((*ids.shape, x.shape[-1]), dtype=x.dtype)
+        for expert in ids.unique().tolist():
+            token, slot = torch.where(ids == expert)
+            stem = f'experts.{expert}.'
+            up = F.linear(x[token], fp4(get, stem+'w1'))
+            hidden = ref._routed_clamped_relu2(up, weights[token, slot, None], clamp_value=16.)
+            out[token, slot] = F.linear(hidden, fp4(get, stem+'w2'))
+        return out.float().sum(1).to(x.dtype)
+
+    return bind(ref, 'MoE', dim=3072, gate=gate, cp_mesh=None, experts=apply,
+                fc1_latent_proj=partial(F.linear, weight=get('routed_expert_down_proj.weight')),
+                fc2_norm=norm(get('routed_expert_norm.weight')),
+                fc2_latent_proj=partial(F.linear, weight=get('routed_expert_up_proj.weight')))
+
+
+def block(ref, read, i, streams, scaled, routes):
+    def get(name):
+        return read(f'layers.{i}.'+name)
+
+    def linear(stem):
+        weight = get(stem+'.weight')
+        if not scaled:
+            return partial(F.linear, weight=weight)
+        w = fp8(weight, get(stem+'.qscale_weight'))
+        return lambda x: F.linear(fp8(x), w)
+
+    def connection(branch):
+        base = branch+'_connection.'
+        return bind(ref, 'WideResidualConnection', retention_max_forget=0.1,
+                    read_logit=get(base+'reader.read_logit'),
+                    write_logit=get(base+'writer.write_logit'),
+                    retention_logit=get(base+'writer.discount.retention_logit'))
+
+    def mlp(prefix):
+        return bind(ref, 'MLP', up_proj=linear(prefix+'w1'), down_proj=linear(prefix+'w2'),
+                    compile_activation=False, clamp_value=16.)
+
+    kind = PATTERN[i]
+    if kind == '-':
+        return bind(ref, 'Block', regions=None, input_layernorm=norm(get('ffn_norm.weight')),
+                    residual_connection=connection('ffn'), mlp=mlp('ffn.ffn.'))(streams)
+    mix = attention(ref, linear) if kind == '*' else mixer(ref, get)
+    incoming = norm(get('attention_norm.weight'))
+    if PATTERN[i+1] != 'E':
+        return bind(ref, 'Block', regions=None, input_layernorm=incoming, mlp=None,
+                    residual_connection=connection('attention'), is_mixer=True, mixer=mix)(streams)
+    moe = experts(ref, get, routes)
+    moe.shared_experts = mlp('shared_experts.')
+    return bind(ref, 'ShortcutMoEBlock', regions=None, input_layernorm=incoming,
+                is_attention=kind == '*', mixer=mix, self_attn=mix, moe=moe,
+                shortcut_input_layernorm=norm(get('shortcut_moe_pre_norm.weight')),
+                shortcut_read=bind(ref, 'WideResidualRead', logit=get('shortcut_moe_reader.read_logit')),
+                mixer_residual_connection=connection('attention'),
+                moe_residual_connection=connection('ffn'),
+                pre_moe_layernorm=norm(get('ffn_norm.weight')))(streams)
+
+
+def decode(ref, read, tokens, scaled=False):
+    if not 1 <= len(tokens) <= 5 or any(t < 0 or t >= 262144 for t in tokens):
+        raise ValueError('invalid short control')
+    blocks, routes = [], []
+
+    def step(i, streams, mask, padding, rows):
+        result = block(ref, read, i, streams, scaled, routes)
+        if not torch.isfinite(result).all():
+            raise ValueError(f'nonfinite layer {i}')
+        if PATTERN[i] == '-' or PATTERN[i+1] != '-':
+            blocks.append(result[0].float())
+        return result
+
+    model = bind(ref, 'TextModel', layers={i: partial(step, i) for i, c in enumerate(PATTERN)
+                                           if c != 'E'}, regions=None,
+                 config=SimpleNamespace(residual_in_fp32=False, wide_residual_num_streams=3),
+                 embed_tokens=partial(F.embedding, weight=read('tok_embeddings.weight')),
+                 residual_readout=bind(ref, 'WideResidualRead',
+                                       logit=read('wide_residual_readout.read_logit')),
+                 norm=norm(read('norm.weight')))
+    hidden = model(torch.tensor([tokens]))[0]
+    logits = F.linear(hidden.float(), read('output.weight').float())
+    if not torch.isfinite(logits).all() or len(blocks) != 40 or len(routes) != 28:
+        raise ValueError('incomplete decoder capture')
+    return logits, torch.stack(blocks, 1), torch.stack(routes, 1).int()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('root', 'source', 'output'):
+        parser.add_argument(name, type=Path)
+    parser.add_argument('--scaled', action='store_true', help='MXFP8 attention and feed projections')
+    args = parser.parse_args()
+    torch.set_num_threads(4)
+    with torch.inference_mode():
+        ref = methods(args.source)
+        read = checkpoint(args.root)
+        args.output.mkdir(mode=0o700)
+        results = decode(ref, read, [1, 42, 17, 42, 2047], args.scaled)
+        for name, result in zip(('logits.f32', 'blocks.f32', 'routes.i32'), results, strict=True):
+            with (args.output/name).open('xb') as stream:
+                result.contiguous().numpy().tofile(stream)
+        print('greedy', results[0].argmax(1).tolist())
