@@ -140,7 +140,7 @@ later logit drift even when their greedy IDs matched.
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks. Packed router control reproduced 1400 official IDs and weights on its trace. Weighted W2 CPU Torch sums agree, MXFP8 zero-group and higher-precision gates fail |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. Performance pending |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
-| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | single-turn CPU and GPU probes, full template pending |
+| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 plain text and completed reply controls. SM120a low/high EOS probes. General template parity pending |
 
 No model dependency on CUDA, runtime lookup by checkpoint key, private
 Inkling access or new scheduler. include/ifn_core.h limits files to 2048
@@ -1006,3 +1006,61 @@ Linux sanitizer and both fuzz smoke checks passed at d47923b. The
 Linux extracted release, reference-free, audit and generated checks
 passed at a138596. These local runs do not replace the required hosted
 checks. Native SM121a qualification still requires an idle Spark.
+
+### Plain text turns and visible answers
+
+The private model adapter in `src/model/nemochonk/encode.c` accepts
+borrowed `ifn_chat_message` spans and reuses the ordinary byte encoder,
+existing effort IDs, caller scratch and output. Pass an explicit
+`IFN_THINK_LOW`, `IFN_THINK_HIGH` or `IFN_THINK_MAX` to
+`ifn_nano_conversation`. The pinned tokenizer's request default is
+high. The original `ifn_nano_prompt` deliberately retains the earlier
+settings-free fixture. The two forms produce different input IDs.
+
+Source reviewed independently against the Apache-2.0
+[Mistral Common 2.0.0rc1 wheel](https://pypi.org/project/mistral-common/2.0.0rc1/)
+with SHA-256 `84121c13c9458ab14a269df717583ebf7da3266c8409d0154efb6aaf2d89e634`.
+See `protocol/instruct/normalize.py:656–687` and
+`tokens/tokenizers/model_settings_builder.py:81–96,284–307` for the
+request default. In `tokens/tokenizers/instruct.py`, lines 549–577,
+1004–1021, 1265–1294, 1405 and 1520–1539 specify plain turn boundaries
+and first-user settings. No wheel code was imported into the library.
+
+After BOS, an optional system span uses 17/18. Settings 36/37 wrap
+ordinary JSON such as `{"reasoning_effort": "low"}` once before the
+first instruction. Each user span uses 3/4. Each completed assistant
+span ends in 2. Require normalized, alternating nonempty text ending
+in a user message. Reject names, reasoning chunks, developer roles and
+unsupported efforts. A sizing pass precedes output. Limit the input to
+1024 messages and 65536 content bytes combined. This covers neither
+general request normalization nor tools, schemas or multimodal chunks.
+
+Run `.build/nano-encode "$CHECKPOINT"` against the pinned Tekken file.
+At ef3fe11 the system plus two-user fixture matched independent
+regex and byte-rank replay at all 26 IDs for each effort. Literal
+`[INST]` inside user content produced three ordinary IDs. Truncation,
+oversized input, invalid UTF-8, role and settings controls passed.
+The separate 815-string ordinary comparison had zero differences.
+These are fixture and source comparisons, not end-to-end execution
+of the Python request normalizer.
+
+For the private chat consumer append `--until-eos --effort high` after
+the checkpoint and text, using the existing GPU guard for device runs.
+At a0d12e1 this mode validates a complete reply before exposing text.
+`ifn_nano_answer` accepts an optional leading 34/35 pair enclosing
+ordinary tokens, ordinary content and terminal EOS. It rejects nested,
+late or unclosed regions, unsupported controls and trailing tokens
+after EOS. Only the visible range reaches the existing strict
+`ifn_stream_push_bytes` decoder. The request owns EOS accounting.
+The byte sink uses length finish to flush UTF-8. This bounded probe
+buffers up to 128 events and does not provide incremental chat delivery.
+
+On the same arithmetic prompt as above, guarded SM120a low effort
+at ef3fe11 matched the 25-event SHA-256 above. High at a0d12e1 also
+terminated naturally in 25 events, emitting only hex 34 (digit 4).
+High was checked for the visible answer, not the full event digest.
+Both teardowns found no compute process, 2/26 MiB on the two devices,
+inference inactive and metrics active. The SM121a image compiled on
+x86-64 at cef9566. Native GB10 remains untested. Linux host and both
+installed checks, Small preflight, admission, both compiler protocol
+runs, recovery and 66 HTTP cases passed at a0d12e1.
