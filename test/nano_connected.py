@@ -164,7 +164,9 @@ def routed(read, check, streams):
 
 
 class History(list):
-    state = 0.
+    def __init__(self):
+        super().__init__()
+        self.state = np.zeros((24, 64, 128))
 
 
 def run(read, pattern, trace):
