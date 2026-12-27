@@ -45,7 +45,9 @@ static __global__ void ifn_dense_square(float *x, unsigned width, float cap) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= width || !isfinite(x[i]))
         return;
-    float y = fmaxf(0, cap * tanhf(x[i] / cap));
+    // Evaluate tanh in binary64 before the FP32 multiply and square.
+    // The CUDA float approximation can cross a BF16 rounding midpoint.
+    float y = fmaxf(0, cap * (float)tanh((double)(x[i] / cap)));
     x[i] = __bfloat162float(__float2bfloat16_rn(y * y));
 }
 } // namespace ifn_cuda

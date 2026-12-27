@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 /* GPU differential consumer. Always use tools/run_cuda_smoke.py. */
 #include "engine/ordered/checked.h"
+#include "engine/ordered/scaled.h"
+#include <cuda_bf16.h>
+#include <vector>
 #include <cuda_runtime.h>
 #include "engine/device_cuda.h"
 extern "C" {
 #include "cpu/nemochonk/mixer.h"
 #include "cpu/nemochonk/block.h"
+#include "cpu/nemochonk/round.h"
 #include "engine/nemochonk/scaled_step.h"
 #include "engine/nemochonk/residual_step.h"
 #include "engine/nemochonk/history.h"
@@ -28,6 +32,49 @@ struct ifn_gdp_buffers {
     ifn_nano_dense_scratch dense;
     ifn_nano_device_rows final_rows;
 };
+
+/* Keep the original CUDA float expression as a diagnostic control. */
+static __global__ void ifn_float_control(float *v) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    float y = fmaxf(0, 16 * tanhf(v[i] / 16));
+    v[i] = __bfloat162float(__float2bfloat16_rn(y * y));
+}
+
+static int ifn_activation_check(const ifn_device_backend &b, void *s, float *scratch) {
+    constexpr unsigned n = 0x7f80;
+    std::vector<float> x(n), old(n), actual(n);
+    for (unsigned i = 0; i < n; i++) {
+        uint32_t bits = i << 16;
+        std::memcpy(&x[i], &bits, sizeof bits);
+    }
+    if (b.copy(b.context, scratch, x.data(), n * sizeof(float), IFN_COPY_H2D, s))
+        return 1;
+    ifn_float_control<<<n / 128, 128, 0, static_cast<cudaStream_t>(s)>>>(scratch);
+    if (cudaGetLastError() ||
+        b.copy(b.context, old.data(), scratch, n * sizeof(float), IFN_COPY_D2H, s) ||
+        b.sync(b.context, s) ||
+        b.copy(b.context, scratch, x.data(), n * sizeof(float), IFN_COPY_H2D, s) ||
+        ifn_checked_dense_square(scratch, n, 16, s) ||
+        b.copy(b.context, actual.data(), scratch, n * sizeof(float), IFN_COPY_D2H, s) ||
+        b.sync(b.context, s))
+        return 1;
+    unsigned prior = 0, scalar = 0, errors = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        float a = 16 * std::tanh(x[i] / 16);
+        float y = 16 * (float)std::tanh((double)x[i] / 16);
+        float expected = ifn_nano_round(y * y);
+        prior += old[i] != expected;
+        scalar += ifn_nano_round(a * a) != expected;
+        errors += actual[i] != expected;
+        if (x[i] == 5.53125f)
+            std::printf("dense midpoint %.9g previous %.9g scalar %.9g current %.9g\n",
+                        (double)x[i], (double)old[i], (double)ifn_nano_round(a * a),
+                        (double)actual[i]);
+    }
+    std::printf("dense activation vs double tanh %u previous %u scalar %u current %u\n", n, prior,
+                scalar, errors);
+    return errors != 0;
+}
 
 static bool ifn_decode(const uint8_t *data, float *out, size_t count) {
     for (size_t i = 0; i < count; i++)
@@ -235,6 +282,7 @@ int main(int argc, char **argv) {
         b.allocate(b.context, &matrices, sizeof(ifn_nano_gdp_matrices)) ||
         b.allocate(b.context, &scaled, sizeof(ifn_nano_scaled_scratch)) ||
         ifn_nano_history_prepare(&history, 5, 64u << 20, &b, stream, ifn_cuda_memset_async) ||
+        ifn_activation_check(b, stream, static_cast<ifn_nano_scaled_scratch *>(scaled)->divisors) ||
         ifn_replay(text.blocks[0].gdp, b, stream, static_cast<ifn_gdp_buffers *>(storage), *host,
                    lanes.get(), *work, history, static_cast<ifn_nano_gdp_matrices *>(matrices)) ||
         ifn_connected(text, history, static_cast<ifn_gdp_buffers *>(storage), *host,
