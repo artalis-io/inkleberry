@@ -4,6 +4,7 @@ import argparse
 import ast
 import hashlib
 import os
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +17,7 @@ from nano_connected import bf, ordered, reader
 from nano_profile_delta import capture
 from nano_state_rounding import decimal_readout, dec
 from nano_gate_rounding import bracket
-from nano_ordered import device_profile, dot, ordered_read
+from nano_ordered import device_profile, dot, ordered_read, tree128
 
 
 def reference(directory):
@@ -86,7 +87,7 @@ def adjudicate(steps, native, other, pos, layer):
         print('decimal', pos, layer, i, float(a), float(b), float(hi), verdict, flush=True)
 
 
-def compare(read, ref, path, split=False, rsqrt=False, decimal=False):
+def compare(read, ref, path, split=False, rsqrt=False, decimal=False, tree=False):
     blocks, digest = capture(path)
     print('trace', digest, flush=True)
     offsets = torch.tensor([0, 3], device='cuda', dtype=torch.int32)
@@ -104,6 +105,7 @@ def compare(read, ref, path, split=False, rsqrt=False, decimal=False):
         state = torch.zeros((2, 24, 64, 128), device='cuda', dtype=torch.float32)
         gain = gpu(weight('o_norm.weight'))
         history = []
+        replay = SimpleNamespace()
         for pos in range(5):
             row = blocks[pos, layer]
 
@@ -146,7 +148,14 @@ def compare(read, ref, path, split=False, rsqrt=False, decimal=False):
                     cu_seqlens=offsets, ssm_state_indices=slots, use_qk_l2norm_in_kernel=True)
                 if not torch.equal(saved, after):
                     raise ValueError('query intervention changed state')
-                native = ordered_read(row)
+                native = ordered_read(row, tree128 if tree else dot)
+                if tree:
+                    def scalar_project(name):
+                        return project(name).float().cpu().numpy()
+                    serial, _ = device_profile().gated(row['conv'], scalar_project, weight, replay,
+                                                       contraction=tree128)
+                    np.testing.assert_array_equal(serial.ravel(), row['state'],
+                                                  err_msg=f'tree state {pos} {layer}')
                 variants = gate_steps(native, gate, weight('o_norm.weight'))
                 np.testing.assert_array_equal(variants[int(rsqrt)], row['gated'])
                 same_state = query[0, -1].reshape(-1)
@@ -201,8 +210,11 @@ if __name__ == '__main__':
                         help='isolate gate, query and state on ordinary FP32 traces')
     parser.add_argument('--split-rsqrt', action='store_true',
                         help='require device rsqrt in the native gated read reconstruction')
+    parser.add_argument('--tree', action='store_true', help='require exact tree state replay')
     parser.add_argument('--decimal', action='store_true', help='replay disputed reads from zero')
     args = parser.parse_args()
+    if args.tree and not args.split_rsqrt:
+        parser.error('tree replay requires --split-rsqrt')
     if args.decimal and not (args.split_ordered or args.split_rsqrt):
         parser.error('decimal replay requires a split control')
     if args.split_ordered and args.split_rsqrt:
@@ -214,6 +226,6 @@ if __name__ == '__main__':
         ref = reference(args.source)
         read = reader(args.checkpoint)
         failed = [x for path in args.traces for x in compare(
-            read, ref, path, args.split_ordered or args.split_rsqrt, args.split_rsqrt, args.decimal)]
+            read, ref, path, args.split_ordered or args.split_rsqrt, args.split_rsqrt, args.decimal, args.tree)]
         if len(failed) != 160*len(args.traces) or any(failed):
             raise SystemExit('Mistral fallback GDP differential failed')

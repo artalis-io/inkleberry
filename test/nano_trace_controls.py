@@ -16,6 +16,7 @@ from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest
 from nano_profile_delta import route
+from nano_ordered import dot, tree128
 from nano_logits import block_deltas, describe, rows
 
 from nano_compare_device import PATTERN, Trace, compare, fields
@@ -23,6 +24,16 @@ from nano_trace_summary import summarize
 
 
 class CaptureControls(unittest.TestCase):
+    def test_tree128(self):
+        a = np.zeros((2, 128), dtype=np.float32)
+        a[0, :4] = [2**30, 1, -2**30, 2]
+        a[1, [0, 4, 64, 68]] = [2**30, 1, -2**30, 2]
+        b = np.ones(128, dtype=np.float32)
+        np.testing.assert_array_equal(dot(a, b), [2, 2])
+        np.testing.assert_array_equal(tree128(a, b), [3, 3])
+        with self.assertRaises(ValueError):
+            tree128(a[:, :64], b[:64])
+
     def test_decimal_readout(self):
         conv = np.zeros(16896)
         conv[0] = conv[3072] = conv[12288] = 1.

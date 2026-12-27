@@ -45,20 +45,34 @@ def dot(a, b):
     return np.cumsum(a*b, axis=-1, dtype=np.float32)[..., -1]
 
 
-def ordered_read(row):
+def tree128(a, b):
+    # Consecutive groups of four, then fold upper halves onto lower ones.
+    values = np.multiply(a, b, dtype=np.float32)
+    if values.shape[-1] != 128:
+        raise ValueError('expected 128-column contraction')
+    even = values[..., ::4]+values[..., 2::4]
+    odd = values[..., 1::4]+values[..., 3::4]
+    total = even+odd
+    while total.shape[-1] > 1:
+        low, high = np.split(total, 2, axis=-1)
+        total = low+high
+    return total[..., 0]
+
+
+def ordered_read(row, contraction=dot):
     # Reconstruct the ordinary query contraction before the BF16 gate.
-    # Only valid for the ordered FP32 state image.
+    # Only valid for FP32 state with the selected contraction order.
     q = row['conv'][:3072].reshape(24, 128)
-    norm2 = np.cumsum(q*q, axis=1, dtype=np.float32)[:, -1]
+    norm2 = contraction(q, q)
     unit = q*(np.float32(1)/np.sqrt(norm2+np.float32(1e-6)))[:, None]
     state = row['state'].reshape(24, 64, 128)
-    dots = np.cumsum(state*unit[:, None], axis=2, dtype=np.float32)[:, :, -1]
+    dots = contraction(state, unit[:, None])
     return bf(dots.ravel()/np.float32(np.sqrt(128)))
 
 
-def gated(conv, project, weight, history, library=math32):
+def gated(conv, project, weight, history, library=math32, contraction=dot):
     def unit(a):
-        s = 1/np.sqrt(dot(a, a)+np.float32(1e-6))
+        s = 1/np.sqrt(contraction(a, a)+np.float32(1e-6))
         return s[..., None]*a
 
     q, k, v = np.split(conv.astype(np.float32), [3072, 12288])
@@ -72,11 +86,11 @@ def gated(conv, project, weight, history, library=math32):
     previous = getattr(history, 'scalar', np.zeros((24, 64, 128), np.float32))
     state = previous*exp(-rate)[:, None, None]
     for key, value, b in zip(k.transpose(1, 0, 2), v.transpose(1, 0, 2), beta.T):
-        prediction = dot(state, key[:, None, :])
+        prediction = contraction(state, key[:, None, :])
         innovation = b[:, None]*(value-prediction)
         state += innovation[:, :, None]*key[:, None, :]
     history.scalar = state
-    output = bf(dot(state, q[:, None, :])/np.float32(math.sqrt(128))).astype(np.float32)
+    output = bf(contraction(state, q[:, None, :])/np.float32(math.sqrt(128))).astype(np.float32)
     z = project('o_gate').astype(np.float32).reshape(24, 64)
     u = output*(z*logistic(z, library))
     inv = 1/np.sqrt(dot(u, u)/64+np.float32(1e-5))
