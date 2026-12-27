@@ -1290,11 +1290,11 @@ $(BUILD_DIR)/nano-session-fixture$(EXE): test/nano_executor.c $(NANO_EXECUTOR) $
 
 $(BUILD_DIR)/checked-ordered.o: src/cuda/checked_ordered.cu src/engine/ordered/checked.h src/core/ordered/gdp_types.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
-NANO_GDP_CONTROL = src/engine/nemochonk/gdp_step.c src/engine/nemochonk/history.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/residual_step.c $(sort $(NANO_MIXER) $(NANO_RESIDUAL) $(NANO_TEXT))
-$(BUILD_DIR)/nano-gdp-cuda.o: test/nano_gdp_cuda.cu src/engine/nemochonk/residual_step.h src/engine/ordered/residual.h src/engine/nemochonk/gdp_step.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h cuda/ordered_bf16.cuh src/cuda/ordered_bf16.hpp src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/core/state_layout.h src/cuda_abi.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+NANO_GDP_CONTROL = src/engine/nemochonk/gdp_step.c src/engine/nemochonk/history.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c $(NANO_BLOCK)
+$(BUILD_DIR)/nano-gdp-cuda.o: test/nano_gdp_cuda.cu src/engine/nemochonk/scaled_step.h src/engine/ordered/scaled.h src/engine/nemochonk/residual_step.h src/engine/ordered/residual.h src/engine/nemochonk/gdp_step.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h cuda/ordered_bf16.cuh src/cuda/ordered_bf16.hpp src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/core/state_layout.h src/cuda_abi.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
-$(BUILD_DIR)/nano-gdp-cuda: $(BUILD_DIR)/nano-gdp-cuda.o $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(NANO_GDP_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
-	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GDP_CONTROL) $< $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-gdp-cuda: $(BUILD_DIR)/nano-gdp-cuda.o $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(BUILD_DIR)/checked-scaled.o $(NANO_GDP_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GDP_CONTROL) $< $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(BUILD_DIR)/checked-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-gdp-cuda-check
 nano-gdp-cuda-check: $(BUILD_DIR)/nano-gdp-cuda
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"

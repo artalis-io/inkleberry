@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "scaled_step.h"
+#include "engine/ordered/scaled.h"
+
+ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_scaled *m,
+                                  const float *x, size_t cols, float *y, size_t rows,
+                                  ifn_nano_scaled_scratch *w, unsigned *host_invalid) {
+    if (!h || !h->ready || !h->memory.copy || !h->memory.sync || !m || !m->weight || !m->scale ||
+        !x || !y || !w || !host_invalid || !cols || cols > 12288 || cols % 32 || !rows ||
+        m->cols != cols || m->rows != rows || rows > sizeof w->packed / cols)
+        return IFN_INVALID_ARGUMENT;
+    const ifn_device_backend *b = &h->memory;
+    void *s = h->stream;
+    size_t count = rows * cols, groups = count / 32;
+    if (b->copy(b->context, w->source, m->weight, count * sizeof(uint16_t), IFN_COPY_H2D, s) ||
+        b->copy(b->context, w->divisors, m->scale, groups * sizeof(float), IFN_COPY_H2D, s) ||
+        ifn_checked_pack_mxfp8(w->source, count, w->divisors, groups, w->packed, w->scales,
+                               &w->invalid, s) ||
+        b->copy(b->context, host_invalid, &w->invalid, sizeof *host_invalid, IFN_COPY_D2H, s) ||
+        b->sync(b->context, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    if (*host_invalid)
+        return IFN_FORMAT;
+    if (b->copy(b->context, w->input, x, cols * sizeof(float), IFN_COPY_D2D, s) ||
+        ifn_checked_mxfp8_project(w->packed, count, w->scales, groups, w->input, cols,
+                                  w->activation_scales, y, rows, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    return IFN_OK;
+}
+
+ifn_status ifn_nano_device_dense(ifn_nano_device_history *h, const ifn_nano_block *b,
+                                 const float *input, ifn_nano_dense_scratch *d,
+                                 ifn_nano_scaled_scratch *w, unsigned *host_invalid) {
+    if (!b || !d || (b->ffn != '-' && b->ffn != 'E'))
+        return IFN_INVALID_ARGUMENT;
+    unsigned width = b->ffn == '-' ? 12288 : 4096;
+    ifn_status status =
+        ifn_nano_device_scaled(h, &b->w1, input, 3072, d->hidden, width, w, host_invalid);
+    if (status)
+        return status;
+    if (ifn_checked_dense_square(d->hidden, width, 16, h->stream)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    return ifn_nano_device_scaled(h, &b->w2, d->hidden, width, d->shared, 3072, w, host_invalid);
+}

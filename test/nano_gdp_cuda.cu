@@ -5,7 +5,8 @@
 #include "engine/device_cuda.h"
 extern "C" {
 #include "cpu/nemochonk/mixer.h"
-#include "cpu/nemochonk/residual.h"
+#include "cpu/nemochonk/block.h"
+#include "engine/nemochonk/scaled_step.h"
 #include "engine/nemochonk/residual_step.h"
 #include "engine/nemochonk/history.h"
 #include "engine/nemochonk/gdp_step.h"
@@ -24,6 +25,8 @@ struct ifn_gdp_buffers {
     ifn_nano_residual_scratch scratch;
     ifn_nano_device_rows embedding, mixed;
     float feed[3072];
+    ifn_nano_dense_scratch dense;
+    ifn_nano_device_rows final_rows;
 };
 
 static bool ifn_decode(const uint8_t *data, float *out, size_t count) {
@@ -157,7 +160,9 @@ static int ifn_match(const char *label, unsigned t, const float *actual, const f
 /* Reuse the already uploaded layer-zero weights after the basis controls. */
 static int ifn_connected(const ifn_nano_text &text, ifn_nano_device_history &h, ifn_gdp_buffers *d,
                          ifn_gdp_buffers &host, ifn_nano_gdp_matrices *m, ifn_nano_workspace &ref,
-                         ifn_nano_history *lanes) {
+                         ifn_nano_history *lanes, ifn_nano_scaled_scratch *scaled,
+                         unsigned *invalid) {
+    auto f = std::make_unique<ifn_nano_feed>();
     auto &b = h.memory;
     auto &block = text.blocks[0];
     const uint32_t ids[] = {1, 42};
@@ -166,14 +171,16 @@ static int ifn_connected(const ifn_nano_text &text, ifn_nano_device_history &h, 
         return 1;
     std::memset(lanes, 0, 2 * sizeof *lanes);
     for (unsigned t = 0; t < 2; ++t) {
-        ifn_nano_streams embedding, mixed;
+        ifn_nano_streams embedding, mixed, final_rows;
         float input[3072], feed[3072];
         if (ifn_nano_embed(&text, ids[t], &embedding) ||
             ifn_nano_read(&block.attention, &embedding, input) ||
             ifn_nano_mixer(&block.gdp, ifn_cpu_bf16_dot, input, lanes + t, lanes + 1 - t, &ref,
                            false) ||
             ifn_nano_write(&block.attention, &embedding, ref.output, nullptr, &mixed) ||
-            ifn_nano_read(&block.feed, &mixed, feed))
+            ifn_nano_read(&block.feed, &mixed, feed) ||
+            ifn_nano_finish(text.owner, &block, &embedding, ref.output, f.get(), &final_rows,
+                            false))
             return 1;
         if (ifn_nano_device_embed(&h, &text, ids[t], &d->scratch, &d->embedding) ||
             ifn_nano_device_read(&h, &block.attention, &d->scratch, &d->embedding, d->input) ||
@@ -181,6 +188,9 @@ static int ifn_connected(const ifn_nano_text &text, ifn_nano_device_history &h, 
             ifn_nano_device_write(&h, &block.attention, &d->scratch, &d->embedding, d->output,
                                   nullptr, &d->mixed) ||
             ifn_nano_device_read(&h, &block.feed, &d->scratch, &d->mixed, d->feed) ||
+            ifn_nano_device_dense(&h, &block, d->feed, &d->dense, scaled, invalid) ||
+            ifn_nano_device_write(&h, &block.feed, &d->scratch, &d->mixed, d->dense.shared, nullptr,
+                                  &d->final_rows) ||
             b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, h.stream) ||
             b.sync(b.context, h.stream))
             return 1;
@@ -195,6 +205,10 @@ static int ifn_connected(const ifn_nano_text &text, ifn_nano_device_history &h, 
         for (size_t j = 0; j < 3; j++)
             failed |= ifn_match("mixed", t, host.mixed.data + 3072 * j, mixed.x[j], 3072);
         failed |= ifn_match("feed", t, host.feed, feed, 3072);
+        failed |= ifn_match("activation", t, host.dense.hidden, f->hidden, 12288);
+        failed |= ifn_match("dense", t, host.dense.shared, f->shared, 3072);
+        for (size_t j = 0; j < 3; j++)
+            failed |= ifn_match("final", t, host.final_rows.data + 3072 * j, final_rows.x[j], 3072);
         if (failed || ifn_nano_history_finish(&h, nullptr, nullptr))
             return 1;
     }
@@ -211,21 +225,26 @@ int main(int argc, char **argv) {
     ifn_nano_text text = {};
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
-    void *stream = nullptr, *storage = nullptr, *matrices = nullptr;
+    void *stream = nullptr, *storage = nullptr, *matrices = nullptr, *scaled = nullptr;
+    unsigned invalid = 0;
     ifn_nano_device_history history = {};
     int failed =
         ifn_nano_open(argv[1], 6, nullptr, &owner) || ifn_nano_bind_text(&owner, &text) ||
         b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream) ||
         b.allocate(b.context, &storage, sizeof *host) ||
         b.allocate(b.context, &matrices, sizeof(ifn_nano_gdp_matrices)) ||
+        b.allocate(b.context, &scaled, sizeof(ifn_nano_scaled_scratch)) ||
         ifn_nano_history_prepare(&history, 5, 64u << 20, &b, stream, ifn_cuda_memset_async) ||
         ifn_replay(text.blocks[0].gdp, b, stream, static_cast<ifn_gdp_buffers *>(storage), *host,
                    lanes.get(), *work, history, static_cast<ifn_nano_gdp_matrices *>(matrices)) ||
         ifn_connected(text, history, static_cast<ifn_gdp_buffers *>(storage), *host,
-                      static_cast<ifn_nano_gdp_matrices *>(matrices), *work, lanes.get());
+                      static_cast<ifn_nano_gdp_matrices *>(matrices), *work, lanes.get(),
+                      static_cast<ifn_nano_scaled_scratch *>(scaled), &invalid);
     if (ifn_nano_history_close(&history))
         return 1;
     if (stream && b.sync(b.context, stream))
+        failed = 1;
+    if (scaled && b.release(b.context, scaled))
         failed = 1;
     if (matrices && b.release(b.context, matrices))
         failed = 1;

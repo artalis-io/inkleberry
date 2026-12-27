@@ -325,6 +325,8 @@
     "src/engine/ordered/scaled.h",
     "cuda/ordered_scaled.cuh",
     "src/cuda/checked_scaled.cu",
+    "src/engine/nemochonk/scaled_step.h",
+    "src/engine/nemochonk/scaled_step.c",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
     "test/adaptive_graph.cu",
