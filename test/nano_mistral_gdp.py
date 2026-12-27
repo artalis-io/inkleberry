@@ -72,7 +72,7 @@ def gate_steps(native, gate, gain):
     return variants
 
 
-def compare(read, ref, path, split=False):
+def compare(read, ref, path, split=False, rsqrt=False):
     blocks, digest = capture(path)
     print('trace', digest, flush=True)
     offsets = torch.tensor([0, 3], device='cuda', dtype=torch.int32)
@@ -133,7 +133,7 @@ def compare(read, ref, path, split=False):
                     raise ValueError('query intervention changed state')
                 native = ordered_read(row)
                 variants = gate_steps(native, gate, weight('o_norm.weight'))
-                np.testing.assert_array_equal(variants[0], row['gated'])
+                np.testing.assert_array_equal(variants[int(rsqrt)], row['gated'])
                 same_state = query[0, -1].reshape(-1)
                 stages = [row['gated'], normalize(gpu(native)), normalize(same_state), result]
                 steps = [variants[i] for i in (0, 4, 6, 7)]+[stages[1]]
@@ -172,13 +172,18 @@ if __name__ == '__main__':
     parser.add_argument('traces', nargs='+', type=Path)
     parser.add_argument('--split-ordered', action='store_true',
                         help='isolate gate, query and state on ordinary FP32 traces')
+    parser.add_argument('--split-rsqrt', action='store_true',
+                        help='require device rsqrt in the native gated read reconstruction')
     args = parser.parse_args()
+    if args.split_ordered and args.split_rsqrt:
+        parser.error('choose one native gate policy')
     gpu_id = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not gpu_id.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != gpu_id:
         parser.error('launch through tools/run_cuda_smoke.py')
     with torch.inference_mode():
         ref = reference(args.source)
         read = reader(args.checkpoint)
-        failed = [x for path in args.traces for x in compare(read, ref, path, args.split_ordered)]
+        failed = [x for path in args.traces for x in compare(
+            read, ref, path, args.split_ordered or args.split_rsqrt, args.split_rsqrt)]
         if len(failed) != 160*len(args.traces) or any(failed):
             raise SystemExit('Mistral fallback GDP differential failed')
