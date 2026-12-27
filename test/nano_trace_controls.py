@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from nano_connected import norm, pairwise_norm
+from nano_gate_intervention import first_gate
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import evolve, nearest
 from nano_profile_delta import route
@@ -21,6 +22,23 @@ from nano_trace_summary import summarize
 
 
 class CaptureControls(unittest.TestCase):
+    def test_single_gate(self):
+        key = (0, 38)
+        original = {key: {'state': np.zeros(2), 'gated': np.zeros(2)}}
+        variant = {key: {'state': np.zeros(2), 'gated': np.zeros(2)}}
+        with self.assertRaisesRegex(ValueError, 'identical'):
+            first_gate(original, variant)
+        variant[key]['gated'][1] = -0.5
+        location, index, before, replacement = first_gate(original, variant)
+        self.assertEqual((location, index, before[index], replacement), (key, 1, 0., -0.5))
+        variant[key]['state'][0] = 1
+        with self.assertRaisesRegex(ValueError, 'single gated'):
+            first_gate(original, variant)
+        variant[key]['state'][0] = 0
+        variant[key]['gated'][0] = 1
+        with self.assertRaisesRegex(ValueError, 'single gated'):
+            first_gate(original, variant)
+
     def test_expert_aggregation_boundary(self):
         # A one-ulp weight perturbation crosses a BF16 midpoint.
         rows = np.zeros((10, 768), dtype=np.float32)
