@@ -12,7 +12,8 @@ static void *ifn_chat_allocate(void *context, size_t size) {
     if (++h->calls == h->fail)
         return NULL;
     void *p = malloc(size);
-    h->live += p != NULL;
+    if (p)
+        h->live++;
     return p;
 }
 
@@ -99,8 +100,6 @@ static int ifn_chat_checks(const ifn_nano_vocab *v, ifn_nano_session *s, ifn_cha
     cfg.max_event_bytes = 4;
     cfg.max_output_tokens = 8;
     ifn_infer_request *r = NULL;
-    if (!v)
-        return ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r;
     cfg.temperature = 1;
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
         return 1;
@@ -109,6 +108,18 @@ static int ifn_chat_checks(const ifn_nano_vocab *v, ifn_nano_session *s, ifn_cha
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
         return 1;
     chat.input.messages.stride++;
+    message.role = IFN_ROLE_DEVELOPER;
+    if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    message.role = IFN_ROLE_USER;
+    message.hdr.struct_size++;
+    if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+        return 1;
+    message.hdr.struct_size--;
+    if (!v)
+        return ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r ||
+               heap->live || s->base.children;
+
     cfg.max_output_tokens++;
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INFER_CONTEXT_LIMIT || r)
         return 1;
@@ -142,6 +153,11 @@ static int ifn_chat_checks(const ifn_nano_vocab *v, ifn_nano_session *s, ifn_cha
                       IFN_FINISH_CANCELLED_V1, "A", 0) ||
         ifn_chat_test(s, &chat, &cfg, plain, 3, UINT32_MAX, IFN_INVALID_ARGUMENT,
                       IFN_FINISH_ERROR_V1, "A", 0);
+    cfg.max_output_tokens = 2;
+    failed |=
+        ifn_chat_test(s, &chat, &cfg, answer, 2, 0, IFN_OK, IFN_FINISH_OUTPUT_LIMIT_V1, "", 0);
+    failed |=
+        ifn_chat_test(s, &chat, &cfg, plain, 2, 0, IFN_OK, IFN_FINISH_OUTPUT_LIMIT_V1, "AB", 0);
     memset(&message, 0, sizeof message);
     ifn_chat_probe p = {plain, 3, 0, 0, {0}, 0};
     failed |=

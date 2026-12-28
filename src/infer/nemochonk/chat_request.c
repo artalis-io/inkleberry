@@ -78,6 +78,8 @@ static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, const ifn_nano_chat
     ifn_status rc = IFN_OK;
     for (size_t i = 0; !rc && i < a.count; i++)
         rc = ifn_nano_message(a, i, messages + i);
+    if (!rc && !chat->vocab)
+        rc = IFN_INVALID_ARGUMENT;
     size_t capacity = 0;
     if (!rc)
         rc = ifn_infer_request_reserve_tokens(r, &capacity);
@@ -101,8 +103,8 @@ static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_in
                                         const ifn_infer_request_config_v1 *cfg,
                                         ifn_infer_input_limits limits) {
     const ifn_nano_chat_input *chat = (const ifn_nano_chat_input *)in;
-    if (!chat || !chat->vocab || in->hdr.struct_size != sizeof *in || in->hdr.flags ||
-        in->reserved || in->text.data || in->text.bytes || in->tokens || in->token_count)
+    if (!chat || in->hdr.struct_size != sizeof *in || in->hdr.flags || in->reserved ||
+        in->text.data || in->text.bytes || in->tokens || in->token_count)
         return IFN_INVALID_ARGUMENT;
     ifn_status rc = ifn_infer_input(cfg, sizeof *cfg);
     if (!rc)
