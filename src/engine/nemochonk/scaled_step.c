@@ -24,11 +24,11 @@ ifn_status ifn_nano_prepare_curve(const ifn_device_backend *b, void *stream,
     return IFN_OK;
 }
 
-ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_scaled *m,
-                                  const float *x, size_t cols, float *y, size_t rows,
-                                  ifn_nano_scaled_scratch *w, unsigned *host_invalid) {
+static ifn_status ifn_nano_pack_scaled(ifn_nano_device_history *h, const ifn_nano_scaled *m,
+                                       size_t cols, size_t rows, ifn_nano_scaled_scratch *w,
+                                       uint8_t *packed, uint8_t *scales, unsigned *host_invalid) {
     if (!h || !h->ready || !h->memory.copy || !h->memory.sync || !m || !m->weight || !m->scale ||
-        !x || !y || !w || !host_invalid || !cols || cols > 12288 || cols % 32 || !rows ||
+        !packed || !scales || !w || !host_invalid || !cols || cols > 12288 || cols % 32 || !rows ||
         m->cols != cols || m->rows != rows || rows > sizeof w->packed / cols)
         return IFN_INVALID_ARGUMENT;
     const ifn_device_backend *b = &h->memory;
@@ -36,8 +36,8 @@ ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_sca
     size_t count = rows * cols, groups = count / 32;
     if (b->copy(b->context, w->source, m->weight, count * sizeof(uint16_t), IFN_COPY_H2D, s) ||
         b->copy(b->context, w->divisors, m->scale, groups * sizeof(float), IFN_COPY_H2D, s) ||
-        ifn_checked_pack_mxfp8(w->source, count, w->divisors, groups, w->packed, w->scales,
-                               &w->invalid, s) ||
+        ifn_checked_pack_mxfp8(w->source, count, w->divisors, groups, packed, scales, &w->invalid,
+                               s) ||
         b->copy(b->context, host_invalid, &w->invalid, sizeof *host_invalid, IFN_COPY_D2H, s) ||
         b->sync(b->context, s)) {
         h->ready = false;
@@ -45,8 +45,17 @@ ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_sca
     }
     if (*host_invalid)
         return IFN_FORMAT;
+    return IFN_OK;
+}
+
+static ifn_status ifn_nano_project_scaled(ifn_nano_device_history *h, const uint8_t *packed,
+                                          const uint8_t *scales, const float *x, size_t cols,
+                                          float *y, size_t rows, ifn_nano_scaled_scratch *w) {
+    const ifn_device_backend *b = &h->memory;
+    void *s = h->stream;
+    size_t count = rows * cols, groups = count / 32;
     if (b->copy(b->context, w->input, x, cols * sizeof(float), IFN_COPY_D2D, s) ||
-        ifn_checked_mxfp8_project(w->packed, count, w->scales, groups, w->input, cols,
+        ifn_checked_mxfp8_project(packed, count, scales, groups, w->input, cols,
                                   w->activation_scales, y, rows, s)) {
         h->ready = false;
         return IFN_GPU_ERROR;
@@ -54,6 +63,79 @@ ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_sca
     return IFN_OK;
 }
 
+ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_scaled *m,
+                                  const float *x, size_t cols, float *y, size_t rows,
+                                  ifn_nano_scaled_scratch *w, unsigned *host_invalid) {
+    if (!x || !y || !w)
+        return IFN_INVALID_ARGUMENT;
+    ifn_status status =
+        ifn_nano_pack_scaled(h, m, cols, rows, w, w->packed, w->scales, host_invalid);
+    if (status)
+        return status;
+    return ifn_nano_project_scaled(h, w->packed, w->scales, x, cols, y, rows, w);
+}
+
+static ifn_status ifn_nano_activate_feed(ifn_nano_device_history *h, ifn_nano_dense_scratch *d,
+                                         unsigned width, ifn_nano_scaled_scratch *w) {
+    if (ifn_checked_curve_square(d->hidden, width, w->curve, sizeof w->curve / sizeof(float),
+                                 h->stream)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    return IFN_OK;
+}
+
+#ifdef IFN_NANO_RESIDENT_FEED
+ifn_status ifn_nano_prepare_feed(ifn_nano_device_history *h, const ifn_nano_text *text,
+                                 ifn_nano_scaled_scratch *w, uint8_t *dst, size_t bytes,
+                                 ifn_nano_feed_bank *bank, unsigned *invalid) {
+    if (!text || !dst || bytes != IFN_NANO_FEED_BYTES || !bank)
+        return IFN_INVALID_ARGUMENT;
+    *bank = (ifn_nano_feed_bank){0};
+    for (size_t i = 0; i < sizeof text->blocks / sizeof *text->blocks; ++i) {
+        const ifn_nano_block *b = &text->blocks[i];
+        if (!b->ffn)
+            continue;
+        if ((b->ffn != '-' && b->ffn != 'E') ||
+            b->layer >= sizeof bank->pair / sizeof *bank->pair || bank->pair[b->layer])
+            return IFN_FORMAT;
+        size_t width = b->ffn == '-' ? 12288 : 4096;
+        size_t count = width * 3072, stride = count + count / 32;
+        if (bytes < 2 * stride)
+            return IFN_LIMIT;
+        ifn_status status =
+            ifn_nano_pack_scaled(h, &b->w1, 3072, width, w, dst, dst + count, invalid);
+        if (!status)
+            status = ifn_nano_pack_scaled(h, &b->w2, width, 3072, w, dst + stride,
+                                          dst + stride + count, invalid);
+        if (status)
+            return status;
+        bank->pair[b->layer] = dst;
+        dst += 2 * stride;
+        bytes -= 2 * stride;
+    }
+    return bytes ? IFN_FORMAT : IFN_OK;
+}
+
+ifn_status ifn_nano_device_feed_pair(ifn_nano_device_history *h, const ifn_nano_block *b,
+                                     const float *input, ifn_nano_dense_scratch *d,
+                                     ifn_nano_scaled_scratch *w, const ifn_nano_feed_bank *bank) {
+    if (!h || !h->ready || !b || !input || !d || !w || !bank || !h->memory.copy ||
+        (b->ffn != '-' && b->ffn != 'E') || b->layer >= sizeof bank->pair / sizeof *bank->pair ||
+        !bank->pair[b->layer])
+        return IFN_INVALID_ARGUMENT;
+    unsigned width = b->ffn == '-' ? 12288 : 4096;
+    size_t count = width * 3072;
+    const uint8_t *up = bank->pair[b->layer], *down = up + count + count / 32;
+    ifn_status status =
+        ifn_nano_project_scaled(h, up, up + count, input, 3072, d->hidden, width, w);
+    if (!status)
+        status = ifn_nano_activate_feed(h, d, width, w);
+    if (status)
+        return status;
+    return ifn_nano_project_scaled(h, down, down + count, d->hidden, width, d->shared, 3072, w);
+}
+#else
 ifn_status ifn_nano_device_dense(ifn_nano_device_history *h, const ifn_nano_block *b,
                                  const float *input, ifn_nano_dense_scratch *d,
                                  ifn_nano_scaled_scratch *w, unsigned *host_invalid) {
@@ -62,12 +144,10 @@ ifn_status ifn_nano_device_dense(ifn_nano_device_history *h, const ifn_nano_bloc
     unsigned width = b->ffn == '-' ? 12288 : 4096;
     ifn_status status =
         ifn_nano_device_scaled(h, &b->w1, input, 3072, d->hidden, width, w, host_invalid);
+    if (!status)
+        status = ifn_nano_activate_feed(h, d, width, w);
     if (status)
         return status;
-    if (ifn_checked_curve_square(d->hidden, width, w->curve, sizeof w->curve / sizeof(float),
-                                 h->stream)) {
-        h->ready = false;
-        return IFN_GPU_ERROR;
-    }
     return ifn_nano_device_scaled(h, &b->w2, d->hidden, width, d->shared, 3072, w, host_invalid);
 }
+#endif

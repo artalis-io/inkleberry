@@ -62,6 +62,13 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     if (slot != IFN_NANO_GDP_SLOTS)
         return IFN_FORMAT;
 #endif
+#ifdef IFN_NANO_RESIDENT_FEED
+    uint8_t *feed = (uint8_t *)(ifn_nano_gdp_bank(lane->work) + IFN_NANO_GDP_SLOTS);
+    status = ifn_nano_prepare_feed(&lane->history, text, &lane->work->scaled, feed,
+                                   IFN_NANO_FEED_BYTES, &lane->status.feed, &lane->status.invalid);
+    if (status)
+        return status;
+#endif
     status = ifn_nano_prepare_curve(b, stream, &lane->work->scaled);
     if (!status)
         lane->text = text;

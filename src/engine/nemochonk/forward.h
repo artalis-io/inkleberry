@@ -47,7 +47,13 @@ static inline ifn_nano_gdp_matrices *ifn_nano_gdp_bank(ifn_nano_device_work *wor
 
 static inline size_t ifn_nano_work_bytes(void) {
 #ifdef IFN_NANO_RESIDENT_GDP
-    return sizeof(ifn_nano_device_work) + IFN_NANO_GDP_SLOTS * sizeof(ifn_nano_gdp_matrices);
+    size_t bytes =
+        sizeof(ifn_nano_device_work) + IFN_NANO_GDP_SLOTS * sizeof(ifn_nano_gdp_matrices);
+#ifdef IFN_NANO_RESIDENT_FEED
+    _Static_assert(SIZE_MAX > UINT32_MAX, "resident feed bank requires 64-bit addressing");
+    bytes += IFN_NANO_FEED_BYTES;
+#endif
+    return bytes;
 #else
     return sizeof(ifn_nano_device_work);
 #endif
@@ -55,6 +61,9 @@ static inline size_t ifn_nano_work_bytes(void) {
 
 /* Host-side status destinations must outlive completion on the stream. */
 typedef struct {
+#ifdef IFN_NANO_RESIDENT_FEED
+    ifn_nano_feed_bank feed;
+#endif
     ifn_nano_attention_status attention;
     ifn_route_work route;
     unsigned invalid;

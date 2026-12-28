@@ -65,7 +65,11 @@ static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nan
     if (!status)
         status = ifn_nano_device_read(h, &b->feed, &d->residual, &d->mixed, d->feed);
     if (!status)
+#ifdef IFN_NANO_RESIDENT_FEED
+        status = ifn_nano_device_feed_pair(h, b, d->feed, &d->dense, &d->scaled, &host->feed);
+#else
         status = ifn_nano_device_dense(h, b, d->feed, &d->dense, &d->scaled, &host->invalid);
+#endif
     if (!status)
         status = ifn_nano_device_write(h, &b->feed, &d->residual, &d->mixed, d->dense.shared,
                                        moe ? d->routed : NULL, &d->rows);

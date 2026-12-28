@@ -32,7 +32,23 @@ typedef struct {
 ifn_status ifn_nano_prepare_curve(const ifn_device_backend *, void *stream,
                                   ifn_nano_scaled_scratch *);
 
+#ifdef IFN_NANO_RESIDENT_FEED
+/* Device offsets are assigned from validated W1/W2 sizes in block order. */
+#define IFN_NANO_FEED_BYTES ((size_t)2 * (4 * 3 + 28) * 4096 * 3072 / 32 * 33)
+
+typedef struct {
+    const uint8_t *pair[72];
+} ifn_nano_feed_bank;
+
+ifn_status ifn_nano_prepare_feed(ifn_nano_device_history *, const ifn_nano_text *,
+                                 ifn_nano_scaled_scratch *, uint8_t *, size_t, ifn_nano_feed_bank *,
+                                 unsigned *);
+ifn_status ifn_nano_device_feed_pair(ifn_nano_device_history *, const ifn_nano_block *,
+                                     const float *, ifn_nano_dense_scratch *,
+                                     ifn_nano_scaled_scratch *, const ifn_nano_feed_bank *);
+#else
 ifn_status ifn_nano_device_dense(ifn_nano_device_history *, const ifn_nano_block *,
                                  const float *input, ifn_nano_dense_scratch *,
                                  ifn_nano_scaled_scratch *, unsigned *host_invalid);
+#endif
 #endif
