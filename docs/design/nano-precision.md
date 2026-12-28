@@ -276,6 +276,69 @@ model composition was needed to reproduce the flip. A shared error
 in both paths remains possible. This evidence cannot select a production
 arithmetic profile or justify relaxation of a gate.
 
+### Crossing the original expert sets
+
+At 5683876 the core-1 CPU replay checks both original capture hashes
+and runs all five teacher-forced positions. The recipient computes its
+own logits, normalization, expert outputs and subsequent state. Only
+the selected expert identities are imported from the other capture.
+Use each of the 140 donor sets, including the 98 unchanged sets. This
+prevents an earlier intervention from changing a later selection.
+Either rerank the ten within each set by the current biased FP32 scores
+or also import their order. A fixed donor schedule is a diagnostic
+change to model semantics. It is never available to inference.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 -B test/nano_route_intervention.py "$ROOT" "$ORDERED" "$WIDE" free.bin --recipient ordered >free.log
+python3 -B test/nano_route_intervention.py "$ROOT" "$ORDERED" "$WIDE" ranked.bin --recipient ordered --swap membership >ranked.log
+python3 -B test/nano_route_intervention.py "$ROOT" "$ORDERED" "$WIDE" fixed.bin --recipient ordered --swap order >fixed.log
+python3 -B test/nano_profile_delta.py "$ORDERED" ranked.bin >ranked.json
+python3 -B test/nano_profile_delta.py "$ORDERED" fixed.bin >fixed.json
+python3 -B test/nano_route_rounding.py ranked.bin fixed.bin --orders
+```
+
+Repeat with recipient `wide`, fresh outputs and `"$WIDE"` first in the
+two paired comparisons. The intervention commands intentionally retain
+the comparator's failing exit on changes. Use `nano_trace_summary.py`
+with `--five` to verify complete logs. The free ordered replay matched
+all 46001210 checks and reproduced the original hash. Free wide replay
+failed one exact FP32 state check at position 3, sublayer 41, index
+127037. All five vocabulary vectors and all selections matched its
+original GPU capture.
+
+| Recipient | Donor | Slots changed, reranked / fixed | Fifth ID | Margin | KL from recipient | KL from donor |
+|---|---|---:|---:|---:|---:|---:|
+| Ordered | Wide | 297 / 295 | 33852 | .165168 | .013418 | .005711 |
+| Wide | Ordered | 282 / 295 | 33852 | .111903 | .010880 | .004108 |
+
+In both directions the donor changed precisely 42 memberships with
+47 substitutions. Reranking changed 201 slots relative to wide donor
+order and 181 relative to ordered donor order. The order comparison at
+50e6925 found identical residual streams and logits within each pair
+despite these permutations. All KL values are in nats with the named
+baseline as the first argument. The full wide membership schedule
+suffices to change the ordered winner. Restoring ordered membership
+on wide does not restore 3980. The differences outside expert selection
+also matter. This comparison cannot determine an official winner.
+
+At bb4999b repeat each recipient with `--swap first` and a fresh output.
+Locate the first unequal membership, require identical pre-intervention
+gate logits to the recipient and change only that group. Return to free
+selection immediately. Both captures first differ at position 0,
+sublayer 50, slot 9. Ordered replaces 194 with 130. Wide does the reverse.
+Every other changed selection follows from the decoder's own outputs.
+
+| Recipient | Changed sets including intervention | Changed slots | Fifth ID | Margin | KL from recipient |
+|---|---:|---:|---:|---:|---:|
+| Ordered | 5 | 33 | 3980 | .082343 | .002072 |
+| Wide | 4 | 42 | 33852 | .140728 | .002127 |
+
+Both retain all five original winners. The earlier [single GDP gate
+change](#propagating-only-one-changed-value) also exchanges 194 for
+130 at that site but flips the fifth prediction. Forcing the first
+substitution in isolation does not reproduce that effect.
+
 ## Capturing the official path
 
 A reference capture is unnecessary to reproduce the flip. To determine
@@ -2550,6 +2613,167 @@ Changing weights alone cannot guarantee an improved sum.
 All 24 trace controls passed on Linux and macOS, including a product
 lost before cancellation and an addition lost just above a BF16
 midpoint. No inference arithmetic or tolerance changed.
+
+### Propagating one expert sum
+
+At 84820af and 4e057a2 the CPU intervention locates the first disputed
+sum on the carry trajectory. Require the exact-product and rounded-product
+results with exact addition to agree with the decimal reference for both
+sets of weights. Require only the revised weights to agree after serial
+addition. Keep the **original** weights, replacing just this one sum with
+the rounded-product result using exact addition. The rest of the CPU
+decoder runs from its own outputs. The comparison against the unchanged
+carry capture must still report discrepancies.
+
+For the native counterfactual, build the private image at 4e057a2.
+This adds a test observer to the carry lane. At position 0, sublayer 7,
+require the original value −156/16384 at channel 214 and substitute
+−155/16384. Recompute the RMS, up-projection and residual write with
+the existing checked operators on the session stream, preserving the
+mixed rows and shared branch. Require exactly one replacement on each
+pass, including after reset. The fixture shares BOS with the longer
+conversation. No trained parameters, kernel code or serving behavior
+change. The intervention cannot be used as an inference profile.
+
+Run with private output paths under the exclusive idle GPU reservation
+and UUID guard. Repeat in a fresh directory with `--turns` in place of
+`--five` on the native commands and append `--turns` to the paired report.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 \
+    .build/nano-carry-lane .build/nano-sum-intervention
+export INKLEBERRY_TEST_TIMEOUT_SECONDS=1800
+for image in carry-lane sum-intervention; do
+    python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+        ".build/nano-$image" "$ROOT" "$image.bin" --five || exit 1
+done
+OPENBLAS_NUM_THREADS=1 python3 -B test/nano_profile_delta.py \
+    carry-lane.bin sum-intervention.bin --root "$ROOT" >paired.json
+```
+
+On core-1 SM120a, CUDA 13.5, the control captures matched the earlier
+carry traces byte for byte. Both images passed cancellation, retry,
+capacity, reset and readout checks. Both reservations ended with no
+compute processes and unchanged service state. SHA-256 of the intervened
+captures follows.
+
+| Input | SHA-256 |
+|---|---|
+| Five | `5ab3d31d45674c2efcbf007cf5ae123d08dc143936e26e2564d392c5fc3b3e4d` |
+| Conversation | `08d98fd3647ea78406ff91cbe5b1ff9ee981c77c0a7cbd0dc7f4100cad8c957f` |
+
+Both traces first differ by exactly one BF16 step at the selected sum.
+One normalized value, 82 up-projection entries and 31 residual entries
+change in that block. Expert order first changes at sublayer 14.
+Membership first changes at sublayer 30, still at BOS. Expert 177 replaces
+65. The cutoff gaps before and after are .00021608174 and .00006835163.
+The paired report recomputed gate projections, rankings and weights for
+each route. All changed sets had positive margins on both sides.
+
+| Teacher-forced input | Changed expert slots | Changed sets | Substitutions | Sparse slots changed | Greedy matches | Top-ten overlap | Mean KL | Peak KL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Five | 344 | 36 | 43 | 4 | 4/5 | 47/50 | .017465 | .043046 |
+| Conversation | 1319 | 175 | 194 | 495 | 26/26 | 239/260 | .030648 | .503746 |
+
+KL is from the unmodified carry image to the intervention. All attention
+prefixes are short enough to include every position. Sparse slot changes
+describe order only. On the conversation the peak KL occurs at position
+3 but the winner stays 1073. On the five-token fixture the last winner
+changes from 33852 to 3704. The margin falls from .169558 to .076978 and
+KL is .00982648. The ten IDs agree as a set.
+
+| Rank | Carry ID | Logit | Changed ID | Logit |
+|---:|---:|---:|---:|---:|
+| 1 | 33852 | 8.126234 | 3704 | 8.036261 |
+| 2 | 3704 | 7.956676 | 2104 | 7.959283 |
+| 3 | 1049 | 7.887869 | 1096 | 7.952807 |
+| 4 | 3980 | 7.878167 | 3980 | 7.929393 |
+| 5 | 2104 | 7.862627 | 33852 | 7.899467 |
+| 6 | 1097 | 7.828109 | 1049 | 7.852137 |
+| 7 | 1096 | 7.749255 | 1097 | 7.846556 |
+| 8 | 1110 | 7.723443 | 1050 | 7.591551 |
+| 9 | 1050 | 7.603014 | 1110 | 7.545518 |
+| 10 | 1266 | 7.525293 | 1266 | 7.530734 |
+
+This is a sufficient perturbation to change the decision on the carry
+trajectory. It does not explain the entire ordered versus wide difference
+or establish which ID the official packed worker produces.
+
+### Independent sum replay and fixed routes
+
+Use the CPU driver on the original carry trace. To replay the
+conversation omit `--five` from the first two commands and replace it
+with `--turns` on the summary. Use distinct private output files.
+The driver keeps the existing exact comparator active. A changed
+trajectory fails comparison by design. Check complete extents and
+the miss breakdown in each log before comparing the two independent
+outputs with the corresponding GPU captures.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 -B test/nano_sum_intervention.py "$ROOT" carry-lane.bin original.bin --five >original.log
+python3 -B test/nano_sum_intervention.py "$ROOT" carry-lane.bin changed.bin --five --intervene >changed.log
+python3 -B test/nano_trace_summary.py changed.log --five
+python3 -B test/nano_compare_device.py "$ROOT/params.json" changed.bin sum-intervention.bin --five
+```
+
+On core-1 the unmodified five-token replay reproduced the two known
+state misses. The intervention changed 38659006 comparisons against
+the unmodified capture. The CPU and GPU intervention traces matched
+byte for byte, including all 1310720 logits. All 46001210 comparisons
+between those two passed.
+
+On the 26-position conversation the strict free-running CPU replays
+against their respective GPU trajectories differed only in exported
+FP32 GDP state. The original had 27 exact misses, first at position 1,
+sublayer 43, index 71195, maximum error 4.656613e-10. The intervened
+trajectory had 24, first at position 6, sublayer 34, index 7865,
+maximum 1.862645e-9. Both passed all 239208476 checks under the
+existing device comparison limits (2e-6 for state). Every logit, route,
+weight and sparse choice matched exactly, with zero CPU to GPU KL.
+Comparing the intervened CPU replay to the **unchanged** GPU baseline
+instead failed 200168078 checks. These are distinct from the earlier
+carry and weight observations.
+
+At ed7a1e9 keep the same one-value change and force all 140 groups
+to use the original carry membership. Recompute the weights on the new
+trajectory. Either rerank the original IDs using current biased FP32
+scores with lower ID breaking ties, or also hold the selection order.
+No reference weights or expert outputs feed the decoder.
+
+```sh
+for mode in membership order; do
+    python3 -B test/nano_sum_intervention.py "$ROOT" carry-lane.bin "$mode.bin" \
+        --five --intervene --fix "$mode" >"$mode.log"
+    python3 -B test/nano_profile_delta.py carry-lane.bin "$mode.bin" >"$mode.json"
+done
+python3 -B test/nano_route_rounding.py membership.bin order.bin --orders --sum-base carry-lane.bin
+```
+
+| CPU intervention | Substitutions | Changed slots | Fifth ID | Margin | KL from carry |
+|---|---:|---:|---:|---:|---:|
+| Unrestricted | 43 | 344 | 3704 | .076978 | .00982648 |
+| Fixed membership | 0 | 263 | 33852 | .066132 | .00528426 |
+| Fixed membership and order | 0 | 0 | 3704 | .055448 | .00461844 |
+
+Thus changing expert membership is unnecessary for this particular
+flip. The two fixed-set controls first differ in order at position 0,
+sublayer 14. Through the first residual difference, align individual
+outputs by expert ID and require identical gates, selected sets and
+expert values. Cross normalization order and addition order separately.
+The original checker rejected the deliberate change at channel 214.
+At 50e6925 the explicit `--sum-base` mode derives and requires that
+change, verifies the original sum independently and rejects a missing
+or additional change there. Both crossed endpoints must reproduce.
+
+* At position 1, sublayer 25, channel 492, changing normalization order
+  alone moves the sum from 1.30534172e-5 to 1.31130219e-5. The residual
+  stays identical.
+* At position 3, sublayer 48, channel 747, changing addition order alone
+  moves the sum from .00233459473 to .00234985352. One normalized entry,
+  19 up-projection entries and four residual values differ, starting at
+  residual index 1268. Both normalization orders give the same result
+  for each addition order. End the fixed-input comparison here.
 
 ### Five-position weight control
 
