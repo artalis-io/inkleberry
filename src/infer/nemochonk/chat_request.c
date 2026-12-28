@@ -180,3 +180,24 @@ ifn_status IFN_INFER_CALL ifn_nano_chat_create(ifn_infer_session *s, const ifn_i
                                    (ifn_infer_input_limits){SIZE_MAX, 262144},
                                    sizeof(ifn_nano_chat_request), ifn_nano_prepare_chat);
 }
+
+ifn_status IFN_INFER_CALL ifn_nano_provider_request(ifn_infer_session *s,
+                                                    const ifn_infer_input_v1 *in,
+                                                    const ifn_infer_request_config_v1 *cfg,
+                                                    ifn_infer_request **out,
+                                                    ifn_infer_error_v1 *error) {
+    ifn_status rc = ifn_infer_input(in, sizeof *in);
+    if (rc) {
+        if (out)
+            *out = NULL;
+        return ifn_infer_error(error, rc, IFN_STAGE_VALIDATE, "invalid Nano request input");
+    }
+    if (in->kind == IFN_INPUT_TOKENS)
+        return ifn_nano_request_create(s, in, cfg, out, error);
+    if (in->kind == IFN_INPUT_CHAT)
+        return ifn_nano_chat_create(s, in, cfg, out, error);
+    if (out)
+        *out = NULL;
+    return ifn_infer_error(error, IFN_UNSUPPORTED, IFN_STAGE_VALIDATE,
+                           "unsupported Nano input kind");
+}

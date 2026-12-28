@@ -86,7 +86,7 @@ static int ifn_chat_extension_checks(ifn_infer_session *s, ifn_infer_input_v1 *c
                                      ifn_infer_request_config_v1 cfg,
                                      ifn_nano_chat_options_v1 options) {
     ifn_infer_api_v1 api = {0};
-    api.request_create = ifn_nano_chat_create;
+    api.request_create = ifn_nano_provider_request;
     ifn_infer_extension_v1 ext[2];
     memcpy(ext, cfg.extensions.data, sizeof ext[0]);
     ext[0].payload = &options;
@@ -249,6 +249,33 @@ static int ifn_chat_budget(const char *root, const ifn_options *options) {
     return ifn_nano_model_close(&model) || failed;
 }
 
+static int ifn_provider_controls(ifn_infer_session *session) {
+    ifn_infer_request_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    if (ifn_infer_defaults(IFN_DEFAULT_REQUEST, &cfg, NULL))
+        return 1;
+    cfg.max_output_tokens = 1;
+    cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
+    ifn_infer_input_v1 in;
+    IFN_INFER_INIT(in);
+    ifn_infer_request *r = NULL;
+    in.kind = IFN_INPUT_RAW_TEXT;
+    if (ifn_nano_provider_request(session, &in, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    in.kind = IFN_INPUT_TOKENS;
+    int32_t id = 262144;
+    in.tokens = &id;
+    in.token_count = 1;
+    if (ifn_nano_provider_request(session, &in, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+        return 1;
+    id = 1;
+    if (ifn_nano_provider_request(session, &in, &cfg, &r, NULL))
+        return 1;
+    id = -1;
+    int failed = r->token_count != 1 || r->tokens[0] != 1 || r->renderer;
+    return ifn_infer_request_close(&r, NULL) || failed;
+}
+
 int main(int argc, char **argv) {
     ifn_chat_heap heap = {0};
     ifn_options options = IFN_OPTIONS_INIT;
@@ -268,7 +295,7 @@ int main(int argc, char **argv) {
     s->executor.generate = ifn_chat_script;
     ifn_nano_vocab *v = NULL;
     int failed =
-        ifn_chat_checks(NULL, s, &heap) || argc > 2 ||
+        ifn_provider_controls(&s->base) || ifn_chat_checks(NULL, s, &heap) || argc > 2 ||
         (argc == 2 && (ifn_chat_budget(argv[1], &options) || heap.live ||
                        ifn_nano_vocab_open(argv[1], NULL, &v) || ifn_chat_checks(v, s, &heap)));
     ifn_nano_vocab_close(v);

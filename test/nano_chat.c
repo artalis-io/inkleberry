@@ -211,7 +211,7 @@ static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_chat_mess
     cfg.output_kind = IFN_OUTPUT_TEXT;
     cfg.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
     cfg.max_event_bytes = 4;
-    ifn_status status = ifn_nano_chat_create(session, &chat, &cfg, out, NULL);
+    ifn_status status = ifn_nano_provider_request(session, &chat, &cfg, out, NULL);
     if (status)
         return status;
     ifn_infer_model *model = session->model;
@@ -291,11 +291,79 @@ static ifn_status ifn_raw_chat(ifn_infer_session *session, ifn_nano_vocab *v,
     return status;
 }
 
+static ifn_status ifn_load_chat(const char *root, ifn_infer_model **model) {
+    ifn_infer_model_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    ifn_status rc = ifn_infer_defaults(IFN_DEFAULT_MODEL, &cfg, NULL);
+    if (rc)
+        return rc;
+    cfg.weight_profile = ifn_infer_text(IFN_NANO_WEIGHT_PROFILE);
+    cfg.required_features =
+        IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS;
+    rc = ifn_nano_model_create(&cfg, model, NULL);
+    if (rc)
+        return rc;
+    ifn_infer_source_v1 source;
+    IFN_INFER_INIT(source);
+    source.directory = ifn_infer_text(root);
+    source.format_id = ifn_infer_text(IFN_NANO_FORMAT);
+    ifn_infer_memory_plan_v1 plan;
+    IFN_INFER_INIT(plan);
+    rc = ifn_nano_model_plan(*model, &source, &plan, NULL);
+    if (!rc)
+        rc = ifn_nano_model_load(*model, &source, NULL);
+    if (rc)
+        return rc;
+    if (ifn_nano_model_load(*model, &source, NULL) != IFN_INFER_INVALID_STATE)
+        return IFN_FORMAT;
+    ifn_infer_model_info_v1 info;
+    IFN_INFER_INIT(info);
+    rc = ifn_nano_model_info(*model, &info, NULL);
+    if (rc)
+        return rc;
+    const ifn_nano_checkpoint *checkpoint = ifn_nano_admitted(*model);
+    uint64_t remaining = plan.mapped_file_bytes;
+    for (size_t i = 0; i < 4; i++) {
+        if (!checkpoint->maps[i].data || remaining < checkpoint->maps[i].size)
+            return IFN_FORMAT;
+        remaining -= checkpoint->maps[i].size;
+    }
+    if (remaining || info.state != IFN_HANDLE_READY ||
+        info.enabled_features != cfg.required_features ||
+        !ifn_infer_equal(info.model_id, "mistralai/NemoChonk-Nano-95B-A7B-Preview") ||
+        !ifn_infer_equal(info.tokenizer_id,
+                         "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c") ||
+        !ifn_infer_equal(info.template_id, "tekken-v15-plain") || info.fingerprint_verified ||
+        info.artifact_fingerprint.bytes)
+        return IFN_FORMAT;
+    return IFN_OK;
+}
+
+#ifndef IFN_NANO_DEVICE_CHAT
+static int ifn_model_trial(const char *root) {
+    ifn_infer_model *model = NULL;
+    ifn_infer_session *first = NULL, *second = NULL;
+    int failed = ifn_load_chat(root, &model) || ifn_nano_session_open(model, UINT64_MAX, &first) ||
+                 ifn_nano_session_open(model, UINT64_MAX, &second) != IFN_BUSY || second ||
+                 ifn_nano_model_close_v1(&model, NULL) != IFN_BUSY ||
+                 ifn_nano_session_close(&first) ||
+                 ifn_nano_session_open(model, UINT64_MAX, &second);
+    failed |= ifn_nano_session_close(&first) != IFN_OK;
+    failed |= ifn_nano_session_close(&second) != IFN_OK;
+    failed |= ifn_nano_model_close_v1(&model, NULL) != IFN_OK;
+    return failed;
+}
+#endif
+
 int main(int argc, char **argv) {
     if (argc < 3)
         return 1;
     if (argc == 3 && !strcmp(argv[1], "--stream-check"))
         return ifn_stream_trial(argv[2]);
+#ifndef IFN_NANO_DEVICE_CHAT
+    if (argc == 3 && !strcmp(argv[1], "--model-check"))
+        return ifn_model_trial(argv[2]);
+#endif
     ifn_chat_message conversation[1024];
     size_t turns = 0;
     bool require_eos = argc >= 4 && !strcmp(argv[3], "--until-eos");
@@ -369,7 +437,7 @@ int main(int argc, char **argv) {
         ifn_nano_vocab_close(v);
         v = NULL;
         if (!status)
-            status = ifn_nano_chat_model_open(argv[1], 8192, allocator, UINT64_MAX, &model);
+            status = ifn_load_chat(argv[1], &model);
     } else if (!status)
         status = ifn_nano_model_open(argv[1], n + limit, allocator, UINT64_MAX, &model);
     ifn_infer_session_config_v1 setup;
