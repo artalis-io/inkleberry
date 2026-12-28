@@ -12,6 +12,10 @@ typedef struct {
     FILE *file;
     float buffer[24 * 64 * 128];
     size_t blocks;
+#ifdef IFN_TEST_SUM_INTERVENTION
+    ifn_nano_device_history *history;
+    unsigned replacements;
+#endif
 } ifn_capture_target;
 
 static bool ifn_put(ifn_capture_target *t, const ifn_nano_device_history *h, const void *src,
@@ -22,11 +26,60 @@ static bool ifn_put(ifn_capture_target *t, const ifn_nano_device_history *h, con
            fwrite(t->buffer, 4, count, t->file) == count;
 }
 
+#ifdef IFN_TEST_SUM_INTERVENTION
+#include "engine/ordered/checked.h"
+#include "engine/ordered/residual.h"
+
+/* A single teacher-forced counterfactual, independently derived by
+ * nano_sum_intervention.py. Keep mixed, shared and mixer history intact.
+ * Repeat only the operations downstream of the changed expert sum. */
+static ifn_status ifn_replace_sum(void *ctx, const ifn_nano_device_lane *l, const ifn_nano_block *b,
+                                  size_t mixer) {
+    (void)mixer;
+    ifn_capture_target *t = ctx;
+    ifn_nano_device_history *h = t->history;
+    if (h != &l->history)
+        return IFN_INVALID_ARGUMENT;
+    if (h->position || b->layer != 7)
+        return IFN_OK;
+    if (b->ffn != 'E' || !b->router.norm || !b->router.up || t->replacements)
+        return IFN_FORMAT;
+    const ifn_device_backend *mem = &h->memory;
+    void *s = h->stream;
+    ifn_nano_device_work *d = l->work;
+    float *value = &d->experts.sum[214];
+    if (mem->copy(mem->context, t->buffer, value, sizeof(float), IFN_COPY_D2H, s) ||
+        mem->sync(mem->context, s))
+        return IFN_GPU_ERROR;
+    if (t->buffer[0] != -156.0f / 16384.0f)
+        return IFN_FORMAT;
+    t->buffer[0] = -155.0f / 16384.0f;
+    size_t bytes = 3072u * 768 * sizeof(uint16_t);
+    if (mem->copy(mem->context, value, t->buffer, sizeof(float), IFN_COPY_H2D, s) ||
+        mem->copy(mem->context, d->residual.row, b->router.norm, 768 * sizeof(uint16_t),
+                  IFN_COPY_H2D, s) ||
+        ifn_checked_rms(d->experts.sum, d->residual.row, 768, 1e-5f, d->normalized, s) ||
+        mem->copy(mem->context, d->scaled.source, b->router.up, bytes, IFN_COPY_H2D, s) ||
+        ifn_checked_bf16_project(d->scaled.source, bytes, d->normalized, 768, d->routed, 3072, s) ||
+        ifn_nano_device_write(h, &b->feed, &d->residual, &d->mixed, d->dense.shared, d->routed,
+                              &d->rows) ||
+        ifn_checked_finite(d->rows.data, 3 * 3072, &d->invalid, s) || mem->sync(mem->context, s))
+        return IFN_GPU_ERROR;
+    t->replacements++;
+    return IFN_OK;
+}
+#endif
+
 static ifn_status ifn_capture(void *ctx, const ifn_nano_device_lane *l, const ifn_nano_block *b,
                               size_t mixer) {
     ifn_capture_target *t = ctx;
     const ifn_nano_device_history *h = &l->history;
     const ifn_nano_device_work *d = l->work;
+#ifdef IFN_TEST_SUM_INTERVENTION
+    ifn_status status = ifn_replace_sum(ctx, l, b, mixer);
+    if (status)
+        return status;
+#endif
     if (!ifn_put(t, h, d->input, 3072))
         return IFN_IO;
     if (b->mixer == 'M') {
@@ -127,6 +180,13 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
                      float *logits, float *repeat) {
     size_t count = l->history.plan.capacity;
     unsigned calls = 0;
+    ifn_nano_device_observer replay = NULL;
+    void *opaque = NULL;
+#ifdef IFN_TEST_SUM_INTERVENTION
+    t->history = &l->history;
+    replay = ifn_replace_sum;
+    opaque = t;
+#endif
     if (ifn_nano_device_step(l, 262144, NULL, 0, NULL, NULL, NULL, NULL) != IFN_INVALID_ARGUMENT ||
         ifn_nano_device_step(l, 1, logits, 1, NULL, NULL, NULL, NULL) != IFN_INVALID_ARGUMENT ||
         ifn_nano_device_step(l, 1, NULL, 0, ifn_cancel, &calls, NULL, NULL) != IFN_CANCELLED ||
@@ -169,10 +229,15 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
         ifn_nano_device_step(l, 42, NULL, 0, NULL, NULL, NULL, NULL) != IFN_LIMIT ||
         ifn_nano_history_reset(&l->history))
         return 1;
+#ifdef IFN_TEST_SUM_INTERVENTION
+    if (t->replacements != 1)
+        return 1;
+    t->replacements = 0;
+#endif
     for (size_t i = 0; i + 1 < count; ++i) {
         float *saved = ifn_checkpoint_logits(repeat, i);
         if (ifn_nano_device_step(l, tokens[i], saved ? repeat : NULL, saved ? 262144 : 0, NULL,
-                                 NULL, NULL, NULL))
+                                 NULL, replay, opaque))
             return 1;
         if (saved && memcmp(repeat, saved, 262144 * sizeof(float)))
             return 1;
@@ -180,6 +245,11 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
     if (ifn_nano_device_step(l, tokens[count - 1], repeat, 262144, NULL, NULL, NULL, NULL) ||
         memcmp(logits, repeat, 262144 * sizeof(float)))
         return 1;
+#ifdef IFN_TEST_SUM_INTERVENTION
+    if (t->replacements != 1)
+        return 1;
+    puts("one sum intervention on each pass");
+#endif
     puts("cancel, retry, context bound, reset and prefill/decode exact");
     return 0;
 }
@@ -187,6 +257,10 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
 int main(int argc, char **argv) {
     const uint32_t *tokens;
     size_t count = ifn_trace_input(argc, argv, 3, &tokens);
+#ifdef IFN_TEST_SUM_INTERVENTION
+    if (tokens != ifn_trace_turns)
+        return 1;
+#endif
     if (!count)
         return 1;
     ifn_nano_checkpoint owner = {0};
