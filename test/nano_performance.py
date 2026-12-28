@@ -112,6 +112,28 @@ def bank(before, candidate, after):
     return timing_gate(before, candidate, after)
 
 
+def feed(before, candidate, after):
+    """The immutable dense and shared pairs all use 32-value blocks."""
+    weights = 2 * 3072 * (4 * 12288 + 28 * 4096)
+    groups = weights // 32
+    if (before['profile'] != 'nano-device-ordered-output-warp-gdp-v1'
+            or candidate['profile'] != 'nano-device-ordered-feed-v1'
+            or after['profile'] != before['profile']
+            or before['device_bytes'] != after['device_bytes']
+            or candidate['device_bytes'] != before['device_bytes'] + weights + groups
+            or before['sha256'] != candidate['sha256'] or after['sha256'] != before['sha256']):
+        raise ValueError('incompatible feed controls')
+    for phase, tokens in (('through_first', 35), ('decode', 30)):
+        expected = before['traffic'][phase].copy()
+        expected['h2d_bytes'] -= (2 * weights + 4 * groups) * tokens
+        expected['d2h_bytes'] -= 64 * 4 * tokens
+        expected['copies'] -= 64 * 3 * tokens
+        expected['syncs'] -= 64 * tokens
+        if expected != candidate['traffic'][phase]:
+            raise ValueError(f'unexpected feed traffic in {phase}')
+    return timing_gate(before, candidate, after)
+
+
 def timing_gate(before, candidate, after):
     comparisons = []
     if before['warm_samples'] == after['warm_samples']:
@@ -207,6 +229,26 @@ def check():
         except ValueError:
             continue
         raise AssertionError('incompatible GDP trial accepted')
+    packed = dict(stored, profile='nano-device-ordered-feed-v1',
+                  median=dict(trial['median'], decode_tps=1400),
+                  device_bytes=stored['device_bytes'] + 1_038_090_240)
+    streamed = {}
+    for key, n in (('through_first', 35), ('decode', 30)):
+        streamed[key] = stored['traffic'][key].copy()
+        for field, delta in dict(h2d_bytes=2_139_095_040, d2h_bytes=256,
+                                 copies=192, syncs=64).items():
+            streamed[key][field] += delta * n
+    control = dict(stored, traffic=streamed)
+    end = dict(control, warm_samples=post['warm_samples'])
+    if not feed(control, packed, end)['timing_passed']:
+        raise AssertionError('valid feed trial rejected')
+    streamed['decode']['syncs'] += 1
+    try:
+        feed(control, packed, end)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('changed synchronization accepted')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -220,6 +262,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument('--feed', type=Path, help='feed candidate directory with post.jsonl')
     trials.add_argument('--bank', type=Path, help='GDP candidate directory with post.jsonl')
     trials.add_argument('--warp', type=Path, help='warp candidate directory with post.jsonl')
     trials.add_argument('--resident', type=Path, help='candidate directory with post.jsonl')
@@ -229,11 +272,12 @@ if __name__ == '__main__':
         check()
     elif args.directory:
         data = read_run(args.directory)
-        trial = args.resident or args.warp or args.bank
+        trial = args.resident or args.warp or args.bank or args.feed
         if trial:
             candidate = read_run(trial)
             after = report(load(trial, 'post'), False)
-            compare = bank if args.bank else warp if args.warp else residency
+            compare = next(fn for path, fn in ((args.feed, feed), (args.bank, bank),
+                                               (args.warp, warp), (args.resident, residency)) if path)
             verdict = compare(data, candidate, after)
             data = dict(before=data, candidate=candidate, after=after, **verdict)
         print(json.dumps(data, indent=2, allow_nan=False))
