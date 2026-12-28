@@ -25,6 +25,7 @@ from nano_gdp_reductions import variants
 from nano_gdp_precision import positions
 from nano_gdp_math import variants as math_variants
 from nano_ordered import device_math
+from nano_literal_writer import compare_write, exact_writer
 from nano_logits import block_deltas, describe, rows
 
 from nano_compare_device import PATTERN, Trace, compare, fields
@@ -35,6 +36,25 @@ from nano_route_rounding import reference as weighted_reference, verified_origin
 
 
 class CaptureControls(unittest.TestCase):
+    def test_residual_writer_rounding(self):
+        def read(key):
+            self.assertIn(key, ('attention_connection.writer.write_logit',
+                                'attention_connection.writer.discount.retention_logit'))
+            return np.array([-4.46875 if 'retention' in key else 4.25])
+
+        # Two profiles straddle a BF16 midpoint with identical BF16 operands.
+        source = np.array([[-0.76953125]])
+        update = np.array([0.341796875])
+        with contextlib.redirect_stdout(io.StringIO()):
+            ordered, wide = compare_write(read, 'attention', source, update)
+        self.assertEqual(ordered.item(), -0.0194091796875)
+        self.assertEqual(wide.item(), -0.01953125)
+        self.assertEqual(exact_writer(source.item(), update.item(), 4.25, -4.46875),
+                         ordered.item())
+        # Zero logits give exact multipliers of 0.95 and 1 respectively.
+        self.assertEqual(exact_writer(20, -18, 0, 0), 1)
+        self.assertEqual(exact_writer(-20, 18, 0, 0), -1)
+
     def test_reduction_masks(self):
         conv = np.random.default_rng(42).standard_normal(16896).astype(np.float32)
         params = {'_beta': np.zeros(72), '_decay': np.zeros(24), 'o_gate': np.ones(1536),

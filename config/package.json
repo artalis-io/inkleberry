@@ -371,6 +371,7 @@
     "test/nano_nemo_gdp.py",
     "test/nano_nemo_replay.py",
     "test/nano_gdp_origin.py",
+    "test/nano_literal_writer.py",
     "test/nano_route_effect.py",
     "test/nano_official_capture.py",
     "test/nano_official_controls.py",
