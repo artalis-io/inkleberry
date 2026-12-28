@@ -140,7 +140,7 @@ later logit drift even when their greedy IDs matched.
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks. Packed router control reproduced 1400 official IDs and weights on its trace. Weighted W2 CPU Torch sums agree. Original MXFP8 zero-group and higher-precision gates fail. [Rounded-log2 CUDA control](nano-precision.md#dynamic-mxfp8-at-the-minimum-exponent) matches Torch fixtures |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. [Five greedy decisions match in one aligned mixed control](nano-precision.md#router-capture-and-score-margins), strict equality fails. [Longer conversation](nano-precision.md#conversation-logits-and-selection) agrees on 24 of 26 greedy predictions. Performance pending |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | [Private V1 provider](#private-v1-provider) under qualification. No installed backend |
-| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 text, complete and [incremental replies](#incremental-visible-replies). SM120a low/high EOS probes. General template parity pending |
+| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 text, complete and [incremental replies](#incremental-visible-replies). SM120a low/high EOS probes and [repeated exact answers](#repeated-exact-answers). General template parity pending |
 
 No model dependency on CUDA, runtime lookup by checkpoint key, private
 Inkling access or new scheduler. include/ifn_core.h limits files to 2048
@@ -1041,8 +1041,8 @@ regex and byte-rank replay at all 26 IDs for each effort. Literal
 `[INST]` inside user content produced three ordinary IDs. Truncation,
 oversized input, invalid UTF-8, role and settings controls passed.
 The separate 815-string ordinary comparison had zero differences.
-These are fixture and source comparisons, not end-to-end execution
-of the Python request normalizer.
+The [later Mistral Common comparison](#repeated-exact-answers) also
+executes the Python request encoder on this fixture.
 
 For the private chat consumer append `--until-eos --effort high` after
 the checkpoint and text, using the existing GPU guard for device runs.
@@ -1356,6 +1356,71 @@ The difference of 100663296 bytes is exactly two banks of 32 GDP
 states with 24 × 64 × 128 additional binary64 values each. Vendor
 storage is excluded. These controls do not establish throughput or
 general chat accuracy.
+
+### Repeated exact answers
+
+At c921a73 the private chat consumer accepts up to 16 independent
+requests in a single typed session. Each `--next` replaces only the
+last user message. Encode all rows before admission and size the
+session for the longest row plus 128 generated tokens. Close each
+request before creating the next. The host-only invocation below
+checks framing without opening model weights. At 59ef7ec the encoder
+comparison also includes the system and assistant history from
+`test/nano_encode.c`.
+
+```sh
+make nano-provider-check
+python3 -B test/nano_quality.py --prompts .build/nano-chat "$CHECKPOINT"
+# Optional independent environment with mistral-common 2.0.0rc1
+python3 -B test/nano_quality.py --reference "$CHECKPOINT"
+```
+
+Mistral Common wheel SHA-256
+`84121c13c9458ab14a269df717583ebf7da3266c8409d0154efb6aaf2d89e634`
+and the pinned Tekken file produced the recorded digest over compact
+JSON arrays of IDs. Both macOS and Linux matched all 873 IDs across
+27 encodings at low, high and max effort. The host rejected incomplete
+and excess rows and an oversized combined prompt without emitting
+partial IDs. The independent Python dependencies are optional.
+
+For GPU checks build the two private images above. Hold the exclusive
+reservation and export the approved idle UUID. The runner invokes
+`tools/run_cuda_smoke.py` for each process.
+
+```sh
+export INKLEBERRY_TEST_TIMEOUT_SECONDS=3600
+for image in device weight; do
+    python3 -B test/nano_quality.py --run "$CUDA_RUNTIME_PATH" \
+        ".build/nano-$image-chat" "$CHECKPOINT"
+done
+```
+
+Use low effort, greedy decoding and the predeclared UTF-8 bytes with
+no trimming. Require EOS and consistent V1 accounting. Repeat the
+first prompt after a different value for the same key and require
+identical visible bytes and generated token count. This does not
+test equality of hidden sequences.
+
+On core-1 SM120a with the pinned checkpoint, CUDA 13.5 and c921a73,
+each image passed eight requests in one session. Planned device bytes
+were 321597584 ordered and 422260880 carry and weight. Counts include
+EOS. The 59ef7ec addition changes only the host framing check.
+
+| Task | Exact visible answer | Ordered tokens | Carry and weight tokens |
+|---|---|---:|---:|
+| Record lookup | `cedar` | 31 | 31 |
+| Addition | `43` | 21 | 18 |
+| Python slice | `tra` | 51 | 49 |
+| UTF-8 copy | `café` | 30 | 30 |
+| Literal instruction markers | `violet` | 24 | 24 |
+| Largest number | `211` | 19 | 19 |
+| Changed record | `maple` | 31 | 32 |
+| Repeat first lookup | `cedar` | 31 | 31 |
+
+No compute processes remained. Inference stayed inactive and metrics
+active. This small set exercises seven distinct prompts. Visible answer
+agreement leaves the [numerical discrepancies](nano-precision.md) open.
+Neither image has general quality, performance or production approval.
 
 ### Full-lane sparse cutoff
 
