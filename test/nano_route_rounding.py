@@ -87,6 +87,48 @@ def analyze(row, control):
     return errors, votes, changed
 
 
+def order_crossings(a, b):
+    """Cross selected weight normalization order with product addition order."""
+    np.testing.assert_array_equal(a['gate'], b['gate'])
+    np.testing.assert_array_equal(np.sort(a['ids']), np.sort(b['ids']))
+    if len(set(a['ids'])) != 10:
+        raise ValueError('expected distinct routes')
+    outputs = np.empty((2, 2, 768))
+    for j, donor in enumerate((a, b)):
+        expected = normalize(donor['gate'][donor['ids']])[0]
+        np.testing.assert_array_equal(expected, donor['weights'])
+        by_id = {int(key): i for i, key in enumerate(donor['ids'])}
+        for i, recipient in enumerate((a, b)):
+            index = [by_id[int(key)] for key in recipient['ids']]
+            values = recipient['individual'].reshape(10, 768)
+            np.testing.assert_array_equal(values, donor['individual'].reshape(10, 768)[index])
+            terms = values*expected[index, None]
+            outputs[i, j] = bf(np.cumsum(terms, axis=0, dtype=np.float32)[-1])
+        np.testing.assert_array_equal(outputs[j, j], donor['sum'])
+    return outputs
+
+
+def report_orders(left, right):
+    a, ha = capture(left)
+    b, hb = capture(right)
+    print(ha, hb)
+    # Once streams change, the next expert inputs are no longer controlled.
+    for key, row in a.items():
+        other = b[key]
+        for field in row.keys() - {'ids', 'weights', 'individual', 'sum', 'norm', 'up', 'streams'}:
+            np.testing.assert_array_equal(row[field], other[field])
+        if 'ids' in row:
+            crossed = order_crossings(row, other)
+            for i in np.flatnonzero(row['sum'] != other['sum']):
+                print('sum', *key, int(i), crossed[:, :, i].tolist())
+        if 'streams' in row:
+            changed = np.flatnonzero(row['streams'] != other['streams'])
+            if len(changed):
+                print('streams', *key, len(changed), int(changed[0]))
+                return
+    print('no residual differences')
+
+
 def report(path, control, detail=False):
     patterns = Counter()
     data, digest = capture(path, positions=len(TURN_TOKENS))
@@ -115,9 +157,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('carry', type=Path)
     parser.add_argument('weight', type=Path)
-    parser.add_argument('--stages', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--stages', action='store_true')
+    modes.add_argument('--orders', action='store_true',
+                       help='instead compare two five-position fixed-membership captures')
     args = parser.parse_args()
     if args.carry.samefile(args.weight):
         parser.error('expected separate traces')
-    report(args.carry, 0, args.stages)
-    report(args.weight, 1, args.stages)
+    if args.orders:
+        report_orders(args.carry, args.weight)
+    else:
+        report(args.carry, 0, args.stages)
+        report(args.weight, 1, args.stages)

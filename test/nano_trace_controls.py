@@ -30,7 +30,8 @@ from nano_logits import block_deltas, describe, rows
 from nano_compare_device import PATTERN, Trace, compare, fields
 from nano_nemo_compare import report as compare_mixed
 from nano_trace_summary import summarize
-from nano_route_rounding import analyze, normalize, reductions, reference as weighted_reference
+from nano_route_rounding import analyze, normalize, order_crossings, reductions
+from nano_route_rounding import reference as weighted_reference
 
 
 class CaptureControls(unittest.TestCase):
@@ -103,6 +104,21 @@ class CaptureControls(unittest.TestCase):
             change(key, total)
         with self.assertRaises(ValueError):
             SingleSum({key: dict(row, individual=values*0, sum=total*0)})
+
+    def test_order_crossings(self):
+        z = np.zeros(512, dtype=np.float32)
+        values = np.zeros((10, 768), dtype=np.float32)
+        values[:3, 0] = [2**26, 1, -2**26]
+        weights = np.full(10, .316, dtype=np.float32)
+        a = dict(gate=z, ids=np.arange(10), weights=weights, individual=values, sum=np.zeros(768))
+        indices = np.array([0, 2, 1, *range(3, 10)])
+        b = dict(a, ids=indices, individual=values[indices], sum=np.zeros(768))
+        b['sum'][0] = .31640625
+        np.testing.assert_array_equal(order_crossings(a, b)[:, :, 0],
+                                      [[0, 0], [.31640625, .31640625]])
+        for key in ('gate', 'ids', 'weights', 'individual', 'sum'):
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                order_crossings(a, {**b, key: b[key]+1})
 
     def test_crossed_trace_identity(self):
         with patch('nano_route_intervention.capture', return_value=({}, 'bad')):
