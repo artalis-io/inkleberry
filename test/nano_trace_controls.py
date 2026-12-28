@@ -16,7 +16,7 @@ from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
-from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry
+from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry, serial_update
 from nano_profile_delta import route
 from nano_ordered import device_profile, dot, ordered_read, tree128
 from nano_gdp_reductions import variants
@@ -152,6 +152,20 @@ class CaptureControls(unittest.TestCase):
         blank[3072:] = 0
         self.assertAlmostEqual(float(decimal_readout([step, (blank, *step[1:])], 0, 0, 60)),
                                expected/2)
+
+    def test_serial_carry(self):
+        bank = np.zeros((24, 64, 128))
+        bank[23, 63, 127] = 3.
+        conv = np.zeros(16896, dtype=np.float32)
+        conv[3072] = conv[3200] = 1.
+        conv[12288], conv[12352] = 1., -2.
+        zeros = np.zeros(24)
+        state = serial_update(bank, conv, np.zeros((24, 3)), zeros, zeros, zeros)
+        k = 1/np.sqrt(1+1e-6)
+        self.assertAlmostEqual(state[0, 0, 0], k*.5+k*.5*(-2-k*k*.5))
+        self.assertEqual(state[23, 63, 127], 1.5)
+        self.assertEqual(np.count_nonzero(state), 2)
+        self.assertEqual(bank[23, 63, 127], 3.)
 
     def test_disputed_carry_entries(self):
         def read(name):

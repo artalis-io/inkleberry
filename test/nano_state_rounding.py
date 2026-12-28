@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Adjudicate wide GDP state observations with decimal arithmetic and fixed inputs."""
 import argparse
+import math
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -127,6 +128,59 @@ def inspect(read, trace, pos, layer, entry, carry=False, *, turns=False):
         raise ValueError('stored row differs from decimal rounding')
 
 
+def serial_update(bank, conv, beta, rate, bias, scale):
+    """Fixed-input innovation form with binary64 accumulation in key order."""
+    keys = conv[3072:12288].astype(np.float64).reshape(24, 3, 128)
+    values = conv[12288:].astype(np.float64).reshape(24, 3, 64)
+    decay = []
+    for d, a in zip(rate+bias, scale, strict=True):
+        softplus = max(d, 0.)+math.log1p(math.exp(-abs(d)))
+        decay.append(math.exp(-math.exp(a)*softplus))
+    state = bank*np.array(decay)[:, None, None]
+    for j in range(3):
+        k = keys[:, j]
+        length = np.cumsum(k*k, axis=1)[:, -1]
+        k = k*(1/np.sqrt(length+1e-6))[:, None]
+        dot = np.cumsum(state*k[:, None, :], axis=2)[:, :, -1]
+        logit = beta[:, j]
+        e = np.array([math.exp(-abs(b)) for b in logit])
+        weight = np.where(logit < 0, e, 1.)/(1+e)
+        correction = weight[:, None]*(values[:, j]-dot)
+        state += k[:, None, :]*correction[:, :, None]
+    return state
+
+
+def serial_carry(read, steps):
+    total = misses = 0
+    for layer, kind in enumerate(PATTERN):
+        if kind != 'M':
+            continue
+        def weight(name):
+            return read(f'layers.{layer}.attention.'+name)
+
+        bank = np.zeros((24, 64, 128))
+        bias, scale = weight('decay.dt_bias'), weight('decay.A_log')
+        beta, rate = weight('w_beta.weight'), weight('w_decay.weight')
+        for pos, blocks in enumerate(steps):
+            block = blocks[layer]
+            x = block['input'].astype(np.float64)
+            bank = serial_update(bank, block['conv'], bf(ordered(beta, x)).reshape(24, 3),
+                                 bf(ordered(rate, x)), bias, scale)
+            expected = bank.astype(np.float32).ravel()
+            actual = block['state']
+            if not np.isfinite(expected).all() or not np.isfinite(actual).all():
+                raise ValueError('nonfinite GDP state')
+            changed = np.flatnonzero(expected != actual)
+            total += len(expected)
+            misses += len(changed)
+            if len(changed):
+                print('position', pos, 'layer', layer, 'count', len(changed),
+                      'first', changed[0], flush=True)
+    print('serial carry entries', total, 'misses', misses)
+    if misses:
+        raise ValueError('serial state comparison failed')
+
+
 def scan_carry(read, steps):
     # Recompute every affine update. The connected summary retains only the
     # first index per tensor, so reading its misses cannot cover a whole row.
@@ -174,18 +228,22 @@ if __name__ == '__main__':
     parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
     parser.add_argument('layer', type=int, nargs='?')
     parser.add_argument('entry', type=int, nargs='?')
-    parser.add_argument('--scan-carry', action='store_true',
-                        help='check every disputed carry entry from reset')
+    scans = parser.add_mutually_exclusive_group()
+    scans.add_argument('--serial-carry', action='store_true',
+                       help='check every state via serial binary64 innovation updates')
+    scans.add_argument('--scan-carry', action='store_true',
+                       help='check every disputed carry entry from reset')
     parser.add_argument('--carry', action='store_true',
                         help='start from zero and retain decimal state across all positions')
     args = parser.parse_args()
-    if args.scan_carry:
+    if args.scan_carry or args.serial_carry:
         if args.carry or args.position is not None:
-            parser.error('scan-carry takes no other state mode or coordinate')
-        scan_carry(reader(args.root), list(positions(args.trace, turns=args.turns)))
+            parser.error('carry scan takes no other state mode or coordinate')
+        scan = serial_carry if args.serial_carry else scan_carry
+        scan(reader(args.root), list(positions(args.trace, turns=args.turns)))
         raise SystemExit(0)
     if args.entry is None:
-        parser.error('supply position, layer and entry or --scan-carry')
+        parser.error('supply position, layer and entry or a carry scan')
     if not 0 <= args.position < (len(TURN_TOKENS) if args.turns else 5):
         parser.error('position outside the selected fixture')
     if not (0 <= args.layer < len(PATTERN) and PATTERN[args.layer] == 'M'
