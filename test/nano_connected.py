@@ -251,7 +251,7 @@ class History(list):
 
 def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False,
         expert_a8=None, carry=False, rms=norm, turns=False, weight_control=False,
-        sum_control=None, route_control=None):
+        sum_control=None, route_control=None, literal=False):
     if (sum_control is not None or route_control is not None) and not independent:
         raise ValueError('interventions require independent propagation')
     if weight_control and (not carry or scalar is None or expert_a8):
@@ -261,9 +261,11 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
     writer = scalar.writer if scalar and not wide else write
     histories = [History() for _ in pattern]
     tokens = (1, 42, 17, 42, 2047) if five else (1, 42)
-    if turns:
-        if five:
-            raise ValueError('conflicting trace fixtures')
+    if sum((five, turns, literal)) > 1:
+        raise ValueError('conflicting trace fixtures')
+    if literal:
+        tokens = (2599, 9056, 1398, 10188, 1460)
+    elif turns:
         tokens = TURN_TOKENS
     for pos, token in enumerate(tokens):
         streams = np.tile(read('tok_embeddings.weight', token), (3, 1))
@@ -357,6 +359,7 @@ if __name__ == '__main__':
                         help='propagate reference outputs only, including through all tokens')
     extent = parser.add_mutually_exclusive_group()
     extent.add_argument('--turns', action='store_true', help='26-token normalized conversation')
+    extent.add_argument('--literal', action='store_true', help='five unframed France prompt IDs')
     extent.add_argument('--five', action='store_true', help='exercise four-tap eviction')
     parser.add_argument('--pairwise-rms', action='store_true',
                         help='adjacent-pair FP32 sum in residual RMS operators')
@@ -385,12 +388,15 @@ if __name__ == '__main__':
         print(label, 'device arithmetic diagnostic only', flush=True)
     weights = reader(args.root)
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
-    command = [args.probe, args.root] + (['--turns'] if args.turns else ['--five'] if args.five else [])
+    command = [args.probe, args.root]
+    for fixture in ('turns', 'five', 'literal'):
+        if getattr(args, fixture):
+            command.append('--' + fixture)
 
     def replay(trace):
         run(weights, pattern, trace, scalar, args.free_running, args.wide_diagnostic, args.five,
             args.expert_a8, args.carry_diagnostic, pairwise_norm if args.pairwise_rms else norm,
-            args.turns, args.weight_diagnostic)
+            args.turns, args.weight_diagnostic, literal=args.literal)
 
     if args.trace:
         with args.trace.open('rb') as stream:

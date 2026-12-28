@@ -18,6 +18,15 @@ static int ifn_conversation_check(ifn_nano_vocab *v, ifn_tokenizer_scratch *s) {
     const uint32_t *fixture;
     if (ifn_trace_input(1, args, 0, &fixture) != 26 || memcmp(fixture, expected, sizeof expected))
         return 1;
+    char literal[] = "--literal";
+    args[0] = literal;
+    const char prompt[] = "The capital of France is";
+    uint32_t input[5];
+    size_t count = 0;
+    if (ifn_trace_input(1, args, 0, &fixture) != 5 ||
+        ifn_nano_encode(v, s, prompt, sizeof prompt - 1, input, 5, &count) || count != 5 ||
+        memcmp(input, fixture, sizeof input))
+        return 1;
     const uint32_t effort[] = {IFN_THINK_LOW, IFN_THINK_HIGH, IFN_THINK_MAX};
     const uint32_t value[] = {2358, 34037, 5332};
     uint32_t ids[26] = {0}, zero[26] = {0};

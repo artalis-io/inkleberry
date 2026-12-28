@@ -8,6 +8,8 @@
 /* Keep the original pair as the prefix. Position four evicts the
  * first projection from each four-tap causal convolution. */
 static const uint32_t ifn_trace_tokens[] = {1, 42, 17, 42, 2047};
+/* The capital of France is, without BOS or chat framing. */
+static const uint32_t ifn_trace_literal[] = {2599, 9056, 1398, 10188, 1460};
 /* Low-effort conversation independently checked in nano_encode.c.
  * The EOS inside the prompt belongs to the completed assistant turn. */
 static const uint32_t ifn_trace_turns[] = {
@@ -22,6 +24,10 @@ static size_t ifn_trace_input(int argc, char **argv, int required, const uint32_
         return 0;
     if (!strcmp(argv[required], "--five"))
         return sizeof ifn_trace_tokens / sizeof ifn_trace_tokens[0];
+    if (!strcmp(argv[required], "--literal")) {
+        *tokens = ifn_trace_literal;
+        return sizeof ifn_trace_literal / sizeof ifn_trace_literal[0];
+    }
     if (!strcmp(argv[required], "--turns")) {
         *tokens = ifn_trace_turns;
         return sizeof ifn_trace_turns / sizeof ifn_trace_turns[0];
