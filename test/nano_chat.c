@@ -194,12 +194,21 @@ static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_chat_mess
         messages[i].content_present = 1;
         messages[i].content = (ifn_infer_bytes){turns[i].content, turns[i].content_bytes};
     }
-    ifn_nano_chat_input chat = {0};
-    IFN_INFER_INIT(chat.input);
-    chat.input.kind = IFN_INPUT_CHAT;
-    chat.input.messages = (ifn_infer_array){messages, count, sizeof *messages, 0};
-    chat.effort = effort;
+    ifn_infer_input_v1 chat = {0};
+    IFN_INFER_INIT(chat);
+    chat.kind = IFN_INPUT_CHAT;
+    chat.messages = (ifn_infer_array){messages, count, sizeof *messages, 0};
+    ifn_nano_chat_options_v1 options;
+    IFN_INFER_INIT(options);
+    options.effort = effort;
+    ifn_infer_extension_v1 ext;
+    IFN_INFER_INIT(ext);
+    ext.id = IFN_NANO_EXT_CHAT;
+    ext.version = 1;
+    ext.payload = &options;
+    ext.payload_bytes = sizeof options;
     cfg.output_kind = IFN_OUTPUT_TEXT;
+    cfg.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
     cfg.max_event_bytes = 4;
     ifn_status status = ifn_nano_chat_create(session, &chat, &cfg, out, NULL);
     if (status)
@@ -209,6 +218,10 @@ static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_chat_mess
         ifn_nano_session_close(&session) != IFN_BUSY || !session)
         return IFN_FORMAT;
     memset(messages, 0, sizeof messages);
+    memset(&options, 0, sizeof options);
+    memset(&ext, 0, sizeof ext);
+    if ((*out)->config.extensions.data || (*out)->config.extensions.count)
+        return IFN_FORMAT;
     if ((*out)->token_count != expected->token_count ||
         memcmp((*out)->tokens, expected->tokens, (*out)->token_count * sizeof *expected->tokens))
         return IFN_FORMAT;

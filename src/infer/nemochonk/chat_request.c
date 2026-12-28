@@ -67,9 +67,8 @@ static ifn_status ifn_nano_message(ifn_infer_array array, size_t index, ifn_chat
     return IFN_OK;
 }
 
-static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, const ifn_nano_chat_input *chat,
+static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, ifn_infer_array a, uint32_t effort,
                                        const ifn_nano_vocab *vocab) {
-    ifn_infer_array a = chat->input.messages;
     if (!a.data || !a.count || a.count > 1024 || a.reserved ||
         a.stride < sizeof(ifn_infer_message_v1) || a.count > SIZE_MAX / a.stride)
         return IFN_INVALID_ARGUMENT;
@@ -90,7 +89,7 @@ static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, const ifn_nano_chat
     if (!rc) {
         /* Corresponding signed and unsigned 32-bit types share storage.
          * All admitted IDs are below 262144. */
-        rc = ifn_nano_conversation(vocab, scratch, messages, (size_t)a.count, chat->effort,
+        rc = ifn_nano_conversation(vocab, scratch, messages, (size_t)a.count, effort,
                                    (uint32_t *)r->tokens, capacity, &r->token_count);
         if (rc == IFN_BUFFER_TOO_SMALL)
             rc = IFN_INFER_CONTEXT_LIMIT;
@@ -100,16 +99,49 @@ static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, const ifn_nano_chat
     return rc;
 }
 
+static ifn_status ifn_nano_effort(ifn_infer_array a, uint32_t *effort) {
+    if (a.reserved || !a.count || !a.data || a.stride < sizeof(ifn_infer_extension_v1))
+        return IFN_INVALID_ARGUMENT;
+    if (a.count != 1)
+        return IFN_UNSUPPORTED;
+    ifn_infer_extension_v1 ext;
+    memcpy(&ext, a.data, sizeof ext);
+    if (ext.hdr.struct_size > a.stride)
+        return IFN_INVALID_ARGUMENT;
+    ifn_status rc = ifn_infer_input(a.data, sizeof ext);
+    if (rc)
+        return rc;
+    if (ext.id != IFN_NANO_EXT_CHAT || ext.version != 1)
+        return IFN_UNSUPPORTED;
+    ifn_nano_chat_options_v1 options;
+    if (!ext.payload || ext.payload_bytes < sizeof options ||
+        ext.payload_bytes > IFN_INFER_RECORD_MAX_BYTES)
+        return IFN_INVALID_ARGUMENT;
+    memcpy(&options, ext.payload, sizeof options);
+    if (options.hdr.struct_size > ext.payload_bytes)
+        return IFN_INVALID_ARGUMENT;
+    rc = ifn_infer_input(ext.payload, sizeof options);
+    if (rc)
+        return rc;
+    if (options.reserved || (options.effort != IFN_THINK_LOW && options.effort != IFN_THINK_HIGH &&
+                             options.effort != IFN_THINK_MAX))
+        return IFN_INVALID_ARGUMENT;
+    *effort = options.effort;
+    return IFN_OK;
+}
+
 static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_input_v1 *in,
                                         const ifn_infer_request_config_v1 *cfg,
                                         ifn_infer_input_limits limits) {
-    const ifn_nano_chat_input *chat = (const ifn_nano_chat_input *)in;
-    if (!chat || in->hdr.struct_size != sizeof *in || in->hdr.flags || in->reserved ||
-        in->text.data || in->text.bytes || in->tokens || in->token_count)
+    ifn_status rc = ifn_infer_input(in, sizeof *in);
+    if (rc)
+        return rc;
+    if (in->reserved || in->text.data || in->text.bytes || in->tokens || in->token_count)
         return IFN_INVALID_ARGUMENT;
-    ifn_status rc = ifn_infer_input(cfg, sizeof *cfg);
+    uint32_t effort = 0;
+    rc = ifn_infer_input(cfg, sizeof *cfg);
     if (!rc)
-        rc = ifn_infer_no_extensions(cfg->extensions);
+        rc = ifn_nano_effort(cfg->extensions, &effort);
     if (!rc)
         rc = ifn_infer_no_extensions(cfg->stops);
     if (rc)
@@ -123,9 +155,10 @@ static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_in
         (cfg->required_features & ~(IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_PREFILL_PROGRESS)))
         return IFN_UNSUPPORTED;
     r->config = *cfg;
+    r->config.extensions = (ifn_infer_array){0};
     const ifn_nano_model_owner *model = (const ifn_nano_model_owner *)r->session->model;
     const ifn_nano_vocab *vocab = model->vocab;
-    rc = ifn_nano_encode_chat(r, chat, vocab);
+    rc = ifn_nano_encode_chat(r, in->messages, effort, vocab);
     if (rc)
         return rc;
     if (r->token_count > limits.max_input)
@@ -140,10 +173,10 @@ static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_in
     return rc;
 }
 
-ifn_status ifn_nano_chat_create(ifn_infer_session *s, const ifn_nano_chat_input *chat,
-                                const ifn_infer_request_config_v1 *cfg, ifn_infer_request **out,
-                                ifn_infer_error_v1 *error) {
-    return ifn_infer_request_build(s, chat ? &chat->input : NULL, cfg, out, error,
+ifn_status IFN_INFER_CALL ifn_nano_chat_create(ifn_infer_session *s, const ifn_infer_input_v1 *in,
+                                               const ifn_infer_request_config_v1 *cfg,
+                                               ifn_infer_request **out, ifn_infer_error_v1 *error) {
+    return ifn_infer_request_build(s, in, cfg, out, error,
                                    (ifn_infer_input_limits){SIZE_MAX, 262144},
                                    sizeof(ifn_nano_chat_request), ifn_nano_prepare_chat);
 }

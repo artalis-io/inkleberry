@@ -59,7 +59,7 @@ static ifn_status ifn_chat_script(ifn_infer_request *r, ifn_infer_generation *ru
     return IFN_OK;
 }
 
-static int ifn_chat_test(ifn_nano_session *s, ifn_nano_chat_input *chat,
+static int ifn_chat_test(ifn_nano_session *s, ifn_infer_input_v1 *chat,
                          ifn_infer_request_config_v1 *cfg, const int32_t *pieces, size_t n,
                          uint32_t action, ifn_status expected, uint32_t finish, const char *text,
                          uint64_t replacements) {
@@ -81,22 +81,70 @@ static int ifn_chat_test(ifn_nano_session *s, ifn_nano_chat_input *chat,
     return ifn_infer_request_close(&r, NULL) || failed;
 }
 
+/* Call through the V1 slot type without registering a provider. */
+static int ifn_chat_extension_checks(ifn_infer_session *s, ifn_infer_input_v1 *chat,
+                                     ifn_infer_request_config_v1 cfg,
+                                     ifn_nano_chat_options_v1 options) {
+    ifn_infer_api_v1 api = {0};
+    api.request_create = ifn_nano_chat_create;
+    ifn_infer_extension_v1 ext[2];
+    memcpy(ext, cfg.extensions.data, sizeof ext[0]);
+    ext[0].payload = &options;
+    ext[1] = ext[0];
+    cfg.extensions.data = ext;
+    ifn_infer_request *r = NULL;
+    cfg.extensions.count = 2;
+    if (api.request_create(s, chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    cfg.extensions.count = 1;
+    ext[0].version++;
+    if (api.request_create(s, chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    ext[0].version--;
+    ext[0].id++;
+    if (api.request_create(s, chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    ext[0].id--;
+    ext[0].payload_bytes--;
+    if (api.request_create(s, chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+        return 1;
+    ext[0].payload_bytes++;
+    options.hdr.struct_size++;
+    if (api.request_create(s, chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+        return 1;
+    options.hdr.struct_size--;
+    options.effort = IFN_THINK_NONE;
+    if (api.request_create(s, chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+        return 1;
+    cfg.extensions = (ifn_infer_array){0};
+    return api.request_create(s, chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r;
+}
+
 static int ifn_chat_checks(ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap *heap) {
     ifn_infer_message_v1 message;
     IFN_INFER_INIT(message);
     message.role = IFN_ROLE_USER;
     message.content_present = 1;
     message.content = ifn_infer_text("Hi");
-    ifn_nano_chat_input chat = {0};
-    IFN_INFER_INIT(chat.input);
-    chat.input.kind = IFN_INPUT_CHAT;
-    chat.input.messages = (ifn_infer_array){&message, 1, sizeof message, 0};
+    ifn_infer_input_v1 chat = {0};
+    IFN_INFER_INIT(chat);
+    chat.kind = IFN_INPUT_CHAT;
+    chat.messages = (ifn_infer_array){&message, 1, sizeof message, 0};
     ((ifn_nano_model_owner *)s->base.model)->vocab = v;
-    chat.effort = IFN_THINK_LOW;
+    ifn_nano_chat_options_v1 options;
+    IFN_INFER_INIT(options);
+    options.effort = IFN_THINK_LOW;
+    ifn_infer_extension_v1 ext;
+    IFN_INFER_INIT(ext);
+    ext.id = IFN_NANO_EXT_CHAT;
+    ext.version = 1;
+    ext.payload = &options;
+    ext.payload_bytes = sizeof options;
     ifn_infer_request_config_v1 cfg;
     IFN_INFER_INIT(cfg);
     if (ifn_infer_defaults(IFN_DEFAULT_REQUEST, &cfg, NULL))
         return 1;
+    cfg.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
     cfg.max_event_bytes = 4;
     cfg.max_output_tokens = 8;
     ifn_infer_request *r = NULL;
@@ -104,10 +152,12 @@ static int ifn_chat_checks(ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
         return 1;
     cfg.temperature = 0;
-    chat.input.messages.stride--;
+    chat.messages.stride--;
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
         return 1;
-    chat.input.messages.stride++;
+    chat.messages.stride++;
+    if (ifn_chat_extension_checks(&s->base, &chat, cfg, options))
+        return 1;
     message.role = IFN_ROLE_DEVELOPER;
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
         return 1;
@@ -159,6 +209,9 @@ static int ifn_chat_checks(ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap
     failed |=
         ifn_chat_test(s, &chat, &cfg, plain, 2, 0, IFN_OK, IFN_FINISH_OUTPUT_LIMIT_V1, "AB", 0);
     memset(&message, 0, sizeof message);
+    memset(&options, 0, sizeof options);
+    memset(&ext, 0, sizeof ext);
+    failed |= r->config.extensions.data != NULL || r->config.extensions.count != 0;
     ifn_chat_probe p = {plain, 3, 0, 0, {0}, 0};
     failed |=
         ifn_nano_request_run(r, ifn_chat_event, &p, NULL) || p.size != 2 || memcmp(p.data, "AB", 2);

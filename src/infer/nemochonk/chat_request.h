@@ -3,14 +3,16 @@
 #define IFN_NANO_CHAT_REQUEST_H
 #include "request.h"
 
-/* Private chat adapter. Requires a session of a Nano chat model. Message spans and this record
- * need only survive creation. No model-specific public ABI extension. */
-typedef struct {
-    ifn_infer_input_v1 input;
-    uint32_t effort;
-} ifn_nano_chat_input;
+/* Private provider-scoped extension. Chat requires one explicit v1 effort.
+ * Input, messages and extension storage need only survive creation. */
+#define IFN_NANO_EXT_CHAT UINT64_C(0x4e414e4f)
 
-ifn_status ifn_nano_chat_create(ifn_infer_session *, const ifn_nano_chat_input *,
-                                const ifn_infer_request_config_v1 *, ifn_infer_request **,
-                                ifn_infer_error_v1 *);
+typedef struct {
+    ifn_infer_in hdr;
+    uint32_t effort, reserved;
+} ifn_nano_chat_options_v1;
+
+ifn_status IFN_INFER_CALL ifn_nano_chat_create(ifn_infer_session *, const ifn_infer_input_v1 *,
+                                               const ifn_infer_request_config_v1 *,
+                                               ifn_infer_request **, ifn_infer_error_v1 *);
 #endif
