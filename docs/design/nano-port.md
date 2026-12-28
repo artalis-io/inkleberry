@@ -25,8 +25,8 @@ Static audit of [spark.cu](https://github.com/andginja/spark.cu/tree/8f84f480304
 cloned outside the repository. All spark locations below are relative to
 src at this commit. No upstream scripts ran. The later external SM120a comparison uses
 the audited kernels in a separate process. MIT,
-copyright 2026 André Ginja. No code copied. Preserve LICENSE on any future
-port. Makefile lines 1–35 and link rule use C++17, pthreads, CUDA 13,
+copyright 2026 André Ginja. The later MXFP4 port includes the full MIT license in
+`cuda/spark_mxfp4.cuh`. Makefile lines 1–35 and link rule use C++17, pthreads, CUDA 13,
 NVCC -O3, cuBLAS and Lt (NVIDIA CUDA terms), default sm_121a on GB10,
 no fast math, EXACT=1 disables FMA contraction. System GCC runtime uses
 GPL with runtime exception and Linux glibc uses LGPL. image_decode.hpp:67
@@ -347,7 +347,7 @@ inference, accuracy, GPU memory, performance or production deployment.
 M4e connects the mixer and feed-forward paths. M5 has a private ordinary
 decoder in the qualification build. It has no provider registration,
 installed entry point, speculative path or production performance claim.
-All new operator code was written here. No spark.cu source was copied.
+The CPU lane is independent of spark.cu.
 
 * `src/model/nemochonk/text.c` binds the embedding, readout and 40
   mixers before allocating a lane. The schedule has 32 GDP and eight

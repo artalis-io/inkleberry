@@ -13,5 +13,17 @@
     "cuda/kernels_prefill.cu": "69320ec051750aef4341ac61c4f443e1c526ea4275b51963ddaba3e72beacc21",
     "cuda/weights.hpp": "56caa3100339f6065bfaac77899109e32b102836f551bc1a98a90da23aee74c9"
   },
-  "policy": "Retained CUDA mathematics remain pinned. Reversing config/native-namespace.json, the reviewed host-only adapters in config/native-host-adaptations.json and target-launch/resource hooks in config/native-platform-adaptations.json must reproduce the original hashes. C is the sole maintained host; the retired Zig implementation is not required."
+  "policy": "Retained CUDA mathematics remain pinned. Reversing config/native-namespace.json, the reviewed host-only adapters in config/native-host-adaptations.json and target-launch/resource hooks in config/native-platform-adaptations.json must reproduce the original hashes. C is the sole maintained host; the retired Zig implementation is not required.",
+  "spark_mxfp4": {
+    "repository": "https://github.com/andginja/spark.cu",
+    "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
+    "license": "MIT",
+    "upstream": {
+      "src/kernels_mxfp4.cuh": "05d02ab7baa8f4d10e6caee9586361c52b99d57a79d23e41f9b6d017cd4e7b84",
+      "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
+    },
+    "adapted": {
+      "cuda/spark_mxfp4.cuh": "c654cb34abdf17a5a8ad2173c579c2c0977c7d343e7045b898119b49d7373dbb"
+    }
+  }
 }
