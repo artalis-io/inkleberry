@@ -1747,3 +1747,60 @@ than both controls and no more than 3% slower median warm TTFT or
 total time against either. Report preparation cost and device budget
 separately. No promotion without the numerical, context, stability
 and independent hardware gates. Record regressions as well as wins.
+
+### RTX ordered baseline and output residency
+
+On one idle RTX PRO 6000 Blackwell Max-Q (300 W, PCIe 5 ×16,
+620.70.10, CUDA 13.5, SM120a), the ordinary 35-input, 31-output
+fixture gave the following results. Controls used 4456c1b and the
+resident image used af70a8a. Each process verified the checkpoint
+with a warm filesystem cache. Times include no profiler or counters.
+
+| Ordered image | Load / prepare s | Cold decode tok/s | Warm median tok/s | Median TTFT / total s | Warm interval p50 / p95 / p99 ms |
+| --- | --- | --- | --- | --- | --- |
+| Stream before | 154.22 / 0.267 | 1.2935 | 1.2951 | 24.640 / 47.806 | 772 / 774 / 774 |
+| Resident output | 154.34 / 0.322 | 1.3926 | 1.3905 | 24.774 / 46.367 | 720 / 725 / 726 |
+| Stream after | 154.46 / 0.265 | 1.2955 | 1.2955 | 24.633 / 47.791 | 772 / 774 / 774 |
+
+The output image passed both timing comparisons (+7.37% and +7.34%
+decode, TTFT regressed 0.54% and 0.57%). Per-token H2D fell from
+9,475,668,414 to 7,865,055,678 bytes and copies from 2,589 to 2,557.
+The 151 explicit syncs, D2H and D2D stayed fixed. The CUDA adapter
+also waits on H2D to release borrowed host spans. Planned device bytes
+rose from 320,266,384 to 1,930,879,120. Two-second device samples
+peaked at 868 and 2,404 MiB respectively, including driver overhead.
+All 21 requests and both separate traffic probes returned token digest
+`9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c`.
+Five, literal and turns traces matched the ordered control byte for
+byte across 36 positions and 1,440 blocks. This preserves the existing
+fifth-token disagreement with other arithmetic profiles.
+
+Nsight Systems 2026.5.2 on a separate resident traffic run measured
+512.84 GB H2D in 17.33 s including setup, about 29.6 GB/s. At this
+rate the remaining transfers alone cap decode near 3.76 tok/s.
+Of 26.31 GPU kernel seconds, MX projections took 19.68, including
+13.20 in MXFP4 down and 2.02 in up projections. BF16 took 4.04.
+Host API durations overlap GPU work. Kernel launches took 0.44 s
+of API time, so graph capture has lower priority than moving weights
+once and increasing projection parallelism.
+
+### Ordered projection and GDP trials
+
+Keep the same traces, digest and two-sided timing gates above for
+each successive image. Compare `nano-warp-benchmark` against
+`nano-resident-benchmark` with unchanged storage and traffic. Use
+`nano-warp-cuda` to check partial grids and checkpoint rows against
+the independent CPU oracle. The warp-row assignment draws on André
+Ginja's MIT spark.cu at 8f84f48, src/kernels_mxfp4.cuh line 732.
+The implementation is original and broadcasts rounded products in
+column order to preserve each FP32 addition. Mini's specialized GEMV
+and Small's NVFP4 scale layout cannot be substituted for E2M1 with
+E8M0 groups of 32. The upstream 131 and 144 tok/s presets both use
+an external EAGLE-3 draft and do not establish ordinary throughput.
+
+For the next independent trial, retain the 32 admitted GDP matrix
+sets in place of the single staging slot. Expect 31 extra slots
+(3,821,469,696 bytes) and exactly 224 fewer transfers totaling
+3,944,742,912 bytes for each input or decode step. Keep coefficients,
+recurrent state and every projection unchanged. Reject any other
+counter delta. Evaluate against the immediately preceding image.
