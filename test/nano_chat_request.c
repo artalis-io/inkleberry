@@ -120,6 +120,80 @@ static int ifn_chat_extension_checks(ifn_infer_session *s, ifn_infer_input_v1 *c
     return api.request_create(s, chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r;
 }
 
+static int ifn_stop_checks(ifn_nano_session *s, ifn_infer_input_v1 *chat,
+                           ifn_infer_request_config_v1 cfg, bool loaded) {
+    ifn_infer_request *r = NULL;
+    ifn_infer_bytes entry = ifn_infer_text("AB");
+    ifn_infer_array invalid[] = {{NULL, 1, sizeof entry, 0},
+                                 {&entry, 0, sizeof entry, 0},
+                                 {&entry, 1, sizeof entry - 1, 0},
+                                 {&entry, 9, sizeof entry, 0},
+                                 {&entry, 1, sizeof entry, 1}};
+    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
+        cfg.stops = invalid[i];
+        if (ifn_nano_provider_request(&s->base, chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+            return 1;
+    }
+    cfg.stops = (ifn_infer_array){&entry, 1, sizeof entry, 0};
+    const ifn_infer_bytes bad[] = {{NULL, 1}, {"", 0}, {"x", 65}};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        entry = bad[i];
+        if (ifn_nano_provider_request(&s->base, chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+            return 1;
+    }
+    if (!loaded)
+        return 0;
+    entry = ifn_infer_text("\xc0\x80");
+    if (ifn_nano_provider_request(&s->base, chat, &cfg, &r, NULL) != IFN_FORMAT || r)
+        return 1;
+    entry = ifn_infer_text("AB");
+    const int32_t partial[] = {1065, 2};
+    const int32_t plain[] = {1065, 1066};
+    const int32_t hidden[] = {34, 1065, 1066, 35, 1067, 2};
+    if (ifn_chat_test(s, chat, &cfg, partial, 2, 0, IFN_OK, IFN_FINISH_EOS_V1, "A", 0) ||
+        ifn_chat_test(s, chat, &cfg, plain, 2, 0, IFN_OK, IFN_FINISH_STOP_STRING_V1, "", 0) ||
+        ifn_chat_test(s, chat, &cfg, hidden, 6, 0, IFN_OK, IFN_FINISH_EOS_V1, "C", 0))
+        return 1;
+    entry = ifn_infer_text("B");
+    if (ifn_chat_test(s, chat, &cfg, plain, 2, IFN_CALLBACK_CANCEL, IFN_CANCELLED,
+                      IFN_FINISH_CANCELLED_V1, "A", 0) ||
+        ifn_chat_test(s, chat, &cfg, plain, 2, IFN_CALLBACK_STOP, IFN_OK, IFN_FINISH_CALLBACK_V1,
+                      "A", 0))
+        return 1;
+    /* A pending ABC delays B until EOS rules out the earlier start. */
+    ifn_infer_bytes overlap[] = {ifn_infer_text("ABC"), ifn_infer_text("B")};
+    cfg.stops = (ifn_infer_array){overlap, 2, sizeof entry, 0};
+    const int32_t delayed[] = {1065, 1066, 2};
+    if (ifn_chat_test(s, chat, &cfg, delayed, 3, 0, IFN_OK, IFN_FINISH_STOP_STRING_V1, "A", 0))
+        return 1;
+    /* All eight entries are borrowed, strided and deliberately unaligned.
+     * Match a three-byte scalar split across tokens before a trailing token. */
+    char marker[] = "\xe2\x82\xac";
+    char longest[64];
+    memset(longest, 'Z', sizeof longest);
+    unsigned char storage[1 + 8 * (sizeof entry + 1)];
+    cfg.stops = (ifn_infer_array){storage + 1, 8, sizeof entry + 1, 0};
+    for (size_t i = 0; i < 8; ++i) {
+        entry = i == 7 ? ifn_infer_text(marker) : (ifn_infer_bytes){longest, sizeof longest};
+        memcpy(storage + 1 + i * cfg.stops.stride, &entry, sizeof entry);
+    }
+    if (ifn_nano_provider_request(&s->base, chat, &cfg, &r, NULL))
+        return 1;
+    memset(storage, 0, sizeof storage);
+    memset(marker, 0, sizeof marker);
+    const int32_t pieces[] = {1065, 1226, 1130, 1172, 1066, 2};
+    ifn_chat_probe probe = {pieces, 6, 0, 0, {0}, 0};
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    int failed = r->config.stops.data || r->config.stops.count || r->config.stops.stride ||
+                 ifn_nano_request_run(r, ifn_chat_event, &probe, NULL) ||
+                 ifn_infer_request_result(r, &result, NULL) || result.status ||
+                 result.finish_reason != IFN_FINISH_STOP_STRING_V1 ||
+                 result.generated_tokens != 4 || result.content_bytes != 1 ||
+                 result.utf8_replacements || probe.size != 1 || probe.data[0] != 'A';
+    return ifn_infer_request_close(&r, NULL) || failed;
+}
+
 static int ifn_chat_checks(ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap *heap) {
     ifn_infer_message_v1 message;
     IFN_INFER_INIT(message);
@@ -156,7 +230,8 @@ static int ifn_chat_checks(ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
         return 1;
     chat.messages.stride++;
-    if (ifn_chat_extension_checks(&s->base, &chat, cfg, options))
+    if (ifn_chat_extension_checks(&s->base, &chat, cfg, options) ||
+        ifn_stop_checks(s, &chat, cfg, v != NULL))
         return 1;
     message.role = IFN_ROLE_DEVELOPER;
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
@@ -269,6 +344,11 @@ static int ifn_provider_controls(ifn_infer_session *session) {
     if (ifn_nano_provider_request(session, &in, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
         return 1;
     id = 1;
+    ifn_infer_bytes marker = ifn_infer_text("A");
+    cfg.stops = (ifn_infer_array){&marker, 1, sizeof marker, 0};
+    if (ifn_nano_provider_request(session, &in, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    cfg.stops = (ifn_infer_array){0};
     if (ifn_nano_provider_request(session, &in, &cfg, &r, NULL))
         return 1;
     id = -1;

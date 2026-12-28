@@ -223,7 +223,8 @@ static ifn_status ifn_typed_chat(const ifn_infer_api_v1 *api, ifn_infer_session 
     memset(messages, 0, sizeof messages);
     memset(&options, 0, sizeof options);
     memset(&ext, 0, sizeof ext);
-    if ((*out)->config.extensions.data || (*out)->config.extensions.count)
+    if ((*out)->config.extensions.data || (*out)->config.extensions.count ||
+        (*out)->config.stops.data || (*out)->config.stops.count)
         return IFN_FORMAT;
     if ((*out)->token_count != expected->token_count ||
         memcmp((*out)->tokens, expected->tokens, (*out)->token_count * sizeof *expected->tokens))
@@ -242,7 +243,8 @@ static ifn_status ifn_typed_chat(const ifn_infer_api_v1 *api, ifn_infer_session 
         progress.prompt_tokens_processed != expected->token_count ||
         progress.generated_tokens != result.generated_tokens || progress.cancel_requested ||
         result.status || result.cancel_requested || result.input_tokens != expected->token_count ||
-        result.finish_reason != IFN_FINISH_EOS_V1 || result.utf8_replacements || !events.count ||
+        result.finish_reason != (cfg.stops.count ? IFN_FINISH_STOP_STRING_V1 : IFN_FINISH_EOS_V1) ||
+        result.utf8_replacements || (!cfg.stops.count && !events.count) ||
         events.bytes != result.content_bytes || result.reasoning_bytes ||
         events.generated > result.generated_tokens ||
         result.generated_tokens > cfg.max_output_tokens)
@@ -338,7 +340,8 @@ static ifn_status ifn_load_chat(const ifn_infer_api_v1 *api, const char *root,
         remaining -= checkpoint->maps[i].size;
     }
     if (remaining || info.state != IFN_HANDLE_READY ||
-        info.enabled_features != cfg.required_features ||
+        info.enabled_features != cfg.required_features || info.max_stops != 8 ||
+        info.max_stop_bytes != 64 ||
         !ifn_infer_equal(info.model_id, "mistralai/NemoChonk-Nano-95B-A7B-Preview") ||
         !ifn_infer_equal(info.tokenizer_id,
                          "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c") ||
@@ -512,6 +515,7 @@ int main(int argc, char **argv) {
     bool prompts = argc >= 4 && !strcmp(argv[3], "--prompt-ids");
     const char *questions[16] = {argv[2]};
     size_t lengths[16] = {0}, cases = 1;
+    ifn_infer_bytes first_stop = {0};
     bool typed = argc >= 4 && !strcmp(argv[3], "--typed");
     require_eos = require_eos || incremental || typed || prompts;
     int next = require_eos ? 4 : 3;
@@ -527,6 +531,12 @@ int main(int argc, char **argv) {
         else
             return 1;
         next += 2;
+        if (typed && argc > next && !strcmp(argv[next], "--first-stop")) {
+            if (argc - next < 2 || !argv[next + 1][0] || strlen(argv[next + 1]) > 64)
+                return 1;
+            first_stop = ifn_infer_text(argv[next + 1]);
+            next += 2;
+        }
         if (argc > next && !strcmp(argv[next], "--system")) {
             if (argc - next < 2)
                 return 1;
@@ -693,6 +703,9 @@ int main(int argc, char **argv) {
             conversation[turns - 1] = ifn_turn(IFN_CHAT_USER, questions[i]);
             input.tokens = ids + offset;
             input.token_count = lengths[i];
+            cfg.stops = i == 0 && first_stop.bytes
+                            ? (ifn_infer_array){&first_stop, 1, sizeof first_stop, 0}
+                            : (ifn_infer_array){0};
             status =
                 ifn_typed_chat(api, session, conversation, turns, effort, &input, cfg, &request);
             offset += lengths[i];

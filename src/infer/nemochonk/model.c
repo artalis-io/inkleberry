@@ -177,6 +177,8 @@ ifn_status IFN_INFER_CALL ifn_nano_model_info(ifn_infer_model *model, ifn_infer_
                                         .max_messages = 1024,
                                         .max_input_bytes = 65536,
                                         .max_event_bytes = 65536,
+                                        .max_stops = IFN_NANO_MAX_STOPS,
+                                        .max_stop_bytes = IFN_NANO_MAX_STOP_BYTES,
                                         .model_id = ifn_infer_text(config.repository),
                                         .resolved_weight_profile =
                                             ifn_infer_text(IFN_NANO_WEIGHT_PROFILE)};

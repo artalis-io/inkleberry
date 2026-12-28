@@ -8,6 +8,7 @@ typedef struct {
     const ifn_nano_vocab *vocab;
     ifn_nano_reply reply;
     ifn_stream *stream;
+    bool has_stops;
 } ifn_nano_chat_request;
 
 static int ifn_nano_content(void *ctx, uint32_t channel, const char *data, size_t size) {
@@ -25,6 +26,12 @@ static int ifn_nano_push(ifn_infer_request *r, int32_t token) {
         rc = ifn_nano_decode(owner->vocab, (uint32_t)token, &bytes, &size);
         if (!rc)
             rc = ifn_stream_push_bytes(owner->stream, bytes, size);
+        if (!rc && owner->has_stops) {
+            ifn_stream_info info = IFN_STREAM_INFO_INIT;
+            rc = ifn_stream_get_info(owner->stream, &info);
+            if (!rc && info.finish_reason == IFN_STREAM_STOP)
+                return 0;
+        }
     }
     if (rc)
         r->callback_status = rc;
@@ -37,8 +44,11 @@ static ifn_status ifn_nano_finish(ifn_infer_request *r) {
 
 static void ifn_nano_describe(ifn_infer_request *r) {
     ifn_stream_info info = IFN_STREAM_INFO_INIT;
-    if (!ifn_stream_get_info(((ifn_nano_chat_request *)r)->stream, &info))
+    if (!ifn_stream_get_info(((ifn_nano_chat_request *)r)->stream, &info)) {
         r->result.utf8_replacements = info.utf8_replacements;
+        if (!r->result.status && info.finish_reason == IFN_STREAM_STOP)
+            r->result.finish_reason = IFN_FINISH_STOP_STRING_V1;
+    }
 }
 
 static void ifn_nano_release_chat(ifn_infer_request *r) {
@@ -112,6 +122,24 @@ static ifn_status ifn_nano_effort(ifn_infer_array a, uint32_t *effort) {
     return IFN_OK;
 }
 
+/* V1 elements may have padding and need not be aligned. The shared stream
+ * checks UTF-8 and copies the spans before request creation returns. */
+static ifn_status ifn_nano_stops(ifn_infer_array a, ifn_text_span *spans) {
+    if (!a.count)
+        return ifn_infer_no_extensions(a);
+    if (!a.data || a.reserved || a.count > IFN_NANO_MAX_STOPS ||
+        a.stride < sizeof(ifn_infer_bytes) || a.count > SIZE_MAX / a.stride)
+        return IFN_INVALID_ARGUMENT;
+    for (size_t i = 0; i < a.count; ++i) {
+        ifn_infer_bytes span;
+        memcpy(&span, (const unsigned char *)a.data + i * a.stride, sizeof span);
+        if (!span.bytes || !ifn_infer_span(span, IFN_NANO_MAX_STOP_BYTES))
+            return IFN_INVALID_ARGUMENT;
+        spans[i] = (ifn_text_span){span.data, (size_t)span.bytes};
+    }
+    return IFN_OK;
+}
+
 static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_input_v1 *in,
                                         const ifn_infer_request_config_v1 *cfg,
                                         ifn_infer_input_limits limits) {
@@ -124,8 +152,9 @@ static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_in
     rc = ifn_infer_input(cfg, sizeof *cfg);
     if (!rc)
         rc = ifn_nano_effort(cfg->extensions, &effort);
+    ifn_text_span stops[IFN_NANO_MAX_STOPS];
     if (!rc)
-        rc = ifn_infer_no_extensions(cfg->stops);
+        rc = ifn_nano_stops(cfg->stops, stops);
     if (rc)
         return rc;
     if (cfg->reserved || !cfg->max_output_tokens || !isfinite(cfg->top_p) || cfg->top_p <= 0 ||
@@ -137,6 +166,7 @@ static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_in
         (cfg->required_features & ~(IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_PREFILL_PROGRESS)))
         return IFN_UNSUPPORTED;
     r->config = *cfg;
+    r->config.stops = (ifn_infer_array){0};
     r->config.extensions = (ifn_infer_array){0};
     const ifn_nano_model_owner *model = (const ifn_nano_model_owner *)r->session->model;
     const ifn_nano_vocab *vocab = model->vocab;
@@ -149,6 +179,9 @@ static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_in
     owner->vocab = vocab;
     ifn_stream_options options = IFN_STREAM_OPTIONS_INIT;
     options.parse_chat = 0;
+    options.stop_count = (size_t)cfg->stops.count;
+    owner->has_stops = options.stop_count != 0;
+    options.stops = owner->has_stops ? stops : NULL;
     rc = ifn_stream_create(NULL, &options, &r->allocator, ifn_nano_content, r, &owner->stream);
     if (!rc)
         r->renderer = &ifn_nano_renderer;

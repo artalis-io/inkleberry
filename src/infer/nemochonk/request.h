@@ -34,6 +34,8 @@ ifn_status ifn_nano_generate(ifn_infer_request *, ifn_infer_generation *);
 
 /* Internal qualification owners. These functions take only
  * handles created by this adapter. No installed backend is registered. */
+#define IFN_NANO_MAX_STOPS 8
+#define IFN_NANO_MAX_STOP_BYTES 64
 #define IFN_NANO_MODEL_FEATURES                                                                    \
     (IFN_INFER_CAP_MEMORY_PLAN | IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_TEXT_CHAT |            \
      IFN_INFER_CAP_PREFILL_PROGRESS)
