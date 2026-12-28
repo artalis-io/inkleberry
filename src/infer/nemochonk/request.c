@@ -1,13 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "request.h"
 
-typedef struct {
-    ifn_infer_model base;
-    ifn_nano_checkpoint checkpoint;
-} ifn_nano_model_owner;
-
 static ifn_status ifn_nano_model_release(ifn_infer_model *model) {
-    ifn_nano_close(&((ifn_nano_model_owner *)model)->checkpoint);
+    ifn_nano_model_owner *owner = (ifn_nano_model_owner *)model;
+    ifn_nano_close(&owner->checkpoint);
+    ifn_nano_vocab_close(owner->vocab);
     return IFN_OK;
 }
 
@@ -15,8 +12,9 @@ ifn_status ifn_nano_model_close(ifn_infer_model **model) {
     return ifn_infer_release_model(model, NULL, ifn_nano_model_release);
 }
 
-ifn_status ifn_nano_model_open(const char *root, size_t context, ifn_infer_allocator allocator,
-                               uint64_t limit, ifn_infer_model **out) {
+static ifn_status ifn_nano_open_model(const char *root, size_t context,
+                                      ifn_infer_allocator allocator, uint64_t limit, bool chat,
+                                      ifn_infer_model **out) {
     if (!out)
         return IFN_INVALID_ARGUMENT;
     *out = NULL;
@@ -34,8 +32,11 @@ ifn_status ifn_nano_model_open(const char *root, size_t context, ifn_infer_alloc
         status = ifn_infer_allocate_model(&cfg, &options, sizeof(ifn_nano_model_owner), &model);
     if (status)
         return status;
-    status = ifn_nano_open(root, context, &model->allocator,
-                           &((ifn_nano_model_owner *)model)->checkpoint);
+    ifn_nano_model_owner *owner = (ifn_nano_model_owner *)model;
+    if (chat)
+        status = ifn_nano_vocab_open(root, &model->allocator, &owner->vocab);
+    if (!status)
+        status = ifn_nano_open(root, context, &model->allocator, &owner->checkpoint);
     if (status) {
         (void)ifn_nano_model_close(&model);
         return status;
@@ -43,6 +44,16 @@ ifn_status ifn_nano_model_open(const char *root, size_t context, ifn_infer_alloc
     model->state = IFN_HANDLE_READY;
     *out = model;
     return IFN_OK;
+}
+
+ifn_status ifn_nano_model_open(const char *root, size_t context, ifn_infer_allocator allocator,
+                               uint64_t limit, ifn_infer_model **out) {
+    return ifn_nano_open_model(root, context, allocator, limit, false, out);
+}
+
+ifn_status ifn_nano_chat_model_open(const char *root, size_t context, ifn_infer_allocator allocator,
+                                    uint64_t limit, ifn_infer_model **out) {
+    return ifn_nano_open_model(root, context, allocator, limit, true, out);
 }
 
 const ifn_nano_checkpoint *ifn_nano_admitted(const ifn_infer_model *model) {

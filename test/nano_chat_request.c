@@ -81,7 +81,7 @@ static int ifn_chat_test(ifn_nano_session *s, ifn_nano_chat_input *chat,
     return ifn_infer_request_close(&r, NULL) || failed;
 }
 
-static int ifn_chat_checks(const ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap *heap) {
+static int ifn_chat_checks(ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap *heap) {
     ifn_infer_message_v1 message;
     IFN_INFER_INIT(message);
     message.role = IFN_ROLE_USER;
@@ -91,7 +91,7 @@ static int ifn_chat_checks(const ifn_nano_vocab *v, ifn_nano_session *s, ifn_cha
     IFN_INFER_INIT(chat.input);
     chat.input.kind = IFN_INPUT_CHAT;
     chat.input.messages = (ifn_infer_array){&message, 1, sizeof message, 0};
-    chat.vocab = v;
+    ((ifn_nano_model_owner *)s->base.model)->vocab = v;
     chat.effort = IFN_THINK_LOW;
     ifn_infer_request_config_v1 cfg;
     IFN_INFER_INIT(cfg);
@@ -165,27 +165,59 @@ static int ifn_chat_checks(const ifn_nano_vocab *v, ifn_nano_session *s, ifn_cha
     return ifn_infer_request_close(&r, NULL) || failed;
 }
 
+/* Measure the pinned vocabulary through the same budgeting allocator.
+ * With exactly this much space left, the vocabulary fits but the first
+ * shard directory cannot. Both failures must release the whole owner. */
+static int ifn_chat_budget(const char *root, const ifn_options *options) {
+    ifn_chat_heap heap = {0};
+    ifn_infer_allocator a = {&heap, ifn_chat_allocate, ifn_chat_free};
+    ifn_infer_model *model = NULL;
+    const uint64_t base = sizeof(ifn_nano_model_owner);
+    if (ifn_nano_chat_model_open(root, 24, a, base - 1, &model) != IFN_LIMIT || model ||
+        heap.calls || heap.live)
+        return 1;
+    ifn_infer_budget budget;
+    ifn_options tracked;
+    ifn_infer_budget_init(&budget, options, UINT64_MAX, &tracked);
+    ifn_nano_vocab *v = NULL;
+    if (ifn_nano_vocab_open(root, &tracked, &v))
+        return 1;
+    uint64_t charge = atomic_load(&budget.live);
+    ifn_nano_vocab_close(v);
+    if (!charge || charge > UINT64_MAX - base || atomic_load(&budget.live))
+        return 1;
+    if (ifn_nano_chat_model_open(root, 24, a, base + charge - 1, &model) != IFN_OUT_OF_MEMORY ||
+        model || heap.live)
+        return 1;
+    size_t before = heap.calls;
+    heap.calls = 0;
+    ifn_status status = ifn_nano_chat_model_open(root, 24, a, base + charge, &model);
+    int failed = !status || model || heap.calls <= before || heap.live;
+    return ifn_nano_model_close(&model) || failed;
+}
+
 int main(int argc, char **argv) {
     ifn_chat_heap heap = {0};
     ifn_options options = IFN_OPTIONS_INIT;
     options.context = &heap;
     options.allocate = ifn_chat_allocate;
     options.release = ifn_chat_free;
-    ifn_infer_model model = {0};
+    ifn_nano_model_owner model = {0};
     ifn_nano_session *s = calloc(1, sizeof *s);
     if (!s)
         return 1;
     atomic_flag_clear(&s->base.busy);
     s->base.allocator = options;
     s->base.context_tokens = 24;
-    s->base.model = &model;
+    s->base.model = &model.base;
     s->base.state = IFN_HANDLE_READY;
     s->base.profile = "nano-chat-fixture";
     s->executor.generate = ifn_chat_script;
     ifn_nano_vocab *v = NULL;
     int failed =
         ifn_chat_checks(NULL, s, &heap) || argc > 2 ||
-        (argc == 2 && (ifn_nano_vocab_open(argv[1], NULL, &v) || ifn_chat_checks(v, s, &heap)));
+        (argc == 2 && (ifn_chat_budget(argv[1], &options) || heap.live ||
+                       ifn_nano_vocab_open(argv[1], NULL, &v) || ifn_chat_checks(v, s, &heap)));
     ifn_nano_vocab_close(v);
     free(s);
     return failed || heap.live;

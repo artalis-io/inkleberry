@@ -3,6 +3,15 @@
 #define IFN_NANO_EXECUTOR_H
 #include "infer_lifecycle.h"
 #include "model/nemochonk/checkpoint.h"
+#include "model/nemochonk/tekken.h"
+
+/* Immutable after admission. Only a chat model owns a decoded vocabulary.
+ * The model budget covers it once for all attached sessions. */
+typedef struct {
+    ifn_infer_model base;
+    ifn_nano_checkpoint checkpoint;
+    ifn_nano_vocab *vocab;
+} ifn_nano_model_owner;
 
 /* First member of each private session. The embedded executor is fixed
  * at attachment. The synchronous token step borrows the active request. */
@@ -17,10 +26,12 @@ typedef struct {
 const ifn_nano_checkpoint *ifn_nano_admitted(const ifn_infer_model *);
 ifn_status ifn_nano_generate(ifn_infer_request *, ifn_infer_generation *);
 
-/* Internal token-only qualification owner. These functions take only
+/* Internal qualification owners. These functions take only
  * handles created by this adapter. No installed backend is registered. */
 ifn_status ifn_nano_model_open(const char *, size_t, ifn_infer_allocator, uint64_t,
                                ifn_infer_model **);
+ifn_status ifn_nano_chat_model_open(const char *, size_t, ifn_infer_allocator, uint64_t,
+                                    ifn_infer_model **);
 ifn_status ifn_nano_model_close(ifn_infer_model **);
 ifn_status ifn_nano_session_close(ifn_infer_session **);
 ifn_status ifn_nano_request_create(ifn_infer_session *, const ifn_infer_input_v1 *,

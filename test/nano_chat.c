@@ -182,9 +182,8 @@ static uint32_t IFN_INFER_CALL ifn_content(void *context, const ifn_infer_event_
     return IFN_CALLBACK_CONTINUE;
 }
 
-static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_nano_vocab *v,
-                                 const ifn_chat_message *turns, size_t count, uint32_t effort,
-                                 const ifn_infer_input_v1 *expected,
+static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_chat_message *turns,
+                                 size_t count, uint32_t effort, const ifn_infer_input_v1 *expected,
                                  ifn_infer_request_config_v1 cfg, ifn_infer_request **out) {
     ifn_infer_message_v1 messages[1024];
     if (count > 1024)
@@ -199,13 +198,16 @@ static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_nano_voca
     IFN_INFER_INIT(chat.input);
     chat.input.kind = IFN_INPUT_CHAT;
     chat.input.messages = (ifn_infer_array){messages, count, sizeof *messages, 0};
-    chat.vocab = v;
     chat.effort = effort;
     cfg.output_kind = IFN_OUTPUT_TEXT;
     cfg.max_event_bytes = 4;
     ifn_status status = ifn_nano_chat_create(session, &chat, &cfg, out, NULL);
     if (status)
         return status;
+    ifn_infer_model *model = session->model;
+    if (ifn_nano_model_close(&model) != IFN_BUSY || model != session->model ||
+        ifn_nano_session_close(&session) != IFN_BUSY || !session)
+        return IFN_FORMAT;
     memset(messages, 0, sizeof messages);
     if ((*out)->token_count != expected->token_count ||
         memcmp((*out)->tokens, expected->tokens, (*out)->token_count * sizeof *expected->tokens))
@@ -348,7 +350,13 @@ int main(int argc, char **argv) {
     cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
     cfg.max_output_tokens = limit;
     ifn_infer_allocator allocator = {0};
-    if (!status)
+    if (typed) {
+        /* Discard the independent prompt control before model admission. */
+        ifn_nano_vocab_close(v);
+        v = NULL;
+        if (!status)
+            status = ifn_nano_chat_model_open(argv[1], n + limit, allocator, UINT64_MAX, &model);
+    } else if (!status)
         status = ifn_nano_model_open(argv[1], n + limit, allocator, UINT64_MAX, &model);
 #ifdef IFN_NANO_DEVICE_CHAT
     ifn_device_backend b = ifn_cuda_device_backend();
@@ -368,7 +376,7 @@ int main(int argc, char **argv) {
         status = ifn_nano_session_open(model, UINT64_MAX, &session);
 #endif
     if (!status && typed)
-        status = ifn_typed_chat(session, v, conversation, turns, effort, &input, cfg, &request);
+        status = ifn_typed_chat(session, conversation, turns, effort, &input, cfg, &request);
     else if (!status)
         status = ifn_raw_chat(session, v, &input, &cfg, incremental, require_eos, effort, tokens,
                               &request);

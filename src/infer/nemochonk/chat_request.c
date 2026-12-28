@@ -67,7 +67,8 @@ static ifn_status ifn_nano_message(ifn_infer_array array, size_t index, ifn_chat
     return IFN_OK;
 }
 
-static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, const ifn_nano_chat_input *chat) {
+static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, const ifn_nano_chat_input *chat,
+                                       const ifn_nano_vocab *vocab) {
     ifn_infer_array a = chat->input.messages;
     if (!a.data || !a.count || a.count > 1024 || a.reserved ||
         a.stride < sizeof(ifn_infer_message_v1) || a.count > SIZE_MAX / a.stride)
@@ -78,7 +79,7 @@ static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, const ifn_nano_chat
     ifn_status rc = IFN_OK;
     for (size_t i = 0; !rc && i < a.count; i++)
         rc = ifn_nano_message(a, i, messages + i);
-    if (!rc && !chat->vocab)
+    if (!rc && !vocab)
         rc = IFN_INVALID_ARGUMENT;
     size_t capacity = 0;
     if (!rc)
@@ -89,7 +90,7 @@ static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, const ifn_nano_chat
     if (!rc) {
         /* Corresponding signed and unsigned 32-bit types share storage.
          * All admitted IDs are below 262144. */
-        rc = ifn_nano_conversation(chat->vocab, scratch, messages, (size_t)a.count, chat->effort,
+        rc = ifn_nano_conversation(vocab, scratch, messages, (size_t)a.count, chat->effort,
                                    (uint32_t *)r->tokens, capacity, &r->token_count);
         if (rc == IFN_BUFFER_TOO_SMALL)
             rc = IFN_INFER_CONTEXT_LIMIT;
@@ -122,13 +123,15 @@ static ifn_status ifn_nano_prepare_chat(ifn_infer_request *r, const ifn_infer_in
         (cfg->required_features & ~(IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_PREFILL_PROGRESS)))
         return IFN_UNSUPPORTED;
     r->config = *cfg;
-    rc = ifn_nano_encode_chat(r, chat);
+    const ifn_nano_model_owner *model = (const ifn_nano_model_owner *)r->session->model;
+    const ifn_nano_vocab *vocab = model->vocab;
+    rc = ifn_nano_encode_chat(r, chat, vocab);
     if (rc)
         return rc;
     if (r->token_count > limits.max_input)
         return IFN_INFER_CONTEXT_LIMIT;
     ifn_nano_chat_request *owner = (ifn_nano_chat_request *)r;
-    owner->vocab = chat->vocab;
+    owner->vocab = vocab;
     ifn_stream_options options = IFN_STREAM_OPTIONS_INIT;
     options.parse_chat = 0;
     rc = ifn_stream_create(NULL, &options, &r->allocator, ifn_nano_content, r, &owner->stream);

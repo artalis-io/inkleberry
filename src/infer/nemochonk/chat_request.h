@@ -2,14 +2,11 @@
 #ifndef IFN_NANO_CHAT_REQUEST_H
 #define IFN_NANO_CHAT_REQUEST_H
 #include "request.h"
-#include "model/nemochonk/tekken.h"
 
-/* Private chat adapter. The execution owner keeps the immutable pinned
- * vocabulary alive through request close. Message spans and this record
+/* Private chat adapter. Requires a session of a Nano chat model. Message spans and this record
  * need only survive creation. No model-specific public ABI extension. */
 typedef struct {
     ifn_infer_input_v1 input;
-    const ifn_nano_vocab *vocab;
     uint32_t effort;
 } ifn_nano_chat_input;
 

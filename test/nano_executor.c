@@ -77,7 +77,12 @@ int main(int argc, char **argv) {
                  ifn_nano_session_open(m, UINT64_MAX, &other) ||
                  ifn_nano_model_close(&m) != IFN_BUSY || ifn_trial(s, 1, true);
 #ifdef IFN_NANO_ADMISSION_ONLY
-    failed = failed || ifn_count_resets(m);
+    /* The synthetic checkpoint pins an empty JSON object for Tekken.
+     * Raw admission accepts its digest. Chat admission must reject it. */
+    ifn_infer_model *chat = NULL;
+    failed = failed || ifn_nano_chat_model_open(argv[1], 4, a, UINT64_MAX, &chat) != IFN_FORMAT ||
+             chat || ifn_count_resets(m);
+    failed |= ifn_nano_model_close(&chat) != IFN_OK;
 #else
     failed = failed ||
              ifn_callback_check(s, IFN_CALLBACK_CANCEL, IFN_CANCELLED, IFN_FINISH_CANCELLED_V1) ||
