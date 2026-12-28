@@ -2513,6 +2513,44 @@ fell to 23/26 (positions 3, 5 and 17 differed). Passing the local
 bound does not establish profile parity, and this image retains the
 extra binary64 history. Keep it out of ordinary inference.
 
+### Separating products from additions
+
+At ffc752c repeat the previous comparison with an additional CPU flag.
+
+```sh
+python3 -B test/nano_route_rounding.py carry.bin weight.bin --stages
+```
+
+On core-1 both SHA-256 digests matched the conversation captures above.
+Hold the expert order, logits and BF16 expert outputs fixed within each
+capture. Compare the original and revised FP32 weights against the same
+80- and 140-digit normalization and dot product reference above. For
+each disputed channel independently round three sums to BF16. Compute
+finite FP32 products and sums with 400 decimal digits, then explicitly
+round at the indicated boundaries, including ties. Require the serial
+result to reproduce the FP32 replay for both methods. In the output
+each pair of bits marks agreement with the reference, original first.
+
+| Reduction | Both correct | Original only | Revised only | Neither |
+|---|---:|---:|---:|---:|
+| Exact products and addition using stored weights | 33 | 5 | 16 | 3 |
+| FP32 products with exact addition | 18 | 13 | 21 | 5 |
+| FP32 products and serial FP32 addition | 0 | 19 | 38 | 0 |
+
+These are 28 and 29 observations selected because the final BF16 sums
+disagreed. They can overlap across captures. They do not estimate the
+error rate on all channels. In 17 observations both methods were correct
+at both earlier stages. This includes the first difference on each
+trajectory at position 0, sublayer 7, channel 214 (`11 11 01`).
+Serial addition moves the original method off the ideal result there.
+In 12 of the 19 apparent wins for the original method both weight sets
+would have rounded correctly with exact arithmetic after normalization.
+Changing weights alone cannot guarantee an improved sum.
+
+All 24 trace controls passed on Linux and macOS, including a product
+lost before cancellation and an addition lost just above a BF16
+midpoint. No inference arithmetic or tolerance changed.
+
 ### Five-position weight control
 
 Repeat the weight lane and connected replay with `--five` and fresh
