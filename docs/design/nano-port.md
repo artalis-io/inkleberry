@@ -139,7 +139,7 @@ later logit drift even when their greedy IDs matched.
 | DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | eight connected mixers. Short official FP8 comparisons fail. BF16 numerator control reduces differences but moves away from FP64 |
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks. Packed router control reproduced 1400 official IDs and weights on its trace. Weighted W2 CPU Torch sums agree. Original MXFP8 zero-group and higher-precision gates fail. [Rounded-log2 CUDA control](nano-precision.md#dynamic-mxfp8-at-the-minimum-exponent) matches Torch fixtures |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. [Five greedy decisions match in one aligned mixed control](nano-precision.md#router-capture-and-score-margins), strict equality fails. [Longer conversation](nano-precision.md#conversation-logits-and-selection) agrees on 24 of 26 greedy predictions. Performance pending |
-| Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | [Model-owned vocabulary and V1 requests](#model-owned-vocabulary-and-v1-requests) tested privately. No provider advertised |
+| Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | [Private V1 provider](#private-v1-provider) under qualification. No installed backend |
 | Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 text, complete and [incremental replies](#incremental-visible-replies). SM120a low/high EOS probes. General template parity pending |
 
 No model dependency on CUDA, runtime lookup by checkpoint key, private
@@ -1237,6 +1237,70 @@ reducing capacity from two to one removed 20480 bytes of CPU cache
 storage. Cancellation left position zero. Greedy IDs were 1468 and 1010.
 After reset the prefill omitted the first readout and the second logit
 vector matched all 262144 original FP32 values byte for byte.
+
+### Private V1 provider
+
+At 488222c, `ifn_nano_get_api` supplies a static V1 table for qualification
+executables only. It reports `artalis.inkleberry.nano.qualification`.
+The installed getter, library source groups, server and deployment
+configuration are unchanged. Keep one execution owner and one model
+per process. The host enforces device exclusivity outside this table.
+There is no global device reservation or background worker.
+
+| Operation | Owner | Contract and checks |
+| --- | --- | --- |
+| Negotiate and select defaults | `src/infer/nemochonk/provider.c` | 64-bit V1, reject incompatible major or newer minor, no optional API tables. Use an explicit chat effort |
+| Create and plan | `src/infer/nemochonk/model.c` and `src/model/nemochonk/checkpoint.c` | Host-resident model, empty device ID, `nano-native-001e8a39`, local `nemochonk-safetensors`. The four resident mappings total 63290582542 bytes. Planning opens no files and marks the host total unknown |
+| Load and inspect | Same model and checkpoint owners | Activate features after vocabulary and checkpoint admission. Expose the pinned tokenizer digest and `tekken-v15-plain`. An invalid source record leaves the created model retryable. An actual load failure leaves a failed handle to close |
+| Attach | `src/infer/cpu/nemochonk/cpu_provider.c` or `src/infer/nemochonk/device_provider.c` | Link one adapter per image. The CPU profile is `nano-cpu-ordered-v1`. The device profile is `nano-device-ordered-v1`. The device session requires one private V1 `IFN_NANO_EXT_DEVICE` binding. The session copies the backend callbacks and borrows their context, active scope and stream through successful close |
+| Plan and prepare | `src/infer/nemochonk/session.c` with the selected executor | One session per V1 model. Report history plus workspace for the device and mark vendor storage unknown. The CPU host total is unknown. Refuse requests before prepare and reject repeated prepare. Allocation failure requires close. A GPU error during prepare poisons the session |
+| Run and retire | `src/infer/nemochonk/chat_request.c`, `request.c` and shared inference lifecycle | Raw-token or typed plain chat, deterministic greedy generation, progress, cancellation and reset. No cross-request prefix reuse. The earlier direct executor controls still prepare lazily |
+
+Every load authenticates the seven pinned files. The existing public
+artifact-manifest extension expects one main weight digest. This sharded
+profile does not advertise that extension, set `fingerprint_verified` or
+publish a substitute fingerprint. The model plan excludes temporary
+metadata maps and reports zero model-owned device bytes. Explicit device
+storage belongs to the session. These numbers do not estimate total GPU
+memory consumption.
+
+Run the first two checks without weights. The third uses the full pinned
+checkpoint on an authorized Linux host. The last requires the standard
+exclusive reservation, approved idle UUID and guard.
+
+```sh
+make nano-model-check nano-provider-check
+.build/nano-chat --api-check
+CUDA_VISIBLE_DEVICES="" .build/nano-chat --model-check "$CHECKPOINT"
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-device-chat "$CHECKPOINT" "Which fruit did I choose?" \
+    --typed --effort low --system "Reply with one lowercase word only." \
+    --turn "I choose mango. Remember it." "Understood."
+```
+
+At 4f5f799 and 928957b the CPU model check and guarded SM120a recall
+both passed on core-1. The second revision exercised explicit preparation,
+including a deliberately insufficient CPU host budget and reuse after
+closing the failed session. Both RTX runs matched the earlier raw recall
+control on visible bytes and EOS count.
+
+At 488222c both images entered through the private V1 table. On core-1
+the CPU and CUDA 13.5 SM120a controls cancelled a raw request before
+prefill and then produced 1468 from BOS. The same prepared RTX session
+subsequently processed the typed recall conversation, with all prompt
+tokens reported as processed, visible `mango` and EOS after 58 generated
+tokens. The last two output lines matched the saved 6246c40 raw control
+byte for byte. The device check refused a missing binding and a budget
+one byte short. Both GPUs returned to 2/26 MiB without compute clients,
+inference inactive and metrics active. No service changes.
+
+Linux GCC ASan/UBSan and macOS UBSan passed the weight-free API and model
+checks and the scripted pinned-vocabulary tests. The full checkpoint
+runs used ordinary builds. Linux host and installed-consumer checks,
+Small preflight and admission, GCC and Clang protocols, recovery and 66
+HTTP cases passed. No new Mini or Small performance measurement was
+made. These checks do not resolve the [precision investigation](nano-precision.md)
+or qualify general chat quality, deployment or speed.
 
 ### Teacher-forced conversation control
 
