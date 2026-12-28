@@ -18,7 +18,7 @@ from nano_sum_intervention import SingleSum
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry, serial_update
-from nano_profile_delta import route
+from nano_profile_delta import compare as compare_profiles, route
 from nano_ordered import device_profile, dot, ordered_read, tree128
 from nano_gdp_reductions import variants
 from nano_gdp_precision import positions
@@ -358,6 +358,28 @@ class CaptureControls(unittest.TestCase):
             self.assertEqual(report['routes'][-1]['gained'], [511])
             self.assertEqual(report['routes'][-1]['logit_error'], 1.)
             self.assertTrue(all(not r['slots'] for r in report['routes'][:-1]))
+
+    def test_profile_conversation(self):
+        def fixture(path, *, positions):
+            self.assertEqual(positions, 26)
+            rows = {}
+            for pos in range(positions):
+                ids = np.arange(10, dtype=np.uint32)
+                logits = np.zeros(12)
+                if path == 'right' and pos == 25:
+                    ids[9] = 511
+                    logits[11] = 1.
+                rows[pos, 7] = dict(ids=ids)
+                rows[pos, 'final'] = dict(logits=logits)
+            return rows, path
+
+        with patch('nano_profile_delta.capture', fixture):
+            result = compare_profiles('left', 'right', turns=True)
+        self.assertEqual(len(result['inputs']), 26)
+        self.assertEqual(result['predictions'][-1]['greedy'], [0, 11])
+        self.assertEqual(result['layers'][-1]['lost'], [9])
+        self.assertEqual(result['layers'][-1]['gained'], [511])
+        self.assertTrue(all(not r['changes'] for r in result['layers'][:-1]))
 
     def test_decisions_and_arithmetic(self):
         offsets = {}

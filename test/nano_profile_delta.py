@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Offline five-token paired traces. Redirect full reports to private storage."""
+"""Offline paired traces. Redirect full reports to private storage."""
 import argparse
 import contextlib
 import sys
@@ -12,6 +12,7 @@ import numpy as np
 from nano_compare_device import PATTERN, fields
 from nano_connected import ordered, reader, sigmoid
 from nano_logits import describe
+from nano_real import TURN_TOKENS
 from nano_ordered import device_profile
 
 
@@ -70,10 +71,11 @@ def route(block, gate, bias):
                 ranks=ranks.tolist(), weights=weights.tolist(), ids64=ordered64.tolist())
 
 
-def compare(left, right, read=None):
-    a, ha = capture(left)
-    b, hb = capture(right)
-    report = dict(sha256=[ha, hb], inputs=[1, 42, 17, 42, 2047], layers=[], predictions=[])
+def compare(left, right, read=None, *, turns=False):
+    tokens = list(TURN_TOKENS) if turns else [1, 42, 17, 42, 2047]
+    a, ha = capture(left, positions=len(tokens))
+    b, hb = capture(right, positions=len(tokens))
+    report = dict(sha256=[ha, hb], inputs=tokens, layers=[], predictions=[])
     for (pos, layer), x in a.items():
         y = b[pos, layer]
         changes = {name: d for name in x if (d := delta(x[name], y[name]))}
@@ -107,8 +109,9 @@ if __name__ == '__main__':
     parser.add_argument('left', type=Path)
     parser.add_argument('right', type=Path)
     parser.add_argument('--root', type=Path)
+    parser.add_argument('--turns', action='store_true', help='26-position conversation')
     args = parser.parse_args()
     with contextlib.redirect_stdout(sys.stderr):
         read = reader(args.root) if args.root else None
-    report = compare(args.left, args.right, read)
+    report = compare(args.left, args.right, read, turns=args.turns)
     print(json.dumps(report, allow_nan=False))
