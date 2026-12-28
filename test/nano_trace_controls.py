@@ -31,7 +31,7 @@ from nano_compare_device import PATTERN, Trace, compare, fields
 from nano_nemo_compare import report as compare_mixed
 from nano_trace_summary import summarize
 from nano_route_rounding import analyze, normalize, order_crossings, reductions
-from nano_route_rounding import reference as weighted_reference
+from nano_route_rounding import reference as weighted_reference, verified_original
 
 
 class CaptureControls(unittest.TestCase):
@@ -100,6 +100,13 @@ class CaptureControls(unittest.TestCase):
         result = change(key, total)
         np.testing.assert_array_equal(np.flatnonzero(result != total), [5])
         self.assertEqual(result[5], -0.0052490234375)
+        restored = verified_original(dict(row, sum=result), row, 5, change.corrected)
+        np.testing.assert_array_equal(restored['sum'], total)
+        extra = result.copy()
+        extra[7] = 1.
+        for bad in (total, extra):
+            with self.assertRaises(AssertionError):
+                verified_original(dict(row, sum=bad), row, 5, change.corrected)
         with self.assertRaises(ValueError):
             change(key, total)
         with self.assertRaises(ValueError):

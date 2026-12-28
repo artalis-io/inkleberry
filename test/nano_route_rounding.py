@@ -108,16 +108,40 @@ def order_crossings(a, b):
     return outputs
 
 
-def report_orders(left, right):
+def verified_original(row, base, index, corrected):
+    # Require exactly the prescribed change before checking the underlying dot.
+    for field in base:
+        expected = base[field]
+        if field in ('norm', 'up', 'streams'):
+            continue
+        if field == 'sum':
+            expected = expected.copy()
+            expected[index] = corrected
+        np.testing.assert_array_equal(row[field], expected)
+    return dict(row, sum=base['sum'])
+
+
+def report_orders(left, right, source=None):
     a, ha = capture(left)
     b, hb = capture(right)
     print(ha, hb)
+    if source:
+        from nano_sum_intervention import first_sum
+        base, digest = capture(source)
+        target, index, corrected = first_sum(base)
+        print('intervention', digest, *target, index, corrected)
     # Once streams change, the next expert inputs are no longer controlled.
     for key, row in a.items():
         other = b[key]
         for field in row.keys() - {'ids', 'weights', 'individual', 'sum', 'norm', 'up', 'streams'}:
             np.testing.assert_array_equal(row[field], other[field])
         if 'ids' in row:
+            if source and key == target:
+                original = [verified_original(x, base[key], index, corrected) for x in (row, other)]
+                order_crossings(*original)
+                for field in ('norm', 'up', 'streams'):
+                    np.testing.assert_array_equal(row[field], other[field])
+                continue
             crossed = order_crossings(row, other)
             for i in np.flatnonzero(row['sum'] != other['sum']):
                 print('sum', *key, int(i), crossed[:, :, i].tolist())
@@ -161,11 +185,14 @@ if __name__ == '__main__':
     modes.add_argument('--stages', action='store_true')
     modes.add_argument('--orders', action='store_true',
                        help='instead compare two five-position fixed-membership captures')
+    parser.add_argument('--sum-base', type=Path, help='verify the shared single-sum intervention')
     args = parser.parse_args()
+    if args.sum_base and not args.orders:
+        parser.error('--sum-base requires --orders')
     if args.carry.samefile(args.weight):
         parser.error('expected separate traces')
     if args.orders:
-        report_orders(args.carry, args.weight)
+        report_orders(args.carry, args.weight, args.sum_base)
     else:
         report(args.carry, 0, args.stages)
         report(args.weight, 1, args.stages)
