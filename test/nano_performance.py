@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Summarize one complete Nano V1 run. Never mix instrumented and ordinary timings."""
+import argparse
+import json
+import math
+from pathlib import Path
+import re
+from statistics import median, stdev
+
+
+def positive(value):
+    return type(value) is int and 0 < value < 2**64
+
+
+def timing(row):
+    events = row['events_ns']
+    if (row['inputs'] != 35 or row['outputs'] != 31 or len(events) != 31
+            or not positive(row['elapsed_ns']) or not all(map(positive, events))
+            or row['elapsed_ns'] < events[-1] or any(x >= y for x, y in zip(events, events[1:]))):
+        raise ValueError('invalid field request, token count or timing')
+    return dict(ttft_ms=events[0]/1e6, total_ms=row['elapsed_ns']/1e6,
+                decode_tps=1e9*(len(events)-1)/(events[-1]-events[0]))
+
+
+def report(rows, traffic):
+    mode = 'traffic' if traffic else 'ordinary'
+    header, *samples, trailer = rows
+    if (header['mode'] != mode or not header['profile'] or trailer != {'closed': True}
+            or not all(positive(header[k]) for k in ('load_ns', 'prepare_ns', 'device_bytes'))
+            or len(samples) != (1 if traffic else 7)):
+        raise ValueError('incomplete or incompatible measurement')
+    digest = samples[0]['sha256']
+    for i, row in enumerate(samples):
+        if (row['sample'] != i or row['sha256'] != digest or not re.fullmatch('[a-f0-9]{64}', digest)
+                or ('through_first' in row) != traffic or ('decode' in row) != traffic):
+            raise ValueError('request order, measurement mode or output changed')
+    measured = [timing(row) for row in samples]
+    if traffic:
+        result = dict(sha256=digest)
+        for key in ('through_first', 'decode'):
+            values = samples[0][key]
+            if len(values) != 5 or not all(positive(v) for v in values):
+                raise ValueError('incomplete backend counters')
+            result[key] = dict(zip(('h2d_bytes', 'd2h_bytes', 'd2d_bytes', 'copies', 'syncs'), values))
+        result['decode_h2d_per_token'] = result['decode']['h2d_bytes'] / (samples[0]['outputs']-1)
+        return result
+    cold, *warm = measured
+    intervals = sorted((b-a)/1e6 for row in samples[1:]
+                       for a, b in zip(row['events_ns'], row['events_ns'][1:]))
+    return dict(**header, sha256=digest, cold=cold, warm_samples=warm,
+                median={k: median(s[k] for s in warm) for k in cold},
+                decode_stdev=stdev(s['decode_tps'] for s in warm),
+                inter_token_ms={str(p): intervals[math.ceil(p*len(intervals)/100)-1]
+                                for p in (50, 95, 99)})
+
+
+def summarize(ordinary, traffic):
+    data = report(ordinary, False)
+    counters = report(traffic, True)
+    if (any(ordinary[0][k] != traffic[0][k] for k in ('profile', 'device_bytes'))
+            or data['sha256'] != counters['sha256']):
+        raise ValueError('mismatched timing and traffic runs')
+    return dict(data, traffic=counters)
+
+
+def check():
+    head = dict(profile='test', mode='ordinary', device_bytes=1, load_ns=1, prepare_ns=1)
+    row = dict(sample=0, sha256='a'*64, inputs=35, outputs=31, elapsed_ns=35_000_000,
+               events_ns=[i*1_000_000 for i in range(4, 35)])
+    rows = [head, dict(row, events_ns=[i*1_000_000 for i in range(1, 32)]),
+            *(dict(row, sample=i) for i in range(1, 7)), dict(closed=True)]
+    meter = [dict(head, mode='traffic'), dict(row, through_first=[1]*5, decode=[30]*5), rows[-1]]
+    data = summarize(rows, meter)
+    if (data['median']['decode_tps'] != 1000 or data['median']['ttft_ms'] != 4
+            or data['cold']['ttft_ms'] != 1 or data['traffic']['decode_h2d_per_token'] != 1):
+        raise AssertionError('first token or warmup included in throughput')
+    bad = [dict(sha256='b'*64), dict(events_ns=[1]*31), dict(outputs=30), dict(elapsed_ns=1),
+           dict(sample=0), dict(decode=[1]*5)]
+    for changed in [rows[:-1], rows[:1]+rows[2:], *[rows[:2]+[dict(rows[2], **v)]+rows[3:] for v in bad]]:
+        try:
+            summarize(changed, meter)
+        except (ValueError, KeyError):
+            continue
+        raise AssertionError('invalid timing run accepted')
+    for key in ('sha256', 'decode'):
+        try:
+            summarize(rows, [meter[0], dict(meter[1], **{key: 'b'*64 if key == 'sha256' else [0]*5}), meter[2]])
+        except ValueError:
+            continue
+        raise AssertionError('invalid traffic run accepted')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('directory', nargs='?', type=Path)
+    args = parser.parse_args()
+    if args.check:
+        check()
+    elif args.directory:
+        runs = [[json.loads(line) for line in (args.directory/(name+'.jsonl')).read_text().splitlines()]
+                for name in ('ordinary', 'traffic')]
+        print(json.dumps(summarize(*runs), indent=2, allow_nan=False))
+    else:
+        parser.error('specify --check or a measurement directory')

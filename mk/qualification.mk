@@ -1300,6 +1300,7 @@ nano-check: nano-provider-check
 nano-provider-check: $(BUILD_DIR)/nano-chat$(EXE)
 	$< --api-check
 	$(PYTHON) -B test/nano_quality.py --check
+	$(PYTHON) -B test/nano_performance.py --check
 $(BUILD_DIR)/nano-chat$(EXE): test/nano_chat.c $(NANO_CHAT) src/infer/nemochonk/provider.h src/infer/nemochonk/extension.h src/infer/nemochonk/chat_request.h $(NANO_CPU_HEADERS) src/model/tokenizer.h src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 

@@ -282,6 +282,7 @@
     "test/nano_chat.c",
     "test/nano_benchmark.c",
     "test/nano_quality.py",
+    "test/nano_performance.py",
     "test/nano_chat_request.c",
     "test/nano_model.c",
     "cuda/ordered_bf16.cuh",
