@@ -722,7 +722,7 @@ int main(int argc, char **argv) {
         /* Only the requested history fits this budget. A full model-sized
          * allocation must fail even when the device has ample free memory. */
         ifn_nano_history_plan plan;
-        size_t work = sizeof(ifn_nano_device_work);
+        size_t work = ifn_nano_work_bytes();
         status = ifn_nano_plan_history(n + limit, SIZE_MAX - work, &plan);
         ifn_nano_device_binding_v1 binding;
         IFN_INFER_INIT(binding);

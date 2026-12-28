@@ -13,6 +13,10 @@
 #error "Output residency is qualified separately on ordered arithmetic only"
 #elif defined(IFN_MX4_WARP_CONTROL) && !defined(IFN_NANO_RESIDENT_OUTPUT)
 #error "Warp trial requires the resident output control"
+#elif defined(IFN_NANO_RESIDENT_GDP) && !defined(IFN_MX4_WARP_CONTROL)
+#error "GDP residency trial requires the warp control"
+#elif defined(IFN_NANO_RESIDENT_GDP)
+#define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-output-warp-gdp-v1"
 #elif defined(IFN_MX4_WARP_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-output-warp-v1"
 #elif defined(IFN_NANO_RESIDENT_OUTPUT)

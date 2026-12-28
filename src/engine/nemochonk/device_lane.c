@@ -22,22 +22,22 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
         !text->embedding || !text->output || !b || !b->available || !b->allocate || !b->release ||
         !b->copy || !b->sync || !stream || !fill)
         return IFN_INVALID_ARGUMENT;
-    if (!capacity || capacity > text->owner->config.context || limit < sizeof *lane->work)
+    if (!capacity || capacity > text->owner->config.context || limit < ifn_nano_work_bytes())
         return IFN_LIMIT;
     ifn_nano_history_plan plan;
-    ifn_status status = ifn_nano_plan_history(capacity, limit - sizeof *lane->work, &plan);
+    ifn_status status = ifn_nano_plan_history(capacity, limit - ifn_nano_work_bytes(), &plan);
     if (status)
         return status;
     size_t available = 0;
     if (b->available(b->context, &available))
         return IFN_GPU_ERROR;
-    if (available < plan.bytes + sizeof *lane->work)
+    if (available < plan.bytes + ifn_nano_work_bytes())
         return IFN_OUT_OF_MEMORY;
     status = ifn_nano_history_prepare(&lane->history, capacity, plan.bytes, b, stream, fill);
     if (status)
         return status;
     void *base = NULL;
-    int code = b->allocate(b->context, &base, sizeof *lane->work);
+    int code = b->allocate(b->context, &base, ifn_nano_work_bytes());
     lane->work = base;
     if (code || !base)
         return IFN_GPU_ERROR;
@@ -45,6 +45,22 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     if (b->copy(b->context, lane->work->output, text->output, sizeof lane->work->output,
                 IFN_COPY_H2D, stream))
         return IFN_GPU_ERROR;
+#endif
+#ifdef IFN_NANO_RESIDENT_GDP
+    size_t slot = 0;
+    for (size_t i = 0; i < 40; ++i) {
+        const ifn_nano_block *block = &text->blocks[i];
+        if (block->mixer != 'M')
+            continue;
+        if (slot >= IFN_NANO_GDP_SLOTS)
+            return IFN_FORMAT;
+        ifn_nano_gdp_matrices *dst = ifn_nano_gdp_bank(lane->work) + slot++;
+        status = ifn_nano_upload_gdp_matrices(b, stream, &block->gdp, dst, sizeof *dst);
+        if (status)
+            return status;
+    }
+    if (slot != IFN_NANO_GDP_SLOTS)
+        return IFN_FORMAT;
 #endif
     status = ifn_nano_prepare_curve(b, stream, &lane->work->scaled);
     if (!status)

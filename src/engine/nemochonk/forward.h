@@ -13,7 +13,9 @@ typedef struct {
     /* Read-only after prepare. A multiple of the device allocation alignment. */
     uint16_t output[262144][3072];
 #endif
+#ifndef IFN_NANO_RESIDENT_GDP
     ifn_nano_gdp_matrices matrices;
+#endif
     ifn_gdp_coefficients coefficients;
     ifn_gdp_input projected;
     ifn_gdp_result recurrent;
@@ -27,6 +29,29 @@ typedef struct {
     float logits[262144];
     unsigned invalid;
 } ifn_nano_device_work;
+
+#ifdef IFN_NANO_RESIDENT_GDP
+/* Append the immutable bank to the same allocation. Keep the C record
+ * below the object-size limit of compilers with 32-bit field offsets. */
+#define IFN_NANO_GDP_SLOTS 32u
+_Static_assert((SIZE_MAX - sizeof(ifn_nano_device_work)) / sizeof(ifn_nano_gdp_matrices) >=
+                   IFN_NANO_GDP_SLOTS,
+               "resident GDP needs a 64-bit device address space");
+_Static_assert(sizeof(ifn_nano_device_work) % _Alignof(ifn_nano_gdp_matrices) == 0,
+               "unaligned matrix bank");
+
+static inline ifn_nano_gdp_matrices *ifn_nano_gdp_bank(ifn_nano_device_work *work) {
+    return (ifn_nano_gdp_matrices *)(void *)(work + 1);
+}
+#endif
+
+static inline size_t ifn_nano_work_bytes(void) {
+#ifdef IFN_NANO_RESIDENT_GDP
+    return sizeof(ifn_nano_device_work) + IFN_NANO_GDP_SLOTS * sizeof(ifn_nano_gdp_matrices);
+#else
+    return sizeof(ifn_nano_device_work);
+#endif
+}
 
 /* Host-side status destinations must outlive completion on the stream. */
 typedef struct {

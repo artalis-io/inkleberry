@@ -75,7 +75,7 @@ ifn_status ifn_nano_device_session_configure(ifn_infer_model *model,
     const char *profile = IFN_NANO_DEVICE_PROFILE;
     ifn_status status = ifn_nano_session_options(model, cfg, profile);
     ifn_nano_history_plan plan;
-    size_t work = sizeof(ifn_nano_device_work);
+    size_t work = ifn_nano_work_bytes();
     if (!status && model->children)
         status = IFN_BUSY;
     if (!status && (cfg->max_owned_device_bytes < work || cfg->max_owned_device_bytes > SIZE_MAX))

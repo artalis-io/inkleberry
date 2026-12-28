@@ -5,15 +5,21 @@
 
 static ifn_status ifn_nano_device_recur(ifn_nano_device_history *h, const ifn_nano_gdp *g,
                                         size_t mixer, ifn_nano_device_work *d) {
+#ifdef IFN_NANO_RESIDENT_GDP
+    const ifn_nano_gdp_matrices *matrices = ifn_nano_gdp_bank(d) + mixer;
+    ifn_status status = IFN_OK;
+#else
+    ifn_nano_gdp_matrices *matrices = &d->matrices;
     ifn_status status =
-        ifn_nano_upload_gdp_matrices(&h->memory, h->stream, g, &d->matrices, sizeof d->matrices);
+        ifn_nano_upload_gdp_matrices(&h->memory, h->stream, g, matrices, sizeof *matrices);
+#endif
     if (!status)
         status = ifn_nano_upload_gdp_coefficients(&h->memory, h->stream, g, d->scaled.source,
                                                   sizeof d->scaled.source / sizeof(uint16_t),
                                                   &d->coefficients);
     if (!status)
-        status = ifn_nano_gdp_step(h, mixer, &d->matrices, &d->coefficients, d->input,
-                                   &d->projected, &d->recurrent, d->update);
+        status = ifn_nano_gdp_step(h, mixer, matrices, &d->coefficients, d->input, &d->projected,
+                                   &d->recurrent, d->update);
     return status;
 }
 
