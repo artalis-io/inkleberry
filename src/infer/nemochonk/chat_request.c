@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "chat_request.h"
+#include "extension.h"
 #include <math.h>
 
 typedef struct {
@@ -100,27 +101,8 @@ static ifn_status ifn_nano_encode_chat(ifn_infer_request *r, ifn_infer_array a, 
 }
 
 static ifn_status ifn_nano_effort(ifn_infer_array a, uint32_t *effort) {
-    if (a.reserved || !a.count || !a.data || a.stride < sizeof(ifn_infer_extension_v1))
-        return IFN_INVALID_ARGUMENT;
-    if (a.count != 1)
-        return IFN_UNSUPPORTED;
-    ifn_infer_extension_v1 ext;
-    memcpy(&ext, a.data, sizeof ext);
-    if (ext.hdr.struct_size > a.stride)
-        return IFN_INVALID_ARGUMENT;
-    ifn_status rc = ifn_infer_input(a.data, sizeof ext);
-    if (rc)
-        return rc;
-    if (ext.id != IFN_NANO_EXT_CHAT || ext.version != 1)
-        return IFN_UNSUPPORTED;
     ifn_nano_chat_options_v1 options;
-    if (!ext.payload || ext.payload_bytes < sizeof options ||
-        ext.payload_bytes > IFN_INFER_RECORD_MAX_BYTES)
-        return IFN_INVALID_ARGUMENT;
-    memcpy(&options, ext.payload, sizeof options);
-    if (options.hdr.struct_size > ext.payload_bytes)
-        return IFN_INVALID_ARGUMENT;
-    rc = ifn_infer_input(ext.payload, sizeof options);
+    ifn_status rc = ifn_nano_extension(a, IFN_NANO_EXT_CHAT, &options, sizeof options);
     if (rc)
         return rc;
     if (options.reserved || (options.effort != IFN_THINK_LOW && options.effort != IFN_THINK_HIGH &&

@@ -1280,12 +1280,12 @@ $(BUILD_DIR)/nano-executor$(EXE): test/nano_executor.c test/nano_request_trial.h
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 NANO_CHAT_REQUEST = $(NANO_MODEL) src/model/nemochonk/encode.c src/infer/nemochonk/chat_request.c
-NANO_CHAT = $(sort $(NANO_EXECUTOR) $(NANO_CHAT_REQUEST))
+NANO_CHAT = $(sort $(NANO_EXECUTOR) $(NANO_CHAT_REQUEST)) src/infer/nemochonk/provider.c src/infer/cpu/nemochonk/cpu_provider.c
 nano-check: nano-chat-request-check
 .PHONY: nano-chat-request-check
 nano-chat-request-check: $(BUILD_DIR)/nano-chat-request$(EXE)
 	$<
-$(BUILD_DIR)/nano-chat-request$(EXE): test/nano_chat_request.c $(NANO_CHAT_REQUEST) $(NANO_REQUEST) $(NANO_TEXT_HEADERS) src/model/tokenizer.h src/infer/nemochonk/chat_request.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+$(BUILD_DIR)/nano-chat-request$(EXE): test/nano_chat_request.c $(NANO_CHAT_REQUEST) $(NANO_REQUEST) src/infer/nemochonk/extension.h $(NANO_TEXT_HEADERS) src/model/tokenizer.h src/infer/nemochonk/chat_request.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT_REQUEST) $(NANO_REQUEST) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 nano-check: nano-model-check
@@ -1295,8 +1295,11 @@ nano-model-check: $(BUILD_DIR)/nano-model$(EXE)
 $(BUILD_DIR)/nano-model$(EXE): test/nano_model.c $(NANO_MODEL) $(NANO_REQUEST) $(NANO_TEXT_HEADERS) src/model/tokenizer.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_MODEL) $(NANO_REQUEST) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
-nano-check: $(BUILD_DIR)/nano-chat$(EXE)
-$(BUILD_DIR)/nano-chat$(EXE): test/nano_chat.c $(NANO_CHAT) src/infer/nemochonk/chat_request.h $(NANO_CPU_HEADERS) src/model/tokenizer.h src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+nano-check: nano-provider-check
+.PHONY: nano-provider-check
+nano-provider-check: $(BUILD_DIR)/nano-chat$(EXE)
+	$< --api-check
+$(BUILD_DIR)/nano-chat$(EXE): test/nano_chat.c $(NANO_CHAT) src/infer/nemochonk/provider.h src/infer/nemochonk/extension.h src/infer/nemochonk/chat_request.h $(NANO_CPU_HEADERS) src/model/tokenizer.h src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 # Exercise copied-input admission and pre-run cancellation against test pins.
@@ -1385,7 +1388,7 @@ nano-device-lane-check: $(BUILD_DIR)/nano-device-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
 
 NANO_DEVICE_EXECUTOR = $(sort $(NANO_TEXT) $(NANO_REQUEST) $(NANO_DEVICE_LANE)) src/infer/nemochonk/device_session.c
-NANO_DEVICE_CHAT = $(sort $(NANO_DEVICE_EXECUTOR) $(NANO_CHAT_REQUEST))
+NANO_DEVICE_CHAT = $(sort $(NANO_DEVICE_EXECUTOR) $(NANO_CHAT_REQUEST)) src/infer/nemochonk/provider.c src/infer/nemochonk/device_provider.c
 $(BUILD_DIR)/nano-device-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-device-chat-check

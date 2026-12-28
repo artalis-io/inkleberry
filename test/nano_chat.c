@@ -9,6 +9,7 @@
 #include "infer/cpu/nemochonk/executor.h"
 #endif
 #include "infer/nemochonk/chat_request.h"
+#include "infer/nemochonk/provider.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -183,8 +184,9 @@ static uint32_t IFN_INFER_CALL ifn_content(void *context, const ifn_infer_event_
     return IFN_CALLBACK_CONTINUE;
 }
 
-static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_chat_message *turns,
-                                 size_t count, uint32_t effort, const ifn_infer_input_v1 *expected,
+static ifn_status ifn_typed_chat(const ifn_infer_api_v1 *api, ifn_infer_session *session,
+                                 const ifn_chat_message *turns, size_t count, uint32_t effort,
+                                 const ifn_infer_input_v1 *expected,
                                  ifn_infer_request_config_v1 cfg, ifn_infer_request **out) {
     ifn_infer_message_v1 messages[1024];
     if (count > 1024)
@@ -211,12 +213,12 @@ static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_chat_mess
     cfg.output_kind = IFN_OUTPUT_TEXT;
     cfg.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
     cfg.max_event_bytes = 4;
-    ifn_status status = ifn_nano_provider_request(session, &chat, &cfg, out, NULL);
+    ifn_status status = api->request_create(session, &chat, &cfg, out, NULL);
     if (status)
         return status;
     ifn_infer_model *model = session->model;
-    if (ifn_nano_model_close(&model) != IFN_BUSY || model != session->model ||
-        ifn_nano_session_close(&session) != IFN_BUSY || !session)
+    if (api->model_close(&model, NULL) != IFN_BUSY || model != session->model ||
+        api->session_close(&session, NULL) != IFN_BUSY || !session)
         return IFN_FORMAT;
     memset(messages, 0, sizeof messages);
     memset(&options, 0, sizeof options);
@@ -227,14 +229,19 @@ static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_chat_mess
         memcmp((*out)->tokens, expected->tokens, (*out)->token_count * sizeof *expected->tokens))
         return IFN_FORMAT;
     ifn_content_events events = {0};
-    status = ifn_nano_request_run(*out, ifn_content, &events, NULL);
+    status = api->request_run(*out, ifn_content, &events, NULL);
     ifn_infer_result_v1 result;
     IFN_INFER_INIT(result);
     if (!status)
-        status = ifn_infer_request_result(*out, &result, NULL);
+        status = api->request_result(*out, &result, NULL);
     if (status)
         return status;
-    if (result.status || result.cancel_requested || result.input_tokens != expected->token_count ||
+    ifn_infer_progress_v1 progress;
+    IFN_INFER_INIT(progress);
+    if (api->request_progress(*out, &progress, NULL) ||
+        progress.prompt_tokens_processed != expected->token_count ||
+        progress.generated_tokens != result.generated_tokens || progress.cancel_requested ||
+        result.status || result.cancel_requested || result.input_tokens != expected->token_count ||
         result.finish_reason != IFN_FINISH_EOS_V1 || result.utf8_replacements || !events.count ||
         events.bytes != result.content_bytes || result.reasoning_bytes ||
         events.generated > result.generated_tokens ||
@@ -291,16 +298,18 @@ static ifn_status ifn_raw_chat(ifn_infer_session *session, ifn_nano_vocab *v,
     return status;
 }
 
-static ifn_status ifn_load_chat(const char *root, ifn_infer_model **model) {
+static ifn_status ifn_load_chat(const ifn_infer_api_v1 *api, const char *root,
+                                ifn_infer_model **model) {
     ifn_infer_model_config_v1 cfg;
     IFN_INFER_INIT(cfg);
-    ifn_status rc = ifn_infer_defaults(IFN_DEFAULT_MODEL, &cfg, NULL);
+    ifn_status rc = api->defaults(IFN_DEFAULT_MODEL, &cfg, NULL);
     if (rc)
         return rc;
-    cfg.weight_profile = ifn_infer_text(IFN_NANO_WEIGHT_PROFILE);
+    if (!ifn_infer_equal(cfg.weight_profile, IFN_NANO_WEIGHT_PROFILE))
+        return IFN_FORMAT;
     cfg.required_features = IFN_INFER_CAP_MEMORY_PLAN | IFN_INFER_CAP_TEXT_CHAT |
                             IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS;
-    rc = ifn_nano_model_create(&cfg, model, NULL);
+    rc = api->model_create(&cfg, model, NULL);
     if (rc)
         return rc;
     ifn_infer_source_v1 source;
@@ -309,16 +318,16 @@ static ifn_status ifn_load_chat(const char *root, ifn_infer_model **model) {
     source.format_id = ifn_infer_text(IFN_NANO_FORMAT);
     ifn_infer_memory_plan_v1 plan;
     IFN_INFER_INIT(plan);
-    rc = ifn_nano_model_plan(*model, &source, &plan, NULL);
+    rc = api->model_plan(*model, &source, &plan, NULL);
     if (!rc)
-        rc = ifn_nano_model_load(*model, &source, NULL);
+        rc = api->model_load(*model, &source, NULL);
     if (rc)
         return rc;
-    if (ifn_nano_model_load(*model, &source, NULL) != IFN_INFER_INVALID_STATE)
+    if (api->model_load(*model, &source, NULL) != IFN_INFER_INVALID_STATE)
         return IFN_FORMAT;
     ifn_infer_model_info_v1 info;
     IFN_INFER_INIT(info);
-    rc = ifn_nano_model_info(*model, &info, NULL);
+    rc = api->model_info(*model, &info, NULL);
     if (rc)
         return rc;
     const ifn_nano_checkpoint *checkpoint = ifn_nano_admitted(*model);
@@ -339,14 +348,60 @@ static ifn_status ifn_load_chat(const char *root, ifn_infer_model **model) {
     return IFN_OK;
 }
 
-static ifn_status ifn_prepare_chat(ifn_infer_session *s) {
+static uint32_t IFN_INFER_CALL ifn_first_id(void *context, const ifn_infer_event_v1 *event) {
+    if (event->kind != IFN_EVENT_TOKENS || event->sequence || !event->tokens ||
+        event->token_count != 1 || event->generated_tokens_so_far != 1)
+        return IFN_CALLBACK_CANCEL;
+    *(int32_t *)context = event->tokens[0];
+    return IFN_CALLBACK_CONTINUE;
+}
+
+/* Cancel before prefill, then decode one raw token through the same
+ * provider table that handles the following typed conversation. */
+static ifn_status ifn_raw_control(const ifn_infer_api_v1 *api, ifn_infer_session *s, bool cancel) {
+    int32_t id = 1, generated = -1;
+    ifn_infer_input_v1 input;
+    IFN_INFER_INIT(input);
+    input.kind = IFN_INPUT_TOKENS;
+    input.tokens = &id;
+    input.token_count = 1;
+    ifn_infer_request_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    ifn_status rc = api->defaults(IFN_DEFAULT_REQUEST, &cfg, NULL);
+    if (rc)
+        return rc;
+    cfg.max_output_tokens = 1;
+    cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
+    ifn_infer_request *request = NULL;
+    rc = api->request_create(s, &input, &cfg, &request, NULL);
+    if (rc)
+        return rc;
+    id = -1;
+    uint32_t disposition = 0;
+    if (cancel &&
+        (api->request_cancel(request, &disposition, NULL) || disposition != IFN_CANCEL_ACCEPTED))
+        rc = IFN_FORMAT;
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    const ifn_status expected = cancel ? IFN_CANCELLED : IFN_OK;
+    const uint32_t reason = cancel ? IFN_FINISH_CANCELLED_V1 : IFN_FINISH_OUTPUT_LIMIT_V1;
+    if (!rc && (api->request_run(request, ifn_first_id, &generated, NULL) != expected ||
+                api->request_result(request, &result, NULL) || result.status != expected ||
+                result.finish_reason != reason || result.generated_tokens != (cancel ? 0u : 1u) ||
+                generated != (cancel ? -1 : 1468)))
+        rc = IFN_FORMAT;
+    ifn_status close = api->request_close(&request, NULL);
+    return rc ? rc : close;
+}
+
+static ifn_status ifn_prepare_chat(const ifn_infer_api_v1 *api, ifn_infer_session *s) {
     ifn_infer_session_info_v1 info;
     ifn_infer_memory_plan_v1 plan;
     IFN_INFER_INIT(info);
     IFN_INFER_INIT(plan);
-    if (ifn_nano_session_info(s, &info, NULL) || info.state != IFN_HANDLE_CREATED ||
+    if (api->session_info(s, &info, NULL) || info.state != IFN_HANDLE_CREATED ||
         info.enabled_features || !info.context_tokens || info.max_active_runs != 1 ||
-        ifn_nano_session_plan(s, &plan, NULL))
+        api->session_plan(s, &plan, NULL))
         return IFN_FORMAT;
 #ifdef IFN_NANO_DEVICE_CHAT
     if (!plan.owned_device_bytes || plan.owned_device_bytes != s->device_budget ||
@@ -357,48 +412,78 @@ static ifn_status ifn_prepare_chat(ifn_infer_session *s) {
     if (plan.owned_device_bytes || plan.unknown_fields != IFN_INFER_MEMORY_UNKNOWN_HOST)
         return IFN_FORMAT;
 #endif
-    ifn_status rc = ifn_nano_session_prepare(s, NULL);
+    ifn_status rc = api->session_prepare(s, NULL);
     if (rc)
         return rc;
-    if (ifn_nano_session_prepare(s, NULL) != IFN_INFER_INVALID_STATE ||
-        ifn_nano_session_info(s, &info, NULL) || info.state != IFN_HANDLE_READY ||
+    if (api->session_prepare(s, NULL) != IFN_INFER_INVALID_STATE ||
+        api->session_info(s, &info, NULL) || info.state != IFN_HANDLE_READY ||
         info.enabled_features != IFN_NANO_MODEL_FEATURES ||
         !ifn_infer_equal(info.resolved_execution_profile, s->profile))
         return IFN_FORMAT;
-    return IFN_OK;
+    rc = ifn_raw_control(api, s, true);
+    return rc ? rc : ifn_raw_control(api, s, false);
 }
 
 #ifndef IFN_NANO_DEVICE_CHAT
-static int ifn_model_trial(const char *root) {
+static int ifn_model_trial(const ifn_infer_api_v1 *api, const char *root) {
     ifn_infer_model *model = NULL;
     ifn_infer_session *first = NULL, *second = NULL;
     ifn_infer_session_info_v1 info;
     IFN_INFER_INIT(info);
+    ifn_infer_session_config_v1 setup;
+    IFN_INFER_INIT(setup);
+    if (api->defaults(IFN_DEFAULT_SESSION, &setup, NULL))
+        return 1;
+    ifn_infer_session_config_v1 small = setup;
+    small.max_owned_host_bytes = 2u << 20;
     /* Enough for the owner, too little for the recurrent banks. */
     int failed =
-        ifn_load_chat(root, &model) || ifn_nano_session_open(model, 2u << 20, &first) ||
-        ifn_nano_session_prepare(first, NULL) != IFN_OUT_OF_MEMORY ||
-        ifn_nano_session_info(first, &info, NULL) || info.state != IFN_HANDLE_FAILED ||
-        info.enabled_features || ifn_nano_session_prepare(first, NULL) != IFN_INFER_INVALID_STATE ||
-        ifn_nano_session_close(&first) || ifn_nano_session_open(model, UINT64_MAX, &first) ||
-        ifn_prepare_chat(first) || ifn_nano_session_open(model, UINT64_MAX, &second) != IFN_BUSY ||
-        second || ifn_nano_model_close_v1(&model, NULL) != IFN_BUSY ||
-        ifn_nano_session_close(&first) || ifn_nano_session_open(model, UINT64_MAX, &second);
-    failed |= ifn_nano_session_close(&first) != IFN_OK;
-    failed |= ifn_nano_session_close(&second) != IFN_OK;
-    failed |= ifn_nano_model_close_v1(&model, NULL) != IFN_OK;
+        ifn_load_chat(api, root, &model) || api->session_create(model, &small, &first, NULL) ||
+        api->session_prepare(first, NULL) != IFN_OUT_OF_MEMORY ||
+        api->session_info(first, &info, NULL) || info.state != IFN_HANDLE_FAILED ||
+        info.enabled_features || api->session_prepare(first, NULL) != IFN_INFER_INVALID_STATE ||
+        api->session_close(&first, NULL) || api->session_create(model, &setup, &first, NULL) ||
+        ifn_prepare_chat(api, first) ||
+        api->session_create(model, &setup, &second, NULL) != IFN_BUSY || second ||
+        api->model_close(&model, NULL) != IFN_BUSY || api->session_close(&first, NULL) ||
+        api->session_create(model, &setup, &second, NULL);
+    failed |= api->session_close(&first, NULL) != IFN_OK;
+    failed |= api->session_close(&second, NULL) != IFN_OK;
+    failed |= api->model_close(&model, NULL) != IFN_OK;
     return failed;
 }
 #endif
 
+static int ifn_api_trial(const ifn_infer_api_v1 *api) {
+    const void *other = api;
+    ifn_infer_backend_info_v1 info;
+    IFN_INFER_INIT(info);
+    if (ifn_nano_get_api(0, 0, &other) != IFN_INFER_ABI_MISMATCH || other ||
+        ifn_nano_get_api(IFN_INFER_ABI_MAJOR, IFN_INFER_ABI_MINOR + 1, &other) !=
+            IFN_INFER_ABI_MISMATCH ||
+        other || api->struct_size != sizeof *api || api->abi_major != IFN_INFER_ABI_MAJOR ||
+        api->abi_minor != IFN_INFER_ABI_MINOR || api->backend_info(&info, NULL) ||
+        info.compiled_features != IFN_NANO_MODEL_FEATURES ||
+        !ifn_infer_equal(info.backend_id, "artalis.inkleberry.nano.qualification"))
+        return 1;
+    other = api;
+    return api->query_extension(UINT64_MAX, 1, &other, NULL) != IFN_UNSUPPORTED || other;
+}
+
 int main(int argc, char **argv) {
+    const void *table = NULL;
+    if (ifn_nano_get_api(IFN_INFER_ABI_MAJOR, IFN_INFER_ABI_MINOR, &table) || !table)
+        return 1;
+    const ifn_infer_api_v1 *api = table;
+    if (argc == 2 && !strcmp(argv[1], "--api-check"))
+        return ifn_api_trial(api);
     if (argc < 3)
         return 1;
     if (argc == 3 && !strcmp(argv[1], "--stream-check"))
         return ifn_stream_trial(argv[2]);
 #ifndef IFN_NANO_DEVICE_CHAT
     if (argc == 3 && !strcmp(argv[1], "--model-check"))
-        return ifn_model_trial(argv[2]);
+        return ifn_model_trial(api, argv[2]);
 #endif
     ifn_chat_message conversation[1024];
     size_t turns = 0;
@@ -464,7 +549,7 @@ int main(int argc, char **argv) {
     ifn_infer_request_config_v1 cfg;
     IFN_INFER_INIT(cfg);
     if (!status)
-        status = ifn_infer_defaults(IFN_DEFAULT_REQUEST, &cfg, NULL);
+        status = api->defaults(IFN_DEFAULT_REQUEST, &cfg, NULL);
     cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
     cfg.max_output_tokens = limit;
     ifn_infer_allocator allocator = {0};
@@ -473,11 +558,13 @@ int main(int argc, char **argv) {
         ifn_nano_vocab_close(v);
         v = NULL;
         if (!status)
-            status = ifn_load_chat(argv[1], &model);
+            status = ifn_load_chat(api, argv[1], &model);
     } else if (!status)
         status = ifn_nano_model_open(argv[1], n + limit, allocator, UINT64_MAX, &model);
     ifn_infer_session_config_v1 setup;
     IFN_INFER_INIT(setup);
+    if (!status)
+        status = api->defaults(IFN_DEFAULT_SESSION, &setup, NULL);
     setup.context_tokens = n + limit;
     setup.max_owned_host_bytes = UINT64_MAX;
 #ifdef IFN_NANO_DEVICE_CHAT
@@ -496,25 +583,35 @@ int main(int argc, char **argv) {
         ifn_nano_history_plan plan;
         size_t work = sizeof(ifn_nano_device_work);
         status = ifn_nano_plan_history(n + limit, SIZE_MAX - work, &plan);
-        setup.execution_profile = ifn_infer_text("nano-device-ordered-v1");
+        ifn_nano_device_binding_v1 binding;
+        IFN_INFER_INIT(binding);
+        binding.backend = b;
+        binding.stream = stream;
+        binding.fill = ifn_cuda_memset_async;
+        ifn_infer_extension_v1 ext;
+        IFN_INFER_INIT(ext);
+        ext.id = IFN_NANO_EXT_DEVICE;
+        ext.version = 1;
+        ext.payload_bytes = sizeof binding;
+        ext.payload = &binding;
+        if (!status &&
+            (api->session_create(model, &setup, &session, NULL) != IFN_INVALID_ARGUMENT || session))
+            status = IFN_FORMAT;
+        setup.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
         if (!status) {
             setup.max_owned_device_bytes = plan.bytes + work - 1;
-            if (ifn_nano_device_session_configure(model, &setup, &b, stream, ifn_cuda_memset_async,
-                                                  &session) != IFN_LIMIT ||
-                session)
+            if (api->session_create(model, &setup, &session, NULL) != IFN_LIMIT || session)
                 status = IFN_FORMAT;
             setup.max_owned_device_bytes++;
         }
         if (!status)
-            status = ifn_nano_device_session_configure(model, &setup, &b, stream,
-                                                       ifn_cuda_memset_async, &session);
+            status = api->session_create(model, &setup, &session, NULL);
     } else if (!status)
         status = ifn_nano_device_session_open(model, UINT64_MAX, 512u << 20, &b, stream,
                                               ifn_cuda_memset_async, &session);
 #else
-    setup.execution_profile = ifn_infer_text("nano-cpu-ordered-v1");
     if (!status && typed)
-        status = ifn_nano_session_configure(model, &setup, &session);
+        status = api->session_create(model, &setup, &session, NULL);
     else if (!status)
         status = ifn_nano_session_open(model, UINT64_MAX, &session);
 #endif
@@ -522,16 +619,16 @@ int main(int argc, char **argv) {
         (session->context_tokens != n + limit || ifn_nano_admitted(model)->config.context != 8192))
         status = IFN_FORMAT;
     if (!status && typed)
-        status = ifn_prepare_chat(session);
+        status = ifn_prepare_chat(api, session);
     if (!status && typed)
-        status = ifn_typed_chat(session, conversation, turns, effort, &input, cfg, &request);
+        status = ifn_typed_chat(api, session, conversation, turns, effort, &input, cfg, &request);
     else if (!status)
         status = ifn_raw_chat(session, v, &input, &cfg, incremental, require_eos, effort, tokens,
                               &request);
     if (status)
         fprintf(stderr, "Nano chat status %u\n", (unsigned)status);
-    int failed = ifn_infer_request_close(&request, NULL) != IFN_OK;
-    failed |= ifn_nano_session_close(&session) != IFN_OK;
+    int failed = api->request_close(&request, NULL) != IFN_OK;
+    failed |= api->session_close(&session, NULL) != IFN_OK;
 #ifdef IFN_NANO_DEVICE_CHAT
     if (session)
         return 1;
@@ -540,7 +637,7 @@ int main(int argc, char **argv) {
     if (scope.device >= 0 && b.leave(b.context, &scope))
         failed = 1;
 #endif
-    failed |= ifn_nano_model_close(&model) != IFN_OK;
+    failed |= api->model_close(&model, NULL) != IFN_OK;
     ifn_nano_vocab_close(v);
     return status || failed;
 }

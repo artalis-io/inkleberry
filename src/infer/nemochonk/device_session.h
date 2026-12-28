@@ -4,6 +4,17 @@
 #include "request.h"
 #include "engine/device_backend.h"
 
+/* Private session extension for the qualification provider only.
+ * Copy the backend table. Borrow its context and stream through close. */
+#define IFN_NANO_EXT_DEVICE UINT64_C(0x4e444556)
+
+typedef struct {
+    ifn_infer_in hdr;
+    ifn_device_backend backend;
+    void *stream;
+    int32_t (*fill)(void *, int32_t, size_t, void *);
+} ifn_nano_device_binding_v1;
+
 /* Exclusive qualification session. Caller holds the active device scope
  * on one execution thread. Borrow stream and backend context through the
  * last close retry. One session per model while the device is attached. */
