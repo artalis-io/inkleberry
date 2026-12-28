@@ -166,6 +166,9 @@ class CaptureControls(unittest.TestCase):
         self.assertEqual(state[23, 63, 127], 1.5)
         self.assertEqual(np.count_nonzero(state), 2)
         self.assertEqual(bank[23, 63, 127], 3.)
+        frozen = serial_update(bank, conv, np.zeros((24, 3)), zeros, zeros, zeros,
+                               decay_override=np.ones(24), beta_override=np.zeros((24, 3)))
+        np.testing.assert_array_equal(frozen, bank)
 
     def test_disputed_carry_entries(self):
         def read(name):

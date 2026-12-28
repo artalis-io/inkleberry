@@ -2,6 +2,9 @@
 """Adjudicate wide GDP state observations with decimal arithmetic and fixed inputs."""
 import argparse
 import math
+import os
+import subprocess
+import sys
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -128,7 +131,7 @@ def inspect(read, trace, pos, layer, entry, carry=False, *, turns=False):
         raise ValueError('stored row differs from decimal rounding')
 
 
-def serial_update(bank, conv, beta, rate, bias, scale):
+def serial_update(bank, conv, beta, rate, bias, scale, *, decay_override=None, beta_override=None):
     """Fixed-input innovation form with binary64 accumulation in key order."""
     keys = conv[3072:12288].astype(np.float64).reshape(24, 3, 128)
     values = conv[12288:].astype(np.float64).reshape(24, 3, 64)
@@ -136,7 +139,8 @@ def serial_update(bank, conv, beta, rate, bias, scale):
     for d, a in zip(rate+bias, scale, strict=True):
         softplus = max(d, 0.)+math.log1p(math.exp(-abs(d)))
         decay.append(math.exp(-math.exp(a)*softplus))
-    state = bank*np.array(decay)[:, None, None]
+    factors = np.array(decay) if decay_override is None else decay_override
+    state = bank*factors[:, None, None]
     for j in range(3):
         k = keys[:, j]
         length = np.cumsum(k*k, axis=1)[:, -1]
@@ -145,27 +149,58 @@ def serial_update(bank, conv, beta, rate, bias, scale):
         logit = beta[:, j]
         e = np.array([math.exp(-abs(b)) for b in logit])
         weight = np.where(logit < 0, e, 1.)/(1+e)
+        if beta_override is not None:
+            weight = beta_override[:, j]
         correction = weight[:, None]*(values[:, j]-dot)
         state += k[:, None, :]*correction[:, :, None]
     return state
 
 
-def serial_carry(read, steps):
-    total = misses = 0
+def carry_inputs(read, steps):
     for layer, kind in enumerate(PATTERN):
         if kind != 'M':
             continue
+
         def weight(name):
             return read(f'layers.{layer}.attention.'+name)
 
-        bank = np.zeros((24, 64, 128))
         bias, scale = weight('decay.dt_bias'), weight('decay.A_log')
         beta, rate = weight('w_beta.weight'), weight('w_decay.weight')
         for pos, blocks in enumerate(steps):
             block = blocks[layer]
             x = block['input'].astype(np.float64)
-            bank = serial_update(bank, block['conv'], bf(ordered(beta, x)).reshape(24, 3),
-                                 bf(ordered(rate, x)), bias, scale)
+            yield (layer, pos, block, bf(ordered(beta, x)).reshape(24, 3),
+                   bf(ordered(rate, x)), bias, scale)
+
+
+def device_factors(rows, runtime, probe):
+    # The helper sees only the projected factors, never the state or output.
+    data = np.stack([np.column_stack((rate, bias, scale, beta))
+                     for _, _, _, beta, rate, bias, scale in rows]).astype('=f4')
+    if data.shape != (32*26, 24, 6) or not np.isfinite(data).all():
+        raise ValueError('invalid carry factor inputs')
+    guard = Path(__file__).resolve().parents[1]/'tools'/'run_cuda_smoke.py'
+    raw = subprocess.check_output([sys.executable, '-B', str(guard), runtime, probe],
+                                  input=data.tobytes(),
+                                  env=dict(os.environ, INKLEBERRY_TEST_GUARD_STDERR='1'))
+    factors = np.frombuffer(raw, '=f8').reshape(32*26, 24, 4)
+    if not np.isfinite(factors).all() or np.any((factors < 0) | (factors > 1)):
+        raise ValueError('invalid device factors')
+    return factors
+
+
+def serial_carry(read, steps, device=None):
+    rows = list(carry_inputs(read, steps))
+    factors = device_factors(rows, *device) if device else None
+    failures = 0
+    for mode in range(4 if device else 1):
+        total = misses = 0
+        for i, (layer, pos, block, beta, rate, bias, scale) in enumerate(rows):
+            if pos == 0:
+                bank = np.zeros((24, 64, 128))
+            bank = serial_update(bank, block['conv'], beta, rate, bias, scale,
+                                 decay_override=factors[i, :, 0] if mode & 1 else None,
+                                 beta_override=factors[i, :, 1:] if mode & 2 else None)
             expected = bank.astype(np.float32).ravel()
             actual = block['state']
             if not np.isfinite(expected).all() or not np.isfinite(actual).all():
@@ -174,10 +209,11 @@ def serial_carry(read, steps):
             total += len(expected)
             misses += len(changed)
             if len(changed):
-                print('position', pos, 'layer', layer, 'count', len(changed),
+                print('mode', mode, 'position', pos, 'layer', layer, 'count', len(changed),
                       'first', changed[0], flush=True)
-    print('serial carry entries', total, 'misses', misses)
-    if misses:
+        print('mode', mode, 'serial carry entries', total, 'misses', misses)
+        failures += misses
+    if failures:
         raise ValueError('serial state comparison failed')
 
 
@@ -235,12 +271,20 @@ if __name__ == '__main__':
                        help='check every disputed carry entry from reset')
     parser.add_argument('--carry', action='store_true',
                         help='start from zero and retain decimal state across all positions')
+    parser.add_argument('--device-factors', nargs=2, metavar=('CUDA_RUNTIME_PATH', 'PROBE'),
+                        help='cross CUDA decay and beta under the idle guard')
     args = parser.parse_args()
+    if args.device_factors and not (args.serial_carry and args.turns):
+        parser.error('device factors require --serial-carry --turns')
     if args.scan_carry or args.serial_carry:
         if args.carry or args.position is not None:
             parser.error('carry scan takes no other state mode or coordinate')
-        scan = serial_carry if args.serial_carry else scan_carry
-        scan(reader(args.root), list(positions(args.trace, turns=args.turns)))
+        steps = list(positions(args.trace, turns=args.turns))
+        read = reader(args.root)
+        if args.serial_carry:
+            serial_carry(read, steps, args.device_factors)
+        else:
+            scan_carry(read, steps)
         raise SystemExit(0)
     if args.entry is None:
         parser.error('supply position, layer and entry or a carry scan')

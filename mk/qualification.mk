@@ -1313,6 +1313,11 @@ $(BUILD_DIR)/nano-session-fixture$(EXE): test/nano_executor.c test/nano_request_
 
 $(BUILD_DIR)/key-gdp.o $(BUILD_DIR)/tree-gdp.o $(BUILD_DIR)/rsqrt-gdp.o $(BUILD_DIR)/carry-gdp.o $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/checked-ordered.o: src/cuda/checked_ordered.cu src/engine/ordered/checked.h src/core/ordered/gdp_types.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-gdp.o carry-gdp.o,$(@F)),-DIFN_GDP_WIDE_CONTROL) $(if $(filter carry-gdp.o,$(@F)),-DIFN_GDP_CARRY_CONTROL) $(if $(filter rsqrt-gdp.o tree-gdp.o key-gdp.o,$(@F)),-DIFN_GDP_RSQRT_CONTROL) $(if $(filter tree-gdp.o,$(@F)),-DIFN_GDP_TREE_CONTROL) $(if $(filter key-gdp.o,$(@F)),-DIFN_GDP_KEY_TREE_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-carry-factors.o: test/nano_carry_factors.cu cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/core/ordered/gdp_types.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_GDP_WIDE_CONTROL -DIFN_GDP_CARRY_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-carry-factors: $(BUILD_DIR)/nano-carry-factors.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
 NANO_GDP_CONTROL = src/engine/nemochonk/gdp_step.c src/engine/nemochonk/history.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c $(NANO_BLOCK)
 $(BUILD_DIR)/nano-gdp-cuda.o: test/nano_gdp_cuda.cu src/engine/nemochonk/scaled_step.h src/engine/ordered/scaled.h src/engine/nemochonk/residual_step.h src/engine/ordered/residual.h src/engine/nemochonk/gdp_step.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h cuda/ordered_bf16.cuh src/cuda/ordered_bf16.hpp src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/core/state_layout.h src/cuda_abi.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
