@@ -1270,7 +1270,7 @@ $(BUILD_DIR)/nano-cuda: $(BUILD_DIR)/nano-cuda.o $(BUILD_DIR)/checked-scaled.o $
 nano-cuda-check: $(BUILD_DIR)/nano-cuda
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
 
-NANO_REQUEST = src/model/nemochonk/tekken.c src/infer/nemochonk/request.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c
+NANO_REQUEST = src/model/nemochonk/tekken.c src/infer/nemochonk/model.c src/infer/nemochonk/request.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c
 NANO_EXECUTOR = $(NANO_LANE) src/infer/cpu/nemochonk/executor.c $(NANO_REQUEST)
 .PHONY: nano-executor-check
 nano-check: nano-executor-check
@@ -1287,6 +1287,13 @@ nano-chat-request-check: $(BUILD_DIR)/nano-chat-request$(EXE)
 	$<
 $(BUILD_DIR)/nano-chat-request$(EXE): test/nano_chat_request.c $(NANO_CHAT_REQUEST) $(NANO_REQUEST) $(NANO_TEXT_HEADERS) src/model/tokenizer.h src/infer/nemochonk/chat_request.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT_REQUEST) $(NANO_REQUEST) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+
+nano-check: nano-model-check
+.PHONY: nano-model-check
+nano-model-check: $(BUILD_DIR)/nano-model$(EXE)
+	$<
+$(BUILD_DIR)/nano-model$(EXE): test/nano_model.c $(NANO_MODEL) $(NANO_REQUEST) $(NANO_TEXT_HEADERS) src/model/tokenizer.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_MODEL) $(NANO_REQUEST) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
 
 nano-check: $(BUILD_DIR)/nano-chat$(EXE)
 $(BUILD_DIR)/nano-chat$(EXE): test/nano_chat.c $(NANO_CHAT) src/infer/nemochonk/chat_request.h $(NANO_CPU_HEADERS) src/model/tokenizer.h src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config

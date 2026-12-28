@@ -11,6 +11,7 @@ typedef struct {
     ifn_infer_model base;
     ifn_nano_checkpoint checkpoint;
     ifn_nano_vocab *vocab;
+    bool provider_model;
 } ifn_nano_model_owner;
 
 /* First member of each private session. The embedded executor is fixed
@@ -31,6 +32,20 @@ ifn_status ifn_nano_generate(ifn_infer_request *, ifn_infer_generation *);
 
 /* Internal qualification owners. These functions take only
  * handles created by this adapter. No installed backend is registered. */
+#define IFN_NANO_WEIGHT_PROFILE "nano-native-001e8a39"
+#define IFN_NANO_FORMAT "nemochonk-safetensors"
+
+/* Private V1 models own host mappings only. Leave device_id empty.
+ * Session adapters borrow the caller's execution resources. */
+ifn_status IFN_INFER_CALL ifn_nano_model_create(const ifn_infer_model_config_v1 *,
+                                                ifn_infer_model **, ifn_infer_error_v1 *);
+ifn_status IFN_INFER_CALL ifn_nano_model_plan(ifn_infer_model *, const ifn_infer_source_v1 *,
+                                              ifn_infer_memory_plan_v1 *, ifn_infer_error_v1 *);
+ifn_status IFN_INFER_CALL ifn_nano_model_load(ifn_infer_model *, const ifn_infer_source_v1 *,
+                                              ifn_infer_error_v1 *);
+ifn_status IFN_INFER_CALL ifn_nano_model_info(ifn_infer_model *, ifn_infer_model_info_v1 *,
+                                              ifn_infer_error_v1 *);
+ifn_status IFN_INFER_CALL ifn_nano_model_close_v1(ifn_infer_model **, ifn_infer_error_v1 *);
 ifn_status ifn_nano_model_open(const char *, size_t, ifn_infer_allocator, uint64_t,
                                ifn_infer_model **);
 ifn_status ifn_nano_chat_model_open(const char *, size_t, ifn_infer_allocator, uint64_t,
