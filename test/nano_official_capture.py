@@ -191,14 +191,16 @@ def main():
                         help='repeat with block taps and require identical logits')
     parser.add_argument('--router-detail', action='store_true',
                         help='with --blocks, observe logical expert IDs and replay weights')
-    parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
+    extent = parser.add_mutually_exclusive_group()
+    extent.add_argument('--literal', action='store_true', help='five unframed France prompt IDs')
+    extent.add_argument('--turns', action='store_true', help='26-token normalized conversation')
     args = parser.parse_args()
     if args.router_detail and not args.blocks:
         parser.error('--router-detail requires --blocks')
     tokens = TOKENS
-    if args.turns:
-        from nano_real import TURN_TOKENS
-        tokens = TURN_TOKENS
+    if args.turns or args.literal:
+        from nano_real import LITERAL_TOKENS, TURN_TOKENS
+        tokens = LITERAL_TOKENS if args.literal else TURN_TOKENS
     positions = len(tokens)
     hook = partial(install, tokens=tokens)
     gpu = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')

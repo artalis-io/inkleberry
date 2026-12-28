@@ -28,6 +28,21 @@ class CaptureTest(unittest.TestCase):
                 np.testing.assert_array_equal(data[i], row.numpy()[0]+i)
             self.assertIs(decoder.logits_processor(row), row)
 
+    def test_literal_without_bos(self):
+        from nano_real import LITERAL_TOKENS
+        # Independently encoded with Mistral Common v15 (no BOS or EOS).
+        self.assertEqual(LITERAL_TOKENS, (2599, 9056, 1398, 10188, 1460))
+        model = torch.nn.Module()
+        model.logits_processor = torch.nn.Identity()
+        install(model, tokens=LITERAL_TOKENS)
+        logits = torch.zeros(1, 262144, dtype=torch.bfloat16)
+        for pos, expected in enumerate((9056, 1398, 10188, 1460, 13125)):
+            logits[0, 13125] = pos + 1
+            self.assertEqual(int(model.logits_processor(logits).argmax()), expected)
+        raw = np.frombuffer(collect(model), '<f4').reshape(5, 262144)
+        np.testing.assert_array_equal(raw[:, 13125], np.arange(1, 6))
+        self.assertEqual(np.count_nonzero(raw), 5)
+
     def test_block_sequence_and_snapshot(self):
         model = torch.nn.Module()
         model.model = torch.nn.Module()

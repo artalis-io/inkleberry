@@ -3110,3 +3110,20 @@ the device at (position 1, sublayer 56, flat index 112761) and the
 affine result at (3, 18, 128011). These entries were respectively
 3.244049e-4 and 6.348733e-7 ULP from a rounding midpoint. Neither
 calculation is a universally exact oracle. No gate changed.
+
+### Optional official literal capture
+
+Use the [official environment and guard](#capturing-the-official-path)
+and a new private output directory. The input starts at 2599 with no
+BOS. The hook forces the following four IDs and preserves all five
+original logit vectors. Compare each native trace separately using the
+five-row default. The hook tests use CPU tensors only. Official packed
+execution on this fixture remains unverified.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_official_capture.py "$ROOT" "$OUTPUT" \
+    --literal --blocks --router-detail
+python3 -B test/nano_nemo_compare.py device.bin "$OUTPUT" --router-detail
+python3 -B test/nano_nemo_compare.py weight.bin "$OUTPUT" --router-detail
+```
