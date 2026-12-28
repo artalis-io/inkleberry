@@ -1250,7 +1250,7 @@ nano-tekken-check: $(BUILD_DIR)/nano-tekken$(EXE)
 $(BUILD_DIR)/nano-tekken$(EXE): test/nano_tekken.c $(NANO_TEKKEN) $(NANO_TEXT_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_TEKKEN) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
-$(BUILD_DIR)/tekken_classes.inc: tools/tekken_classes.py | $(BUILD_DIR)
+$(BUILD_DIR)/tekken_classes.inc: tools/tekken_classes.py config/nano/tekken-16.txt | $(BUILD_DIR)
 	$(PYTHON) -B $< $@
 NANO_ENCODE = $(NANO_TEKKEN) src/model/nemochonk/encode.c
 .PHONY: nano-encode-check

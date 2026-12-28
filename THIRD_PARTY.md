@@ -15,6 +15,7 @@ upstream terms and attribution. This inventory applies to the maintained library
 | `src/model/tokenizer_profile.h` | Public Inkling ByteLevel configuration | Supported-profile schema only; no vocabulary, merges or model bytes embedded |
 | `src/core/json.c` | Extracted first-port JSON primitives plus strict configuration comparison | Apache-2.0; reused across checkpoint and tokenizer readers |
 | Small qualification kernels in `experimental/small/cuda/project_maya/` | [Project Maya](https://github.com/mw00/project-maya/tree/58ad9406b09306780e809c23f8ec70463f398b73/src/ik2), `ik2_main.cu` and `ik2_kernels.cu` | [MIT notices](experimental/small/cuda/project_maya/LICENSE). Adapted for safetensors, FP32 scratch, exact reduction and Inkleberry routing. Experimental Small provider and qualification builds only. |
+| `config/nano/tekken-16.txt` | [UnicodeData.txt 16.0.0](https://www.unicode.org/Public/16.0.0/ucd/UnicodeData.txt), SHA-256 `ff58e5823bd095166564a006e47d111130813dcf8bf234ef79fa51a870edb48f` | Derived category transitions for private Nano builds by `tools/tekken_classes.py`. [Unicode License v3](config/nano/LICENSE) |
 | Other C host/test/helper additions | Artalis | Apache-2.0 |
 | Amalgamation distribution pattern | Jev Bush `85fd51f8c99b1b8b7ea26d33e02413e681a9271d` | Generated from this project’s modules; no numerical code imported |
 | CUDA runtime/cuBLAS/toolkit | Operator's installed NVIDIA toolkit | Not vendored; NVIDIA terms govern separately |

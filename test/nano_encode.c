@@ -94,9 +94,13 @@ int main(int argc, char **argv) {
     const struct {
         const char *text;
         size_t count;
-        uint32_t expected[4];
+        uint32_t expected[6];
     } samples[] = {{"[INST]", 3, {1091, 213975, 1093}},
                    {"1234567", 3, {1049, 16557, 28299}},
+                   /* Mistral Common 2.0.0rc1 / tiktoken 0.14.0. Garay is numeric in
+                      Unicode 16. Tolong Siki digits first become numeric in 17. */
+                   {"1234\xf0\x90\xb5\x80", 6, {1690, 3096, 1240, 1144, 1181, 1128}},
+                   {"1234\xf0\x91\xb7\xa0", 6, {1049, 16557, 1240, 1145, 1183, 1160}},
                    {"Hello, world!", 4, {21424, 1044, 7451, 1033}},
                    {"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xa8\xf0\x9f\x98\x80",
                     4,

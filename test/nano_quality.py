@@ -71,6 +71,31 @@ def prompts(binary, root):
     return rows
 
 
+def unicode_boundaries(binary, root):
+    """POSIX UTF-8 argv probe against Mistral Common, without model weights."""
+    from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+
+    tokenizer = MistralTokenizer.from_file(str(Path(root) / "tekken.json"))
+    oracle = tokenizer.instruct_tokenizer.tokenizer
+    table = Path(__file__).resolve().parents[1] / "config/nano/tekken-16.txt"
+    points = {int(entry[:-1], 16) + delta for entry in table.read_text("ascii").split()
+              for delta in (-1, 0, 1)}
+    samples = [left + chr(cp) + right for cp in sorted(points)
+               if 0 < cp <= 0x10ffff and not 0xd800 <= cp <= 0xdfff
+               for left, right in (("1234", ""), ("ab", "CD"), ("!", " a"), ("  ", "123"))]
+    for start in range(0, len(samples), 3000):
+        batch = samples[start:start + 3000]
+        rows = subprocess.check_output([binary, root, *batch]).splitlines()
+        if len(rows) != len(batch):
+            raise ValueError("incomplete or extra Unicode samples")
+        for text, row in zip(batch, rows):
+            expected = oracle.encode(text, bos=False, eos=False)
+            actual = list(map(int, row.split()))
+            if actual != expected:
+                raise ValueError(f"{text!a}: expected {expected}, got {actual}")
+    print(len(samples), "Unicode samples match")
+
+
 def score(output, report=True):
     lines = output.split(b"\n")
     if len(lines) != 2 * len(ROWS) + 1 or lines[-1]:
@@ -114,10 +139,13 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--check", action="store_true")
     modes.add_argument("--reference", type=Path, metavar="ROOT")
+    modes.add_argument("--unicode", nargs=2, metavar=("HOST_ENCODE", "ROOT"))
     modes.add_argument("--prompts", nargs=2, metavar=("HOST_CHAT", "ROOT"))
     modes.add_argument("--run", nargs=3, metavar=("CUDA_RUNTIME", "DEVICE_CHAT", "ROOT"))
     args = parser.parse_args()
     check()
+    if args.unicode:
+        unicode_boundaries(*args.unicode)
     if args.reference or args.prompts:
         rows = reference(args.reference) if args.reference else prompts(*args.prompts)
         if digest(rows) != PROMPT_SHA256:

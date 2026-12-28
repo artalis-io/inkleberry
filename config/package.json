@@ -275,6 +275,8 @@
     "test/nano_tekken.c",
     "test/nano_ordered.py",
     "tools/tekken_classes.py",
+    "config/nano/tekken-16.txt",
+    "config/nano/LICENSE",
     "src/model/nemochonk/encode.c",
     "test/nano_encode.c",
     "test/nano_chat.c",

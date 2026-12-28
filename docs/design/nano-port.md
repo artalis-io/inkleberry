@@ -375,10 +375,50 @@ All new operator code was written here. No spark.cu source was copied.
   reader. The adapter skips the pinned single display line after reading
   the authoritative bytes. It reuses the vocabulary lookup, byte decoder,
   UTF-8 scanner and exclusive tokenizer scratch. `encode.c` bounds a call
-  to 65536 bytes and an individual match to 4096 bytes. Unicode classes
-  come from the build Python's unicodedata version, recorded in the
-  generated include. Cross-version Unicode parity remains open.
+  to 65536 bytes and an individual match to 4096 bytes. The private build uses
+  [pinned Unicode 16 category transitions](#tekken-unicode-categories).
   Only BOS, one instruction pair and ordinary user text are rendered.
+
+### Tekken Unicode categories
+
+The build Python used to decide number grouping. With the pinned v15
+file, Mistral Common 2.0.0rc1 and tiktoken 0.14.0, ASCII `1234` followed
+by Garay digit zero (U+10D40) starts with IDs 1690 and 3096. A Unicode
+15 table treats the suffix as unassigned. Tolong Siki digit zero
+(U+11DE0) instead gives 1049 and 16557. Unicode 17 treats this suffix
+as a number and changed those IDs to 1690 and 3096. The checkpoint
+test in `test/nano_encode.c` checks both full sequences.
+
+`config/nano/tekken-16.txt` stores each transition as a hexadecimal
+start followed by a class tag defined in `tools/tekken_classes.py`.
+Normal builds check its digest and expand it offline. To reproduce
+from the [pinned input](../../THIRD_PARTY.md) run
+
+```sh
+python3 tools/tekken_classes.py --regenerate UnicodeData.txt /tmp/tekken-16.txt
+cmp /tmp/tekken-16.txt config/nano/tekken-16.txt
+```
+
+Local Python 3.9 through 3.15 emitted identical includes. In a separate
+extracted source build, the checkpoint tests passed with the pinned
+table and failed as intended when rebuilt with the original generator
+under Python 3.12 and 3.15. Both corrupted input digest controls
+failed before writing output. All flags
+matched an independent scan of Python 3.14's Unicode 16 database.
+Against the Mistral Common tokenizer above, all 24,256 ordinary text
+cases matched exactly. For each distinct nonzero scalar at or one
+step either side of a transition, substitute it for X in `1234X`,
+`abXCD`, `!X a` and `  X123`. An additional 36,000 seeded mixed-script
+strings also matched. The 27 chat prompts retained all 873 IDs.
+Run the transition check in a UTF-8 POSIX environment with the
+reference packages installed.
+
+```sh
+python3 -B test/nano_quality.py --unicode .build/nano-encode "$CHECKPOINT"
+```
+
+These checks cover token IDs only. Full template and model parity
+remain open.
 
 ### Real checkpoint controls
 
