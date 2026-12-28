@@ -509,8 +509,11 @@ int main(int argc, char **argv) {
     size_t turns = 0;
     bool require_eos = argc >= 4 && !strcmp(argv[3], "--until-eos");
     bool incremental = argc >= 4 && !strcmp(argv[3], "--stream");
+    bool prompts = argc >= 4 && !strcmp(argv[3], "--prompt-ids");
+    const char *questions[16] = {argv[2]};
+    size_t lengths[16] = {0}, cases = 1;
     bool typed = argc >= 4 && !strcmp(argv[3], "--typed");
-    require_eos = require_eos || incremental || typed;
+    require_eos = require_eos || incremental || typed || prompts;
     int next = require_eos ? 4 : 3;
     uint32_t effort = IFN_THINK_NONE;
     if (argc >= next + 2 && !strcmp(argv[next], "--effort")) {
@@ -530,17 +533,24 @@ int main(int argc, char **argv) {
             conversation[turns++] = ifn_turn(IFN_CHAT_SYSTEM, argv[next + 1]);
             next += 2;
         }
-        while (next < argc) {
+        while (next < argc && strcmp(argv[next], "--next")) {
             if (argc - next < 3 || strcmp(argv[next], "--turn") || turns > 1021)
                 return 1;
             conversation[turns++] = ifn_turn(IFN_CHAT_USER, argv[next + 1]);
             conversation[turns++] = ifn_turn(IFN_CHAT_ASSISTANT, argv[next + 2]);
             next += 3;
         }
+        while (next < argc) {
+            if ((!typed && !prompts) || argc - next < 2 || strcmp(argv[next], "--next") ||
+                cases == sizeof questions / sizeof questions[0])
+                return 1;
+            questions[cases++] = argv[next + 1];
+            next += 2;
+        }
         conversation[turns++] = ifn_turn(IFN_CHAT_USER, argv[2]);
     } else if (argc != next)
         return 1;
-    if ((incremental || typed) && effort == IFN_THINK_NONE)
+    if ((incremental || typed || prompts) && effort == IFN_THINK_NONE)
         return 1;
     ifn_nano_vocab *v = NULL;
     ifn_tokenizer_scratch *s = NULL;
@@ -555,13 +565,39 @@ int main(int argc, char **argv) {
     if (!status)
         status = ifn_tokenizer_scratch_create(NULL, &s);
     if (!status && effort != IFN_THINK_NONE) {
-        status = ifn_nano_conversation(v, s, conversation, turns, effort, tokens, 8192 - limit, &n);
+        /* Independent requests share a fixed prefix, never generated history.
+         * Bound the entire suite by one prompt buffer and plan for its longest row. */
+        size_t used = 0;
+        for (size_t i = 0; !status && i < cases; ++i) {
+            conversation[turns - 1] = ifn_turn(IFN_CHAT_USER, questions[i]);
+            status = ifn_nano_conversation(v, s, conversation, turns, effort, tokens + used,
+                                           8192 - limit - used, &lengths[i]);
+            if (status)
+                break;
+            for (size_t j = 0; j < lengths[i]; ++j)
+                ids[used + j] = (int32_t)tokens[used + j];
+            used += lengths[i];
+            if (lengths[i] > n)
+                n = lengths[i];
+        }
     } else if (!status)
         status = ifn_nano_prompt(v, s, argv[2], strlen(argv[2]), tokens, 8192 - limit, &n);
     ifn_tokenizer_scratch_destroy(s);
+    if (prompts) {
+        ifn_nano_vocab_close(v);
+        size_t offset = 0;
+        for (size_t i = 0; !status && i < cases; ++i) {
+            for (size_t j = 0; j < lengths[i]; ++j)
+                if (printf("%s%u", j ? " " : "", (unsigned)tokens[offset++]) < 0)
+                    return 1;
+            if (putchar('\n') == EOF)
+                return 1;
+        }
+        return status || fflush(stdout);
+    }
     ifn_infer_input_v1 input;
     IFN_INFER_INIT(input);
-    for (size_t i = 0; !status && i < n; i++)
+    for (size_t i = 0; !status && effort == IFN_THINK_NONE && i < n; i++)
         ids[i] = (int32_t)tokens[i];
     input.kind = IFN_INPUT_TOKENS;
     input.tokens = ids;
@@ -651,9 +687,19 @@ int main(int argc, char **argv) {
         status = IFN_FORMAT;
     if (!status && typed)
         status = ifn_prepare_chat(api, session);
-    if (!status && typed)
-        status = ifn_typed_chat(api, session, conversation, turns, effort, &input, cfg, &request);
-    else if (!status)
+    if (!status && typed) {
+        size_t offset = 0;
+        for (size_t i = 0; !status && i < cases; ++i) {
+            conversation[turns - 1] = ifn_turn(IFN_CHAT_USER, questions[i]);
+            input.tokens = ids + offset;
+            input.token_count = lengths[i];
+            status =
+                ifn_typed_chat(api, session, conversation, turns, effort, &input, cfg, &request);
+            offset += lengths[i];
+            if (!status && i + 1 < cases)
+                status = api->request_close(&request, NULL);
+        }
+    } else if (!status)
         status = ifn_raw_chat(session, v, &input, &cfg, incremental, require_eos, effort, tokens,
                               &request);
     if (status)
