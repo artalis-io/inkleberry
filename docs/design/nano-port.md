@@ -1137,6 +1137,48 @@ does not inspect hidden tokens or intermediate logits. GPU use returned to
 metrics active. This tests one normalization and reply case. No
 time-to-first-byte or general quality claim follows.
 
+### Private typed chat requests
+
+At 99d14f5 the private adapter in `src/infer/nemochonk/chat_request.c`
+accepts strided V1 messages and explicit low, high or max effort. The
+execution owner retains the pinned vocabulary until request close.
+Creation consumes the borrowed messages and stores only prompt IDs.
+The adapter reuses `ifn_infer_request_build`, the session allocator,
+`ifn_nano_conversation`, the ordinary Nano executor, the shared renderer
+callbacks and `ifn_stream`. It filters THINK and control IDs before
+emitting content. The text ABI replaces incomplete UTF-8 at termination
+and counts replacements. The strict raw stream control still rejects it.
+Only greedy text is admitted. Stop strings, tools, named messages,
+reasoning output and cross-request caching remain unsupported.
+
+Run the last command under the existing idle-device guard and reservation.
+
+```sh
+make nano-chat-request-check
+.build/nano-chat-request "$CHECKPOINT"
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-device-chat "$CHECKPOINT" "Which fruit did I choose?" \
+    --typed --effort low --system "Reply with one lowercase word only." \
+    --turn "I choose mango. Remember it." "Understood."
+```
+
+The weight-free check at 3500310 rejects unsupported sampling and roles,
+short strides, oversize message headers and missing vocabulary. The
+pinned-vocabulary run adds allocation fault injection, context overflow,
+callback stop, cancellation, invalid actions, sibling reuse, malformed
+controls, UTF-8 splits and output limits inside and outside THINK. It
+passed on macOS and Linux, including a Linux GCC ASan/UBSan build of the
+adapter and test. Local Apple ASan stalled during runtime initialization.
+
+At 6246c40 the CUDA 13.5 SM120a consumer compared all prepared IDs with
+the raw route before running. It checked successive content events of at
+most four bytes, token progress, byte totals, zero reasoning bytes, zero
+replacements and EOS. On core-1 the visible answer and generated token
+count matched the saved 1301a84 CPU stream byte for byte (`mango`, 58).
+Both GPUs returned to 2/26 MiB without compute clients. Service state
+was unchanged. Hidden IDs and logits were outside this comparison.
+This is private qualification only. The precision gate stays open.
+
 ### Teacher-forced conversation control
 
 The private `--turns` capture uses the 26-token low-effort fixture
