@@ -26,6 +26,7 @@ from nano_logits import block_deltas, describe, rows
 from nano_compare_device import PATTERN, Trace, compare, fields
 from nano_nemo_compare import report as compare_mixed
 from nano_trace_summary import summarize
+from nano_route_rounding import analyze, normalize, reference as weighted_reference
 
 
 class CaptureControls(unittest.TestCase):
@@ -48,6 +49,22 @@ class CaptureControls(unittest.TestCase):
         row['state'] = np.zeros_like(row['state'])
         with self.assertRaises(AssertionError):
             variants(row, get, get, banks)
+
+    def test_route_normalization(self):
+        logits = np.zeros(10, dtype=np.float32)
+        values = np.ones(10, dtype=np.float32)
+        self.assertEqual(weighted_reference(logits, values, 80), 3.15625)
+        self.assertEqual(weighted_reference(logits, np.arange(-4.5, 5), 80), 0.)
+        scores = normalize(logits)
+        np.testing.assert_array_equal(scores[1], np.full(10, .316, dtype=np.float32))
+        row = dict(gate=logits, ids=np.arange(10), weights=scores[1],
+                   individual=np.ones(7680, dtype=np.float32), sum=np.full(768, 3.15625))
+        self.assertEqual(analyze(row, 1)[1], [0, 0, 0])
+        for key in ('weights', 'sum', 'individual'):
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                analyze({**row, key: row[key]+1}, 1)
+        with self.assertRaises(ValueError):
+            normalize(np.full(10, np.nan))
 
     def test_math_endpoints(self):
         conv = np.random.default_rng(42).standard_normal(16896).astype(np.float32)
