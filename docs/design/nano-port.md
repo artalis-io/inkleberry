@@ -1804,3 +1804,82 @@ sets in place of the single staging slot. Expect 31 extra slots
 3,944,742,912 bytes for each input or decode step. Keep coefficients,
 recurrent state and every projection unchanged. Reject any other
 counter delta. Evaluate against the immediately preceding image.
+
+### Matched RTX trials and direct kernel reuse
+
+The same RTX and ordinary fixture ran in order A, B, C, B, A.
+A used the af70a8a output image, B the c4a4b33 warp image and C
+the d9d1538 GDP image. One cold and six warm requests per process.
+The timing probes ran without instrumentation. The later CPU-only
+build overlapped the return control's checkpoint load. Avoid inferring
+cold-load performance. Use `test/nano_performance.py A --warp B`
+and `test/nano_performance.py B --bank C` with the return controls
+as post.jsonl. B and C have separate metered runs. A uses the earlier
+metered run of the identical binary.
+
+| Image | Prepare s | Warm median tok/s | TTFT / total s | Warm interval p50 / p95 / p99 ms |
+| --- | --- | --- | --- | --- |
+| A | 0.324 | 1.3971 | 24.637 / 46.116 | 716 / 718 / 719 |
+| B | 0.317 | 1.9861 | 17.242 / 32.339 | 504 / 509 / 511 |
+| C | 0.478 | 2.8541 | 11.852 / 22.363 | 350 / 352 / 353 |
+| B | 0.331 | 1.9890 | 17.187 / 32.270 | 503 / 505 / 505 |
+| A | 0.319 | 1.3979 | 24.625 / 46.083 | 715 / 717 / 718 |
+
+Both changes passed the declared controls, traffic and digest gates.
+B matched the CPU MXFP4 outputs bitwise on both 257-row checkpoint
+matrices. B and C matched the ordered five, literal and turns files
+byte for byte and passed cancellation, retry, reset and context checks.
+C used 5,752,348,816 planned bytes and 6,048 MiB sampled on device.
+H2D remains **3,920,312,766 bytes per decode step**, about 7.55 tok/s
+at the previously measured transfer rate even with all compute hidden.
+
+The separate `nano-subgroup-*` experiment at 509be3f uses the actual
+MIT kernel in [cuda/spark_mxfp4.cuh](../../cuda/spark_mxfp4.cuh).
+Source ranges at the pinned revision are 27–37, 150–160, 559–569,
+603–612, 633–676 and 731–782 of src/kernels_mxfp4.cuh. The existing
+adapter checks 16-byte vector alignment and int narrowing. Keep the
+separate capped activation. The port uses active masks for tail rows
+and propagates invalid scales and decoded overflow. Its block FMAs,
+delayed scaling and XOR reduction change the arithmetic contract.
+The 8- and 32-lane versions used 37 registers per thread on SM120a
+and cross-compiled SM121a with zero spills. No GB10 run.
+
+Require bitwise replay against independent CPU FMA subtotals and
+halving sums in `nano-subgroup-cuda`. Also compare these fixture
+rows to FP64 with the standard forward error factor d·u/(1−d·u)
+times the absolute product sum, plus a subnormal allowance per group.
+Here u is 2⁻²⁴ and d counts 32 dot operations, the maximum lane group
+count and the reduction depth. Check connected traces separately.
+Any changed decisions remain disqualifying for ordered equivalence.
+
+On core-1 both real 257-row projections matched the independent subgroup
+replay bit for bit. FP64 maximum absolute errors were 8.23e-8 (W1)
+and 1.53e-7 (W2). Differences from the sequential FP32 dots reached
+3.58e-7 and 1.91e-6. The synthetic 8×64 case also passed.
+
+The subgroup image **failed ordered equivalence**. For each fixed
+sequence the first recorded difference was individual expert output
+at position zero, sublayer 5. Membership and ordered changes count
+routed groups. Sparse changes count differing ordered index lists.
+KL uses the ordered profile as the left distribution.
+
+| Trace | Membership / ordered changes | Sparse changes | Greedy agreement | Peak KL | Minimum top-10 overlap |
+| --- | --- | --- | --- | --- | --- |
+| Five | 61 / 95 of 140 | 2 | 4/5 | 0.088868 | 7 |
+| Literal | 33 / 90 of 140 | 4 | 5/5 | 0.007524 | 9 |
+| Turns | 102 / 286 of 728 | 73 | 25/26 | 0.191951 | 8 |
+
+Five ended at 1096 vs 3980, KL 0.035118. Cancellation, retry, reset
+and prefill/decode checks passed within the profile. Keep the port
+experimental. The CPU replay verifies arithmetic, not model parity.
+
+### Feed projection residency contract
+
+Apply spark.cu's load-time packing strategy (src/model.cu:1894)
+through Inkleberry's own checked MXFP8 conversion. Compare against C
+with no arithmetic changes. The four dense and 28 shared feeds have
+1,006,632,960 weights across 64 matrices. Retaining one E4M3 byte
+per weight and an E8M0 byte per 32 costs 1,038,090,240 device bytes.
+For each step expect 2,139,095,040 fewer H2D bytes, 256 fewer D2H
+bytes, 192 fewer copies, 64 fewer sync calls and unchanged D2D.
+Require the same exact traces, digest and bracketed timing gates.
