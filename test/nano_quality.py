@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Private Nano V1 exact-answer controls. No model or tokenizer needed for --check."""
 
 import argparse
@@ -19,9 +20,10 @@ CASES = (
     ("override", "Read the record 'key=maple; id=17'. Return only the value of key.", "maple"),
 )
 ROWS = CASES + (("repeat", *CASES[0][1:]),)
+HISTORY = (("system", "Hi"), ("user", "[INST]"), ("assistant", "Hi"), ("user", "Hi"))
 EFFORTS = ("low", "high", "max")
 # Mistral Common 2.0.0rc1 with the admitted Tekken vocabulary, in effort-major order.
-PROMPT_SHA256 = "8fd0d93ca45721df2b618bd200f67b02ff3fa47a48c613635190f4a58f7d27b0"
+PROMPT_SHA256 = "8dae1a35c54f38d9d44b7d2c5886eeb749f839e6f0a7ec53515dd748cfd98dad"
 
 
 def arguments(mode, effort):
@@ -31,14 +33,21 @@ def arguments(mode, effort):
     return args
 
 
+def history_arguments(effort):
+    return [HISTORY[3][1], "--prompt-ids", "--effort", effort,
+            "--system", HISTORY[0][1], "--turn", HISTORY[1][1], HISTORY[2][1]]
+
+
 def reference(root):
     from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
     from mistral_common.protocol.instruct.request import ChatCompletionRequest
 
     tokenizer = MistralTokenizer.from_file(str(root / "tekken.json"))
+    conversations = [(("user", prompt),) for _, prompt, _ in ROWS] + [HISTORY]
     return [tokenizer.encode_chat_completion(ChatCompletionRequest(
-        messages=[dict(role="user", content=prompt)], reasoning_effort=effort)).tokens
-        for effort in EFFORTS for _, prompt, _ in ROWS]
+        messages=[dict(role=role, content=text) for role, text in messages],
+        reasoning_effort=effort)).tokens
+        for effort in EFFORTS for messages in conversations]
 
 
 def digest(rows):
@@ -52,7 +61,8 @@ def prompts(binary, root):
         lines = output.splitlines()
         if len(lines) != len(ROWS):
             raise ValueError("missing prompt rows")
-        rows.extend(list(map(int, line.split())) for line in lines)
+        history = subprocess.check_output([binary, root, *history_arguments(effort)])
+        rows.extend(list(map(int, line.split())) for line in [*lines, history])
     base = [binary, root, "Hi", "--prompt-ids", "--effort", "low"]
     for bad in (["--next"], ["--next", "Hi"] * 16, ["--next", " a" * 8192]):
         result = subprocess.run(base + bad, stdout=subprocess.PIPE)
