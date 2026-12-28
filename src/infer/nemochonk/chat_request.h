@@ -15,8 +15,8 @@ typedef struct {
 ifn_status IFN_INFER_CALL ifn_nano_chat_create(ifn_infer_session *, const ifn_infer_input_v1 *,
                                                const ifn_infer_request_config_v1 *,
                                                ifn_infer_request **, ifn_infer_error_v1 *);
-/* V1 request slot for a chat-capable model. Raw input keeps the token
- * provider's validation, ownership and output contract. */
+/* Literal text encodes ordinary bytes without BOS, chat markers or effort.
+ * Both text inputs use visible output. ID input retains the raw token contract. */
 ifn_status IFN_INFER_CALL ifn_nano_provider_request(ifn_infer_session *, const ifn_infer_input_v1 *,
                                                     const ifn_infer_request_config_v1 *,
                                                     ifn_infer_request **, ifn_infer_error_v1 *);

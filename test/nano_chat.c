@@ -310,7 +310,8 @@ static ifn_status ifn_load_chat(const ifn_infer_api_v1 *api, const char *root,
     if (!ifn_infer_equal(cfg.weight_profile, IFN_NANO_WEIGHT_PROFILE))
         return IFN_FORMAT;
     cfg.required_features = IFN_INFER_CAP_MEMORY_PLAN | IFN_INFER_CAP_TEXT_CHAT |
-                            IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS;
+                            IFN_INFER_CAP_RAW_TEXT | IFN_INFER_CAP_RAW_TOKEN_IO |
+                            IFN_INFER_CAP_PREFILL_PROGRESS;
     rc = api->model_create(&cfg, model, NULL);
     if (rc)
         return rc;
@@ -401,6 +402,78 @@ static ifn_status ifn_raw_control(const ifn_infer_api_v1 *api, ifn_infer_session
     return rc ? rc : close;
 }
 
+typedef struct {
+    const unsigned char *expected;
+    size_t remaining;
+} ifn_literal_output;
+
+static uint32_t IFN_INFER_CALL ifn_literal_event(void *context, const ifn_infer_event_v1 *event) {
+    ifn_literal_output *out = context;
+    if (event->kind != IFN_EVENT_CONTENT || event->generated_tokens_so_far != 1 ||
+        !event->text.data || !event->text.bytes || event->text.bytes > out->remaining ||
+        memcmp(out->expected, event->text.data, (size_t)event->text.bytes))
+        return IFN_CALLBACK_CANCEL;
+    out->expected += event->text.bytes;
+    out->remaining -= event->text.bytes;
+    return IFN_CALLBACK_CONTINUE;
+}
+
+/* Compare literal completion to feeding Mistral Common IDs to the same session. */
+static ifn_status ifn_literal_control(const ifn_infer_api_v1 *api, ifn_infer_session *s) {
+    const int32_t ids[] = {2599, 9056, 1398, 10188, 1460};
+    ifn_infer_input_v1 input;
+    IFN_INFER_INIT(input);
+    input.kind = IFN_INPUT_TOKENS;
+    input.tokens = ids;
+    input.token_count = 5;
+    ifn_infer_request_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    ifn_status rc = api->defaults(IFN_DEFAULT_REQUEST, &cfg, NULL);
+    if (rc)
+        return rc;
+    cfg.max_output_tokens = 1;
+    cfg.output_kind = IFN_OUTPUT_RAW_TOKENS;
+    ifn_infer_request *r = NULL;
+    rc = api->request_create(s, &input, &cfg, &r, NULL);
+    if (rc)
+        return rc;
+    int32_t id = -1;
+    rc = api->request_run(r, ifn_first_id, &id, NULL);
+    ifn_status close = api->request_close(&r, NULL);
+    if (rc || close)
+        return rc ? rc : close;
+    const ifn_nano_model_owner *model = (const ifn_nano_model_owner *)s->model;
+    const void *bytes;
+    size_t size;
+    if (id < 1000 || ifn_nano_decode(model->vocab, (uint32_t)id, &bytes, &size) || !size)
+        return IFN_FORMAT;
+    ifn_literal_output out = {bytes, size};
+    char prompt[] = "The capital of France is";
+    input.kind = IFN_INPUT_RAW_TEXT;
+    input.tokens = NULL;
+    input.token_count = 0;
+    input.text = ifn_infer_text(prompt);
+    cfg.output_kind = IFN_OUTPUT_TEXT;
+    cfg.required_features = IFN_INFER_CAP_RAW_TEXT;
+    cfg.max_event_bytes = 4;
+    rc = api->request_create(s, &input, &cfg, &r, NULL);
+    if (rc)
+        return rc;
+    memset(prompt, 0, sizeof prompt);
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    if (r->token_count != 5 || memcmp(r->tokens, ids, sizeof ids) ||
+        api->request_run(r, ifn_literal_event, &out, NULL) || out.remaining ||
+        api->request_result(r, &result, NULL) || result.status || result.input_tokens != 5 ||
+        result.generated_tokens != 1 || result.finish_reason != IFN_FINISH_OUTPUT_LIMIT_V1 ||
+        result.content_bytes != size || result.reasoning_bytes || result.utf8_replacements)
+        rc = IFN_FORMAT;
+    close = api->request_close(&r, NULL);
+    if (!rc && !close)
+        fprintf(stderr, "literal prediction %d bytes %zu\n", (int)id, size);
+    return rc ? rc : close;
+}
+
 static ifn_status ifn_prepare_chat(const ifn_infer_api_v1 *api, ifn_infer_session *s) {
     ifn_infer_session_info_v1 info;
     ifn_infer_memory_plan_v1 plan;
@@ -431,8 +504,10 @@ static ifn_status ifn_prepare_chat(const ifn_infer_api_v1 *api, ifn_infer_sessio
     if (rc)
         return rc;
     rc = ifn_raw_control(api, s, false, 1, 1468);
+    if (!rc)
+        rc = ifn_literal_control(api, s);
 #ifdef IFN_NANO_DEVICE_CHAT
-    /* Reproduce each private lane's decision after four-tap eviction. */
+        /* Reproduce each private lane's decision after four-tap eviction. */
 #ifdef IFN_GDP_CARRY_CONTROL
     const int32_t fifth = 1096;
 #else

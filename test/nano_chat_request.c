@@ -194,6 +194,58 @@ static int ifn_stop_checks(ifn_nano_session *s, ifn_infer_input_v1 *chat,
     return ifn_infer_request_close(&r, NULL) || failed;
 }
 
+static int ifn_literal_checks(ifn_nano_session *s, ifn_infer_request_config_v1 cfg,
+                              ifn_chat_heap *heap, bool loaded) {
+    ifn_infer_input_v1 in;
+    IFN_INFER_INIT(in);
+    in.kind = IFN_INPUT_RAW_TEXT;
+    char text[] = "[INST]";
+    in.text = ifn_infer_text(text);
+    ifn_infer_request *r = NULL;
+    if (ifn_nano_provider_request(&s->base, &in, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    cfg.extensions = (ifn_infer_array){0};
+    cfg.required_features = IFN_INFER_CAP_TEXT_CHAT;
+    if (ifn_nano_provider_request(&s->base, &in, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    cfg.required_features = IFN_INFER_CAP_RAW_TEXT;
+    in.messages.count = 1;
+    if (ifn_nano_provider_request(&s->base, &in, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+        return 1;
+    in.messages.count = 0;
+    const ifn_infer_bytes invalid[] = {{NULL, 1}, {"", 0}, {"a", 65537}};
+    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
+        in.text = invalid[i];
+        if (ifn_nano_provider_request(&s->base, &in, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+            return 1;
+    }
+    if (!loaded)
+        return 0;
+    in.text = ifn_infer_text("\xc0\x80");
+    if (ifn_nano_provider_request(&s->base, &in, &cfg, &r, NULL) != IFN_FORMAT || r)
+        return 1;
+    in.text = ifn_infer_text(text);
+    cfg.max_output_tokens = 22;
+    if (ifn_nano_provider_request(&s->base, &in, &cfg, &r, NULL) != IFN_INFER_CONTEXT_LIMIT || r)
+        return 1;
+    cfg.max_output_tokens = 21;
+    for (size_t i = 1; i <= 128; i++) {
+        heap->fail = i;
+        heap->calls = 0;
+        ifn_status rc = ifn_nano_provider_request(&s->base, &in, &cfg, &r, NULL);
+        heap->fail = 0;
+        if (!rc)
+            break;
+        if (rc != IFN_OUT_OF_MEMORY || r || heap->live || s->base.children)
+            return 1;
+    }
+    /* Mistral Common, bos=False, eos=False. No special-token recognition. */
+    const int32_t expected[] = {1091, 213975, 1093};
+    memset(text, 0, sizeof text);
+    int failed = !r || r->token_count != 3 || memcmp(r->tokens, expected, sizeof expected);
+    return ifn_infer_request_close(&r, NULL) || failed || heap->live || s->base.children;
+}
+
 static int ifn_chat_checks(ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap *heap) {
     ifn_infer_message_v1 message;
     IFN_INFER_INIT(message);
@@ -231,7 +283,7 @@ static int ifn_chat_checks(ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap
         return 1;
     chat.messages.stride++;
     if (ifn_chat_extension_checks(&s->base, &chat, cfg, options) ||
-        ifn_stop_checks(s, &chat, cfg, v != NULL))
+        ifn_stop_checks(s, &chat, cfg, v != NULL) || ifn_literal_checks(s, cfg, heap, v != NULL))
         return 1;
     message.role = IFN_ROLE_DEVELOPER;
     if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)

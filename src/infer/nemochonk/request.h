@@ -37,8 +37,8 @@ ifn_status ifn_nano_generate(ifn_infer_request *, ifn_infer_generation *);
 #define IFN_NANO_MAX_STOPS 8
 #define IFN_NANO_MAX_STOP_BYTES 64
 #define IFN_NANO_MODEL_FEATURES                                                                    \
-    (IFN_INFER_CAP_MEMORY_PLAN | IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_TEXT_CHAT |            \
-     IFN_INFER_CAP_PREFILL_PROGRESS)
+    (IFN_INFER_CAP_MEMORY_PLAN | IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_RAW_TEXT |             \
+     IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_PREFILL_PROGRESS)
 
 #define IFN_NANO_WEIGHT_PROFILE "nano-native-001e8a39"
 #define IFN_NANO_FORMAT "nemochonk-safetensors"
