@@ -7,6 +7,9 @@
 typedef struct {
     const char *repository, *revision, *pattern;
     size_t context, gdp_bytes, conv_bytes, kv_bytes, index_bytes, selection_bytes;
+    /* Structural plan from build pins. Loading still authenticates each file. */
+    uint64_t mapped_bytes;
+    const char *tokenizer_digest;
 } ifn_nano_config;
 
 typedef struct {

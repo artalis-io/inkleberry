@@ -20,6 +20,12 @@ ifn_status ifn_nano_configure(size_t context, size_t batch, ifn_nano_config *out
     *out = (ifn_nano_config){0};
     if (!context || context > 8192 || batch != 1)
         return IFN_LIMIT;
+    uint64_t mapped = 0;
+    for (size_t i = 3; i < 7; i++) {
+        if (ifn_nano_files[i].bytes > UINT64_MAX - mapped)
+            return IFN_LIMIT;
+        mapped += ifn_nano_files[i].bytes;
+    }
     *out = (ifn_nano_config){"mistralai/NemoChonk-Nano-95B-A7B-Preview",
                              IFN_NANO_REVISION,
                              IFN_NANO_PATTERN,
@@ -29,7 +35,9 @@ ifn_status ifn_nano_configure(size_t context, size_t batch, ifn_nano_config *out
                              8 * context * 2 * 256 * sizeof(float),
                              8 * context * 128 * sizeof(float),
                              context * sizeof(float) +
-                                 (context < 2048 ? context : 2048) * sizeof(uint32_t)};
+                                 (context < 2048 ? context : 2048) * sizeof(uint32_t),
+                             mapped,
+                             ifn_nano_files[2].digest};
     return IFN_OK;
 }
 

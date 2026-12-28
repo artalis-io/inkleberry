@@ -13,6 +13,8 @@ int main(int argc, char **argv) {
         config.conv_bytes != 6488064 || config.index_bytes != 33554432 ||
         config.selection_bytes != 40960)
         return 1;
+    if (!config.mapped_bytes || !config.tokenizer_digest || strlen(config.tokenizer_digest) != 64)
+        return 1;
     ifn_nano_checkpoint owner;
     if (ifn_nano_open(".", 0, NULL, &owner) != IFN_LIMIT || owner.config.context ||
         ifn_nano_open("", 1, NULL, &owner) != IFN_INVALID_ARGUMENT)
@@ -23,6 +25,13 @@ int main(int argc, char **argv) {
     if (argc != 2)
         return 1;
     ifn_status status = ifn_nano_open(argv[1], 8192, NULL, &owner);
+    if (!status) {
+        uint64_t mapped = 0;
+        for (size_t i = 0; i < 4; i++)
+            mapped += owner.maps[i].size;
+        if (mapped != config.mapped_bytes)
+            status = IFN_FORMAT;
+    }
     if (!status)
         printf("Verified %s at %s\n", owner.config.repository, owner.config.revision);
     else
