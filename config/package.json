@@ -261,6 +261,7 @@
     "src/cpu/nemochonk/block.h",
     "src/cpu/nemochonk/block.c",
     "test/nano_block.c",
+    "test/nano_boundary.c",
     "src/cpu/nemochonk/attention.h",
     "src/cpu/nemochonk/attention.c",
     "test/nano_attention.c",
