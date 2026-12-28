@@ -243,7 +243,10 @@ class History(list):
 
 
 def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False,
-        expert_a8=None, carry=False, rms=norm, turns=False, weight_control=False):
+        expert_a8=None, carry=False, rms=norm, turns=False, weight_control=False,
+        sum_control=None):
+    if sum_control is not None and not independent:
+        raise ValueError('sum intervention requires independent propagation')
     if weight_control and (not carry or scalar is None or expert_a8):
         raise ValueError('weight control requires its own carry trace')
     if carry and not wide:
@@ -263,6 +266,8 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
             prefix = f'{pos}.{layer}.'
 
             def check(label, expected, limit=0, integer=False):
+                if label == 'sum' and sum_control is not None:
+                    expected = sum_control((pos, layer), expected)
                 actual = trace.take(*expected.shape, dtype='=u4' if integer else '=f4')
                 trace.check(prefix+label, actual, expected, limit)
                 return expected if independent else actual

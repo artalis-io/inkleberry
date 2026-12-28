@@ -14,6 +14,7 @@ import numpy as np
 
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
+from nano_sum_intervention import SingleSum
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry, serial_update
@@ -80,6 +81,27 @@ class CaptureControls(unittest.TestCase):
         self.assertEqual(reductions(w, x), (2**-30, 0, 0))
         with self.assertRaises(ValueError):
             reductions(w[:-1], x)
+
+    def test_single_expert_sum(self):
+        z = np.arange(10, dtype=np.float32)
+        values = np.zeros((10, 768), dtype=np.float32)
+        values[:, 5] = [52, 25, -63, -20, -100, 59, 60, -12, 63, -41]
+        total = np.zeros(768)
+        total[5] = -0.005218505859375
+        key = (0, 7)
+        row = dict(gate=z, ids=np.arange(10), weights=normalize(z)[0],
+                   individual=values, sum=total)
+        change = SingleSum({key: row})
+        self.assertIs(change((1, 7), total), total)
+        with self.assertRaises(AssertionError):
+            change(key, total+1)
+        result = change(key, total)
+        np.testing.assert_array_equal(np.flatnonzero(result != total), [5])
+        self.assertEqual(result[5], -0.0052490234375)
+        with self.assertRaises(ValueError):
+            change(key, total)
+        with self.assertRaises(ValueError):
+            SingleSum({key: dict(row, individual=values*0, sum=total*0)})
 
     def test_weight_route_precision(self):
         logits = np.zeros(512)

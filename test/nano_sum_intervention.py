@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Change one expert sum in a free-running CPU replay of the carry conversation."""
+import argparse
+from pathlib import Path
+
+import numpy as np
+
+from nano_compare_device import PATTERN
+from nano_connected import reader, run
+from nano_ordered import device_profile
+from nano_profile_delta import capture
+from nano_real import Recording, TURN_TOKENS
+from nano_route_rounding import analyze, reductions, stages
+
+
+def first_sum(base):
+    for key, row in base.items():
+        if 'ids' not in row:
+            continue
+        _, _, changed = analyze(row, 0)
+        if not len(changed):
+            continue
+        index, matches = next(stages(row, changed))
+        if matches != ['11', '11', '01']:
+            raise ValueError('first dispute does not isolate serial addition')
+        x = row['individual'].reshape(10, 768)[:, index]
+        _, corrected, original = reductions(row['weights'], x)
+        if original != row['sum'][index] or original == corrected:
+            raise ValueError('invalid sum intervention')
+        return key, index, corrected
+    raise ValueError('no disputed sum')
+
+
+class SingleSum:
+    def __init__(self, base):
+        self.base = base
+        self.key, self.index, self.corrected = first_sum(base)
+        self.applied = False
+
+    def __call__(self, key, total):
+        if key != self.key:
+            return total
+        if self.applied:
+            raise ValueError('repeated intervention')
+        np.testing.assert_array_equal(total, self.base[key]['sum'])
+        result = total.copy()
+        result[self.index] = self.corrected
+        self.applied = True
+        return result
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('root', 'carry', 'output'):
+        parser.add_argument(name, type=Path)
+    parser.add_argument('--intervene', action='store_true')
+    args = parser.parse_args()
+    base, digest = capture(args.carry, positions=len(TURN_TOKENS))
+    print('carry', digest, flush=True)
+    change = SingleSum(base) if args.intervene else None
+    if change:
+        print('replace', *change.key, change.index, base[change.key]['sum'][change.index],
+              change.corrected, flush=True)
+    weights = reader(args.root)
+    # Keep every comparison against the native capture, including intentional misses.
+    with args.output.open('xb') as dest, args.carry.open('rb') as src:
+        run(weights, PATTERN, Recording(src, dest), device_profile(), independent=True,
+            wide=True, carry=True, turns=True, sum_control=change)
+    if change and not change.applied:
+        raise ValueError('missing intervention')
