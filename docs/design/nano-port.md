@@ -1252,7 +1252,7 @@ There is no global device reservation or background worker.
 | Negotiate and select defaults | `src/infer/nemochonk/provider.c` | 64-bit V1, reject incompatible major or newer minor, no optional API tables. Use an explicit chat effort |
 | Create and plan | `src/infer/nemochonk/model.c` and `src/model/nemochonk/checkpoint.c` | Host-resident model, empty device ID, `nano-native-001e8a39`, local `nemochonk-safetensors`. The four resident mappings total 63290582542 bytes. Planning opens no files and marks the host total unknown |
 | Load and inspect | Same model and checkpoint owners | Activate features after vocabulary and checkpoint admission. Expose the pinned tokenizer digest and `tekken-v15-plain`. An invalid source record leaves the created model retryable. An actual load failure leaves a failed handle to close |
-| Attach | `src/infer/cpu/nemochonk/cpu_provider.c` or `src/infer/nemochonk/device_provider.c` | Link one adapter per image. The CPU profile is `nano-cpu-ordered-v1`. The device profile is `nano-device-ordered-v1`. The device session requires one private V1 `IFN_NANO_EXT_DEVICE` binding. The session copies the backend callbacks and borrows their context, active scope and stream through successful close |
+| Attach | `src/infer/cpu/nemochonk/cpu_provider.c` or `src/infer/nemochonk/device_provider.c` | Link one adapter per image. The CPU profile is `nano-cpu-ordered-v1`. The ordinary device profile is `nano-device-ordered-v1`. The [carry and weight image](#private-carry-and-weight-sessions) has a separate profile. The device session requires one private V1 `IFN_NANO_EXT_DEVICE` binding. The session copies the backend callbacks and borrows their context, active scope and stream through successful close |
 | Plan and prepare | `src/infer/nemochonk/session.c` with the selected executor | One session per V1 model. Report history plus workspace for the device and mark vendor storage unknown. The CPU host total is unknown. Refuse requests before prepare and reject repeated prepare. Allocation failure requires close. A GPU error during prepare poisons the session |
 | Run and retire | `src/infer/nemochonk/chat_request.c`, `request.c` and shared inference lifecycle | Raw-token or typed plain chat, deterministic greedy generation, progress, cancellation and reset. No cross-request prefix reuse. The earlier direct executor controls still prepare lazily |
 
@@ -1301,6 +1301,61 @@ Small preflight and admission, GCC and Clang protocols, recovery and 66
 HTTP cases passed. No new Mini or Small performance measurement was
 made. These checks do not resolve the [precision investigation](nano-precision.md)
 or qualify general chat quality, deployment or speed.
+
+### Private carry and weight sessions
+
+At 5e7c89b the separate `nano-weight-chat` and `nano-weight-executor`
+targets exercise the [carry and weight diagnostic](nano-precision.md#selected-weight-normalization-on-the-conversation)
+through the same private session interfaces. The arithmetic is fixed at
+link time. The V1 default and direct session identify this image as
+`nano-device-carry-weight-v1`. Each device image rejects the other
+profile. The session header rejects a build with only one of the two
+control defines. The ordinary executable continues to link the original
+ordered kernels and retain FP32 recurrent state.
+
+Run the following on an isolated Linux host under the exclusive GPU
+reservation with the approved idle UUID. The test reads the pinned
+checkpoint on each invocation.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 \
+    .build/nano-weight-chat .build/nano-weight-executor \
+    .build/nano-device-chat .build/nano-device-executor
+export INKLEBERRY_TEST_TIMEOUT_SECONDS=900
+for image in weight device; do
+    python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+        ".build/nano-$image-executor" "$CHECKPOINT" || exit 1
+    for mode in --typed --stream; do
+        python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+            ".build/nano-$image-chat" "$CHECKPOINT" "Which fruit did I choose?" \
+            "$mode" --effort low --system "Reply with one lowercase word only." \
+            --turn "I choose mango. Remember it." "Understood." || exit 1
+    done
+done
+```
+
+On core-1 SM120a both executors passed cancellation, callback stop,
+repeat, exclusive admission and cleanup retry after an injected release
+failure. Both V1 sessions rejected a missing binding and a budget one
+byte short. Each then prepared with the exact planned budget, cancelled
+before prefill, predicted 1468 from BOS, processed the five-position
+fixture as prefill and answered the recall prompt. The fifth ID tests
+reproduction of each image's own lane. It cannot settle official parity.
+
+| Private image | Planned device bytes | Fifth ID | Visible answer | Generated through EOS |
+|---|---:|---:|---|---:|
+| Ordered | 321740944 | 3980 | mango | 58 |
+| Carry and weight | 422404240 | 1096 | mango | 26 |
+
+Fresh raw-token sessions with incremental rendering reproduced the
+typed visible bytes and EOS counts within each image. These checks do
+not compare hidden token sequences. Both GPUs were clear at teardown.
+Inference remained inactive and metrics active.
+
+The difference of 100663296 bytes is exactly two banks of 32 GDP
+states with 24 × 64 × 128 additional binary64 values each. Vendor
+storage is excluded. These controls do not establish throughput or
+general chat accuracy.
 
 ### Full-lane sparse cutoff
 

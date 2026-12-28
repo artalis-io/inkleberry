@@ -2609,3 +2609,99 @@ BF16 W2 outputs. The other feeds had identical converted operands.
 Thus this intervention leaves all dense and shared updates unchanged
 on these inputs. It cannot explain the conversation's greedy splits.
 The routed expert path and other trajectories require separate evidence.
+
+## Free-running carry and weight replay
+
+At 60c3ab6 the NumPy reference can propagate the private
+[carry and weight profile](nano-port.md#private-carry-and-weight-sessions)
+from embeddings through logits. Keep the same five and 26 input IDs
+and trace digests as the earlier [local checks](#selected-weight-normalization-on-the-conversation).
+Keep ranks in FP32, including score bias and lower-ID tie breaks.
+Only selected unbiased probabilities and their normalization use
+binary64 before rounding to FP32. The diagnostic uses the supplied FP32
+gain. A negative control keeps expert 9 in a ten-way selection even
+when a wider ranking would replace it with expert 10.
+
+Use the authenticated checkpoint on Linux with one BLAS thread. Run
+each command separately so a failed exact check leaves its summary
+and the other diagnostics available. The GDP scans require 4c19970 or
+later. Keep private captures and reports outside the repository.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 -B test/nano_connected.py unused "$ROOT" --trace "$WEIGHT_FIVE" \
+    --five --weight-diagnostic --free-running >five.log
+python3 -B test/nano_trace_summary.py five.log --five
+python3 -B test/nano_connected.py unused "$ROOT" --trace "$WEIGHT_TURNS" \
+    --turns --weight-diagnostic --free-running >turns.log
+python3 -B test/nano_trace_summary.py turns.log --turns
+python3 -B test/nano_state_rounding.py "$ROOT" "$WEIGHT_TURNS" --turns --scan-carry
+python3 -B test/nano_state_rounding.py "$ROOT" "$WEIGHT_TURNS" --turns --serial-carry
+```
+
+On core-1 all 46001210 five-position comparisons passed exactly.
+The fifth prediction was 1096. The 26-position exact replay **failed**
+22 of 239208476 checks, all FP32 observations of binary64 GDP state.
+Among 163577856 state entries, maximum absolute error was 4.656613e-10,
+mean absolute error 5.550654e-18 and maximum relative error 1.168771e-7.
+These differences pass the separate 2e-6 absolute bound. All 7280 expert
+IDs, 7280 weights, 2808 ordered sparse IDs, 6815744 logits and 260
+top-ten ranks were exact. Greedy agreement was 26/26 and KL zero at
+each position. This is reproduction of the private profile. Agreement
+with the mixed reference remains 23/26.
+
+At 3137c6a the independent scan found the same 22 entries, including
+two at position 13, sublayer 4. Its binary64 recurrence multiplies by
+the full affine update matrix. For each disputed coordinate the scan
+recomputed the affected row from zero at 60 and 100 decimal digits
+using the captured convolution and independently projected gates.
+Both decimal precisions chose the same FP32 values. They agreed with
+the GPU at 20 disputed entries and the affine calculation at two.
+
+| Position | Sublayer | Flat index where GPU differed from decimal | Distance to FP32 midpoint in ULP |
+|---:|---:|---:|---:|
+| 5 | 43 | 16393 | 8.324754e-8 |
+| 22 | 27 | 85905 | 6.186711e-7 |
+
+### Isolating update order and device factors
+
+The 4c19970 CPU scan uses the serial innovation form with binary64
+history, host math functions and an ordered sum over each key. It
+keeps the trace input and convolution fixed. It reproduced the GPU
+at both entries where decimal rounding favored the affine calculation.
+It **failed** at two other coordinates. Decimal rounding favored the
+GPU in both cases. This separates these observations from the two
+decimal disagreements above.
+
+At 589b6f3 the optional test helper receives six FP32 operands per head
+(decay projection, bias, scale parameter and three beta projections)
+over a pipe. It invokes only the existing CUDA gate and decay functions
+and returns four binary64 factors. No state values enter the helper.
+Run on a reserved idle RTX GPU with the approved UUID. The Python
+driver launches the helper through the repository guard.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 .build/nano-carry-factors
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B test/nano_state_rounding.py \
+    "$ROOT" "$WEIGHT_TURNS" --turns --serial-carry \
+    --device-factors "$CUDA_RUNTIME_PATH" .build/nano-carry-factors
+```
+
+On core-1 with CUDA 13.5 SM120a, FMA contraction and flush-to-zero
+disabled, each row below checked all 163577856 FP32 observations.
+Coordinates are zero-based position, sublayer and flat state index.
+
+| Mode | Decay | Beta | Exact misses | Coordinates |
+|---:|---|---|---:|---|
+| 0 | Host | Host | 2 | (7, 52, 85817), (20, 63, 135332) |
+| 1 | Device | Host | 1 | (20, 63, 135332) |
+| 2 | Host | Device | 1 | (7, 52, 85817) |
+| 3 | Device | Device | 0 | None |
+
+The combined command intentionally returns failure if **any** mode
+fails. Mode 3 shows that the serial CPU state update reproduces the
+trace when given the same factors. Its factor inputs are shared with
+the implementation. It cannot replace either independent check.
+All 23 CPU trace controls passed on Linux and macOS. GPU teardown
+left no compute processes and service state unchanged. No arithmetic
+profile was promoted.
