@@ -126,13 +126,14 @@ static int ifn_prepare_checks(const ifn_infer_api_v1 *api, ifn_status result, ui
     IFN_INFER_INIT(plan);
     IFN_INFER_INIT(error);
     ifn_infer_request *request = NULL;
+    const uint32_t expected_stage = result ? IFN_STAGE_PREPARE : IFN_STAGE_NONE;
     int failed = api->session_info(s, &info, NULL) || info.state != IFN_HANDLE_CREATED ||
                  info.enabled_features || api->session_plan(s, &plan, NULL) ||
                  plan.peak_owned_device_bytes != 12 || probe->calls ||
                  ifn_nano_request_create(s, NULL, NULL, &request, NULL) != IFN_INFER_NOT_READY ||
                  request || api->session_prepare(s, &error) != result || error.status != result ||
-                 error.stage != (result ? IFN_STAGE_PREPARE : IFN_STAGE_NONE) ||
-                 api->session_info(s, &info, NULL) || info.state != expected ||
+                 error.stage != expected_stage || api->session_info(s, &info, NULL) ||
+                 info.state != expected ||
                  info.enabled_features != (result ? 0 : IFN_NANO_MODEL_FEATURES) ||
                  api->session_prepare(s, NULL) != IFN_INFER_INVALID_STATE || probe->calls != 1;
     free(probe);
