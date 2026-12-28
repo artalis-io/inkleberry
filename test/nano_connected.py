@@ -184,7 +184,8 @@ def weight_route(logits, bias, scalar):
     return ids, normalize(logits[ids])[1].astype(np.float64)
 
 
-def routed(read, check, streams, scalar, expert_a8=None, rms=norm, weight_control=False):
+def routed(read, check, streams, scalar, expert_a8=None, rms=norm, weight_control=False,
+           route_control=None):
     shortcut = mix(streams, read('shortcut_moe_reader.read_logit'))
     x = check('shortcut', rms(shortcut, read('shortcut_moe_pre_norm.weight')))
     logits = check('logits', ordered(read('gate.weight'), x))
@@ -194,6 +195,10 @@ def routed(read, check, streams, scalar, expert_a8=None, rms=norm, weight_contro
         ids, weights = weight_route(logits, bias, scalar)
     else:
         ids = np.argsort(-(scores+bias), kind='stable')[:10]
+    if route_control is not None:
+        if weight_control or scalar is None:
+            raise ValueError('fixed routing requires recomputed ordered weights')
+        ids = route_control(logits, bias, scalar)
     check('ids', ids, integer=True)
     if weight_control:
         weights = check('weights', weights)
@@ -244,9 +249,9 @@ class History(list):
 
 def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False,
         expert_a8=None, carry=False, rms=norm, turns=False, weight_control=False,
-        sum_control=None):
-    if sum_control is not None and not independent:
-        raise ValueError('sum intervention requires independent propagation')
+        sum_control=None, route_control=None):
+    if (sum_control is not None or route_control is not None) and not independent:
+        raise ValueError('interventions require independent propagation')
     if weight_control and (not carry or scalar is None or expert_a8):
         raise ValueError('weight control requires its own carry trace')
     if carry and not wide:
@@ -297,7 +302,11 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
                 hidden = check('activation', activation)
                 shared = check('shared', scaled(feed, base+'w2', hidden))
                 if moe:
-                    shared = shared + routed(get, check, streams, scalar, expert_a8, rms, weight_control)
+                    def select(logits, bias, profile):
+                        return route_control((pos, layer), logits, bias, profile)
+
+                    shared = shared + routed(get, check, streams, scalar, expert_a8, rms,
+                                             weight_control, select if route_control else None)
                 mixed = writer(feed, 'ffn', mixed, shared)
             streams = check('streams', mixed)
             misses = [k for k, v in trace.results.items() if k.startswith(prefix) and v['misses']]

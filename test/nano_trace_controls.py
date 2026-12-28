@@ -14,7 +14,7 @@ import numpy as np
 
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
-from nano_sum_intervention import SingleSum
+from nano_sum_intervention import SingleSum, fixed_route
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry, serial_update
@@ -102,6 +102,24 @@ class CaptureControls(unittest.TestCase):
             change(key, total)
         with self.assertRaises(ValueError):
             SingleSum({key: dict(row, individual=values*0, sum=total*0)})
+
+    def test_fixed_route(self):
+        key = (0, 7)
+        ids = np.arange(10, dtype=np.int64)[::-1]
+        base = {key: dict(ids=ids)}
+        bias = np.zeros(512)
+        bias[8] = .25
+        bias[100] = 1.
+        logits = np.zeros(512)
+        logits[7] = 1.e-8  # tie in FP32
+        args = (key, logits, bias, device_profile())
+        np.testing.assert_array_equal(fixed_route(base, 'membership')(*args),
+                                      [8, 0, 1, 2, 3, 4, 5, 6, 7, 9])
+        np.testing.assert_array_equal(fixed_route(base, 'order')(*args), ids)
+        for invalid in (-1, 512, 0):
+            ids[0] = invalid
+            with self.assertRaises(ValueError):
+                fixed_route(base, 'membership')(*args)
 
     def test_weight_route_precision(self):
         logits = np.zeros(512)

@@ -49,13 +49,35 @@ class SingleSum:
         return result
 
 
+def fixed_route(base, mode):
+    """Hold only membership or also order. Never import weights from the donor."""
+    if mode not in ('membership', 'order'):
+        raise ValueError('invalid route intervention')
+
+    def select(key, logits, bias, profile):
+        ids = base[key]['ids']
+        if (ids.shape != (10,) or ids.dtype.kind not in 'ui' or len(set(ids)) != 10
+                or min(ids) < 0 or max(ids) >= 512):
+            raise ValueError('invalid donor IDs')
+        if mode == 'order':
+            return ids
+        # Preserve current FP32 ranks within the donor set, breaking ties by ID.
+        ranks = profile.logistic(logits.astype(np.float32))+bias.astype(np.float32)
+        return ids[np.lexsort((ids, -ranks[ids]))]
+
+    return select
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'carry', 'output'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--intervene', action='store_true')
     parser.add_argument('--five', action='store_true', help='use the five-position fixture')
+    parser.add_argument('--fix', choices=('membership', 'order'))
     args = parser.parse_args()
+    if args.fix and not args.intervene:
+        parser.error('fixed routes require --intervene')
     base, digest = capture(args.carry, positions=5 if args.five else len(TURN_TOKENS))
     print('carry', digest, flush=True)
     change = SingleSum(base) if args.intervene else None
@@ -66,6 +88,7 @@ if __name__ == '__main__':
     # Keep every comparison against the native capture, including intentional misses.
     with args.output.open('xb') as dest, args.carry.open('rb') as src:
         run(weights, PATTERN, Recording(src, dest), device_profile(), independent=True,
-            wide=True, carry=True, five=args.five, turns=not args.five, sum_control=change)
+            wide=True, carry=True, five=args.five, turns=not args.five, sum_control=change,
+            route_control=fixed_route(base, args.fix) if args.fix else None)
     if change and not change.applied:
         raise ValueError('missing intervention')
