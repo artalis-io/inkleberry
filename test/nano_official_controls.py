@@ -51,6 +51,30 @@ class CaptureTest(unittest.TestCase):
             collect_blocks(model)
         self.assertIs(layers[0](row), row)
 
+    def test_conversation_eos_and_last_block(self):
+        from nano_real import TURN_TOKENS
+        model = torch.nn.Module()
+        model.logits_processor = torch.nn.Identity()
+        model.model = torch.nn.Module()
+        model.model.layers = torch.nn.ModuleList(torch.nn.Identity() for _ in range(40))
+        install(model, tokens=TURN_TOKENS)
+        install_blocks(model, positions=len(TURN_TOKENS))
+        logits = torch.zeros(1, 262144)
+        hidden = torch.zeros(1, 9216, dtype=torch.bfloat16)
+        for t, token in enumerate((*TURN_TOKENS[1:], 77)):
+            for layer in model.model.layers:
+                layer((hidden.fill_(t), None))
+            logits[0, 77] = t+1
+            self.assertEqual(int(model.logits_processor(logits).argmax()), token)
+        with self.assertRaises(ValueError):
+            model.logits_processor(logits)
+        with self.assertRaises(ValueError):
+            model.model.layers[0]((hidden, None))
+        raw = np.frombuffer(collect(model), '<f4').reshape(26, 262144)
+        np.testing.assert_array_equal(raw[:, 77], np.arange(1, 27))
+        residual = np.frombuffer(collect_blocks(model), '<f4').reshape(26, 40, 9216)
+        np.testing.assert_array_equal(residual[:, -1, 0], np.arange(26))
+
     def test_incomplete(self):
         model = torch.nn.Module()
         model.logits_processor = torch.nn.Identity()

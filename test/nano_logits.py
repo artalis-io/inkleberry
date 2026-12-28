@@ -93,18 +93,23 @@ if __name__ == '__main__':
     parser.add_argument('reference', type=Path)
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--raw-reference', action='store_true',
-                        help='five rows of 262144 little-endian FP32 logits, no header')
+                        help='rows of 262144 little-endian FP32 logits, no header')
     parser.add_argument('--blocks', type=Path, help='optional official blocks.f32')
+    parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
     args = parser.parse_args()
+    positions = 5
+    if args.turns:
+        from nano_real import TURN_TOKENS
+        positions = len(TURN_TOKENS)
     mismatch = None
     if args.blocks:
-        for row in block_deltas(args.blocks, args.candidate):
+        for row in block_deltas(args.blocks, args.candidate, positions=positions):
             print(json.dumps(row, allow_nan=False))
             if row['changes'] and mismatch is None:
                 mismatch = (row['position'], row['layer'])
     first = None
-    for pos, pair in enumerate(zip(rows(args.reference, args.raw_reference),
-                                   rows(args.candidate), strict=True)):
+    for pos, pair in enumerate(zip(rows(args.reference, args.raw_reference, positions=positions),
+                                   rows(args.candidate, positions=positions), strict=True)):
         result = describe(*pair)
         print(json.dumps(dict(position=pos, **result), allow_nan=False))
         if first is None and len(set(result['greedy'])) > 1:

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Offline, single-worker Mistral capture. Launch through tools/run_cuda_smoke.py."""
 import argparse
+from functools import partial
 import hashlib
 import json
 import os
@@ -12,17 +13,17 @@ REVISION = '16916ca8d880553d3fa46e40715654c1b6d2f2c3'
 TOKENS = (1, 42, 17, 42, 2047)
 
 
-def install(model):
+def install(model, *, tokens=TOKENS):
     # This closure runs in the isolated worker after all warmup calls.
     import torch
 
     if hasattr(model, '_ifn_capture'):
         raise RuntimeError('capture already active')
     records = []
-    forced = (42, 17, 42, 2047)
+    forced = tokens[1:]
 
     def intercept(module, inputs, output):
-        if len(records) >= 5 or tuple(output.shape) != (1, 262144):
+        if len(records) >= len(tokens) or tuple(output.shape) != (1, 262144):
             raise ValueError('unexpected logits batch')
         actual = output.detach().float().cpu()
         if not torch.isfinite(actual).all():
@@ -35,20 +36,20 @@ def install(model):
         return output
 
     decoder = getattr(model, 'language_model', model)
-    model._ifn_capture = records, decoder.logits_processor.register_forward_hook(intercept)
+    model._ifn_capture = records, len(tokens), decoder.logits_processor.register_forward_hook(intercept)
     return type(model).__name__
 
 
 def collect(model):
-    records, handle = model._ifn_capture
+    records, length, handle = model._ifn_capture
     handle.remove()
     del model._ifn_capture
-    if len(records) != 5:
+    if len(records) != length:
         raise ValueError('incomplete capture')
     return b''.join(records)
 
 
-def install_blocks(model):
+def install_blocks(model, *, positions=5):
     import torch
 
     if hasattr(model, '_ifn_blocks'):
@@ -61,7 +62,7 @@ def install_blocks(model):
 
     def observe(index):
         def hook(module, inputs, output):
-            if index != len(records) % 40 or len(records) >= 200:
+            if index != len(records) % 40 or len(records) >= positions*40:
                 raise ValueError('unexpected block sequence')
             if not isinstance(output, tuple) or len(output) != 2:
                 raise ValueError('unexpected decoder output')
@@ -81,16 +82,16 @@ def install_blocks(model):
         for handle in handles:
             handle.remove()
         raise
-    model._ifn_blocks = records, handles
+    model._ifn_blocks = records, positions, handles
     return len(handles)
 
 
 def collect_blocks(model):
-    records, handles = model._ifn_blocks
+    records, positions, handles = model._ifn_blocks
     for handle in handles:
         handle.remove()
     del model._ifn_blocks
-    if len(records) != 200:
+    if len(records) != positions*40:
         raise ValueError('incomplete block capture')
     return b''.join(records)
 
@@ -101,7 +102,14 @@ def main():
     parser.add_argument('output', type=Path, help='new private directory')
     parser.add_argument('--blocks', action='store_true',
                         help='repeat with block taps and require identical logits')
+    parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
     args = parser.parse_args()
+    tokens = TOKENS
+    if args.turns:
+        from nano_real import TURN_TOKENS
+        tokens = TURN_TOKENS
+    positions = len(tokens)
+    hook = partial(install, tokens=tokens)
     gpu = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not gpu.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != gpu:
         parser.error('use the repository single-GPU idle guard')
@@ -124,36 +132,37 @@ def main():
                    dtype='bfloat16', max_model_len=8192, max_num_seqs=1, tensor_parallel_size=1,
                    enable_prefix_caching=False, enforce_eager=True, seed=0, speculative_config=None)
     engine = vllm.LLM(model=str(args.checkpoint.resolve()), **options)
-    names = engine.apply_model(install)
+    names = engine.apply_model(hook)
     if len(names) != 1:
         raise ValueError('expected one model')
-    params = vllm.SamplingParams(temperature=0, max_tokens=5, ignore_eos=True, detokenize=False)
-    response, = engine.generate([dict(prompt_token_ids=[TOKENS[0]])], params, use_tqdm=False)
+    params = vllm.SamplingParams(temperature=0, max_tokens=positions, ignore_eos=True, detokenize=False)
+    response, = engine.generate([dict(prompt_token_ids=[tokens[0]])], params, use_tqdm=False)
     data, = engine.apply_model(collect)
     sampled = list(response.outputs[0].token_ids)
-    if (list(response.prompt_token_ids) != [TOKENS[0]] or len(sampled) != 5 or
-            sampled[:-1] != list(TOKENS[1:]) or len(data) != 5242880):
+    if (list(response.prompt_token_ids) != [tokens[0]] or len(sampled) != positions or
+            sampled[:-1] != list(tokens[1:]) or len(data) != positions*262144*4):
         raise ValueError('teacher forcing failed')
     import numpy as np
-    if sampled[-1] != int(np.frombuffer(data, '<f4').reshape(5, -1)[-1].argmax()):
+    if sampled[-1] != int(np.frombuffer(data, '<f4').reshape(positions, -1)[-1].argmax()):
         raise ValueError('unexpected final greedy decision')
     driver = subprocess.check_output(['nvidia-smi', '-i', gpu, '--query-gpu=driver_version',
                                       '--format=csv,noheader'], text=True).strip()
     meta = dict(driver=driver, checkpoint=evidence, vllm=rev, torch=torch.__version__, cuda=torch.version.cuda,
                 gpu=gpu, name=torch.cuda.get_device_name(), model=names[0], options=options,
-                inputs=TOKENS, last=sampled[-1], sha256=hashlib.sha256(data).hexdigest())
+                inputs=tokens, last=sampled[-1], sha256=hashlib.sha256(data).hexdigest())
     (args.output/'logits.f32').write_bytes(data)
     if args.blocks:
-        if engine.apply_model(install_blocks) != [40] or engine.apply_model(install) != names:
+        taps = partial(install_blocks, positions=positions)
+        if engine.apply_model(taps) != [40] or engine.apply_model(hook) != names:
             raise ValueError('unexpected capture workers')
-        tapped, = engine.generate([dict(prompt_token_ids=[TOKENS[0]])], params, use_tqdm=False)
+        tapped, = engine.generate([dict(prompt_token_ids=[tokens[0]])], params, use_tqdm=False)
         replay, = engine.apply_model(collect)
         blocks, = engine.apply_model(collect_blocks)
-        if (list(tapped.prompt_token_ids) != [TOKENS[0]] or
+        if (list(tapped.prompt_token_ids) != [tokens[0]] or
                 list(tapped.outputs[0].token_ids) != sampled or data != replay or
-                len(blocks) != 5*40*9216*4):
+                len(blocks) != positions*40*9216*4):
             raise ValueError('instrumented trajectory changed')
-        meta['blocks'] = dict(shape=[5, 40, 9216], dtype='<f4',
+        meta['blocks'] = dict(shape=[positions, 40, 9216], dtype='<f4',
                               sha256=hashlib.sha256(blocks).hexdigest())
         (args.output/'blocks.f32').write_bytes(blocks)
     (args.output/'manifest.json').write_text(json.dumps(meta, indent=2)+'\n')
