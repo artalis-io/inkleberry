@@ -1270,7 +1270,7 @@ $(BUILD_DIR)/nano-cuda: $(BUILD_DIR)/nano-cuda.o $(BUILD_DIR)/checked-scaled.o $
 nano-cuda-check: $(BUILD_DIR)/nano-cuda
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
 
-NANO_REQUEST = src/model/nemochonk/tekken.c src/infer/nemochonk/model.c src/infer/nemochonk/request.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c
+NANO_REQUEST = src/model/nemochonk/tekken.c src/infer/nemochonk/model.c src/infer/nemochonk/session.c src/infer/nemochonk/request.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c
 NANO_EXECUTOR = $(NANO_LANE) src/infer/cpu/nemochonk/executor.c $(NANO_REQUEST)
 .PHONY: nano-executor-check
 nano-check: nano-executor-check

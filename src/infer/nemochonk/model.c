@@ -81,9 +81,6 @@ const ifn_nano_checkpoint *ifn_nano_admitted(const ifn_infer_model *model) {
     return &((const ifn_nano_model_owner *)model)->checkpoint;
 }
 
-#define IFN_NANO_MODEL_FEATURES                                                                    \
-    (IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_PREFILL_PROGRESS)
-
 static ifn_status ifn_nano_validation(ifn_infer_error_v1 *err, ifn_status rc) {
     return ifn_infer_error(err, rc, IFN_STAGE_VALIDATE, rc ? ifn_status_string(rc) : NULL);
 }

@@ -16,16 +16,20 @@ static ifn_status ifn_nano_device_release(ifn_infer_session *s, uint32_t previou
     return ifn_nano_device_close(&((ifn_nano_device_owner *)s)->lane);
 }
 
-static ifn_status ifn_nano_device_begin(ifn_infer_request *r) {
-    ifn_nano_device_owner *o = (ifn_nano_device_owner *)r->session;
+static ifn_status ifn_nano_device_prepare_session(ifn_infer_session *session) {
+    ifn_nano_device_owner *o = (ifn_nano_device_owner *)session;
     if (o->lane.text)
         return IFN_OK;
-    ifn_status status = ifn_nano_bind_text(ifn_nano_admitted(r->session->model), &o->text);
+    ifn_status status = ifn_nano_bind_text(ifn_nano_admitted(session->model), &o->text);
     if (!status)
-        status = ifn_nano_device_prepare_sized(&o->lane, &o->text, r->session->context_tokens,
-                                               &o->backend, o->stream,
-                                               (size_t)r->session->device_budget, o->fill);
+        status =
+            ifn_nano_device_prepare_sized(&o->lane, &o->text, session->context_tokens, &o->backend,
+                                          o->stream, (size_t)session->device_budget, o->fill);
     return status;
+}
+
+static ifn_status ifn_nano_device_begin(ifn_infer_request *r) {
+    return ifn_nano_device_prepare_session(r->session);
 }
 
 static ifn_status ifn_nano_device_reset(ifn_infer_session *s) {
@@ -92,7 +96,16 @@ ifn_status ifn_nano_device_session_configure(ifn_infer_model *model,
         o->session.executor = (ifn_infer_executor){ifn_nano_device_begin, ifn_nano_generate,
                                                    ifn_nano_device_reset, true};
         s->profile = profile;
-        s->state = IFN_HANDLE_READY;
+        if (((const ifn_nano_model_owner *)model)->provider_model) {
+            o->session.prepare = ifn_nano_device_prepare_session;
+            o->session.executor.begin = NULL;
+            o->session.plan =
+                (ifn_infer_memory_plan_v1){.owned_host_bytes = sizeof *o,
+                                           .owned_device_bytes = plan.bytes + work,
+                                           .peak_owned_device_bytes = plan.bytes + work,
+                                           .unknown_fields = IFN_INFER_MEMORY_UNKNOWN_VENDOR};
+        } else
+            s->state = IFN_HANDLE_READY;
         *out = s;
     }
     ifn_infer_unlock(&model->busy);

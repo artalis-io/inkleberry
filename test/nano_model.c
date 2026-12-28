@@ -94,16 +94,67 @@ static int ifn_model_checks(const ifn_infer_api_v1 *api, ifn_model_heap *heap,
     return 0;
 }
 
+typedef struct {
+    ifn_nano_session owner;
+    ifn_status result;
+    unsigned calls;
+} ifn_prepare_probe;
+
+static ifn_status ifn_probe_prepare(ifn_infer_session *s) {
+    ifn_prepare_probe *probe = (ifn_prepare_probe *)s;
+    probe->calls++;
+    if (s->state != IFN_HANDLE_PREPARING || ifn_nano_session_prepare(s, NULL) != IFN_BUSY)
+        return IFN_FORMAT;
+    return probe->result;
+}
+
+static int ifn_prepare_checks(const ifn_infer_api_v1 *api, ifn_status result, uint32_t expected) {
+    ifn_prepare_probe *probe = calloc(1, sizeof *probe);
+    if (!probe)
+        return 1;
+    ifn_infer_session *s = &probe->owner.base;
+    atomic_flag_clear(&s->busy);
+    s->profile = "qualification";
+    s->context_tokens = 20;
+    probe->owner.prepare = ifn_probe_prepare;
+    probe->owner.plan.peak_owned_device_bytes = 12;
+    probe->result = result;
+    ifn_infer_session_info_v1 info;
+    ifn_infer_memory_plan_v1 plan;
+    ifn_infer_error_v1 error;
+    IFN_INFER_INIT(info);
+    IFN_INFER_INIT(plan);
+    IFN_INFER_INIT(error);
+    ifn_infer_request *request = NULL;
+    int failed = api->session_info(s, &info, NULL) || info.state != IFN_HANDLE_CREATED ||
+                 info.enabled_features || api->session_plan(s, &plan, NULL) ||
+                 plan.peak_owned_device_bytes != 12 || probe->calls ||
+                 ifn_nano_request_create(s, NULL, NULL, &request, NULL) != IFN_INFER_NOT_READY ||
+                 request || api->session_prepare(s, &error) != result || error.status != result ||
+                 error.stage != (result ? IFN_STAGE_PREPARE : IFN_STAGE_NONE) ||
+                 api->session_info(s, &info, NULL) || info.state != expected ||
+                 info.enabled_features != (result ? 0 : IFN_NANO_MODEL_FEATURES) ||
+                 api->session_prepare(s, NULL) != IFN_INFER_INVALID_STATE || probe->calls != 1;
+    free(probe);
+    return failed;
+}
+
 int main(void) {
     const ifn_infer_api_v1 api = {.defaults = ifn_infer_defaults,
                                   .model_create = ifn_nano_model_create,
                                   .model_plan = ifn_nano_model_plan,
                                   .model_load = ifn_nano_model_load,
                                   .model_info = ifn_nano_model_info,
-                                  .model_close = ifn_nano_model_close_v1};
+                                  .model_close = ifn_nano_model_close_v1,
+                                  .session_info = ifn_nano_session_info,
+                                  .session_plan = ifn_nano_session_plan,
+                                  .session_prepare = ifn_nano_session_prepare};
     ifn_model_heap heap = {0};
     ifn_infer_model *model = NULL;
-    int failed = ifn_model_checks(&api, &heap, &model);
+    int failed = ifn_model_checks(&api, &heap, &model) ||
+                 ifn_prepare_checks(&api, IFN_OK, IFN_HANDLE_READY) ||
+                 ifn_prepare_checks(&api, IFN_OUT_OF_MEMORY, IFN_HANDLE_FAILED) ||
+                 ifn_prepare_checks(&api, IFN_GPU_ERROR, IFN_HANDLE_POISONED);
     return api.model_close(&model, NULL) || model || heap.live || api.model_close(&model, NULL) ||
            failed;
 }

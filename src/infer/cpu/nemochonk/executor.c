@@ -13,14 +13,18 @@ static ifn_status ifn_nano_session_release(ifn_infer_session *session, uint32_t 
     return IFN_OK;
 }
 
-static ifn_status ifn_nano_begin(ifn_infer_request *request) {
-    ifn_nano_session_owner *owner = (ifn_nano_session_owner *)request->session;
+static ifn_status ifn_nano_cpu_prepare(ifn_infer_session *session) {
+    ifn_nano_session_owner *owner = (ifn_nano_session_owner *)session;
 
     if (owner->lane)
         return IFN_OK;
     return ifn_nano_lane_create_sized(ifn_nano_admitted(owner->session.base.model),
-                                      request->session->context_tokens,
-                                      &owner->session.base.allocator, &owner->lane);
+                                      session->context_tokens, &owner->session.base.allocator,
+                                      &owner->lane);
+}
+
+static ifn_status ifn_nano_begin(ifn_infer_request *request) {
+    return ifn_nano_cpu_prepare(request->session);
 }
 
 static ifn_status ifn_nano_reset(ifn_infer_session *session) {
@@ -65,7 +69,12 @@ ifn_status ifn_nano_session_configure(ifn_infer_model *model,
         owner->executor =
             (ifn_infer_executor){ifn_nano_begin, ifn_nano_generate, ifn_nano_reset, true};
         s->profile = profile;
-        s->state = IFN_HANDLE_READY;
+        if (((const ifn_nano_model_owner *)model)->provider_model) {
+            owner->prepare = ifn_nano_cpu_prepare;
+            owner->plan.unknown_fields = IFN_INFER_MEMORY_UNKNOWN_HOST;
+            owner->executor.begin = NULL;
+        } else
+            s->state = IFN_HANDLE_READY;
         *out = s;
     }
     ifn_infer_unlock(&model->busy);

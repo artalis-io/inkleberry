@@ -1,32 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "request.h"
 
-ifn_status ifn_nano_session_options(const ifn_infer_model *model,
-                                    const ifn_infer_session_config_v1 *cfg, const char *profile) {
-    ifn_status rc = ifn_infer_input(cfg, sizeof *cfg);
-    if (!rc)
-        rc = ifn_infer_no_extensions(cfg->extensions);
-    if (rc)
-        return rc;
-    if (model->state != IFN_HANDLE_READY)
-        return IFN_INFER_NOT_READY;
-    if (((const ifn_nano_model_owner *)model)->provider_model && model->children)
-        return IFN_BUSY;
-    if (!ifn_infer_equal(cfg->execution_profile, profile))
-        return IFN_UNSUPPORTED;
-    if (!cfg->context_tokens || cfg->context_tokens > ifn_nano_admitted(model)->config.context)
-        return IFN_LIMIT;
-    return IFN_OK;
-}
-
-static ifn_status ifn_nano_cleanup(ifn_infer_session *session, uint32_t previous) {
-    return ((ifn_nano_session *)session)->cleanup(session, previous);
-}
-
-ifn_status ifn_nano_session_close(ifn_infer_session **session) {
-    return ifn_infer_release_session(session, NULL, ifn_nano_cleanup);
-}
-
 ifn_status ifn_nano_generate(ifn_infer_request *request, ifn_infer_generation *run) {
     ifn_nano_session *owner = (ifn_nano_session *)request->session;
     for (size_t i = 0; i < run->token_count; i++) {

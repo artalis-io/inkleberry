@@ -20,6 +20,8 @@ typedef struct {
     ifn_infer_session base;
     ifn_infer_executor executor;
     ifn_infer_session_cleanup cleanup;
+    ifn_status (*prepare)(ifn_infer_session *);
+    ifn_infer_memory_plan_v1 plan;
     ifn_status (*step)(ifn_infer_request *, uint32_t, float *);
     float logits[262144];
 } ifn_nano_session;
@@ -32,6 +34,10 @@ ifn_status ifn_nano_generate(ifn_infer_request *, ifn_infer_generation *);
 
 /* Internal qualification owners. These functions take only
  * handles created by this adapter. No installed backend is registered. */
+#define IFN_NANO_MODEL_FEATURES                                                                    \
+    (IFN_INFER_CAP_MEMORY_PLAN | IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_TEXT_CHAT |            \
+     IFN_INFER_CAP_PREFILL_PROGRESS)
+
 #define IFN_NANO_WEIGHT_PROFILE "nano-native-001e8a39"
 #define IFN_NANO_FORMAT "nemochonk-safetensors"
 
@@ -51,6 +57,12 @@ ifn_status ifn_nano_model_open(const char *, size_t, ifn_infer_allocator, uint64
 ifn_status ifn_nano_chat_model_open(const char *, size_t, ifn_infer_allocator, uint64_t,
                                     ifn_infer_model **);
 ifn_status ifn_nano_model_close(ifn_infer_model **);
+ifn_status IFN_INFER_CALL ifn_nano_session_plan(ifn_infer_session *, ifn_infer_memory_plan_v1 *,
+                                                ifn_infer_error_v1 *);
+ifn_status IFN_INFER_CALL ifn_nano_session_info(ifn_infer_session *, ifn_infer_session_info_v1 *,
+                                                ifn_infer_error_v1 *);
+ifn_status IFN_INFER_CALL ifn_nano_session_prepare(ifn_infer_session *, ifn_infer_error_v1 *);
+ifn_status IFN_INFER_CALL ifn_nano_session_close_v1(ifn_infer_session **, ifn_infer_error_v1 *);
 ifn_status ifn_nano_session_close(ifn_infer_session **);
 ifn_status ifn_nano_request_create(ifn_infer_session *, const ifn_infer_input_v1 *,
                                    const ifn_infer_request_config_v1 *, ifn_infer_request **,

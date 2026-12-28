@@ -298,8 +298,8 @@ static ifn_status ifn_load_chat(const char *root, ifn_infer_model **model) {
     if (rc)
         return rc;
     cfg.weight_profile = ifn_infer_text(IFN_NANO_WEIGHT_PROFILE);
-    cfg.required_features =
-        IFN_INFER_CAP_TEXT_CHAT | IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS;
+    cfg.required_features = IFN_INFER_CAP_MEMORY_PLAN | IFN_INFER_CAP_TEXT_CHAT |
+                            IFN_INFER_CAP_RAW_TOKEN_IO | IFN_INFER_CAP_PREFILL_PROGRESS;
     rc = ifn_nano_model_create(&cfg, model, NULL);
     if (rc)
         return rc;
@@ -339,15 +339,51 @@ static ifn_status ifn_load_chat(const char *root, ifn_infer_model **model) {
     return IFN_OK;
 }
 
+static ifn_status ifn_prepare_chat(ifn_infer_session *s) {
+    ifn_infer_session_info_v1 info;
+    ifn_infer_memory_plan_v1 plan;
+    IFN_INFER_INIT(info);
+    IFN_INFER_INIT(plan);
+    if (ifn_nano_session_info(s, &info, NULL) || info.state != IFN_HANDLE_CREATED ||
+        info.enabled_features || !info.context_tokens || info.max_active_runs != 1 ||
+        ifn_nano_session_plan(s, &plan, NULL))
+        return IFN_FORMAT;
+#ifdef IFN_NANO_DEVICE_CHAT
+    if (!plan.owned_device_bytes || plan.owned_device_bytes != s->device_budget ||
+        plan.peak_owned_device_bytes != plan.owned_device_bytes ||
+        plan.unknown_fields != IFN_INFER_MEMORY_UNKNOWN_VENDOR)
+        return IFN_FORMAT;
+#else
+    if (plan.owned_device_bytes || plan.unknown_fields != IFN_INFER_MEMORY_UNKNOWN_HOST)
+        return IFN_FORMAT;
+#endif
+    ifn_status rc = ifn_nano_session_prepare(s, NULL);
+    if (rc)
+        return rc;
+    if (ifn_nano_session_prepare(s, NULL) != IFN_INFER_INVALID_STATE ||
+        ifn_nano_session_info(s, &info, NULL) || info.state != IFN_HANDLE_READY ||
+        info.enabled_features != IFN_NANO_MODEL_FEATURES ||
+        !ifn_infer_equal(info.resolved_execution_profile, s->profile))
+        return IFN_FORMAT;
+    return IFN_OK;
+}
+
 #ifndef IFN_NANO_DEVICE_CHAT
 static int ifn_model_trial(const char *root) {
     ifn_infer_model *model = NULL;
     ifn_infer_session *first = NULL, *second = NULL;
-    int failed = ifn_load_chat(root, &model) || ifn_nano_session_open(model, UINT64_MAX, &first) ||
-                 ifn_nano_session_open(model, UINT64_MAX, &second) != IFN_BUSY || second ||
-                 ifn_nano_model_close_v1(&model, NULL) != IFN_BUSY ||
-                 ifn_nano_session_close(&first) ||
-                 ifn_nano_session_open(model, UINT64_MAX, &second);
+    ifn_infer_session_info_v1 info;
+    IFN_INFER_INIT(info);
+    /* Enough for the owner, too little for the recurrent banks. */
+    int failed =
+        ifn_load_chat(root, &model) || ifn_nano_session_open(model, 2u << 20, &first) ||
+        ifn_nano_session_prepare(first, NULL) != IFN_OUT_OF_MEMORY ||
+        ifn_nano_session_info(first, &info, NULL) || info.state != IFN_HANDLE_FAILED ||
+        info.enabled_features || ifn_nano_session_prepare(first, NULL) != IFN_INFER_INVALID_STATE ||
+        ifn_nano_session_close(&first) || ifn_nano_session_open(model, UINT64_MAX, &first) ||
+        ifn_prepare_chat(first) || ifn_nano_session_open(model, UINT64_MAX, &second) != IFN_BUSY ||
+        second || ifn_nano_model_close_v1(&model, NULL) != IFN_BUSY ||
+        ifn_nano_session_close(&first) || ifn_nano_session_open(model, UINT64_MAX, &second);
     failed |= ifn_nano_session_close(&first) != IFN_OK;
     failed |= ifn_nano_session_close(&second) != IFN_OK;
     failed |= ifn_nano_model_close_v1(&model, NULL) != IFN_OK;
@@ -485,6 +521,8 @@ int main(int argc, char **argv) {
     if (!status && typed &&
         (session->context_tokens != n + limit || ifn_nano_admitted(model)->config.context != 8192))
         status = IFN_FORMAT;
+    if (!status && typed)
+        status = ifn_prepare_chat(session);
     if (!status && typed)
         status = ifn_typed_chat(session, conversation, turns, effort, &input, cfg, &request);
     else if (!status)
