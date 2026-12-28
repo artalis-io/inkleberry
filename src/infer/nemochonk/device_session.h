@@ -4,6 +4,17 @@
 #include "request.h"
 #include "engine/device_backend.h"
 
+/* The qualification image fixes both arithmetic and history layout at
+ * link time. Never describe a diagnostic session as the ordered image. */
+#if defined(IFN_GDP_CARRY_CONTROL) != defined(IFN_ROUTE_WEIGHT_CONTROL)
+#error "Incomplete Nano device session arithmetic profile"
+#endif
+#ifdef IFN_GDP_CARRY_CONTROL
+#define IFN_NANO_DEVICE_PROFILE "nano-device-carry-weight-v1"
+#else
+#define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-v1"
+#endif
+
 /* Private session extension for the qualification provider only.
  * Copy the backend table. Borrow its context and stream through close. */
 #define IFN_NANO_EXT_DEVICE UINT64_C(0x4e444556)

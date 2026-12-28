@@ -1436,6 +1436,12 @@ $(BUILD_DIR)/nano-carry-lane: test/nano_device_lane.c test/nano_trace_input.h $(
 	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_CARRY_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 # Hold all carry operators fixed except normalization of already selected scores.
 NANO_WEIGHT_OBJECTS = $(subst checked-experts.o,weight-experts.o,$(NANO_CARRY_OBJECTS))
+# Private request controls using the same arithmetic and state layout as nano-weight-lane.
+$(BUILD_DIR)/nano-weight-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_WEIGHT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -DIFN_ROUTE_WEIGHT_CONTROL -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_WEIGHT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-weight-executor: test/nano_device_executor.c test/nano_request_trial.h test/nano_callback.h $(NANO_DEVICE_EXECUTOR) src/model/tokenizer.h $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_WEIGHT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -DIFN_ROUTE_WEIGHT_CONTROL -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_EXECUTOR) $(NANO_WEIGHT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
 $(BUILD_DIR)/nano-weight-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WEIGHT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_WEIGHT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-carry-lane-check

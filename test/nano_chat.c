@@ -358,13 +358,17 @@ static uint32_t IFN_INFER_CALL ifn_first_id(void *context, const ifn_infer_event
 
 /* Cancel before prefill, then decode one raw token through the same
  * provider table that handles the following typed conversation. */
-static ifn_status ifn_raw_control(const ifn_infer_api_v1 *api, ifn_infer_session *s, bool cancel) {
-    int32_t id = 1, generated = -1;
+static ifn_status ifn_raw_control(const ifn_infer_api_v1 *api, ifn_infer_session *s, bool cancel,
+                                  size_t count, int32_t prediction) {
+    int32_t ids[] = {1, 42, 17, 42, 2047};
+    if (!count || count > sizeof ids / sizeof ids[0])
+        return IFN_INVALID_ARGUMENT;
+    int32_t generated = -1;
     ifn_infer_input_v1 input;
     IFN_INFER_INIT(input);
     input.kind = IFN_INPUT_TOKENS;
-    input.tokens = &id;
-    input.token_count = 1;
+    input.tokens = ids;
+    input.token_count = count;
     ifn_infer_request_config_v1 cfg;
     IFN_INFER_INIT(cfg);
     ifn_status rc = api->defaults(IFN_DEFAULT_REQUEST, &cfg, NULL);
@@ -376,7 +380,7 @@ static ifn_status ifn_raw_control(const ifn_infer_api_v1 *api, ifn_infer_session
     rc = api->request_create(s, &input, &cfg, &request, NULL);
     if (rc)
         return rc;
-    id = -1;
+    memset(ids, 0xff, sizeof ids);
     uint32_t disposition = 0;
     if (cancel &&
         (api->request_cancel(request, &disposition, NULL) || disposition != IFN_CANCEL_ACCEPTED))
@@ -388,7 +392,7 @@ static ifn_status ifn_raw_control(const ifn_infer_api_v1 *api, ifn_infer_session
     if (!rc && (api->request_run(request, ifn_first_id, &generated, NULL) != expected ||
                 api->request_result(request, &result, NULL) || result.status != expected ||
                 result.finish_reason != reason || result.generated_tokens != (cancel ? 0u : 1u) ||
-                generated != (cancel ? -1 : 1468)))
+                generated != (cancel ? -1 : prediction)))
         rc = IFN_FORMAT;
     ifn_status close = api->request_close(&request, NULL);
     return rc ? rc : close;
@@ -420,8 +424,24 @@ static ifn_status ifn_prepare_chat(const ifn_infer_api_v1 *api, ifn_infer_sessio
         info.enabled_features != IFN_NANO_MODEL_FEATURES ||
         !ifn_infer_equal(info.resolved_execution_profile, s->profile))
         return IFN_FORMAT;
-    rc = ifn_raw_control(api, s, true);
-    return rc ? rc : ifn_raw_control(api, s, false);
+    rc = ifn_raw_control(api, s, true, 1, 1468);
+    if (rc)
+        return rc;
+    rc = ifn_raw_control(api, s, false, 1, 1468);
+#ifdef IFN_NANO_DEVICE_CHAT
+    /* Reproduce each private lane's decision after four-tap eviction. */
+#ifdef IFN_GDP_CARRY_CONTROL
+    const int32_t fifth = 1096;
+#else
+    const int32_t fifth = 3980;
+#endif
+    if (!rc)
+        rc = ifn_raw_control(api, s, false, 5, fifth);
+    if (!rc)
+        fprintf(stderr, "profile %s fifth %d device bytes %llu\n", s->profile, (int)fifth,
+                (unsigned long long)plan.owned_device_bytes);
+#endif
+    return rc;
 }
 
 #ifndef IFN_NANO_DEVICE_CHAT
@@ -603,6 +623,17 @@ int main(int argc, char **argv) {
             if (api->session_create(model, &setup, &session, NULL) != IFN_LIMIT || session)
                 status = IFN_FORMAT;
             setup.max_owned_device_bytes++;
+#ifdef IFN_GDP_CARRY_CONTROL
+            const char *other = "nano-device-ordered-v1";
+#else
+            const char *other = "nano-device-carry-weight-v1";
+#endif
+            ifn_infer_session_config_v1 mismatch = setup;
+            mismatch.execution_profile = ifn_infer_text(other);
+            if (!status &&
+                (api->session_create(model, &mismatch, &session, NULL) != IFN_UNSUPPORTED ||
+                 session))
+                status = IFN_FORMAT;
         }
         if (!status)
             status = api->session_create(model, &setup, &session, NULL);

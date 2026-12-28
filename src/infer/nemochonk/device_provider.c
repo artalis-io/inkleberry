@@ -4,7 +4,7 @@
 #include "extension.h"
 
 const char *ifn_nano_provider_profile(void) {
-    return "nano-device-ordered-v1";
+    return IFN_NANO_DEVICE_PROFILE;
 }
 
 ifn_status ifn_nano_bind_session(ifn_infer_model *model, const ifn_infer_session_config_v1 *cfg,
