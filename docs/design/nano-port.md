@@ -1302,6 +1302,61 @@ HTTP cases passed. No new Mini or Small performance measurement was
 made. These checks do not resolve the [precision investigation](nano-precision.md)
 or qualify general chat quality, deployment or speed.
 
+### Full-lane sparse cutoff
+
+At ff07ccd the private `nano-boundary-check` target uses the ordinary
+ordered device lane and the pinned Nano checkpoint. Hold the exclusive
+reservation and set the approved idle GPU UUID as for the other native
+controls. Build first, then run through the guard.
+
+```sh
+make CUDA_ARCH=120a .build/nano-boundary
+INKLEBERRY_TEST_TIMEOUT_SECONDS=3600 make CUDA_ARCH=120a \
+    NANO_CHECKPOINT="$CHECKPOINT" nano-boundary-check
+```
+
+The synthetic prompt starts with BOS (1), followed at zero-based positions
+1 through 2046 by `1000 + (position * 7919) % 261144`. All 40 blocks run at
+every position. The last prompt readout and three greedy steps exercise
+visible lengths 2047, 2048, 2049 and 2050. Early EOS fails this fixture.
+A further step must return `IFN_LIMIT` without advancing, then reset must
+restore position zero.
+
+For every sparse mixer the observer saves each projected index, key and
+value before the next block reuses scratch. At each of the four lengths it
+checks the entire visible cache byte for byte against those saved rows.
+The scalar reference uses the saved rows and device queries and coefficients.
+The checked device operator runs again in separate scratch to expose the
+unrounded output. Require the exact ordered top min(length, 2048) in both
+device evaluations against the scalar reference, maximum absolute raw
+error at most 5e-5 as in `test/nano_sparse_cuda.cu`, and exact BF16 rounding
+of the replay to the connected result. This checks cache placement,
+selection and attention given the projected inputs. It cannot independently
+establish projection fidelity, long-context language quality or agreement
+with the official packed decoder.
+
+Guarded core-1 results at ff07ccd on one RTX PRO 6000 Blackwell Max-Q
+(SM120a, CUDA 13.5.37, driver 620.70.10) follow. Each row covers eight
+mixers and 32768 output values. Mean absolute errors are averages of
+the eight logged means.
+
+| Visible | Input ID | Greedy ID | Max absolute error | Mean absolute error |
+|---:|---:|---:|---:|---:|
+| 2047 | 12346 | 1095 | 2.38419e-7 | 6.51426e-11 |
+| 2048 | 1095 | 12343 | 1.78814e-7 | 7.95559e-11 |
+| 2049 | 12343 | 20021 | 1.19209e-7 | 5.05471e-11 |
+| 2050 | 20021 | 1095 | 2.38419e-7 | 5.38041e-11 |
+
+All 82000 block visits completed. All 32 cache comparisons passed.
+All 65528 ordered ranks agreed and all 131072 connected BF16 outputs
+matched rounded device replay. Capacity rejection and reset passed.
+Device workspace was 254931088 bytes, history 105291776 bytes and
+test-only replay storage 188484 device bytes. The private guard log
+SHA-256 was `7c794699574c277f65bdbad5ffbc95f6dc2cc72eba581036a216d73e6c36eac9`.
+Neither GPU had compute clients after teardown. Inference remained
+inactive and metrics active. The observer copies rows and synchronizes
+throughout prefill, so this run supplies no performance baseline.
+
 ### Teacher-forced conversation control
 
 The private `--turns` capture uses the 26-token low-effort fixture
