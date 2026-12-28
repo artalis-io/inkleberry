@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """CPU-only hook checks for the optional external reference capture."""
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 import torch
 
-from nano_official_capture import TOKENS, collect, collect_blocks, install, install_blocks
+from nano_official_capture import (TOKENS, collect, collect_blocks, collect_routes, install,
+                                   install_blocks, install_routes, pack_routes)
 
 
 class CaptureTest(unittest.TestCase):
@@ -74,6 +76,68 @@ class CaptureTest(unittest.TestCase):
         np.testing.assert_array_equal(raw[:, 77], np.arange(1, 27))
         residual = np.frombuffer(collect_blocks(model), '<f4').reshape(26, 40, 9216)
         np.testing.assert_array_equal(residual[:, -1, 0], np.arange(26))
+
+    def test_logical_expert_capture(self):
+        class Router:
+            capture_fn = None
+
+            def set_capture_fn(self, callback):
+                self.capture_fn = callback
+
+        blocks = tuple(range(3, 31))
+        layers = [SimpleNamespace(mlp=SimpleNamespace(
+            gate=torch.nn.Identity(), router_biases=torch.zeros(512),
+            experts=SimpleNamespace(router=Router()))) for _ in range(40)]
+        model = SimpleNamespace(model=SimpleNamespace(layers=layers))
+        first, second = [layers[i].mlp for i in blocks[:2]]
+        second.experts.router.set_capture_fn(print)
+        with self.assertRaises(RuntimeError):
+            install_routes(model, positions=1, blocks=blocks)
+        self.assertIsNone(first.experts.router.capture_fn)
+        self.assertIs(second.experts.router.capture_fn, print)
+        second.experts.router.set_capture_fn(None)
+        self.assertEqual(install_routes(model, positions=1, blocks=blocks), 28)
+        logits = torch.zeros(1, 512)
+        ids = torch.arange(10).reshape(1, 10)
+        with self.assertRaises(ValueError):
+            second.gate((logits, None))
+        with self.assertRaises(ValueError):
+            first.experts.router.capture_fn(ids)
+        first.gate((logits, None))
+        with self.assertRaises(ValueError):
+            second.experts.router.capture_fn(ids)
+        first.experts.router.capture_fn(ids)
+        logits.fill_(3)
+        ids.fill_(17)
+        saved = model._ifn_routes[0][0]
+        self.assertEqual(float(saved[0].sum()), 0)
+        self.assertEqual(int(saved[2].sum()), 45)
+        with self.assertRaises(ValueError):
+            collect_routes(model)
+        for i in blocks:
+            self.assertIsNone(layers[i].mlp.experts.router.capture_fn)
+            self.assertIs(layers[i].mlp.gate(ids), ids)
+
+    def test_replay_requires_actual_order(self):
+        logits = torch.arange(512, dtype=torch.float32).reshape(1, 512)
+        bias = torch.ones(512)
+        ids = torch.arange(10).reshape(1, 10)
+        weights = torch.full((1, 10), 0.316)
+
+        def select(x, b, count, scale, space):
+            self.assertEqual((count, scale, space), (10, 3.16, 'score'))
+            return weights, ids.int()
+
+        choices, detail = pack_routes([(logits, bias, ids)], select, 'cpu')
+        np.testing.assert_array_equal(np.frombuffer(choices, '<i4'), np.arange(10))
+        np.testing.assert_array_equal(np.frombuffer(detail, '<f4'),
+                                      torch.cat((logits[0], bias, weights[0])).numpy())
+        for wrong in (ids.flip(1), ids+1, ids*0, ids-1, ids+503):
+            with self.assertRaises(ValueError):
+                pack_routes([(logits, bias, wrong)], select, 'cpu')
+        weights[0, 0] = float('nan')
+        with self.assertRaises(ValueError):
+            pack_routes([(logits, bias, ids)], select, 'cpu')
 
     def test_incomplete(self):
         model = torch.nn.Module()

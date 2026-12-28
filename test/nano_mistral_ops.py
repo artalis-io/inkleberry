@@ -41,6 +41,27 @@ def load(directory):
     return env
 
 
+def replay_routes(folder, select):
+    """Check capture serialization and one-row replay against prior mixed-worker selections."""
+    import torch
+    from nano_official_capture import pack_routes
+    from nano_real import TURN_TOKENS
+
+    detail = folder/'router.f32'
+    routes = folder/'routes.i32'
+    count, rest = divmod(detail.stat().st_size, 1034*4)
+    if rest or count not in (5*28, len(TURN_TOKENS)*28) or routes.stat().st_size != count*10*4:
+        raise ValueError('invalid route capture extent')
+    rows = torch.from_numpy(np.fromfile(detail, '<f4').reshape(count, 1034))
+    ids = torch.from_numpy(np.fromfile(routes, '<i4').reshape(count, 10))
+    records = [(row[:512].reshape(1, 512), row[512:1024], expert.reshape(1, 10))
+               for row, expert in zip(rows, ids, strict=True)]
+    actual, replay = pack_routes(records, select, 'cuda')
+    if actual != routes.read_bytes() or replay != detail.read_bytes():
+        raise ValueError('router replay differs from saved selections or weights')
+    print('router groups', count, 'exact IDs and weights', flush=True)
+
+
 def packed_sum(mixed):
     # Reconstruct the observed SM120a PTX reduction, not a portable Triton
     # promise. Each thread loads eight adjacent BF16 values. Packed FP32
@@ -210,16 +231,20 @@ if __name__ == '__main__':
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('source', type=Path)
     parser.add_argument('traces', nargs='*', type=Path)
+    parser.add_argument('--router-replay', type=Path, action='append', default=[],
+                        help='prior mixed capture with observed router details')
     parser.add_argument('--curve', type=Path, help='new private FP32 activation table')
     args = parser.parse_args()
-    if not args.traces and not args.curve:
-        parser.error('specify at least one trace or --curve')
+    if not args.traces and not args.curve and not args.router_replay:
+        parser.error('specify a trace, --curve or --router-replay')
     gpu_id = os.environ.get('INKLEBERRY_TEST_GPU_UUID', '')
     if not gpu_id.startswith('GPU-') or os.environ.get('CUDA_VISIBLE_DEVICES') != gpu_id:
         parser.error('launch through tools/run_cuda_smoke.py')
     import torch
     with torch.inference_mode():
         kernels = load(args.source)
+        for folder in args.router_replay:
+            replay_routes(folder, kernels['sigmoid_bias_topk'])
         domain = torch.arange(32640, dtype=torch.int32, device='cuda').short().view(torch.bfloat16)
         observed = torch.empty_like(domain)
         kernels['_clamped_relu2_kernel'][(32,)](domain, observed, 32640, 16., 1/16.,
