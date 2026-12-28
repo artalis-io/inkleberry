@@ -2528,3 +2528,84 @@ and from wide .02138063. Each shared nine of the top ten. KL from
 the weight control to the serial-route mixed reference was .07297406.
 The fifth decision disagreed with all three. No official result is
 inferred from this comparison.
+
+## Logical expert capture and selector replay
+
+At 152b633 add `--router-detail` to the [official block capture](#optional-official-conversation-capture).
+Omit `--turns` from **both** commands for five positions. Supply the original
+ordered trace of the same inputs and a fresh private output directory.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_official_capture.py "$ROOT" "$OUTPUT" --blocks --router-detail --turns
+python3 -B test/nano_nemo_compare.py "$ORDERED" "$OUTPUT" --router-detail --turns >private-report.json
+```
+
+The optional worker observes the FP32 gate output and scoring bias at
+each of 28 routed blocks per position. In the pinned Mistral fork,
+`vllm/model_executor/layers/fused_moe/runner/moe_runner.py:681–695`
+invokes the modular selector. Its `router/base_router.py:279–291`
+callback exposes logical IDs before physical remapping. The capture
+refuses occupied callbacks, missing observations (including monolithic
+paths that bypass selection), reordered layers and malformed records.
+The instrumented pass must preserve the baseline sampled IDs and logits.
+
+The callback exposes IDs only. After removing the hooks, replay
+`sigmoid_bias_topk` from the pinned NVIDIA `moe.py:105–151` one row at a
+time using score-space bias, ten experts and scale 3.16. Require identical
+ordered IDs before writing any replayed weights. The manifest identifies
+the observed logical IDs in `routes.i32`, replayed weights in `router.f32`,
+block indices and both digests. The existing [margin reader](#router-capture-and-score-margins)
+uses the same binary layout. It reports exact differences and exits
+nonzero on disagreement. Weight comparisons describe selector replay.
+They cannot prove which weight values a fused expert kernel consumed.
+
+On core-1, use saved mixed Mistral and NeMo captures containing the
+original selector outputs. Keep the existing guard and exclusive
+reservation. The source directory supplies the same hash-checked
+Mistral operators as the earlier fixed-input comparison.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_mistral_ops.py "$ROOT" "$MISTRAL" \
+    --router-replay "$MIXED_FIVE" --router-replay "$MIXED_TURNS"
+```
+
+SM120a with Torch 2.14.0+cu130 and Triton 3.8.0 reproduced the complete
+ID and detail files byte for byte across 140 and 728 groups respectively
+(8680 IDs and weights). The command still **failed** on the same seven
+activation codes. Both GPUs were clear at teardown, with inference
+inactive and metrics active. Six hook controls and 17 NeMo controls
+passed on macOS and Linux CPU. The full packed worker, including its
+callback path, remains unverified on supported hardware.
+
+### Conversation activation intervention
+
+At 7921ef9 run the CPU comparison with the previously saved curve
+(`ab6a041a85588695311951c5bc61087f54904551dfba721c2de1a2b69a1d7cb8`)
+and the 70c3eb0 ordinary 26-position trace
+(`c6c728a205f74bce54eacfe5e34f4e447964a3403a550361d415c2779eeed6c0`).
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B test/nano_activation_effect.py \
+    "$ROOT" "$ORDERED_TURNS" curve.bin --turns
+```
+
+For the seven differing BF16 codes, evaluate the real clamped square
+with decimal exponentiation at 80 and 140 digits and round once to
+nearest-even BF16. Both precisions agreed. The six small codes 13576,
+13592, 13608, 14728, 14744 and 14760 favored the Mistral curve. At
+16561 (5.53125) the single rounding gave 28.375 like the ordinary
+profile, versus 28.25 from Mistral. This diagnostic omits intermediate
+FP32 rounding and does not define a new arithmetic contract.
+
+On Linux core-1 the checkpoint-backed W1 reconstruction and original
+activation matched every captured dense and shared activation. Replacing
+only the activation curve **failed** exact agreement at 443 of 4259840
+values across 143 feeds. Only one converted value changed, from input
+code 14728 at position 4, sublayer 5. The original W2 reconstruction
+matched the capture there, and the changed input produced identical
+BF16 W2 outputs. The other feeds had identical converted operands.
+Thus this intervention leaves all dense and shared updates unchanged
+on these inputs. It cannot explain the conversation's greedy splits.
+The routed expert path and other trajectories require separate evidence.
