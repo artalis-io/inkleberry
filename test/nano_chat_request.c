@@ -1,0 +1,176 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#include "infer/nemochonk/chat_request.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct {
+    size_t calls, fail, live;
+} ifn_chat_heap;
+
+static void *ifn_chat_allocate(void *context, size_t size) {
+    ifn_chat_heap *h = context;
+    if (++h->calls == h->fail)
+        return NULL;
+    void *p = malloc(size);
+    h->live += p != NULL;
+    return p;
+}
+
+static void ifn_chat_free(void *context, void *p) {
+    ifn_chat_heap *h = context;
+    if (p)
+        h->live--;
+    free(p);
+}
+
+typedef struct {
+    const int32_t *pieces;
+    size_t count;
+    unsigned calls;
+    uint32_t action;
+    char data[32];
+    size_t size;
+} ifn_chat_probe;
+
+static uint32_t IFN_INFER_CALL ifn_chat_event(void *context, const ifn_infer_event_v1 *event) {
+    ifn_chat_probe *p = context;
+    if (event->kind != IFN_EVENT_CONTENT || event->tokens || event->token_count ||
+        event->sequence != p->calls || !event->text.data || !event->text.bytes ||
+        event->text.bytes > 4 || event->text.bytes > sizeof p->data - p->size ||
+        !event->generated_tokens_so_far || event->generated_tokens_so_far > p->count)
+        return UINT32_MAX;
+    p->calls++;
+    memcpy(p->data + p->size, event->text.data, (size_t)event->text.bytes);
+    p->size += (size_t)event->text.bytes;
+    return p->action;
+}
+
+static ifn_status ifn_chat_script(ifn_infer_request *r, ifn_infer_generation *run) {
+    ifn_chat_probe *p = r->context;
+    if (run->token_count != 16 || run->tokens[14] != 25415 || p->count > run->max_output_tokens)
+        return IFN_FORMAT;
+    ifn_infer_request_prefilled(r, run->token_count);
+    for (size_t i = 0; i < p->count; i++) {
+        run->eos = p->pieces[i] == 2;
+        if (!ifn_infer_request_token_event(r, p->pieces[i]) || run->eos)
+            break;
+    }
+    return IFN_OK;
+}
+
+static int ifn_chat_test(ifn_nano_session *s, ifn_nano_chat_input *chat,
+                         ifn_infer_request_config_v1 *cfg, const int32_t *pieces, size_t n,
+                         uint32_t action, ifn_status expected, uint32_t finish, const char *text,
+                         uint64_t replacements) {
+    ifn_infer_request *r = NULL;
+    if (ifn_nano_chat_create(&s->base, chat, cfg, &r, NULL))
+        return 1;
+    ifn_chat_probe p = {pieces, n, 0, action, {0}, 0};
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    int failed = ifn_nano_request_run(r, ifn_chat_event, &p, NULL) != expected ||
+                 ifn_infer_request_result(r, &result, NULL) || result.status != expected ||
+                 result.finish_reason != finish || result.input_tokens != 16 ||
+                 result.generated_tokens != (action ? 1u : n) ||
+                 result.utf8_replacements != replacements || result.content_bytes != strlen(text) ||
+                 result.reasoning_bytes || p.size != strlen(text) || memcmp(p.data, text, p.size);
+    if (failed)
+        fprintf(stderr, "chat status %u finish %u bytes %zu\n", (unsigned)result.status,
+                (unsigned)result.finish_reason, p.size);
+    return ifn_infer_request_close(&r, NULL) || failed;
+}
+
+static int ifn_chat_checks(const ifn_nano_vocab *v, ifn_nano_session *s, ifn_chat_heap *heap) {
+    ifn_infer_message_v1 message;
+    IFN_INFER_INIT(message);
+    message.role = IFN_ROLE_USER;
+    message.content_present = 1;
+    message.content = ifn_infer_text("Hi");
+    ifn_nano_chat_input chat = {0};
+    IFN_INFER_INIT(chat.input);
+    chat.input.kind = IFN_INPUT_CHAT;
+    chat.input.messages = (ifn_infer_array){&message, 1, sizeof message, 0};
+    chat.vocab = v;
+    chat.effort = IFN_THINK_LOW;
+    ifn_infer_request_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    if (ifn_infer_defaults(IFN_DEFAULT_REQUEST, &cfg, NULL))
+        return 1;
+    cfg.max_event_bytes = 4;
+    cfg.max_output_tokens = 8;
+    ifn_infer_request *r = NULL;
+    if (!v)
+        return ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r;
+    cfg.temperature = 1;
+    if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_UNSUPPORTED || r)
+        return 1;
+    cfg.temperature = 0;
+    chat.input.messages.stride--;
+    if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INVALID_ARGUMENT || r)
+        return 1;
+    chat.input.messages.stride++;
+    cfg.max_output_tokens++;
+    if (ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL) != IFN_INFER_CONTEXT_LIMIT || r)
+        return 1;
+    cfg.max_output_tokens--;
+    for (size_t i = 1; i <= 128; i++) {
+        heap->fail = i;
+        heap->calls = 0;
+        ifn_status rc = ifn_nano_chat_create(&s->base, &chat, &cfg, &r, NULL);
+        if (!rc) {
+            heap->fail = 0;
+            break;
+        }
+        if (rc != IFN_OUT_OF_MEMORY || r || heap->live || s->base.children)
+            return 1;
+    }
+    if (!r)
+        return 1;
+    /* Hold a second prepared request across sibling callback failure. */
+    const int32_t answer[] = {34, 1065, 35, 1226, 1130, 1172, 2};
+    const int32_t invalid[] = {34, 2};
+    const int32_t partial[] = {1226, 2};
+    const int32_t plain[] = {1065, 1066, 2};
+    int failed =
+        ifn_chat_test(s, &chat, &cfg, answer, 7, 0, IFN_OK, IFN_FINISH_EOS_V1, "\xe2\x82\xac", 0) ||
+        ifn_chat_test(s, &chat, &cfg, invalid, 2, 0, IFN_FORMAT, IFN_FINISH_ERROR_V1, "", 0) ||
+        ifn_chat_test(s, &chat, &cfg, partial, 2, 0, IFN_OK, IFN_FINISH_EOS_V1, "\xef\xbf\xbd",
+                      1) ||
+        ifn_chat_test(s, &chat, &cfg, plain, 3, IFN_CALLBACK_STOP, IFN_OK, IFN_FINISH_CALLBACK_V1,
+                      "A", 0) ||
+        ifn_chat_test(s, &chat, &cfg, plain, 3, IFN_CALLBACK_CANCEL, IFN_CANCELLED,
+                      IFN_FINISH_CANCELLED_V1, "A", 0) ||
+        ifn_chat_test(s, &chat, &cfg, plain, 3, UINT32_MAX, IFN_INVALID_ARGUMENT,
+                      IFN_FINISH_ERROR_V1, "A", 0);
+    memset(&message, 0, sizeof message);
+    ifn_chat_probe p = {plain, 3, 0, 0, {0}, 0};
+    failed |=
+        ifn_nano_request_run(r, ifn_chat_event, &p, NULL) || p.size != 2 || memcmp(p.data, "AB", 2);
+    return ifn_infer_request_close(&r, NULL) || failed;
+}
+
+int main(int argc, char **argv) {
+    ifn_chat_heap heap = {0};
+    ifn_options options = IFN_OPTIONS_INIT;
+    options.context = &heap;
+    options.allocate = ifn_chat_allocate;
+    options.release = ifn_chat_free;
+    ifn_infer_model model = {0};
+    ifn_nano_session *s = calloc(1, sizeof *s);
+    if (!s)
+        return 1;
+    atomic_flag_clear(&s->base.busy);
+    s->base.allocator = options;
+    s->base.context_tokens = 24;
+    s->base.model = &model;
+    s->base.state = IFN_HANDLE_READY;
+    s->base.profile = "nano-chat-fixture";
+    s->executor.generate = ifn_chat_script;
+    ifn_nano_vocab *v = NULL;
+    int failed =
+        ifn_chat_checks(NULL, s, &heap) || argc > 2 ||
+        (argc == 2 && (ifn_nano_vocab_open(argv[1], NULL, &v) || ifn_chat_checks(v, s, &heap)));
+    ifn_nano_vocab_close(v);
+    free(s);
+    return failed || heap.live;
+}
