@@ -7,7 +7,7 @@
 #else
 #include "infer/cpu/nemochonk/executor.h"
 #endif
-#include "nemochonk/tekken.h"
+#include "infer/nemochonk/chat_request.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -164,6 +164,117 @@ static ifn_chat_message ifn_turn(uint32_t role, const char *content) {
     return message;
 }
 
+typedef struct {
+    uint64_t count, bytes, generated;
+} ifn_content_events;
+
+static uint32_t IFN_INFER_CALL ifn_content(void *context, const ifn_infer_event_v1 *event) {
+    ifn_content_events *e = context;
+    if (event->kind != IFN_EVENT_CONTENT || event->tokens || event->token_count ||
+        event->sequence != e->count || !event->generated_tokens_so_far ||
+        event->generated_tokens_so_far < e->generated || !event->text.data || !event->text.bytes ||
+        event->text.bytes > 4 ||
+        !ifn_visible(NULL, IFN_STREAM_CONTENT, event->text.data, (size_t)event->text.bytes))
+        return IFN_CALLBACK_CANCEL;
+    e->count++;
+    e->bytes += event->text.bytes;
+    e->generated = event->generated_tokens_so_far;
+    return IFN_CALLBACK_CONTINUE;
+}
+
+static ifn_status ifn_typed_chat(ifn_infer_session *session, const ifn_nano_vocab *v,
+                                 const ifn_chat_message *turns, size_t count, uint32_t effort,
+                                 const ifn_infer_input_v1 *expected,
+                                 ifn_infer_request_config_v1 cfg, ifn_infer_request **out) {
+    ifn_infer_message_v1 messages[1024];
+    if (count > 1024)
+        return IFN_LIMIT;
+    for (size_t i = 0; i < count; i++) {
+        IFN_INFER_INIT(messages[i]);
+        messages[i].role = turns[i].role + 1;
+        messages[i].content_present = 1;
+        messages[i].content = (ifn_infer_bytes){turns[i].content, turns[i].content_bytes};
+    }
+    ifn_nano_chat_input chat = {0};
+    IFN_INFER_INIT(chat.input);
+    chat.input.kind = IFN_INPUT_CHAT;
+    chat.input.messages = (ifn_infer_array){messages, count, sizeof *messages, 0};
+    chat.vocab = v;
+    chat.effort = effort;
+    cfg.output_kind = IFN_OUTPUT_TEXT;
+    cfg.max_event_bytes = 4;
+    ifn_status status = ifn_nano_chat_create(session, &chat, &cfg, out, NULL);
+    if (status)
+        return status;
+    memset(messages, 0, sizeof messages);
+    if ((*out)->token_count != expected->token_count ||
+        memcmp((*out)->tokens, expected->tokens, (*out)->token_count * sizeof *expected->tokens))
+        return IFN_FORMAT;
+    ifn_content_events events = {0};
+    status = ifn_nano_request_run(*out, ifn_content, &events, NULL);
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    if (!status)
+        status = ifn_infer_request_result(*out, &result, NULL);
+    if (status)
+        return status;
+    if (result.status || result.cancel_requested || result.input_tokens != expected->token_count ||
+        result.finish_reason != IFN_FINISH_EOS_V1 || result.utf8_replacements || !events.count ||
+        events.bytes != result.content_bytes || result.reasoning_bytes ||
+        events.generated > result.generated_tokens ||
+        result.generated_tokens > cfg.max_output_tokens)
+        return IFN_FORMAT;
+    if (printf("\nevents %llu\n", (unsigned long long)result.generated_tokens) < 0 ||
+        fflush(stdout))
+        return IFN_IO;
+    return IFN_OK;
+}
+
+static ifn_status ifn_raw_chat(ifn_infer_session *session, ifn_nano_vocab *v,
+                               const ifn_infer_input_v1 *input,
+                               const ifn_infer_request_config_v1 *cfg, bool incremental,
+                               bool require_eos, uint32_t effort, uint32_t *tokens,
+                               ifn_infer_request **out) {
+    size_t limit = (size_t)cfg->max_output_tokens;
+    ifn_status status = ifn_nano_request_create(session, input, cfg, out, NULL);
+    ifn_infer_request *request = *out;
+    ifn_chat_events events = {0};
+    events.vocab = v;
+    events.capacity = limit;
+    if (!status && incremental)
+        status = ifn_open_visible(&events.visible);
+    else if (require_eos && effort != IFN_THINK_NONE)
+        events.reply = tokens;
+    if (!status)
+        status = ifn_nano_request_run(request, ifn_reply, &events, NULL);
+    if (events.error && (status == IFN_CANCELLED || !status))
+        status = events.error;
+    ifn_infer_result_v1 result;
+    IFN_INFER_INIT(result);
+    if (!status)
+        status = ifn_infer_request_result(request, &result, NULL);
+    const uint32_t finish = events.eos ? IFN_FINISH_EOS_V1 : IFN_FINISH_OUTPUT_LIMIT_V1;
+    if (!status &&
+        (result.status || result.cancel_requested || result.input_tokens != input->token_count ||
+         result.generated_tokens != events.count || result.finish_reason != finish ||
+         !events.count || events.count > limit || (!events.eos && events.count != limit)))
+        status = IFN_FORMAT;
+    if (!status && require_eos && !events.eos)
+        status = IFN_LIMIT;
+    if (!status && events.reply)
+        status = ifn_render_answer(&events);
+    if (!status && incremental) {
+        if (!events.parser.done || events.parser.count != events.count)
+            status = IFN_FORMAT;
+        else if (printf("\nevents %zu\n", events.count) < 0 || fflush(stdout))
+            status = IFN_IO;
+    }
+    ifn_status close = ifn_stream_destroy(&events.visible);
+    if (!status)
+        status = close;
+    return status;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3)
         return 1;
@@ -173,7 +284,8 @@ int main(int argc, char **argv) {
     size_t turns = 0;
     bool require_eos = argc >= 4 && !strcmp(argv[3], "--until-eos");
     bool incremental = argc >= 4 && !strcmp(argv[3], "--stream");
-    require_eos = require_eos || incremental;
+    bool typed = argc >= 4 && !strcmp(argv[3], "--typed");
+    require_eos = require_eos || incremental || typed;
     int next = require_eos ? 4 : 3;
     uint32_t effort = IFN_THINK_NONE;
     if (argc >= next + 2 && !strcmp(argv[next], "--effort")) {
@@ -203,7 +315,7 @@ int main(int argc, char **argv) {
         conversation[turns++] = ifn_turn(IFN_CHAT_USER, argv[2]);
     } else if (argc != next)
         return 1;
-    if (incremental && effort == IFN_THINK_NONE)
+    if ((incremental || typed) && effort == IFN_THINK_NONE)
         return 1;
     ifn_nano_vocab *v = NULL;
     ifn_tokenizer_scratch *s = NULL;
@@ -255,42 +367,11 @@ int main(int argc, char **argv) {
     if (!status)
         status = ifn_nano_session_open(model, UINT64_MAX, &session);
 #endif
-    if (!status)
-        status = ifn_nano_request_create(session, &input, &cfg, &request, NULL);
-    ifn_chat_events events = {0};
-    events.vocab = v;
-    events.capacity = limit;
-    if (!status && incremental)
-        status = ifn_open_visible(&events.visible);
-    else if (require_eos && effort != IFN_THINK_NONE)
-        events.reply = tokens;
-    if (!status)
-        status = ifn_nano_request_run(request, ifn_reply, &events, NULL);
-    if (events.error && (status == IFN_CANCELLED || !status))
-        status = events.error;
-    ifn_infer_result_v1 result;
-    IFN_INFER_INIT(result);
-    if (!status)
-        status = ifn_infer_request_result(request, &result, NULL);
-    const uint32_t finish = events.eos ? IFN_FINISH_EOS_V1 : IFN_FINISH_OUTPUT_LIMIT_V1;
-    if (!status &&
-        (result.status || result.cancel_requested || result.input_tokens != n ||
-         result.generated_tokens != events.count || result.finish_reason != finish ||
-         !events.count || events.count > limit || (!events.eos && events.count != limit)))
-        status = IFN_FORMAT;
-    if (!status && require_eos && !events.eos)
-        status = IFN_LIMIT;
-    if (!status && events.reply)
-        status = ifn_render_answer(&events);
-    if (!status && incremental) {
-        if (!events.parser.done || events.parser.count != events.count)
-            status = IFN_FORMAT;
-        else if (printf("\nevents %zu\n", events.count) < 0 || fflush(stdout))
-            status = IFN_IO;
-    }
-    ifn_status close = ifn_stream_destroy(&events.visible);
-    if (!status)
-        status = close;
+    if (!status && typed)
+        status = ifn_typed_chat(session, v, conversation, turns, effort, &input, cfg, &request);
+    else if (!status)
+        status = ifn_raw_chat(session, v, &input, &cfg, incremental, require_eos, effort, tokens,
+                              &request);
     if (status)
         fprintf(stderr, "Nano chat status %u\n", (unsigned)status);
     int failed = ifn_infer_request_close(&request, NULL) != IFN_OK;
