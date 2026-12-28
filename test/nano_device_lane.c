@@ -258,7 +258,7 @@ int main(int argc, char **argv) {
     const uint32_t *tokens;
     size_t count = ifn_trace_input(argc, argv, 3, &tokens);
 #ifdef IFN_TEST_SUM_INTERVENTION
-    if (tokens != ifn_trace_turns)
+    if (count != 5 && tokens != ifn_trace_turns)
         return 1;
 #endif
     if (!count)

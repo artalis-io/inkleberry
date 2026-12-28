@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Change one expert sum in a free-running CPU replay of the carry conversation."""
+"""Change one expert sum in a free-running CPU replay of the carry lane."""
 import argparse
 from pathlib import Path
 
@@ -54,8 +54,9 @@ if __name__ == '__main__':
     for name in ('root', 'carry', 'output'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--intervene', action='store_true')
+    parser.add_argument('--five', action='store_true', help='use the five-position fixture')
     args = parser.parse_args()
-    base, digest = capture(args.carry, positions=len(TURN_TOKENS))
+    base, digest = capture(args.carry, positions=5 if args.five else len(TURN_TOKENS))
     print('carry', digest, flush=True)
     change = SingleSum(base) if args.intervene else None
     if change:
@@ -65,6 +66,6 @@ if __name__ == '__main__':
     # Keep every comparison against the native capture, including intentional misses.
     with args.output.open('xb') as dest, args.carry.open('rb') as src:
         run(weights, PATTERN, Recording(src, dest), device_profile(), independent=True,
-            wide=True, carry=True, turns=True, sum_control=change)
+            wide=True, carry=True, five=args.five, turns=not args.five, sum_control=change)
     if change and not change.applied:
         raise ValueError('missing intervention')
