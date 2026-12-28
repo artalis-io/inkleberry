@@ -1673,3 +1673,77 @@ token stepping exactly, including partial tails. Separate dense random
 GDP comparison takes convolved activations from the capture, so it
 cannot independently qualify the convolution. It reports all layers
 and fails on any out-of-bound state or changed gated sample.
+
+## Ordinary performance baseline
+
+P0 measures batch-one greedy text through the private V1 interface.
+Treat 30, 60 and 90 tokens/s as GB10 targets for ordinary execution.
+Track speculative 120, 144 and 160 separately. There is no matched
+spark.cu speed result. At the audited revision, README lines 104–124
+load the EAGLE-3 draft for both 131.1 and 144.1 tokens/s recipes.
+Turbo also supplies QTIP/EoRA expert weights. Neither published rate
+establishes ordinary throughput or a hardware limit.
+
+Freeze the ordered arithmetic image as control. Keep the existing
+independent bounds and failed comparisons in [the numerical record](nano-precision.md).
+For a storage-only candidate require identical full trace bytes on
+the five-token eviction and literal probes, all 26 conversation steps,
+and the same token digests and termination on every benchmark request.
+Reject changed ranks, routed IDs, sparse selections, state or logits.
+Require successful cancellation, retry, reset and capacity checks.
+This qualifies equivalence to the control only. Keep the independent
+reference failures open and preserve the original binary as fallback.
+
+Run each image under the approved UUID, idle guard and exclusive lock
+through teardown. Verify the checkpoint, build, driver, device, memory,
+power policy and absence of competing activity. Use fresh private files.
+Set the guard timeout to cover load and all seven requests.
+The benchmark uses the 35 Mistral Common IDs of the low-effort field
+case in `test/nano_quality.py`, expects visible `cedar` and EOS, and
+hashes the entire raw sequence including reasoning. No prefix reuse,
+speculation or traffic counters in the ordinary timing pass.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 .build/nano-benchmark
+export INKLEBERRY_TEST_GUARD_STDERR=1 INKLEBERRY_TEST_TIMEOUT_SECONDS=1800
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-benchmark "$ROOT" >ordinary.jsonl
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-benchmark "$ROOT" --traffic >traffic.jsonl
+python3 -B test/nano_performance.py .
+```
+
+Record model load including validation separately from preparation.
+First request means a new process and session, with file cache state
+uncontrolled. Warm median uses the next six requests. TTFT starts at
+request creation and ends at the first raw token, including prefill
+and first selection. It cannot isolate prefill kernel throughput.
+Decode uses 30 intervals for 31 events including EOS. Pool warm
+intervals for nearest-rank p50, p95 and p99. Elapsed includes close.
+The separate backend wrapper counts requested H2D, D2H and D2D bytes,
+copy calls and explicit synchronizations through first token and
+between first and last. These are API payloads, not measured bus bytes.
+The provider plan excludes CUDA context and driver memory.
+
+### First residency experiment contract
+
+The initial hypothesis is repeated upload of the unchanged vocabulary
+matrix. In `src/engine/nemochonk/device_lane.c` each readout copies 32
+tiles of 8192 × 3072 BF16 values (1,610,612,736 bytes). On discrete
+GPUs divide measured H2D throughput by the full payload per decode
+step for a transfer ceiling. Shared memory on GB10 needs a separate
+measurement. The same bytes must still be read by the projection.
+
+Mini binds unembed once in `src/engine/engine_bind.c` and dispatches
+a specialized head in `engine_forward_phases.h`. Small supplies its
+own softcapped head through `experimental/small/host/text.c`.
+The audited spark.cu `src/model.cu` binds output.weight at line 3449
+and reuses it at 5795. Reuse the residency idea independently. Keep
+the existing checked BF16 projection, full FP32 logits, session budget,
+stream ownership and cleanup. No copied source or new dependency.
+
+Run control, candidate, control. Require faster median warm decode
+than both controls and no more than 3% slower median warm TTFT or
+total time against either. Report preparation cost and device budget
+separately. No promotion without the numerical, context, stability
+and independent hardware gates. Record regressions as well as wins.

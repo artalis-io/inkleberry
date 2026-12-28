@@ -3127,3 +3127,23 @@ python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
 python3 -B test/nano_nemo_compare.py device.bin "$OUTPUT" --router-detail
 python3 -B test/nano_nemo_compare.py weight.bin "$OUTPUT" --router-detail
 ```
+
+### Isolating the first literal residual mismatch
+
+At 7e72fe1 use `python3 -B test/nano_literal_writer.py "$ROOT"
+device.bin weight.bin mixed/blocks.f32` on CPU. The reader verifies
+the first attention input at every position and requires identical
+incoming residuals, attention updates, feed inputs and feed updates
+between native profiles at position zero, sublayer 2. Cross the ordered
+and wider writer coefficients independently at the attention and
+feed writes. The observed outputs reproduce both captured native rows.
+
+Only switching the feed writer changes stream 2, channel 1717 (flat
+7861). Ordered gives −0.0081787109375, wide gives −0.00811767578125.
+Recomputing the unrounded sigmoid coefficients and sum with the fixed
+operands at 60 and 100 decimal digits selects the latter BF16 value.
+Both attention choices followed by the wide feed write match the mixed
+block exactly. The mixed internal operands were not captured here.
+This locates a sufficient native change, without establishing how the
+mixed kernel rounded internally. All 31 offline trace controls passed
+on Linux and macOS.
