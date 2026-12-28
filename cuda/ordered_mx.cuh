@@ -102,5 +102,30 @@ static __global__ void ifn_ordered_mx(const uint8_t *weights, const uint8_t *sca
     }
     out[row] = sum;
 }
+#ifdef IFN_MX4_WARP_CONTROL
+/* Independent implementation of the warp-row mapping studied in
+ * andginja/spark.cu 8f84f48 src/kernels_mxfp4.cuh. Parallelize only
+ * decoding and multiplication. A tree reduction would change routing.
+ * One complete warp owns each row, including in the partial last CTA. */
+static __global__ void ifn_ordered_mx4_warp(const uint8_t *weights, const uint8_t *scales,
+                                            const float *input, float *out, size_t rows,
+                                            size_t cols) {
+    size_t row = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / 32;
+    if (row >= rows)
+        return;
+    unsigned lane = threadIdx.x % 32;
+    float sum = 0;
+    for (size_t base = 0; base < cols; base += 32) {
+        size_t index = row * cols + base;
+        float value = ifn_mx_value<true>(weights, index + lane, scales[index / 32]);
+        float product = __fmul_rn(input[base + lane], value);
+#pragma unroll
+        for (int j = 0; j < 32; ++j)
+            sum = __fadd_rn(sum, __shfl_sync(0xffffffffu, product, j));
+    }
+    if (!lane)
+        out[row] = sum;
+}
+#endif
 } // namespace ifn_cuda
 #endif

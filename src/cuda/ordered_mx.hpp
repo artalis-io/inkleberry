@@ -40,9 +40,15 @@ static inline cudaError_t ifn_ordered_mx_linear(ifn_mx_kind kind, const uint8_t 
     constexpr unsigned threads = 128;
     unsigned blocks = (unsigned)((rows + threads - 1) / threads);
     auto s = static_cast<cudaStream_t>(stream);
-    if (kind == ifn_mx_kind::ifn_e2m1 && bytes == rows * cols / 2)
+    if (kind == ifn_mx_kind::ifn_e2m1 && bytes == rows * cols / 2) {
+#ifdef IFN_MX4_WARP_CONTROL
+        constexpr unsigned warps = threads / 32;
+        unsigned grid = (unsigned)((rows + warps - 1) / warps);
+        ifn_ordered_mx4_warp<<<grid, threads, 0, s>>>(weights, scales, input, out, rows, cols);
+#else
         ifn_ordered_mx<true><<<blocks, threads, 0, s>>>(weights, scales, input, out, rows, cols);
-    else if (kind == ifn_mx_kind::ifn_e4m3fn && bytes == rows * cols)
+#endif
+    } else if (kind == ifn_mx_kind::ifn_e4m3fn && bytes == rows * cols)
         ifn_ordered_mx<false><<<blocks, threads, 0, s>>>(weights, scales, input, out, rows, cols);
     else
         return cudaErrorInvalidValue;

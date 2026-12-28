@@ -11,6 +11,10 @@
 #endif
 #if defined(IFN_NANO_RESIDENT_OUTPUT) && defined(IFN_GDP_CARRY_CONTROL)
 #error "Output residency is qualified separately on ordered arithmetic only"
+#elif defined(IFN_MX4_WARP_CONTROL) && !defined(IFN_NANO_RESIDENT_OUTPUT)
+#error "Warp trial requires the resident output control"
+#elif defined(IFN_MX4_WARP_CONTROL)
+#define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-output-warp-v1"
 #elif defined(IFN_NANO_RESIDENT_OUTPUT)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-output-v1"
 #elif defined(IFN_GDP_CARRY_CONTROL)
