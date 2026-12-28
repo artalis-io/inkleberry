@@ -7,7 +7,7 @@ import subprocess
 
 import numpy as np
 
-from nano_real import TURN_TOKENS, Trace, bf, fp8, inventory, mxfp4, sigmoid
+from nano_real import LITERAL_TOKENS, TURN_TOKENS, Trace, bf, fp8, inventory, mxfp4, sigmoid
 
 
 def reader(root):
@@ -264,7 +264,7 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
     if sum((five, turns, literal)) > 1:
         raise ValueError('conflicting trace fixtures')
     if literal:
-        tokens = (2599, 9056, 1398, 10188, 1460)
+        tokens = LITERAL_TOKENS
     elif turns:
         tokens = TURN_TOKENS
     for pos, token in enumerate(tokens):

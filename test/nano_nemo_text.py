@@ -11,7 +11,7 @@ import torch
 import torch.nn.functional as F
 
 from nano_nemo_blocks import attention, bind, methods, mixer
-from nano_real import TURN_TOKENS, inventory
+from nano_real import LITERAL_TOKENS, TURN_TOKENS, inventory
 from nano_ordered import device_profile, dot
 from mistral_layout import PATTERN
 
@@ -284,7 +284,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('root', 'source', 'output'):
         parser.add_argument(name, type=Path)
-    parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
+    extent = parser.add_mutually_exclusive_group()
+    extent.add_argument('--literal', action='store_true', help='five unframed France prompt IDs')
+    extent.add_argument('--turns', action='store_true', help='26-token normalized conversation')
     parser.add_argument('--serial-recurrence', action='store_true',
                         help='replace FLA recurrence only with sequential FP32 reductions')
     parser.add_argument('--serial-route', action='store_true',
@@ -311,7 +313,7 @@ if __name__ == '__main__':
     intervention.add_argument('--intervene-query', action='store_true',
                         help='replace one disputed Q value in the mixed reference')
     args = parser.parse_args()
-    if args.turns and (args.intervene_query or args.intervene_qkv):
+    if (args.turns or args.literal) and (args.intervene_query or args.intervene_qkv):
         parser.error('projection interventions require the original five inputs')
     if args.serial_recurrence and not args.serial_route:
         parser.error('serial recurrence requires --serial-route')
@@ -361,6 +363,8 @@ if __name__ == '__main__':
         read = checkpoint(args.root, 'cuda' if args.device else 'cpu')
         args.output.mkdir(mode=0o700)
         tokens = TURN_TOKENS if args.turns else (1, 42, 17, 42, 2047)
+        if args.literal:
+            tokens = LITERAL_TOKENS
         results = decode(ref, read, tokens, args.scaled, args.fixed)
         if args.causal:
             alternate = decode(ref, read, (*tokens[:-1], tokens[-1]+1), args.scaled, args.fixed)

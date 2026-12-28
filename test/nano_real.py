@@ -13,6 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'))
 from mistral_inventory import inventory
 
 
+# Mistral Common v15, "The capital of France is", no BOS or EOS.
+LITERAL_TOKENS = (2599, 9056, 1398, 10188, 1460)
+
 # Low-effort conversation verified separately against the Tekken adapter.
 TURN_TOKENS = (1, 17, 25415, 18, 36, 3745, 69242, 1322, 7435, 1719, 1449, 1557, 1418,
                2358, 23665, 37, 3, 1091, 213975, 1093, 4, 25415, 2, 3, 25415, 4)
