@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Adjudicate one wide GDP state entry with decimal arithmetic and fixed inputs."""
+"""Adjudicate wide GDP state observations with decimal arithmetic and fixed inputs."""
 import argparse
 from decimal import Decimal, localcontext
 from pathlib import Path
 
 import numpy as np
 
+from nano_connected import History, recurrence
 from nano_gdp_precision import PATTERN, positions, reader, ordered, bf
 from nano_real import TURN_TOKENS
 
@@ -72,8 +73,7 @@ def decimal_readout(steps, head, channel, precision):
         return sum(x*y for x, y in zip(bank, query, strict=True))/divisor
 
 
-def inspect(read, trace, pos, layer, entry, carry=False, *, turns=False):
-    steps = list(positions(trace, turns=turns))
+def compare_row(read, steps, pos, layer, entry, carry):
     block = steps[pos][layer]
     head, row, col = np.unravel_index(entry, (24, 64, 128))
     def weight(name):
@@ -117,21 +117,75 @@ def inspect(read, trace, pos, layer, entry, carry=False, *, turns=False):
         distance = abs(result[col]-dec(expected[col]))/abs(dec(adjacent)-dec(expected[col]))
         print('entry', entry, 'distance from rounding midpoint in ulps', float(Decimal('0.5')-distance),
               'row misses', np.count_nonzero(expected != observed))
-        if not np.array_equal(expected, observed):
-            raise ValueError('stored row differs from decimal rounding')
+        return expected, observed
+
+
+def inspect(read, trace, pos, layer, entry, carry=False, *, turns=False):
+    steps = list(positions(trace, turns=turns))
+    expected, observed = compare_row(read, steps, pos, layer, entry, carry)
+    if not np.array_equal(expected, observed):
+        raise ValueError('stored row differs from decimal rounding')
+
+
+def scan_carry(read, steps):
+    # Recompute every affine update. The connected summary retains only the
+    # first index per tensor, so reading its misses cannot cover a whole row.
+    disputed = device_errors = affine_errors = 0
+    for layer, kind in enumerate(PATTERN):
+        if kind != 'M':
+            continue
+        history = History()
+
+        def get(name):
+            return read(f'layers.{layer}.'+name)
+
+        for pos, blocks in enumerate(steps):
+            block = blocks[layer]
+
+            def check(name, value, limit=0):
+                nonlocal disputed, device_errors, affine_errors
+                if name != 'state':
+                    field = 'projected' if name == 'projection' else name
+                    np.testing.assert_array_equal(value, block[field])
+                    return value
+                observed = block['state']
+                if not np.isfinite(value).all() or not np.isfinite(observed).all():
+                    raise ValueError('nonfinite GDP state')
+                for i in np.flatnonzero(value.ravel() != observed):
+                    print('position', pos, 'layer', layer, flush=True)
+                    expected, actual = compare_row(read, steps, pos, layer, int(i), True)
+                    disputed += 1
+                    device_errors += int(expected[i % 128] != actual[i % 128])
+                    affine_errors += int(expected[i % 128] != value.ravel()[i])
+                return value
+
+            recurrence(get, check, block['input'].astype(np.float64), history, None,
+                       wide=True, carry=True)
+    print('disputed', disputed, 'device misses', device_errors, 'affine misses', affine_errors)
+    if disputed:
+        raise ValueError('exact state comparison failed')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('trace', type=Path)
-    parser.add_argument('position', type=int)
+    parser.add_argument('position', type=int, nargs='?')
     parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
-    parser.add_argument('layer', type=int)
-    parser.add_argument('entry', type=int)
+    parser.add_argument('layer', type=int, nargs='?')
+    parser.add_argument('entry', type=int, nargs='?')
+    parser.add_argument('--scan-carry', action='store_true',
+                        help='check every disputed carry entry from reset')
     parser.add_argument('--carry', action='store_true',
                         help='start from zero and retain decimal state across all positions')
     args = parser.parse_args()
+    if args.scan_carry:
+        if args.carry or args.position is not None:
+            parser.error('scan-carry takes no other state mode or coordinate')
+        scan_carry(reader(args.root), list(positions(args.trace, turns=args.turns)))
+        raise SystemExit(0)
+    if args.entry is None:
+        parser.error('supply position, layer and entry or --scan-carry')
     if not 0 <= args.position < (len(TURN_TOKENS) if args.turns else 5):
         parser.error('position outside the selected fixture')
     if not (0 <= args.layer < len(PATTERN) and PATTERN[args.layer] == 'M'

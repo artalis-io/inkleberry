@@ -4,6 +4,7 @@ import contextlib
 import io
 import struct
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -15,7 +16,7 @@ from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
-from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16
+from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry
 from nano_profile_delta import route
 from nano_ordered import device_profile, dot, ordered_read, tree128
 from nano_gdp_reductions import variants
@@ -151,6 +152,29 @@ class CaptureControls(unittest.TestCase):
         blank[3072:] = 0
         self.assertAlmostEqual(float(decimal_readout([step, (blank, *step[1:])], 0, 0, 60)),
                                expected/2)
+
+    def test_disputed_carry_entries(self):
+        def read(name):
+            if name.endswith('w_beta.weight'):
+                return np.zeros((72, 1))
+            if name.endswith('w_decay.weight'):
+                return np.zeros((24, 1))
+            return np.zeros(24)
+
+        def replay(get, check, x, history, scalar, wide, carry):
+            self.assertTrue(wide and carry)
+            check('state', history.state)
+
+        state = np.zeros(24*64*128, dtype=np.float32)
+        row = dict(input=np.zeros(1), conv=np.zeros(16896), state=state)
+        with patch('nano_state_rounding.PATTERN', 'M'), patch('nano_state_rounding.recurrence', replay):
+            with contextlib.redirect_stdout(io.StringIO()):
+                scan_carry(read, [{0: row}])
+            state[[0, -1]] = 1
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log), self.assertRaisesRegex(ValueError, 'exact state'):
+                scan_carry(read, [{0: row}])
+            self.assertIn('disputed 2 device misses 2 affine misses 0', log.getvalue())
 
     def test_single_gate(self):
         key = (0, 38)
