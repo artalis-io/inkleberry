@@ -239,14 +239,14 @@ static ifn_status ifn_typed_chat(const ifn_infer_api_v1 *api, ifn_infer_session 
         return status;
     ifn_infer_progress_v1 progress;
     IFN_INFER_INIT(progress);
+    const uint32_t finish = cfg.stops.count ? IFN_FINISH_STOP_STRING_V1 : IFN_FINISH_EOS_V1;
     if (api->request_progress(*out, &progress, NULL) ||
         progress.prompt_tokens_processed != expected->token_count ||
         progress.generated_tokens != result.generated_tokens || progress.cancel_requested ||
         result.status || result.cancel_requested || result.input_tokens != expected->token_count ||
-        result.finish_reason != (cfg.stops.count ? IFN_FINISH_STOP_STRING_V1 : IFN_FINISH_EOS_V1) ||
-        result.utf8_replacements || (!cfg.stops.count && !events.count) ||
-        events.bytes != result.content_bytes || result.reasoning_bytes ||
-        events.generated > result.generated_tokens ||
+        result.finish_reason != finish || result.utf8_replacements ||
+        (!cfg.stops.count && !events.count) || events.bytes != result.content_bytes ||
+        result.reasoning_bytes || events.generated > result.generated_tokens ||
         result.generated_tokens > cfg.max_output_tokens)
         return IFN_FORMAT;
     if (printf("\nevents %llu\n", (unsigned long long)result.generated_tokens) < 0 ||
