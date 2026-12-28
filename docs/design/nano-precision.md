@@ -2967,3 +2967,146 @@ the implementation. It cannot replace either independent check.
 All 23 CPU trace controls passed on Linux and macOS. GPU teardown
 left no compute processes and service state unchanged. No arithmetic
 profile was promoted.
+
+## Literal completion differential
+
+Use the original five-position diagnostic and the conversation as
+separate controls. Here the teacher-forced input is `The capital of France is`
+without BOS, chat framing or generated tokens. Mistral Common 2.0.0rc1
+and the native tokenizer both returned 2599, 9056, 1398, 10188, 1460.
+The capture at 93024cf and reference at b286794 use `--literal`.
+The original projection and expert-sum interventions reject this
+fixture. The report readers use `--five` for the file extent only.
+Keep each input's traces in a separate private directory.
+
+On core-1 with the same pinned checkpoint, CUDA 13.5 and SM120a, run
+each device command under a fresh reservation and guard as above.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 \
+    .build/nano-capture .build/nano-decay-capture \
+    .build/nano-device-lane .build/nano-weight-lane
+.build/nano-capture "$ROOT" --literal >cpu.bin
+.build/nano-decay-capture "$ROOT" --literal >decay.bin
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-device-lane "$ROOT" device.bin --literal
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-weight-lane "$ROOT" weight.bin --literal
+python3 -B test/nano_compare_device.py "$ROOT/params.json" cpu.bin device.bin --five
+python3 -B test/nano_compare_device.py "$ROOT/params.json" decay.bin device.bin --five
+```
+
+Both RTX images reproduced every final logit after reset and prefill,
+passed cancellation, retry and context checks, and released the GPU.
+Carry-weight also rejected a nonfinite state before commit. No service
+changes or remaining compute processes were observed.
+
+Ordered CPU versus ordered RTX **failed** 15 of 46,001,210 comparisons.
+The first difference was gated entry 1403 at position 2, sublayer 70.
+Twelve update entries and stream entry 5980 differed there. The other
+gated difference was entry 469 at position 4, sublayer 34. All 1,310,720
+logits matched exactly. Repeating with just the [CPU decay change](#decay-only-cpu-intervention)
+cleared all 15 misses. This isolates a sufficient change for this
+comparison, without selecting a production arithmetic policy.
+
+### Mixed reference
+
+Repeat the [mixed reference procedure](nano-port.md#teacher-forced-conversation-control)
+with `--literal` in place of `--turns` for generation and omit
+`--turns` for the five-row comparison. Run the comparisons separately
+and retain the nonzero exits. Each JSON report contains all 140 groups,
+512 scores per side, observed IDs, reconstructed margins and block errors.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_nemo_text.py "$ROOT" "$SHORTCUT" mixed --literal \
+    --device --scaled --causal --fixed --fp32-conv --rounded-read \
+    --mistral "$MISTRAL_OPS" --w4a8 --fla --sparse --wide \
+    --serial-mixers --serial-route --router-detail
+python3 -B test/nano_nemo_compare.py device.bin mixed --router-detail >device.json
+python3 -B test/nano_nemo_compare.py weight.bin mixed --router-detail >weight.json
+```
+
+The PyTorch 2.14.0+cu130 and Triton 3.8.0 reference repeated logits,
+residual streams, router details and IDs exactly. Changing just the
+last token affected all four outputs only at that position. Reference
+logits SHA-256 `f8a1e3f251faa14c70c704de5a2c8932573945138a293f18b5d51ec36407d9aa`.
+CPU, both RTX profiles and this reference chose 2142, 1398, 1327, 1460
+and 13125. The final ID decodes to ` Paris`. **All three strict comparisons
+failed** against the mixed reference. KL runs from native to mixed.
+Changed groups count membership differences and slots count order too.
+
+| Native | Changed blocks / 200 | Changed slots / 1400 | Changed groups / 140 | Substitutions | Top ten overlap / 50 | Mean KL | Final KL | Final margin |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Ordered CPU | 199 | 375 | 44 | 45 | 49 | .005074 | .002130 | 2.643548 |
+| Ordered RTX | 199 | 375 | 44 | 45 | 49 | .005074 | .002130 | 2.643548 |
+| Carry-weight RTX | 197 | 400 | 48 | 51 | 47 | .004449 | .001116 | 2.761741 |
+
+The mixed final margin was 2.728112. All final top-ten sets matched.
+Six ordered ranks and seven carry-weight ranks matched. In descending
+mixed rank order, the final logits were
+
+| ID | Mixed | Ordered RTX | Carry-weight RTX |
+|---:|---:|---:|---:|
+| 13125 | 17.39037 | 17.31017 | 17.36904 |
+| 2142 | 14.66225 | 14.66662 | 14.60730 |
+| 1327 | 13.10756 | 13.15422 | 13.10506 |
+| 1263 | 12.90954 | 13.03587 | 12.90970 |
+| 13177 | 12.80417 | 12.67168 | 12.86413 |
+| 92765 | 12.75464 | 12.76807 | 12.78247 |
+| 18360 | 12.44474 | 12.48972 | 12.44091 |
+| 9178 | 12.34451 | 12.45500 | 12.41595 |
+| 1745 | 12.33728 | 12.48039 | 12.53184 |
+| 77842 | 12.31185 | 12.35585 | 12.31662 |
+
+At position zero ordered first differed at sublayer 2 in a single
+stream entry (7861, absolute error 0.00006103515625). Carry-weight first
+differed at sublayer 5 in 2766 entries. Both preceded the first changed
+membership at sublayer 9. For experts 116 and 343 the binary64 diagnostic
+scores including bias were .06435187 and .06369594 in both native RTX
+images, versus .06392294 and .06445078 in mixed. Native selected 116 and
+mixed selected 343. Expert 105 was the strongest excluded expert in
+both, giving selection margins .00008512 and .00047218 respectively.
+The changed memberships cannot explain the earlier stream differences.
+Agreement on this prompt leaves the [original precision investigation](#independent-ordered-and-higher-precision-replays)
+and full official packed parity open.
+
+### Independent arithmetic and state checks
+
+Run the following separately on Linux with one BLAS thread. Keep the
+comparison output even on failure. Use `test/nano_trace_summary.py LOG --five`
+on each connected log to check completeness.
+
+```sh
+python3 -B test/nano_connected.py unused "$ROOT" --trace cpu.bin --literal \
+    --scalar-diagnostic --free-running >cpu-replay.log
+python3 -B test/nano_connected.py unused "$ROOT" --trace device.bin --literal \
+    --device-diagnostic --free-running >device-repro.log
+python3 -B test/nano_connected.py unused "$ROOT" --trace weight.bin --literal \
+    --weight-diagnostic --free-running >weight-repro.log
+python3 -B test/nano_connected.py unused "$ROOT" --trace device.bin --literal >device-bound.log
+python3 -B test/nano_connected.py unused "$ROOT" --trace weight.bin --literal >weight-bound.log
+python3 -B test/nano_state_rounding.py "$ROOT" weight.bin --scan-carry
+python3 -B test/nano_state_rounding.py "$ROOT" weight.bin --serial-carry
+```
+
+All five connected runs covered 46,001,210 comparisons each. The CPU
+and ordered device profiles reproduced their respective arithmetic
+exactly. Carry-weight free-running replay **failed** on two observed
+FP32 GDP states, maximum absolute error 9.094947e-13. All free-running
+replays reproduced their native logits exactly with KL zero.
+
+The separate higher-precision checks substitute observed intermediates
+after comparison. Ordered **failed** 101 entries (42 gated, 17 activation,
+13 attention, 5 feed, 24 streams), first at position 0, sublayer 0,
+gated entry 382. Carry-weight passed all local checks with maximum
+state error 3.291946e-7 and weight error 9.091767e-8.
+
+The serial innovation update matched all 31,457,280 carry-weight state
+observations. The affine scan **failed** the two entries above. At 60
+and 100 decimal digits the same row recomputed from zero agreed with
+the device at (position 1, sublayer 56, flat index 112761) and the
+affine result at (3, 18, 128011). These entries were respectively
+3.244049e-4 and 6.348733e-7 ULP from a rounding midpoint. Neither
+calculation is a universally exact oracle. No gate changed.

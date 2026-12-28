@@ -1539,6 +1539,14 @@ c921a73 control records byte for byte. Ordered counts were 31, 21,
 19, 32, 31. The fifth-token probe still gave 3980 versus 1096. This
 run predates the Unicode table change.
 
+At 6fc042f the pinned table had identical SHA-256 on macOS and Linux
+(`e1fba773303ac92156f0a79656d0c4b91e4290e2c6684caab26413a5cf0c6d51`
+for the generated include). Linux retained the 873 prompt IDs and both
+guarded SM120a images matched all eight respective baseline records
+above. The [literal completion differential](nano-precision.md#literal-completion-differential)
+checks the full decoder on those five literal input IDs and records
+the remaining numerical failures.
+
 ### Full-lane sparse cutoff
 
 At ff07ccd the private `nano-boundary-check` target uses the ordinary
