@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Isolate expert normalization on each trace's own ordered selections."""
 import argparse
+from collections import Counter
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import numpy as np
 from nano_ordered import device_profile
 from nano_profile_delta import capture
 from nano_real import TURN_TOKENS, bf
-from nano_state_rounding import dec, nearest_bf16
+from nano_state_rounding import dec, nearest, nearest_bf16
 
 
 def normalize(logits):
@@ -35,6 +36,38 @@ def reference(logits, values, precision):
         return nearest_bf16(Decimal('3.16')*total/sum(scores))
 
 
+def reductions(weights, values):
+    """Round once after an exact dot, after FP32 products or after serial FP32 adds."""
+    if weights.shape != (10,) or values.shape != (10,):
+        raise ValueError('expected ten selected experts')
+    with localcontext() as ctx:
+        # Even sums spanning FP32 products from 2**-298 to 2**256 fit.
+        ctx.prec = 400
+        terms = [dec(w)*dec(x) for w, x in zip(weights, values, strict=True)]
+        products = [dec(nearest(x)) for x in terms]
+        total = Decimal(0)
+        for x in products:
+            total = dec(nearest(total+x))
+        return tuple(nearest_bf16(x) for x in (sum(terms), sum(products), total))
+
+
+def stages(row, changed):
+    logits = row['gate'][row['ids']]
+    weights = normalize(logits)[:2]
+    values = row['individual'].reshape(10, 768)
+    for index in changed:
+        x = values[:, index]
+        ideal = reference(logits, x, 140)
+        results = [reductions(w, x) for w in weights]
+        for w, result in zip(weights, results, strict=True):
+            if result[-1] != bf(np.cumsum(x*w, dtype=np.float32)[-1]):
+                raise ValueError('serial FP32 reconstruction failed')
+        # Both, neither or just one of the methods may match at each stage.
+        matches = [''.join(str(int(v == ideal)) for v in column)
+                   for column in zip(*results, strict=True)]
+        yield int(index), matches
+
+
 def analyze(row, control):
     logits = row['gate'][row['ids']]
     weights = normalize(logits)
@@ -54,7 +87,8 @@ def analyze(row, control):
     return errors, votes, changed
 
 
-def report(path, control):
+def report(path, control, detail=False):
+    patterns = Counter()
     data, digest = capture(path, positions=len(TURN_TOKENS))
     print(digest)
     errors, counts = [], []
@@ -64,8 +98,14 @@ def report(path, control):
         error, votes, changed = analyze(row, control)
         if len(changed):
             print(*key, int(changed[0]), *votes)
+            if detail:
+                for index, matches in stages(row, changed):
+                    print('stages', *key, index, *matches)
+                    patterns[tuple(matches)] += 1
         errors.append(error)
         counts.append(votes)
+    for pattern, count in sorted(patterns.items()):
+        print('pattern', *pattern, count)
     errors = np.stack(errors)
     print('weights', errors.size, int((errors > 2e-7).sum()), float(errors.max()),
           float(errors.mean()), 'aggregate votes', *np.sum(counts, axis=0))
@@ -75,8 +115,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('carry', type=Path)
     parser.add_argument('weight', type=Path)
+    parser.add_argument('--stages', action='store_true')
     args = parser.parse_args()
     if args.carry.samefile(args.weight):
         parser.error('expected separate traces')
-    report(args.carry, 0)
-    report(args.weight, 1)
+    report(args.carry, 0, args.stages)
+    report(args.weight, 1, args.stages)

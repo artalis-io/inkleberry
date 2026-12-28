@@ -28,7 +28,7 @@ from nano_logits import block_deltas, describe, rows
 from nano_compare_device import PATTERN, Trace, compare, fields
 from nano_nemo_compare import report as compare_mixed
 from nano_trace_summary import summarize
-from nano_route_rounding import analyze, normalize, reference as weighted_reference
+from nano_route_rounding import analyze, normalize, reductions, reference as weighted_reference
 
 
 class CaptureControls(unittest.TestCase):
@@ -67,6 +67,19 @@ class CaptureControls(unittest.TestCase):
                 analyze({**row, key: row[key]+1}, 1)
         with self.assertRaises(ValueError):
             normalize(np.full(10, np.nan))
+
+    def test_expert_accumulation(self):
+        w = np.ones(10, dtype=np.float32)
+        x = np.zeros(10, dtype=np.float32)
+        # Exact sum is just above a BF16 midpoint. Serial FP32 loses the tail.
+        x[:3] = [1, 2**-8, 2**-26]
+        self.assertEqual(reductions(w, x), (1+2**-7, 1+2**-7, 1))
+        # The low product bit disappears before cancellation.
+        w[0] += 2**-23
+        x[:3] = [1+2**-7, -1-2**-7, -2**-23]
+        self.assertEqual(reductions(w, x), (2**-30, 0, 0))
+        with self.assertRaises(ValueError):
+            reductions(w[:-1], x)
 
     def test_weight_route_precision(self):
         logits = np.zeros(512)
