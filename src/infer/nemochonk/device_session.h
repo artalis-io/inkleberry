@@ -9,7 +9,11 @@
 #if defined(IFN_GDP_CARRY_CONTROL) != defined(IFN_ROUTE_WEIGHT_CONTROL)
 #error "Incomplete Nano device session arithmetic profile"
 #endif
-#ifdef IFN_GDP_CARRY_CONTROL
+#if defined(IFN_NANO_RESIDENT_OUTPUT) && defined(IFN_GDP_CARRY_CONTROL)
+#error "Output residency is qualified separately on ordered arithmetic only"
+#elif defined(IFN_NANO_RESIDENT_OUTPUT)
+#define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-output-v1"
+#elif defined(IFN_GDP_CARRY_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-carry-weight-v1"
 #else
 #define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-v1"

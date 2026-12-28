@@ -1394,18 +1394,20 @@ $(BUILD_DIR)/nano-boundary: test/nano_boundary.c src/cpu/nemochonk/round.h src/c
 nano-boundary-check: $(BUILD_DIR)/nano-boundary
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
 
-$(BUILD_DIR)/nano-device-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
-	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+# Private, separate images. Never propagate the storage experiment to prerequisites.
+NANO_RESIDENCY = $(if $(filter nano-resident-%,$(@F)),-DIFN_NANO_RESIDENT_OUTPUT)
+$(BUILD_DIR)/nano-device-lane $(BUILD_DIR)/nano-resident-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_RESIDENCY) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-device-lane-check
 nano-device-lane-check: $(BUILD_DIR)/nano-device-lane
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
 
 NANO_DEVICE_EXECUTOR = $(sort $(NANO_TEXT) $(NANO_REQUEST) $(NANO_DEVICE_LANE)) src/infer/nemochonk/device_session.c
 NANO_DEVICE_CHAT = $(sort $(NANO_DEVICE_EXECUTOR) $(NANO_CHAT_REQUEST)) src/infer/nemochonk/provider.c src/infer/nemochonk/device_provider.c
-$(BUILD_DIR)/nano-device-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
-	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
-$(BUILD_DIR)/nano-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
-	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-device-chat $(BUILD_DIR)/nano-resident-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_RESIDENCY) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-benchmark $(BUILD_DIR)/nano-resident-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_RESIDENCY) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-device-chat-check
 nano-device-chat-check: $(BUILD_DIR)/nano-device-chat
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" Hi

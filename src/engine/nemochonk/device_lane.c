@@ -41,6 +41,11 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     lane->work = base;
     if (code || !base)
         return IFN_GPU_ERROR;
+#ifdef IFN_NANO_RESIDENT_OUTPUT
+    if (b->copy(b->context, lane->work->output, text->output, sizeof lane->work->output,
+                IFN_COPY_H2D, stream))
+        return IFN_GPU_ERROR;
+#endif
     status = ifn_nano_prepare_curve(b, stream, &lane->work->scaled);
     if (!status)
         lane->text = text;
@@ -74,10 +79,15 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
         if (cancel && cancel(context))
             return IFN_CANCELLED;
         size_t bytes = 8192u * 3072 * sizeof(uint16_t);
+#ifdef IFN_NANO_RESIDENT_OUTPUT
+        const void *tile = d->output[i];
+#else
         if (b->copy(b->context, d->scaled.source, l->text->output + i * 6144, bytes, IFN_COPY_H2D,
-                    h->stream) ||
-            ifn_checked_bf16_logits(d->scaled.source, bytes, d->input, 3072, d->logits + i, 8192,
-                                    h->stream))
+                    h->stream))
+            return IFN_GPU_ERROR;
+        const void *tile = d->scaled.source;
+#endif
+        if (ifn_checked_bf16_logits(tile, bytes, d->input, 3072, d->logits + i, 8192, h->stream))
             return IFN_GPU_ERROR;
     }
     if (b->copy(b->context, logits, d->logits, sizeof d->logits, IFN_COPY_D2H, h->stream) ||

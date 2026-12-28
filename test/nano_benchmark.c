@@ -207,7 +207,11 @@ int main(int argc, char **argv) {
         cfg.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
         cfg.context_tokens = IFN_PROMPT_COUNT + IFN_OUTPUT_CAP;
         cfg.max_owned_host_bytes = UINT64_MAX;
+#ifdef IFN_NANO_RESIDENT_OUTPUT
+        cfg.max_owned_device_bytes = (size_t)2 << 30;
+#else
         cfg.max_owned_device_bytes = 512u << 20;
+#endif
         failed = api->session_create(model, &cfg, &session, NULL) ||
                  api->session_plan(session, &plan, NULL) || api->session_prepare(session, NULL);
     }

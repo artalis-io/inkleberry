@@ -9,6 +9,10 @@
 /* Serial control profile. One session allocation, reusing matrix staging
  * across layers. This type describes device memory only. */
 typedef struct {
+#ifdef IFN_NANO_RESIDENT_OUTPUT
+    /* Read-only after prepare. A multiple of the device allocation alignment. */
+    uint16_t output[262144][3072];
+#endif
     ifn_nano_gdp_matrices matrices;
     ifn_gdp_coefficients coefficients;
     ifn_gdp_input projected;

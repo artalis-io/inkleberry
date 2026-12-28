@@ -271,13 +271,18 @@ int main(int argc, char **argv) {
     ifn_nano_device_lane lane = {0};
     ifn_capture_target *t = calloc(1, sizeof *t);
     float *output = malloc((count > 5 ? 5u : 2u) * 262144 * sizeof(float));
+#ifdef IFN_NANO_RESIDENT_OUTPUT
+    const size_t budget = (size_t)2 << 30;
+#else
+    const size_t budget = 512u << 20;
+#endif
     int failed = !t || !output || !(t->file = fopen(argv[2], "wbx")) ||
                  ifn_nano_open(argv[1], count, NULL, &owner) || ifn_nano_bind_text(&owner, &text) ||
                  b.enter(b.context, 0, &scope) || b.stream_create(b.context, &s) ||
                  ifn_nano_device_prepare(&lane, &text, &b, s, sizeof(ifn_nano_device_work),
                                          ifn_cuda_memset_async) != IFN_LIMIT ||
                  lane.history.base || lane.work ||
-                 ifn_nano_device_prepare(&lane, &text, &b, s, 512u << 20, ifn_cuda_memset_async);
+                 ifn_nano_device_prepare(&lane, &text, &b, s, budget, ifn_cuda_memset_async);
     if (!failed) {
         printf("workspace %zu history %zu\n", sizeof *lane.work, lane.history.plan.bytes);
         failed = ifn_trial(&lane, t, tokens, output, output + 262144);
