@@ -140,7 +140,7 @@ later logit drift even when their greedy IDs matched.
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks. Packed router control reproduced 1400 official IDs and weights on its trace. Weighted W2 CPU Torch sums agree. Original MXFP8 zero-group and higher-precision gates fail. [Rounded-log2 CUDA control](nano-precision.md#dynamic-mxfp8-at-the-minimum-exponent) matches Torch fixtures |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. [Five greedy decisions match in one aligned mixed control](nano-precision.md#router-capture-and-score-margins), strict equality fails. [Longer conversation](nano-precision.md#conversation-logits-and-selection) agrees on 24 of 26 greedy predictions. Performance pending |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | [Private V1 provider](#private-v1-provider) under qualification. No installed backend |
-| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 text, complete and [incremental replies](#incremental-visible-replies). SM120a low/high EOS probes and [repeated exact answers](#repeated-exact-answers). General template parity pending |
+| Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | [literal input and stop strings](#literal-text-and-stop-strings), normalized v15 text, complete and [incremental replies](#incremental-visible-replies). SM120a low/high EOS probes and [repeated exact answers](#repeated-exact-answers). General template parity pending |
 
 No model dependency on CUDA, runtime lookup by checkpoint key, private
 Inkling access or new scheduler. include/ifn_core.h limits files to 2048
@@ -1148,8 +1148,9 @@ The adapter reuses `ifn_infer_request_build`, the session allocator,
 callbacks and `ifn_stream`. It filters THINK and control IDs before
 emitting content. The text ABI replaces incomplete UTF-8 at termination
 and counts replacements. The strict raw stream control still rejects it.
-Only greedy text is admitted. Stop strings, tools, named messages,
-reasoning output and cross-request caching remain unsupported.
+Only greedy text is admitted. See [literal text and stop strings](#literal-text-and-stop-strings)
+for later V1 support. Tools, named messages, reasoning output and
+cross-request caching remain unsupported.
 
 Run the last command under the existing idle-device guard and reservation.
 
@@ -1421,6 +1422,82 @@ No compute processes remained. Inference stayed inactive and metrics
 active. This small set exercises seven distinct prompts. Visible answer
 agreement leaves the [numerical discrepancies](nano-precision.md) open.
 Neither image has general quality, performance or production approval.
+
+### Literal text and stop strings
+
+The private V1 provider accepts greedy `IFN_INPUT_RAW_TEXT` with
+`IFN_OUTPUT_TEXT` at f441f68. Supply 1 to 65536 valid UTF-8 bytes
+in `input.text` and leave messages, token fields and chat extensions
+empty. This uses `ifn_nano_encode` directly without BOS, special-token
+recognition, effort settings or chat delimiters. Text output follows
+the same visible-reply and UTF-8 policy as typed chat. Explicit ID
+input retains the separate raw-token or discard contract.
+
+At 83b2f82 the private chat provider advertises eight stops of at most
+64 bytes each. Both text input modes now accept this V1 array. The
+request adapter reads strided spans with `memcpy` and the existing
+`ifn_stream` validates and copies their bytes. Only visible content
+reaches this matcher. The executor stops at the token completing a
+match, excludes matched bytes from events and reports
+`IFN_FINISH_STOP_STRING_V1`. An earlier pending prefix can delay the
+decision until more input or finalization. Callback stop, cancellation
+and error remain distinct. Raw token output rejects string stops.
+
+```sh
+make nano-chat-request-check nano-provider-check
+.build/nano-chat-request "$CHECKPOINT"
+```
+
+With the pinned vocabulary, test unaligned and padded stop arrays,
+the eight-entry and 64-byte limits, malformed spans, invalid UTF-8,
+split code points, hidden text, competing prefixes, cancellation and
+caller buffers overwritten after creation. Literal `[INST]` must
+produce ordinary IDs 1091, 213975, 1093. Test the exact three-ID
+budget and one fewer slot, allocation failures and malformed inputs.
+The scripted checks passed with GCC ASan and UBSan on Linux and
+UBSan on macOS. Without a checkpoint the Make targets cover only the
+weight-free subset.
+
+For the native control, build the private chat images as above. Hold
+the idle-device reservation and export the approved GPU UUID. The
+test-only `--first-stop` applies only to the first request.
+
+```sh
+prompt="Read the record 'key=cedar; id=17'. Return only the value of key."
+export INKLEBERRY_TEST_TIMEOUT_SECONDS=1800
+for image in device weight; do
+    python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+        ".build/nano-$image-chat" "$CHECKPOINT" "$prompt" --typed \
+        --effort low --first-stop dar --next "$prompt" || exit 1
+done
+```
+
+At 83b2f82 on core-1 SM120a, CUDA 13.5, both images produced `ce`
+through stop at token 30. Both repeated the request without the stop
+and returned `cedar` through EOS at token 31. At f441f68 the test also
+compares one literal completion for `The capital of France is` with
+direct token input 2599, 9056, 1398, 10188, 1460. Mistral Common
+2.0.0rc1 produced both literal fixtures with BOS and EOS disabled.
+The request must retain the IDs after the original bytes are erased,
+emit exactly the decoded prediction and report the output limit.
+
+At f441f68 the Linux CPU and both guarded CUDA 13.5 SM120a profiles
+on core-1 predicted ID 13125 from both forms. The six returned bytes
+matched Mistral Common decoding (` Paris`, including the leading
+space). Each session then produced `ce` at token 30 with the stop and
+`cedar` at token 31 without it. To repeat on CPU use the same arguments
+with `.build/nano-chat` directly. Both GPU reservations ended with no
+compute processes and unchanged inference and metrics services. These
+are single-prompt API controls. They do not establish numerical parity
+across profiles, general completion quality or performance.
+
+A separate guarded run at f441f68 repeated the eight low-effort
+[exact answers](#repeated-exact-answers) on each RTX image. All 16
+visible replies and generated-token counts matched their respective
+c921a73 control records byte for byte. Ordered counts were 31, 21,
+51, 30, 24, 19, 31, 31. Carry-weight counts were 31, 18, 49, 30, 24,
+19, 32, 31. The fifth-token probe still gave 3980 versus 1096. This
+run predates the Unicode table change.
 
 ### Full-lane sparse cutoff
 
