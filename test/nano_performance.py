@@ -63,6 +63,40 @@ def summarize(ordinary, traffic):
     return dict(data, traffic=counters)
 
 
+def residency(before, candidate, after):
+    """Apply the predeclared storage-only contract to complete run reports."""
+    matrix = 262144 * 3072 * 2
+    if (before['profile'] != 'nano-device-ordered-v1' or after['profile'] != before['profile']
+            or candidate['profile'] != 'nano-device-ordered-output-v1'
+            or before['device_bytes'] != after['device_bytes']
+            or candidate['device_bytes'] != before['device_bytes'] + matrix
+            or before['sha256'] != candidate['sha256'] or after['sha256'] != before['sha256']):
+        raise ValueError('incompatible output residency controls')
+    for phase, tokens in (('through_first', 1), ('decode', 30)):
+        expected = before['traffic'][phase].copy()
+        expected['h2d_bytes'] -= matrix * tokens
+        expected['copies'] -= 32 * tokens
+        if expected != candidate['traffic'][phase]:
+            raise ValueError(f'unexpected backend traffic in {phase}')
+    comparisons = []
+    if before['warm_samples'] == after['warm_samples']:
+        raise ValueError('duplicate control')
+    for control in (before, after):
+        ratios = {k: candidate['median'][k]/v for k, v in control['median'].items()}
+        comparisons.append(ratios)
+    passed = all(r['decode_tps'] > 1 and r['ttft_ms'] <= 1.03 and r['total_ms'] <= 1.03
+                 for r in comparisons)
+    return dict(candidate_to_controls=comparisons, timing_passed=passed)
+
+
+def load(directory, name):
+    return [json.loads(line) for line in (directory/(name + '.jsonl')).read_text().splitlines()]
+
+
+def read_run(directory):
+    return summarize(load(directory, 'ordinary'), load(directory, 'traffic'))
+
+
 def check():
     head = dict(profile='test', mode='ordinary', device_bytes=1, load_ns=1, prepare_ns=1)
     row = dict(sample=0, sha256='a'*64, inputs=35, outputs=31, elapsed_ns=35_000_000,
@@ -89,17 +123,51 @@ def check():
             continue
         raise AssertionError('invalid traffic run accepted')
 
+    # A faster result must still preserve bytes, calls and both latency gates.
+    matrix = 262144 * 3072 * 2
+    baseline = dict(data, profile='nano-device-ordered-v1')
+    traffic = {}
+    for key, n in (('through_first', 1), ('decode', 30)):
+        values = baseline['traffic'][key]
+        traffic[key] = values.copy()
+        values['h2d_bytes'] += matrix*n
+        values['copies'] += 32*n
+    candidate = dict(baseline, device_bytes=matrix+1, traffic=traffic,
+                     profile='nano-device-ordered-output-v1',
+                     median=dict(data['median'], decode_tps=1100))
+    post = dict(baseline, warm_samples=[dict(data['median'], total_ms=36)]*6)
+    if not residency(baseline, candidate, post)['timing_passed']:
+        raise AssertionError('valid timing rejected')
+    for key, value in (('decode_tps', 1000), ('ttft_ms', 4.13), ('total_ms', 36.06)):
+        slow = dict(candidate, median=dict(candidate['median'], **{key: value}))
+        if residency(baseline, slow, post)['timing_passed']:
+            raise AssertionError('timing regression accepted')
+    for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
+                         (dict(candidate, traffic=baseline['traffic']), post)):
+        try:
+            residency(baseline, wrong, final)
+        except ValueError:
+            continue
+        raise AssertionError('incompatible comparison accepted')
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--resident', type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
     if args.check:
         check()
     elif args.directory:
-        runs = [[json.loads(line) for line in (args.directory/(name+'.jsonl')).read_text().splitlines()]
-                for name in ('ordinary', 'traffic')]
-        print(json.dumps(summarize(*runs), indent=2, allow_nan=False))
+        data = read_run(args.directory)
+        if args.resident:
+            candidate = read_run(args.resident)
+            after = report(load(args.resident, 'post'), False)
+            verdict = residency(data, candidate, after)
+            data = dict(before=data, candidate=candidate, after=after, **verdict)
+        print(json.dumps(data, indent=2, allow_nan=False))
+        if args.resident and not data['timing_passed']:
+            raise SystemExit('output residency missed the timing gate')
     else:
         parser.error('specify --check or a measurement directory')
