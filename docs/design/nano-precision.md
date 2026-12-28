@@ -2389,3 +2389,65 @@ four observed gate differences regardless of the other bits.
 |11|11|152|1.1384487152e-5|1.1444091797e-5|
 |25|25|1472|7.8082084656e-6|7.7486038208e-6|
 |25|66|1270|.0019989013671875|.001983642578125|
+
+### Decay-only CPU intervention
+
+At 71e2c80 the additional CPU target changes only GDP decay. It uses
+binary64 exp and log1p and rounds each to FP32 before continuing.
+Convolution, sigmoid, reduction order, recurrent storage and BF16
+boundaries stay fixed. On core-1 the normal CPU capture executable
+remained byte-identical to 70c3eb0. Neither image changes GPU code.
+
+```sh
+make .build/nano-decay-capture
+.build/nano-decay-capture "$ROOT" --turns >decay.bin
+python3 -B test/nano_compare_device.py "$ROOT/params.json" decay.bin device.bin --turns >decay.log
+python3 -B test/nano_trace_summary.py decay.log --turns
+```
+
+With the same nine pinned files the new CPU trace had SHA-256
+`7a480cf69a09a6c1ba99eaba25cefbdb621175a602a27c07d41b6373a6c60f83`.
+All 239208476 checks passed against the original ordered GPU trace.
+State max absolute error fell to 1.19209e-7 and mean to 8.78080e-13.
+Weight max error stayed at 5.96046e-8. All other fields matched
+exactly, including all 26 vocabulary vectors and top tens with KL zero.
+Repeating with `--five` instead of `--turns` and the original five-token
+GPU capture passed 46001210 checks. This isolates a sufficient change
+for cross-backend agreement on these inputs. It does not resolve the
+independent precision failures. The new image remains opt-in.
+
+### Optional official conversation capture
+
+Use the [same external prerequisites](#capturing-the-official-path)
+and a new private output directory. At 90cc18d the additional option
+keeps the original five-token mode and forces the complete normalized
+conversation including internal EOS. The block pass must preserve
+all sampled IDs and logits.
+
+```sh
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    python3 -B test/nano_official_capture.py "$ROOT" "$OUTPUT" --turns --blocks
+python3 -B test/nano_logits.py --turns --raw-reference --blocks "$OUTPUT/blocks.f32" \
+    "$OUTPUT/logits.f32" device.bin
+```
+
+Four mock worker tests passed locally and on Linux. On core-1 the
+reader accepted the decay comparison and rejected the mixed capture
+after reading 1040 blocks and 26 vocabulary rows, first greedy change
+at position 3. The actual official worker remains unverified.
+
+### Independent ordered and higher precision replays
+
+On the ordinary 70c3eb0 conversation capture the free-running NumPy
+ordered device arithmetic replay reproduced all 239208476 checks
+exactly. All greedy predictions and ordered top tens agreed, KL zero.
+This establishes reproduction of that arithmetic profile only.
+
+The separate higher precision replay failed **729** checks. First
+difference at position 0, sublayer 4, gated output. The breakdown is
+226 gated, 81 activation, 8 feed, 123 residual stream, 119 attention
+output, 74 index query, 82 state and 16 router weight misses.
+Maximum state error was 5.428168e-6 (limit 2e-6). Maximum weight error
+was 2.868504e-7 (limit 2e-7). All selected indices and IDs passed.
+This replay injects captured intermediates after comparisons. Exact
+final logits there do not imply end-to-end high precision agreement.

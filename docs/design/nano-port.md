@@ -138,7 +138,7 @@ later logit drift even when their greedy IDs matched.
 | GDP and residuals | src/cpu/nemochonk composes CPU operators, via ifn_cpu_linear and ifn_cpu_bf16_dot | stepwise state vs scalar, pinned Mistral FLA and NeMo operator comparisons | all 32 GDP mixers and three residual streams connected. SM120a FLA state within bounds, gated outputs differ. [Tree reduction](nano-precision.md#gdp-reduction-order-on-rtx) reduces local errors but worsens fifth KL |
 | DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | eight connected mixers. Short official FP8 comparisons fail. BF16 numerator control reduces differences but moves away from FP64 |
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks. Packed router control reproduced 1400 official IDs and weights on its trace. Weighted W2 CPU Torch sums agree. Original MXFP8 zero-group and higher-precision gates fail. [Rounded-log2 CUDA control](nano-precision.md#dynamic-mxfp8-at-the-minimum-exponent) matches Torch fixtures |
-| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. [Five greedy decisions match in one aligned mixed control](nano-precision.md#router-capture-and-score-margins), strict equality fails. Performance pending |
+| GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. [Five greedy decisions match in one aligned mixed control](nano-precision.md#router-capture-and-score-margins), strict equality fails. [Longer conversation](nano-precision.md#conversation-logits-and-selection) agrees on 24 of 26 greedy predictions. Performance pending |
 | Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
 | Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 text, complete and [incremental replies](#incremental-visible-replies). SM120a low/high EOS probes. General template parity pending |
 
@@ -1171,7 +1171,9 @@ position and the final token (15, 22, 23 and 25). Each capture is
 956832864 bytes. File-backed comparisons read successive fields.
 The local synthetic control injects a state error at position 23 and
 a logit rank change at 25. This verifies detection through the final
-field. Model-backed comparison on this fixture remains pending.
+field. The [real comparison](nano-precision.md#cpu-versus-rtx-on-the-conversation)
+failed the original strict gate. A separate decay control passed against
+ordered RTX. The independent mixed reference still differs.
 
 For the mixed decoder comparison, repeat the serial mixer and router
 capture in [the precision investigation](nano-precision.md) with
