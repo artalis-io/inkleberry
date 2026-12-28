@@ -24,6 +24,9 @@ typedef struct {
 } ifn_nano_session;
 
 const ifn_nano_checkpoint *ifn_nano_admitted(const ifn_infer_model *);
+/* Caller holds the model gate. No fallback to a different profile. */
+ifn_status ifn_nano_session_options(const ifn_infer_model *, const ifn_infer_session_config_v1 *,
+                                    const char *profile);
 ifn_status ifn_nano_generate(ifn_infer_request *, ifn_infer_generation *);
 
 /* Internal qualification owners. These functions take only

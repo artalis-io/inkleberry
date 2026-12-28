@@ -21,6 +21,10 @@ typedef ifn_status (*ifn_nano_device_observer)(void *, const ifn_nano_device_lan
 ifn_status ifn_nano_device_prepare(ifn_nano_device_lane *, const ifn_nano_text *,
                                    const ifn_device_backend *, void *stream, size_t limit,
                                    int32_t (*fill)(void *, int32_t, size_t, void *));
+ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *, const ifn_nano_text *,
+                                         size_t capacity, const ifn_device_backend *, void *stream,
+                                         size_t limit,
+                                         int32_t (*fill)(void *, int32_t, size_t, void *));
 ifn_status ifn_nano_device_close(ifn_nano_device_lane *);
 /* Omit logits for prefill. Discard partial output on failure. Token state
  * advances only on success. Reset with ifn_nano_history_reset between prompts. */

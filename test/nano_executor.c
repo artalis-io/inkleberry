@@ -59,6 +59,29 @@ static int ifn_count_resets(ifn_infer_model *model) {
 }
 #endif
 
+static int ifn_context_check(ifn_infer_model *model) {
+    ifn_infer_session_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    cfg.max_owned_host_bytes = UINT64_MAX;
+    cfg.execution_profile = ifn_infer_text("nano-cpu-ordered-v1");
+    ifn_infer_session *s = NULL;
+    if (ifn_nano_session_configure(model, &cfg, &s) != IFN_LIMIT || s)
+        return 1;
+    cfg.context_tokens = 5;
+    if (ifn_nano_session_configure(model, &cfg, &s) != IFN_LIMIT || s)
+        return 1;
+    cfg.context_tokens = 3;
+    cfg.execution_profile = ifn_infer_text("nano-device-ordered-v1");
+    if (ifn_nano_session_configure(model, &cfg, &s) != IFN_UNSUPPORTED || s)
+        return 1;
+    cfg.execution_profile = ifn_infer_text("nano-cpu-ordered-v1");
+    if (ifn_nano_session_configure(model, &cfg, &s))
+        return 1;
+    int failed = s->context_tokens != 3 || ifn_nano_admitted(model)->config.context != 4 ||
+                 ifn_trial(s, 1, true);
+    return ifn_nano_session_close(&s) || failed;
+}
+
 int main(int argc, char **argv) {
     ifn_infer_allocator a = {0};
     ifn_infer_model *m = NULL;
@@ -72,7 +95,7 @@ int main(int argc, char **argv) {
         return 0;
     if (argc != 2 || ifn_nano_model_open(argv[1], 4, a, UINT64_MAX, &m))
         return 1;
-    int failed = ifn_nano_session_open(m, 1, &s) != IFN_LIMIT || s ||
+    int failed = ifn_context_check(m) || ifn_nano_session_open(m, 1, &s) != IFN_LIMIT || s ||
                  ifn_nano_session_open(m, UINT64_MAX, &s) ||
                  ifn_nano_session_open(m, UINT64_MAX, &other) ||
                  ifn_nano_model_close(&m) != IFN_BUSY || ifn_trial(s, 1, true);

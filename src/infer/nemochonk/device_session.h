@@ -11,4 +11,8 @@ ifn_status ifn_nano_device_session_open(ifn_infer_model *, uint64_t host_limit, 
                                         const ifn_device_backend *, void *stream,
                                         int32_t (*fill)(void *, int32_t, size_t, void *),
                                         ifn_infer_session **);
+ifn_status ifn_nano_device_session_configure(ifn_infer_model *, const ifn_infer_session_config_v1 *,
+                                             const ifn_device_backend *, void *stream,
+                                             int32_t (*fill)(void *, int32_t, size_t, void *),
+                                             ifn_infer_session **);
 #endif

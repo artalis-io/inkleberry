@@ -26,6 +26,9 @@ typedef ifn_status (*ifn_nano_observe_fn)(void *, const ifn_nano_trace *);
  * destroy. Reset hides all old rows. A failed token never advances history.
  * Omit logits for prefill. Discard partial logits on failure. */
 ifn_status ifn_nano_lane_create(const ifn_nano_checkpoint *, const ifn_options *, ifn_nano_lane **);
+/* Bound storage to the requested session within the admitted maximum. */
+ifn_status ifn_nano_lane_create_sized(const ifn_nano_checkpoint *, size_t capacity,
+                                      const ifn_options *, ifn_nano_lane **);
 void ifn_nano_lane_destroy(ifn_nano_lane *);
 void ifn_nano_lane_reset(ifn_nano_lane *);
 size_t ifn_nano_lane_position(const ifn_nano_lane *);

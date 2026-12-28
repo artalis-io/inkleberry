@@ -10,13 +10,20 @@
 ifn_status ifn_nano_device_prepare(ifn_nano_device_lane *lane, const ifn_nano_text *text,
                                    const ifn_device_backend *b, void *stream, size_t limit,
                                    int32_t (*fill)(void *, int32_t, size_t, void *)) {
+    size_t capacity = text && text->owner ? text->owner->config.context : 0;
+    return ifn_nano_device_prepare_sized(lane, text, capacity, b, stream, limit, fill);
+}
+
+ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_nano_text *text,
+                                         size_t capacity, const ifn_device_backend *b, void *stream,
+                                         size_t limit,
+                                         int32_t (*fill)(void *, int32_t, size_t, void *)) {
     if (!lane || lane->text || lane->work || lane->history.base || !text || !text->owner ||
         !text->embedding || !text->output || !b || !b->available || !b->allocate || !b->release ||
         !b->copy || !b->sync || !stream || !fill)
         return IFN_INVALID_ARGUMENT;
-    if (limit < sizeof *lane->work)
+    if (!capacity || capacity > text->owner->config.context || limit < sizeof *lane->work)
         return IFN_LIMIT;
-    size_t capacity = text->owner->config.context;
     ifn_nano_history_plan plan;
     ifn_status status = ifn_nano_plan_history(capacity, limit - sizeof *lane->work, &plan);
     if (status)

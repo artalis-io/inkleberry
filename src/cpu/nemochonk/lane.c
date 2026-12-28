@@ -34,9 +34,18 @@ void ifn_nano_lane_destroy(ifn_nano_lane *lane) {
 
 ifn_status ifn_nano_lane_create(const ifn_nano_checkpoint *owner, const ifn_options *options,
                                 ifn_nano_lane **out) {
+    return ifn_nano_lane_create_sized(owner, owner ? owner->config.context : 0, options, out);
+}
+
+ifn_status ifn_nano_lane_create_sized(const ifn_nano_checkpoint *owner, size_t capacity,
+                                      const ifn_options *options, ifn_nano_lane **out) {
     if (!out)
         return IFN_INVALID_ARGUMENT;
     *out = NULL;
+    if (!owner)
+        return IFN_INVALID_ARGUMENT;
+    if (!capacity || capacity > owner->config.context)
+        return IFN_LIMIT;
     ifn_nano_text text;
     ifn_status status = ifn_nano_bind_text(owner, &text);
     if (status)
@@ -45,7 +54,7 @@ ifn_status ifn_nano_lane_create(const ifn_nano_checkpoint *owner, const ifn_opti
     status = ifn_options_resolve(options, &allocator);
     if (status)
         return status;
-    size_t capacity = owner->config.context, bytes;
+    size_t bytes;
     if (!ifn_size_mul(capacity, 8 * 640 * sizeof(float), &bytes) ||
         !ifn_size_add(sizeof(ifn_nano_lane), bytes, &bytes))
         return IFN_LIMIT;

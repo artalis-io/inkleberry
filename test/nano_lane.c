@@ -27,6 +27,13 @@ static int ifn_run(ifn_nano_checkpoint *owner, float *logits) {
     ifn_nano_lane *lane = NULL;
     if (ifn_nano_lane_create(owner, &opts, &lane) != IFN_OUT_OF_MEMORY || !calls || lane)
         return 1;
+    size_t full = calls;
+    calls = 0;
+    if (ifn_nano_lane_create_sized(owner, 0, &opts, &lane) != IFN_LIMIT || calls || lane ||
+        ifn_nano_lane_create_sized(owner, 3, &opts, &lane) != IFN_LIMIT || calls || lane ||
+        ifn_nano_lane_create_sized(owner, 1, &opts, &lane) != IFN_OUT_OF_MEMORY || !calls || lane ||
+        full <= calls || full - calls != 8 * (256 + 256 + 128) * sizeof(float))
+        return 1;
     if (ifn_nano_lane_create(owner, NULL, &lane))
         return 1;
     calls = 0;

@@ -18,8 +18,9 @@ static ifn_status ifn_nano_begin(ifn_infer_request *request) {
 
     if (owner->lane)
         return IFN_OK;
-    return ifn_nano_lane_create(ifn_nano_admitted(owner->session.base.model),
-                                &owner->session.base.allocator, &owner->lane);
+    return ifn_nano_lane_create_sized(ifn_nano_admitted(owner->session.base.model),
+                                      request->session->context_tokens,
+                                      &owner->session.base.allocator, &owner->lane);
 }
 
 static ifn_status ifn_nano_reset(ifn_infer_session *session) {
@@ -34,6 +35,17 @@ static ifn_status ifn_nano_cpu_step(ifn_infer_request *request, uint32_t token, 
 }
 
 ifn_status ifn_nano_session_open(ifn_infer_model *model, uint64_t limit, ifn_infer_session **out) {
+    ifn_infer_session_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    cfg.context_tokens = model ? ifn_nano_admitted(model)->config.context : 0;
+    cfg.max_owned_host_bytes = limit;
+    cfg.execution_profile = ifn_infer_text("nano-cpu-ordered-v1");
+    return ifn_nano_session_configure(model, &cfg, out);
+}
+
+ifn_status ifn_nano_session_configure(ifn_infer_model *model,
+                                      const ifn_infer_session_config_v1 *cfg,
+                                      ifn_infer_session **out) {
     if (!out)
         return IFN_INVALID_ARGUMENT;
     *out = NULL;
@@ -41,20 +53,18 @@ ifn_status ifn_nano_session_open(ifn_infer_model *model, uint64_t limit, ifn_inf
         return IFN_INVALID_ARGUMENT;
     if (!ifn_infer_lock(&model->busy))
         return IFN_BUSY;
-    const ifn_nano_checkpoint *checkpoint = ifn_nano_admitted(model);
-    ifn_infer_session_config_v1 cfg = {0};
-    cfg.context_tokens = checkpoint->config.context;
-    cfg.max_owned_host_bytes = limit;
+    const char *profile = "nano-cpu-ordered-v1";
     ifn_infer_session *s = NULL;
-    ifn_status status =
-        ifn_infer_attach_session_locked(model, &cfg, sizeof(ifn_nano_session_owner), &s);
+    ifn_status status = ifn_nano_session_options(model, cfg, profile);
+    if (!status)
+        status = ifn_infer_attach_session_locked(model, cfg, sizeof(ifn_nano_session_owner), &s);
     if (!status) {
         ifn_nano_session *owner = (ifn_nano_session *)s;
         owner->step = ifn_nano_cpu_step;
         owner->cleanup = ifn_nano_session_release;
         owner->executor =
             (ifn_infer_executor){ifn_nano_begin, ifn_nano_generate, ifn_nano_reset, true};
-        s->profile = "nano-cpu-ordered-v1";
+        s->profile = profile;
         s->state = IFN_HANDLE_READY;
         *out = s;
     }

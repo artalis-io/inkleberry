@@ -60,6 +60,22 @@ const ifn_nano_checkpoint *ifn_nano_admitted(const ifn_infer_model *model) {
     return &((const ifn_nano_model_owner *)model)->checkpoint;
 }
 
+ifn_status ifn_nano_session_options(const ifn_infer_model *model,
+                                    const ifn_infer_session_config_v1 *cfg, const char *profile) {
+    ifn_status rc = ifn_infer_input(cfg, sizeof *cfg);
+    if (!rc)
+        rc = ifn_infer_no_extensions(cfg->extensions);
+    if (rc)
+        return rc;
+    if (model->state != IFN_HANDLE_READY)
+        return IFN_INFER_NOT_READY;
+    if (!ifn_infer_equal(cfg->execution_profile, profile))
+        return IFN_UNSUPPORTED;
+    if (!cfg->context_tokens || cfg->context_tokens > ifn_nano_admitted(model)->config.context)
+        return IFN_LIMIT;
+    return IFN_OK;
+}
+
 static ifn_status ifn_nano_cleanup(ifn_infer_session *session, uint32_t previous) {
     return ((ifn_nano_session *)session)->cleanup(session, previous);
 }

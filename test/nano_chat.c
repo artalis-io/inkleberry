@@ -3,6 +3,7 @@
 #ifdef IFN_NANO_DEVICE_CHAT
 #include "infer/nemochonk/device_session.h"
 #include "engine/device_cuda.h"
+#include "engine/nemochonk/device_lane.h"
 #include "cuda_abi.h"
 #else
 #include "infer/cpu/nemochonk/executor.h"
@@ -368,9 +369,13 @@ int main(int argc, char **argv) {
         ifn_nano_vocab_close(v);
         v = NULL;
         if (!status)
-            status = ifn_nano_chat_model_open(argv[1], n + limit, allocator, UINT64_MAX, &model);
+            status = ifn_nano_chat_model_open(argv[1], 8192, allocator, UINT64_MAX, &model);
     } else if (!status)
         status = ifn_nano_model_open(argv[1], n + limit, allocator, UINT64_MAX, &model);
+    ifn_infer_session_config_v1 setup;
+    IFN_INFER_INIT(setup);
+    setup.context_tokens = n + limit;
+    setup.max_owned_host_bytes = UINT64_MAX;
 #ifdef IFN_NANO_DEVICE_CHAT
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, NULL};
@@ -381,13 +386,37 @@ int main(int argc, char **argv) {
                                                  ifn_cuda_memset_async, &session) != IFN_LIMIT ||
                     session))
         status = IFN_FORMAT;
-    if (!status)
+    if (!status && typed) {
+        /* Only the requested history fits this budget. A full model-sized
+         * allocation must fail even when the device has ample free memory. */
+        ifn_nano_history_plan plan;
+        size_t work = sizeof(ifn_nano_device_work);
+        status = ifn_nano_plan_history(n + limit, SIZE_MAX - work, &plan);
+        setup.execution_profile = ifn_infer_text("nano-device-ordered-v1");
+        if (!status) {
+            setup.max_owned_device_bytes = plan.bytes + work - 1;
+            if (ifn_nano_device_session_configure(model, &setup, &b, stream, ifn_cuda_memset_async,
+                                                  &session) != IFN_LIMIT ||
+                session)
+                status = IFN_FORMAT;
+            setup.max_owned_device_bytes++;
+        }
+        if (!status)
+            status = ifn_nano_device_session_configure(model, &setup, &b, stream,
+                                                       ifn_cuda_memset_async, &session);
+    } else if (!status)
         status = ifn_nano_device_session_open(model, UINT64_MAX, 512u << 20, &b, stream,
                                               ifn_cuda_memset_async, &session);
 #else
-    if (!status)
+    setup.execution_profile = ifn_infer_text("nano-cpu-ordered-v1");
+    if (!status && typed)
+        status = ifn_nano_session_configure(model, &setup, &session);
+    else if (!status)
         status = ifn_nano_session_open(model, UINT64_MAX, &session);
 #endif
+    if (!status && typed &&
+        (session->context_tokens != n + limit || ifn_nano_admitted(model)->config.context != 8192))
+        status = IFN_FORMAT;
     if (!status && typed)
         status = ifn_typed_chat(session, conversation, turns, effort, &input, cfg, &request);
     else if (!status)

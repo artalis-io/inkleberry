@@ -22,8 +22,9 @@ static ifn_status ifn_nano_device_begin(ifn_infer_request *r) {
         return IFN_OK;
     ifn_status status = ifn_nano_bind_text(ifn_nano_admitted(r->session->model), &o->text);
     if (!status)
-        status = ifn_nano_device_prepare(&o->lane, &o->text, &o->backend, o->stream,
-                                         (size_t)r->session->device_budget, o->fill);
+        status = ifn_nano_device_prepare_sized(&o->lane, &o->text, r->session->context_tokens,
+                                               &o->backend, o->stream,
+                                               (size_t)r->session->device_budget, o->fill);
     return status;
 }
 
@@ -45,6 +46,20 @@ ifn_status ifn_nano_device_session_open(ifn_infer_model *model, uint64_t host_li
                                         void *stream,
                                         int32_t (*fill)(void *, int32_t, size_t, void *),
                                         ifn_infer_session **out) {
+    ifn_infer_session_config_v1 cfg;
+    IFN_INFER_INIT(cfg);
+    cfg.context_tokens = model ? ifn_nano_admitted(model)->config.context : 0;
+    cfg.max_owned_host_bytes = host_limit;
+    cfg.max_owned_device_bytes = device_limit;
+    cfg.execution_profile = ifn_infer_text("nano-device-ordered-v1");
+    return ifn_nano_device_session_configure(model, &cfg, backend, stream, fill, out);
+}
+
+ifn_status ifn_nano_device_session_configure(ifn_infer_model *model,
+                                             const ifn_infer_session_config_v1 *cfg,
+                                             const ifn_device_backend *backend, void *stream,
+                                             int32_t (*fill)(void *, int32_t, size_t, void *),
+                                             ifn_infer_session **out) {
     if (!out)
         return IFN_INVALID_ARGUMENT;
     *out = NULL;
@@ -53,19 +68,20 @@ ifn_status ifn_nano_device_session_open(ifn_infer_model *model, uint64_t host_li
         return IFN_INVALID_ARGUMENT;
     if (!ifn_infer_lock(&model->busy))
         return IFN_BUSY;
-    ifn_infer_session_config_v1 cfg = {0};
-    cfg.context_tokens = ifn_nano_admitted(model)->config.context;
-    cfg.max_owned_host_bytes = host_limit;
-    cfg.max_owned_device_bytes = device_limit;
+    const char *profile = "nano-device-ordered-v1";
+    ifn_status status = ifn_nano_session_options(model, cfg, profile);
     ifn_nano_history_plan plan;
     size_t work = sizeof(ifn_nano_device_work);
-    ifn_status status = model->children       ? IFN_BUSY
-                        : device_limit < work ? IFN_LIMIT
-                                              : ifn_nano_plan_history((size_t)cfg.context_tokens,
-                                                                      device_limit - work, &plan);
+    if (!status && model->children)
+        status = IFN_BUSY;
+    if (!status && (cfg->max_owned_device_bytes < work || cfg->max_owned_device_bytes > SIZE_MAX))
+        status = IFN_LIMIT;
+    if (!status)
+        status = ifn_nano_plan_history((size_t)cfg->context_tokens,
+                                       (size_t)cfg->max_owned_device_bytes - work, &plan);
     ifn_infer_session *s = NULL;
     if (!status)
-        status = ifn_infer_attach_session_locked(model, &cfg, sizeof(ifn_nano_device_owner), &s);
+        status = ifn_infer_attach_session_locked(model, cfg, sizeof(ifn_nano_device_owner), &s);
     if (!status) {
         ifn_nano_device_owner *o = (ifn_nano_device_owner *)s;
         o->backend = *backend;
@@ -75,7 +91,7 @@ ifn_status ifn_nano_device_session_open(ifn_infer_model *model, uint64_t host_li
         o->session.step = ifn_nano_device_token;
         o->session.executor = (ifn_infer_executor){ifn_nano_device_begin, ifn_nano_generate,
                                                    ifn_nano_device_reset, true};
-        s->profile = "nano-device-ordered-v1";
+        s->profile = profile;
         s->state = IFN_HANDLE_READY;
         *out = s;
     }
