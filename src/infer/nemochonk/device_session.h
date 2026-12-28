@@ -13,6 +13,12 @@
 #error "Output residency is qualified separately on ordered arithmetic only"
 #elif defined(IFN_MX4_WARP_CONTROL) && !defined(IFN_NANO_RESIDENT_OUTPUT)
 #error "Warp trial requires the resident output control"
+#elif defined(IFN_MX4_SUBGROUP_CONTROL)
+#if !defined(IFN_NANO_RESIDENT_GDP) || !defined(IFN_NANO_RESIDENT_OUTPUT) ||                       \
+    defined(IFN_MX4_WARP_CONTROL)
+#error "Subgroup image requires both resident banks and a distinct expert object"
+#endif
+#define IFN_NANO_DEVICE_PROFILE "nano-device-subgroup-mx4-v1"
 #elif defined(IFN_NANO_RESIDENT_GDP) && !defined(IFN_MX4_WARP_CONTROL)
 #error "GDP residency trial requires the warp control"
 #elif defined(IFN_NANO_RESIDENT_GDP)

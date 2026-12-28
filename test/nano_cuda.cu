@@ -177,6 +177,53 @@ static int ifn_dynamic_check(std::FILE *input, bool log_scale) {
     return failed;
 }
 
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+/* CPU replay uses the scalar decoder at unit scale. Each strided subtotal
+ * consumes groups in ascending order. Fold upper halves onto lower halves
+ * to obtain lane zero independently of the CUDA shuffle implementation. */
+static int ifn_subgroup_reference(const uint8_t *matrix, const uint8_t *scales, const float *x,
+                                  size_t cols, size_t rows, float *expected) {
+    const size_t lanes = cols <= 1024 ? 8 : 32;
+    const size_t groups = cols / 32;
+    const double depth = 32 + (groups + lanes - 1) / lanes + (lanes == 8 ? 3 : 5);
+    const double gamma = depth / (0x1p24 - depth);
+    double peak = 0, delta = 0;
+    for (size_t r = 0; r < rows; ++r) {
+        float partial[32] = {};
+        double ref = 0, norm = 0;
+        for (size_t g = 0; g < groups; ++g) {
+            float values[32], dot = 0;
+            size_t index = r * groups + g;
+            if (scales[index] == 255 || ifn_cpu_decode_mxfp4(matrix + index * 16, 127, values))
+                return 1;
+            float scale = std::ldexp(1.0f, (int)scales[index] - 127);
+            for (size_t j = 0; j < 32; ++j) {
+                float a = x[g * 32 + j];
+                dot = std::fma(values[j], a, dot);
+                double term = (double)values[j] * scale * a;
+                ref += term;
+                norm += std::abs(term);
+            }
+            partial[g % lanes] = std::fma(dot, scale, partial[g % lanes]);
+        }
+        for (size_t half = lanes / 2; half; half /= 2)
+            for (size_t j = 0; j < half; ++j)
+                partial[j] += partial[j + half];
+        double error = std::abs(partial[0] - ref);
+        if (!std::isfinite(error) || error > gamma * norm + groups * 0x1p-149)
+            return 1;
+        if (error > peak)
+            peak = error;
+        double change = std::abs((double)expected[r] - partial[0]);
+        if (change > delta)
+            delta = change;
+        expected[r] = partial[0];
+    }
+    std::printf("subgroup MXFP4 FP64 max %.9g ordered delta %.9g\n", peak, delta);
+    return 0;
+}
+#endif
+
 static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                        const uint8_t *scales = nullptr, bool fp4 = false) {
     float x[4096], actual[257], expected[257];
@@ -193,6 +240,10 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
         bytes = rows * cols / 2;
         if (ifn_cpu_mxfp4_linear(matrix, bytes, scales, scale_bytes, x, cols, expected, rows))
             return 1;
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+        if (ifn_subgroup_reference(matrix, scales, x, cols, rows, expected))
+            return 1;
+#endif
     } else if (scales) {
         bytes = rows * cols;
         if (scale_bytes < 2)
@@ -294,7 +345,19 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
             return ifn_cuda::ifn_ordered_linear(weights, n, static_cast<float *>(input), cols,
                                                 static_cast<float *>(output), rows, stream);
         };
-        failed = launch(bytes - 1) != cudaErrorInvalidValue || launch(bytes) != cudaSuccess ||
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+        if (fp4) {
+            auto reject = [&](size_t shift, size_t offset) {
+                return ifn_cuda::ifn_ordered_mx_linear(
+                    ifn_cuda::ifn_mx_kind::ifn_e2m1, static_cast<uint8_t *>(weights) + shift,
+                    bytes, static_cast<uint8_t *>(device_scales), scale_bytes,
+                    static_cast<float *>(input) + offset, cols, static_cast<float *>(output),
+                    rows, stream) != cudaErrorInvalidValue;
+            };
+            failed = reject(1, 0) || reject(0, 1);
+        }
+#endif
+        failed = failed || launch(bytes - 1) != cudaErrorInvalidValue || launch(bytes) != cudaSuccess ||
                  b.copy(b.context, actual, output, rows * sizeof(float), IFN_COPY_D2H, stream);
     }
     if (stream && b.sync(b.context, stream))
@@ -321,6 +384,12 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                          (double)actual[i]);
             return 1;
         }
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+    if (fp4) {
+        std::printf("subgroup MXFP4 %zu x %zu bitwise pass\n", rows, cols);
+        return 0;
+    }
+#endif
     std::printf("ordered %s %zu x %zu bitwise pass\n", scales ? (fp4 ? "MXFP4" : "MXFP8") : "BF16",
                 rows, cols);
     return 0;

@@ -3,6 +3,9 @@
 #ifndef IFN_CHECKED_ORDERED_MX_HPP
 #define IFN_CHECKED_ORDERED_MX_HPP
 #include "../../cuda/ordered_mx.cuh"
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+#include "../../cuda/spark_mxfp4.cuh"
+#endif
 #include <limits.h>
 #include <float.h>
 
@@ -41,7 +44,21 @@ static inline cudaError_t ifn_ordered_mx_linear(ifn_mx_kind kind, const uint8_t 
     unsigned blocks = (unsigned)((rows + threads - 1) / threads);
     auto s = static_cast<cudaStream_t>(stream);
     if (kind == ifn_mx_kind::ifn_e2m1 && bytes == rows * cols / 2) {
-#ifdef IFN_MX4_WARP_CONTROL
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+        // The vectorized image uses explicit block FMA and XOR reductions.
+        // Fail closed on spans that cannot satisfy its vector loads.
+        if (cols > INT_MAX || reinterpret_cast<uintptr_t>(weights) % alignof(uint4) ||
+            reinterpret_cast<uintptr_t>(input) % alignof(float4))
+            return cudaErrorInvalidValue;
+        if (cols <= 1024)
+            ifn_spark_gemv_mxfp4_ws_f32_kernel<1, 8, threads>
+                <<<(unsigned)((rows + 15) / 16), threads, 0, s>>>(
+                    weights, scales, input, out, (int)rows, (int)cols);
+        else
+            ifn_spark_gemv_mxfp4_ws_f32_kernel<1, 32, threads>
+                <<<(unsigned)((rows + 3) / 4), threads, 0, s>>>(
+                    weights, scales, input, out, (int)rows, (int)cols);
+#elif defined(IFN_MX4_WARP_CONTROL)
         constexpr unsigned warps = threads / 32;
         unsigned grid = (unsigned)((rows + warps - 1) / warps);
         ifn_ordered_mx4_warp<<<grid, threads, 0, s>>>(weights, scales, input, out, rows, cols);

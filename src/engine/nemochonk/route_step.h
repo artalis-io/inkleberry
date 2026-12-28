@@ -2,6 +2,9 @@
 #ifndef IFN_NANO_ROUTE_STEP_H
 #define IFN_NANO_ROUTE_STEP_H
 #include <stdbool.h>
+#if defined(IFN_MX4_SUBGROUP_CONTROL) && !defined(__cplusplus)
+#include <stdalign.h>
+#endif
 #include "device_backend.h"
 #include "model/nemochonk/text.h"
 #include "core/ordered/route_types.h"
@@ -15,7 +18,13 @@ typedef struct {
     float logits[512], bias[512];
     ifn_route_work work;
     uint16_t gate[512][3072], down[768][3072];
-    float latent[768], hidden[4096], rows[10 * 768], sum[768];
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+    /* Both activation vectors and the following weight tile use 128-bit loads. */
+    alignas(16) float latent[768];
+#else
+    float latent[768];
+#endif
+    float hidden[4096], rows[10 * 768], sum[768];
     uint8_t weights[4096 * 768 / 2], scales[4096 * 768 / 32];
 #ifdef IFN_EXPERT_A8_CONTROL
     float rounded_latent[768];
