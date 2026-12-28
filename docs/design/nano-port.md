@@ -139,7 +139,7 @@ later logit drift even when their greedy IDs matched.
 | DSA | CPU reference owns causal positions, CPU score/select and attention operators | exact ordered indices and softmax at 2047, 2048 and 2049 | eight connected mixers. Short official FP8 comparisons fail. BF16 numerator control reduces differences but moves away from FP64 |
 | MoE | src/cpu/nemochonk uses ifn_cpu_route_sigmoid and ifn_cpu_mxfp4_linear | logits, ranks, weights, each expert and sum vs independent loops | 28 connected routed blocks. Packed router control reproduced 1400 official IDs and weights on its trace. Weighted W2 CPU Torch sums agree. Original MXFP8 zero-group and higher-precision gates fail. [Rounded-log2 CUDA control](nano-precision.md#dynamic-mxfp8-at-the-minimum-exponent) matches Torch fixtures |
 | GPU | src/engine/device_backend.h, src/cuda adapters and abi/cuda.json, kernels in cuda | compare same fixtures, reject unsupported capabilities | SM120a full graph, five-token differential and natural EOS trial. Ordered fails higher-precision gates. Binary64 carry passes local bounds but misses two exact state observations. [Five greedy decisions match in one aligned mixed control](nano-precision.md#router-capture-and-score-margins), strict equality fails. [Longer conversation](nano-precision.md#conversation-logits-and-selection) agrees on 24 of 26 greedy predictions. Performance pending |
-| Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | no provider advertised |
+| Lifetime | injected ifn_options, session device and provider executor under src/infer | cancel, reset, repeated and independent sessions, failure cleanup | [Model-owned vocabulary and V1 requests](#model-owned-vocabulary-and-v1-requests) tested privately. No provider advertised |
 | Input | family adapter under src/model, serving stays outside math | exact Tekken IDs, UTF-8 fragments and stop decisions | normalized v15 text, complete and [incremental replies](#incremental-visible-replies). SM120a low/high EOS probes. General template parity pending |
 
 No model dependency on CUDA, runtime lookup by checkpoint key, private
@@ -1178,6 +1178,65 @@ count matched the saved 1301a84 CPU stream byte for byte (`mango`, 58).
 Both GPUs returned to 2/26 MiB without compute clients. Service state
 was unchanged. Hidden IDs and logits were outside this comparison.
 This is private qualification only. The precision gate stays open.
+
+### Model-owned vocabulary and V1 requests
+
+At df180b8 `ifn_nano_chat_model_open` admits a pinned immutable
+vocabulary under the model host budget. The model owns it through
+checkpoint failure or final close. Its sessions and requests borrow
+the table. Closing a model with a session, or a session with a request,
+must return `IFN_BUSY` without releasing storage. The raw-token opener
+continues to authenticate the checkpoint without decoding the vocabulary.
+
+At 809b617 `ifn_nano_chat_create` takes the V1 request creation signature.
+The previous private input wrapper is gone. Supply an ordinary
+`ifn_infer_input_v1` with chat messages and exactly one version 1
+`IFN_NANO_EXT_CHAT` extension in the request configuration. Its private
+`ifn_nano_chat_options_v1` payload selects low, high or max effort.
+There is no implicit effort. The adapter consumes all input during
+creation and clears the borrowed extension array from the saved config.
+The installed provider table remains unchanged.
+
+Use the commands in [the typed request check](#private-typed-chat-requests).
+The synthetic executor admits its pinned empty JSON as a raw checkpoint
+and rejects it as a chat vocabulary. With the pinned vocabulary, the
+test measures its allocation through the shared budget, checks a budget
+one byte short, then permits the vocabulary but leaves no room for
+shard directories. Both failure paths must return no model and leave
+no live allocations. The V1 tests exercise missing, duplicate, unknown,
+truncated and wrong-version extensions and invalid effort. The Linux
+builds passed GCC ASan and UBSan on the adapter tests. macOS passed
+standalone UBSan. No model weights are needed for the scripted tests.
+
+Guarded single-device CUDA 13.5 SM120a runs on core-1 at df180b8 and
+809b617 both discarded the prompt control vocabulary before model
+admission. Both rejected early model and session close and matched
+the raw 6246c40 recall result (`mango`, EOS at 58). Teardown restored
+2/26 MiB and no compute processes. No change to services or precision.
+
+### Session context and storage
+
+At ed448db, the private CPU and device session adapters accept
+`ifn_infer_session_config_v1`. Both require the matching ordered
+execution profile and reject an empty context or a context above the
+model ceiling. Each lane allocates cache rows for the session capacity.
+The original openers still select the full admitted context. No shared
+lifecycle, arithmetic or checkpoint policy changed.
+
+The typed recall check now opens a model with an 8192-token ceiling and
+requests only the prompt length plus 128 positions. The guarded core-1
+SM120a run rejected a device budget one byte below the history plan plus
+workspace. It succeeded at that exact sum, matching `mango` and 58 tokens
+again. This budget covers explicit lane allocations only. It excludes
+driver overhead and does not qualify 8192-token inference.
+
+The weight-free executor checked a three-token CPU session under a
+four-token model ceiling and refused the wrong profile and both invalid
+sizes. On core-1, `.build/nano-lane "$CHECKPOINT"` also checked that
+reducing capacity from two to one removed 20480 bytes of CPU cache
+storage. Cancellation left position zero. Greedy IDs were 1468 and 1010.
+After reset the prefill omitted the first readout and the second logit
+vector matched all 262144 original FP32 values byte for byte.
 
 ### Teacher-forced conversation control
 
