@@ -19,6 +19,7 @@ from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16
 from nano_profile_delta import route
 from nano_ordered import device_profile, dot, ordered_read, tree128
 from nano_gdp_reductions import variants
+from nano_gdp_precision import positions
 from nano_gdp_math import variants as math_variants
 from nano_ordered import device_math
 from nano_logits import block_deltas, describe, rows
@@ -231,6 +232,13 @@ class CaptureControls(unittest.TestCase):
                 self.assertEqual(extent, 956832864)
                 ref.truncate(extent)
                 candidate.truncate(extent)
+            with self.assertRaises(ValueError):
+                list(positions(gpu))
+            steps = list(positions(gpu, turns=True))
+            self.assertEqual(len(steps), 26)
+            self.assertEqual(steps[23][0]['state'][-1], np.float32(3e-6))
+            self.assertEqual(steps[-1][0]['state'][-1], 0.)
+            del steps
             with cpu.open('rb') as ref, gpu.open('rb') as candidate:
                 device = Trace(candidate)
                 with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'failed'):

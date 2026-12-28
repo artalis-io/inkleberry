@@ -8,13 +8,13 @@ import numpy as np
 from nano_compare_device import PATTERN, fields
 from nano_connected import History, ordered, reader, recurrence
 from nano_ordered import device_profile
-from nano_real import bf, sigmoid
+from nano_real import TURN_TOKENS, bf, sigmoid
 
 
-def positions(trace):
+def positions(trace, *, turns=False):
     data = np.memmap(trace, dtype='=f4', mode='r')
     offset = 0
-    for pos in range(5):
+    for pos in range(len(TURN_TOKENS) if turns else 5):
         rows = {}
         for layer, name, size in fields(PATTERN, pos):
             if name in ('input', 'projected', 'conv', 'state', 'gated') and PATTERN[layer] == 'M':
@@ -22,7 +22,7 @@ def positions(trace):
             offset += size
         yield rows
     if offset != data.size:
-        raise ValueError('unexpected five-token trace extent')
+        raise ValueError('unexpected GDP trace extent')
 
 
 def inspect(read, trace, layers):

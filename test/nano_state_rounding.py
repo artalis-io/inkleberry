@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from nano_gdp_precision import PATTERN, positions, reader, ordered, bf
+from nano_real import TURN_TOKENS
 
 
 def dec(value):
@@ -71,8 +72,8 @@ def decimal_readout(steps, head, channel, precision):
         return sum(x*y for x, y in zip(bank, query, strict=True))/divisor
 
 
-def inspect(read, trace, pos, layer, entry, carry=False):
-    steps = list(positions(trace))
+def inspect(read, trace, pos, layer, entry, carry=False, *, turns=False):
+    steps = list(positions(trace, turns=turns))
     block = steps[pos][layer]
     head, row, col = np.unravel_index(entry, (24, 64, 128))
     def weight(name):
@@ -124,13 +125,17 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('trace', type=Path)
-    parser.add_argument('position', type=int, choices=range(5))
+    parser.add_argument('position', type=int)
+    parser.add_argument('--turns', action='store_true', help='26-token normalized conversation')
     parser.add_argument('layer', type=int)
     parser.add_argument('entry', type=int)
     parser.add_argument('--carry', action='store_true',
                         help='start from zero and retain decimal state across all positions')
     args = parser.parse_args()
+    if not 0 <= args.position < (len(TURN_TOKENS) if args.turns else 5):
+        parser.error('position outside the selected fixture')
     if not (0 <= args.layer < len(PATTERN) and PATTERN[args.layer] == 'M'
             and 0 <= args.entry < 24*64*128):
         parser.error('expected a GDP sublayer and valid flat state index')
-    inspect(reader(args.root), args.trace, args.position, args.layer, args.entry, args.carry)
+    inspect(reader(args.root), args.trace, args.position, args.layer, args.entry, args.carry,
+            turns=args.turns)
