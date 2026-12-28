@@ -78,6 +78,22 @@ def residency(before, candidate, after):
         expected['copies'] -= 32 * tokens
         if expected != candidate['traffic'][phase]:
             raise ValueError(f'unexpected backend traffic in {phase}')
+    return timing_gate(before, candidate, after)
+
+
+def warp(before, candidate, after):
+    """Only parallelism within the expert projection may change."""
+    if (before['profile'] != 'nano-device-ordered-output-v1'
+            or candidate['profile'] != 'nano-device-ordered-output-warp-v1'
+            or after['profile'] != before['profile']
+            or any(before[k] != candidate[k] or after[k] != before[k]
+                   for k in ('sha256', 'device_bytes'))
+            or before['traffic'] != candidate['traffic']):
+        raise ValueError('incompatible warp controls')
+    return timing_gate(before, candidate, after)
+
+
+def timing_gate(before, candidate, after):
     comparisons = []
     if before['warm_samples'] == after['warm_samples']:
         raise ValueError('duplicate control')
@@ -142,6 +158,18 @@ def check():
         slow = dict(candidate, median=dict(candidate['median'], **{key: value}))
         if residency(baseline, slow, post)['timing_passed']:
             raise AssertionError('timing regression accepted')
+    trial = dict(candidate, profile='nano-device-ordered-output-warp-v1',
+                 median=dict(candidate['median'], decode_tps=1200))
+    final = dict(candidate, warm_samples=post['warm_samples'])
+    if not warp(candidate, trial, final)['timing_passed']:
+        raise AssertionError('valid warp trial rejected')
+    for change in (dict(profile='test'), dict(traffic=baseline['traffic']),
+                   dict(device_bytes=1), dict(sha256='c'*64)):
+        try:
+            warp(candidate, dict(trial, **change), final)
+        except ValueError:
+            continue
+        raise AssertionError('incompatible warp trial accepted')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -154,20 +182,24 @@ def check():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
-    parser.add_argument('--resident', type=Path, help='candidate directory with post.jsonl')
+    trials = parser.add_mutually_exclusive_group()
+    trials.add_argument('--warp', type=Path, help='warp candidate directory with post.jsonl')
+    trials.add_argument('--resident', type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
     if args.check:
         check()
     elif args.directory:
         data = read_run(args.directory)
-        if args.resident:
-            candidate = read_run(args.resident)
-            after = report(load(args.resident, 'post'), False)
-            verdict = residency(data, candidate, after)
+        trial = args.resident or args.warp
+        if trial:
+            candidate = read_run(trial)
+            after = report(load(trial, 'post'), False)
+            compare = warp if args.warp else residency
+            verdict = compare(data, candidate, after)
             data = dict(before=data, candidate=candidate, after=after, **verdict)
         print(json.dumps(data, indent=2, allow_nan=False))
-        if args.resident and not data['timing_passed']:
-            raise SystemExit('output residency missed the timing gate')
+        if trial and not data['timing_passed']:
+            raise SystemExit('candidate missed the timing gate')
     else:
         parser.error('specify --check or a measurement directory')
