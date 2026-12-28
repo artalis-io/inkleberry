@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from nano_connected import norm, pairwise_norm
+from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
@@ -65,6 +65,26 @@ class CaptureControls(unittest.TestCase):
                 analyze({**row, key: row[key]+1}, 1)
         with self.assertRaises(ValueError):
             normalize(np.full(10, np.nan))
+
+    def test_weight_route_precision(self):
+        logits = np.zeros(512)
+        bias = np.zeros(512)
+        # Ten zero logits tie with a slightly larger eleventh sigmoid in
+        # FP32, whereas a binary64 selection would displace expert nine.
+        logits[10] = 1e-8
+        bias[:9] = .25
+        ids, weights = weight_route(logits, bias, device_profile())
+        np.testing.assert_array_equal(ids, np.arange(10))
+        np.testing.assert_array_equal(weights, np.full(10, .316, dtype=np.float32))
+        logits[:10] = np.arange(10)
+        ids, weights = weight_route(logits, bias, device_profile())
+        np.testing.assert_array_equal(ids, [8, 7, 6, 5, 4, 3, 2, 9, 1, 0])
+        score = 1/(1+np.exp(-logits[ids]))
+        expected = (float(np.float32(3.16))*score/score.sum()).astype(np.float32)
+        np.testing.assert_array_equal(weights, expected)
+        self.assertTrue(np.any(weights != normalize(logits[ids])[0]))
+        with self.assertRaises(ValueError):
+            weight_route(logits, bias[:-1], device_profile())
 
     def test_math_endpoints(self):
         conv = np.random.default_rng(42).standard_normal(16896).astype(np.float32)

@@ -172,16 +172,32 @@ def attention(read, check, x, history, scalar):
     return scaled(read, 'attention.wo', check('attended', bf(out.ravel())))
 
 
-def routed(read, check, streams, scalar, expert_a8=None, rms=norm):
+def weight_route(logits, bias, scalar):
+    # The diagnostic widens normalization only. In particular, a near tie
+    # at slot ten must still be resolved by the original FP32 ranks.
+    from nano_route_rounding import normalize
+    if (logits.shape != (512,) or bias.shape != logits.shape or
+            not np.isfinite(logits).all() or not np.isfinite(bias).all()):
+        raise ValueError('invalid route inputs')
+    ranks = scalar.logistic(logits.astype(np.float32))+bias.astype(np.float32)
+    ids = np.argsort(-ranks, kind='stable')[:10]
+    return ids, normalize(logits[ids])[1].astype(np.float64)
+
+
+def routed(read, check, streams, scalar, expert_a8=None, rms=norm, weight_control=False):
     shortcut = mix(streams, read('shortcut_moe_reader.read_logit'))
     x = check('shortcut', rms(shortcut, read('shortcut_moe_pre_norm.weight')))
     logits = check('logits', ordered(read('gate.weight'), x))
     scores = sigmoid(logits)
-    ranks = scores+read('router_biases')
-    order = np.argsort(-ranks, kind='stable')
-    ids = order[:10]
+    bias = read('router_biases')
+    if weight_control:
+        ids, weights = weight_route(logits, bias, scalar)
+    else:
+        ids = np.argsort(-(scores+bias), kind='stable')[:10]
     check('ids', ids, integer=True)
-    if scalar:
+    if weight_control:
+        weights = check('weights', weights)
+    elif scalar:
         selected = scalar.logistic(logits)[ids]
         total = np.cumsum(selected, dtype=np.float32)[-1]
         weights = check('weights', (np.float32(3.16)*(selected/total)).astype(np.float64))
@@ -227,7 +243,9 @@ class History(list):
 
 
 def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=False,
-        expert_a8=None, carry=False, rms=norm, turns=False):
+        expert_a8=None, carry=False, rms=norm, turns=False, weight_control=False):
+    if weight_control and (not carry or scalar is None or expert_a8):
+        raise ValueError('weight control requires its own carry trace')
     if carry and not wide:
         raise ValueError('carry requires wide arithmetic')
     writer = scalar.writer if scalar and not wide else write
@@ -274,7 +292,7 @@ def run(read, pattern, trace, scalar=None, independent=False, wide=False, five=F
                 hidden = check('activation', activation)
                 shared = check('shared', scaled(feed, base+'w2', hidden))
                 if moe:
-                    shared = shared + routed(get, check, streams, scalar, expert_a8, rms)
+                    shared = shared + routed(get, check, streams, scalar, expert_a8, rms, weight_control)
                 mixed = writer(feed, 'ffn', mixed, shared)
             streams = check('streams', mixed)
             misses = [k for k, v in trace.results.items() if k.startswith(prefix) and v['misses']]
@@ -310,6 +328,8 @@ if __name__ == '__main__':
                           help='exact BF16 and stored FP32 comparison for the separate wide image')
     profiles.add_argument('--carry-diagnostic', action='store_true',
                           help='retain binary64 recurrence and convolution before trace rounding')
+    profiles.add_argument('--weight-diagnostic', action='store_true',
+                          help='carry plus binary64 selected-weight normalization')
     expert = parser.add_mutually_exclusive_group()
     expert.add_argument('--expert-a8', action='store_const', const='bf16',
                         help='dynamic groups of 32 at both routed expert inputs')
@@ -325,6 +345,9 @@ if __name__ == '__main__':
     parser.add_argument('--pairwise-rms', action='store_true',
                         help='adjacent-pair FP32 sum in residual RMS operators')
     args = parser.parse_args()
+    if args.weight_diagnostic and not args.trace:
+        parser.error('weight diagnostic requires a captured weight lane')
+    args.carry_diagnostic |= args.weight_diagnostic
     if args.pairwise_rms and (not args.trace or args.expert_a8 or args.scalar_diagnostic
                               or args.wide_diagnostic or args.carry_diagnostic):
         parser.error('pairwise RMS requires its own ordered device trace')
@@ -341,6 +364,8 @@ if __name__ == '__main__':
         from nano_ordered import device_profile
         scalar = device_profile()
         label = 'Carry' if args.carry_diagnostic else 'Wide' if args.wide_diagnostic else 'Ordered'
+        if args.weight_diagnostic:
+            label = 'Carry and weight'
         print(label, 'device arithmetic diagnostic only', flush=True)
     weights = reader(args.root)
     pattern = json.loads((args.root/'params.json').read_bytes())['hybrid_layer_pattern']
@@ -349,7 +374,7 @@ if __name__ == '__main__':
     def replay(trace):
         run(weights, pattern, trace, scalar, args.free_running, args.wide_diagnostic, args.five,
             args.expert_a8, args.carry_diagnostic, pairwise_norm if args.pairwise_rms else norm,
-            args.turns)
+            args.turns, args.weight_diagnostic)
 
     if args.trace:
         with args.trace.open('rb') as stream:
