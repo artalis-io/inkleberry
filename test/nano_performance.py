@@ -93,6 +93,25 @@ def warp(before, candidate, after):
     return timing_gate(before, candidate, after)
 
 
+def bank(before, candidate, after):
+    """Retain 32 sets of seven BF16 matrices instead of staging one."""
+    slot = 2 * 3072 * (3072 + 9216 + 4608 + 1536 + 24 + 72 + 1536)
+    if (before['profile'] != 'nano-device-ordered-output-warp-v1'
+            or candidate['profile'] != 'nano-device-ordered-output-warp-gdp-v1'
+            or after['profile'] != before['profile']
+            or before['device_bytes'] != after['device_bytes']
+            or candidate['device_bytes'] != before['device_bytes'] + 31 * slot
+            or before['sha256'] != candidate['sha256'] or after['sha256'] != before['sha256']):
+        raise ValueError('incompatible GDP controls')
+    for phase, tokens in (('through_first', 35), ('decode', 30)):
+        expected = before['traffic'][phase].copy()
+        expected['h2d_bytes'] -= 32 * slot * tokens
+        expected['copies'] -= 32 * 7 * tokens
+        if expected != candidate['traffic'][phase]:
+            raise ValueError(f'unexpected GDP traffic in {phase}')
+    return timing_gate(before, candidate, after)
+
+
 def timing_gate(before, candidate, after):
     comparisons = []
     if before['warm_samples'] == after['warm_samples']:
@@ -170,6 +189,24 @@ def check():
         except ValueError:
             continue
         raise AssertionError('incompatible warp trial accepted')
+    stored = dict(trial, profile='nano-device-ordered-output-warp-gdp-v1',
+                  median=dict(trial['median'], decode_tps=1300),
+                  device_bytes=trial['device_bytes'] + 3_821_469_696)
+    counts = {}
+    for key, n in (('through_first', 35), ('decode', 30)):
+        counts[key] = trial['traffic'][key].copy()
+        counts[key]['h2d_bytes'] += 3_944_742_912 * n
+        counts[key]['copies'] += 224 * n
+    control = dict(trial, traffic=counts)
+    post_warp = dict(control, warm_samples=post['warm_samples'])
+    if not bank(control, stored, post_warp)['timing_passed']:
+        raise AssertionError('valid GDP comparison rejected')
+    for change in (dict(device_bytes=1), dict(traffic=counts)):
+        try:
+            bank(control, dict(stored, **change), post_warp)
+        except ValueError:
+            continue
+        raise AssertionError('incompatible GDP trial accepted')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -183,6 +220,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument('--bank', type=Path, help='GDP candidate directory with post.jsonl')
     trials.add_argument('--warp', type=Path, help='warp candidate directory with post.jsonl')
     trials.add_argument('--resident', type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)
@@ -191,11 +229,11 @@ if __name__ == '__main__':
         check()
     elif args.directory:
         data = read_run(args.directory)
-        trial = args.resident or args.warp
+        trial = args.resident or args.warp or args.bank
         if trial:
             candidate = read_run(trial)
             after = report(load(trial, 'post'), False)
-            compare = warp if args.warp else residency
+            compare = bank if args.bank else warp if args.warp else residency
             verdict = compare(data, candidate, after)
             data = dict(before=data, candidate=candidate, after=after, **verdict)
         print(json.dumps(data, indent=2, allow_nan=False))
