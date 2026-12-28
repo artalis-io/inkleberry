@@ -14,7 +14,8 @@ import numpy as np
 
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
-from nano_sum_intervention import SingleSum, fixed_route
+from nano_sum_intervention import SingleSum
+from nano_route_intervention import fixed_route, verified
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry, serial_update
@@ -102,6 +103,12 @@ class CaptureControls(unittest.TestCase):
             change(key, total)
         with self.assertRaises(ValueError):
             SingleSum({key: dict(row, individual=values*0, sum=total*0)})
+
+    def test_crossed_trace_identity(self):
+        with patch('nano_route_intervention.capture', return_value=({}, 'bad')):
+            for wide in (False, True):
+                with self.assertRaises(ValueError):
+                    verified('trace', wide)
 
     def test_fixed_route(self):
         key = (0, 7)

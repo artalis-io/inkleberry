@@ -383,6 +383,7 @@
     "test/nano_mistral_sparse.py",
     "test/nano_gate_intervention.py",
     "test/nano_sum_intervention.py",
+    "test/nano_route_intervention.py",
     "test/nano_gate_rounding.py",
     "test/nano_nemo_blocks.py",
     "test/nano_nemo_text.py",

@@ -10,6 +10,7 @@ from nano_connected import reader, run
 from nano_ordered import device_profile
 from nano_profile_delta import capture
 from nano_real import Recording, TURN_TOKENS
+from nano_route_intervention import fixed_route
 from nano_route_rounding import analyze, reductions, stages
 
 
@@ -47,25 +48,6 @@ class SingleSum:
         result[self.index] = self.corrected
         self.applied = True
         return result
-
-
-def fixed_route(base, mode):
-    """Hold only membership or also order. Never import weights from the donor."""
-    if mode not in ('membership', 'order'):
-        raise ValueError('invalid route intervention')
-
-    def select(key, logits, bias, profile):
-        ids = base[key]['ids']
-        if (ids.shape != (10,) or ids.dtype.kind not in 'ui' or len(set(ids)) != 10
-                or min(ids) < 0 or max(ids) >= 512):
-            raise ValueError('invalid donor IDs')
-        if mode == 'order':
-            return ids
-        # Preserve current FP32 ranks within the donor set, breaking ties by ID.
-        ranks = profile.logistic(logits.astype(np.float32))+bias.astype(np.float32)
-        return ids[np.lexsort((ids, -ranks[ids]))]
-
-    return select
 
 
 if __name__ == '__main__':
