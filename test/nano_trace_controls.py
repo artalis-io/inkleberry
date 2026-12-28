@@ -15,7 +15,7 @@ import numpy as np
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
 from nano_sum_intervention import SingleSum
-from nano_route_intervention import fixed_route, verified
+from nano_route_intervention import first_route, fixed_route, verified
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry, serial_update
@@ -132,6 +132,24 @@ class CaptureControls(unittest.TestCase):
             for wide in (False, True):
                 with self.assertRaises(ValueError):
                     verified('trace', wide)
+
+    def test_first_substitution(self):
+        z = np.zeros(512)
+        args = (z, z, device_profile())
+        row = dict(ids=np.arange(10), gate=z)
+        base = {i: row for i in range(3)}
+        donor = {0: dict(ids=row['ids'][::-1]), 1: dict(ids=np.arange(1, 11)),
+                 2: dict(ids=np.arange(2, 12))}
+        select = first_route(base, donor)
+        self.assertIsNone(select(0, *args))
+        np.testing.assert_array_equal(select(1, *args), np.arange(1, 11))
+        self.assertIsNone(select(2, *args))
+        with self.assertRaises(AssertionError):
+            select(1, z+1, z, device_profile())
+        with self.assertRaises(ValueError):
+            first_route(base, base)
+        with self.assertRaises(ValueError):
+            first_route(base, {**donor, 1: donor[2]})
 
     def test_fixed_route(self):
         key = (0, 7)

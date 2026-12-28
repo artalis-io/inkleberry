@@ -198,7 +198,9 @@ def routed(read, check, streams, scalar, expert_a8=None, rms=norm, weight_contro
     if route_control is not None:
         if weight_control or scalar is None:
             raise ValueError('fixed routing requires recomputed ordered weights')
-        ids = route_control(logits, bias, scalar)
+        forced = route_control(logits, bias, scalar)
+        if forced is not None:
+            ids = forced
     check('ids', ids, integer=True)
     if weight_control:
         weights = check('weights', weights)

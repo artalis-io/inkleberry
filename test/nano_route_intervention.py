@@ -31,6 +31,28 @@ def fixed_route(base, mode):
     return select
 
 
+def first_route(base, donor):
+    """Change membership at the first differing group only, then resume free selection."""
+    choose = fixed_route(donor, 'membership')
+    for target, row in base.items():
+        if 'ids' not in row:
+            continue
+        omitted = set(row['ids']) - set(donor[target]['ids'])
+        if not omitted:
+            continue
+        if len(omitted) != 1:
+            raise ValueError('first change is not a single substitution')
+
+        def select(key, logits, bias, profile):
+            if key != target:
+                return None
+            np.testing.assert_array_equal(logits, row['gate'])
+            return choose(key, logits, bias, profile)
+
+        return select
+    raise ValueError('no membership difference')
+
+
 def verified(path, wide):
     expected = ('8a6abc0cf453712bc59ee6d9ebed6ddfbcc6162e985e6084175ea1bb935adc99' if wide else
                 'd3cc975601bfa595653bde991f84dec1990639ca1852de8ee8cd975b763a5eaf')
@@ -45,14 +67,18 @@ if __name__ == '__main__':
     for name in ('root', 'ordered', 'wide', 'output'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--recipient', choices=('ordered', 'wide'), required=True)
-    parser.add_argument('--swap', choices=('membership', 'order'),
+    parser.add_argument('--swap', choices=('membership', 'order', 'first'),
                         help='omit for unmodified free-running replay')
     args = parser.parse_args()
     wide = args.recipient == 'wide'
     baseline = args.wide if wide else args.ordered
     other = args.ordered if wide else args.wide
-    verified(baseline, wide)
-    select = fixed_route(verified(other, not wide), args.swap) if args.swap else None
+    base = verified(baseline, wide)
+    select = None
+    if args.swap:
+        donor = verified(other, not wide)
+        select = (first_route(base, donor) if args.swap == 'first'
+                  else fixed_route(donor, args.swap))
     print('recipient', args.recipient, 'swap', args.swap, flush=True)
     weights = reader(args.root)
     # Differences still fail the comparator even in deliberate counterfactuals.
