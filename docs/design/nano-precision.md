@@ -2451,3 +2451,80 @@ Maximum state error was 5.428168e-6 (limit 2e-6). Maximum weight error
 was 2.868504e-7 (limit 2e-7). All selected indices and IDs passed.
 This replay injects captured intermediates after comparisons. Exact
 final logits there do not imply end-to-end high precision agreement.
+
+## Selected weight normalization on the conversation
+
+The 70c3eb0 carry image **failed** nine of 239208476 independent local
+higher precision checks on the conversation. All nine were weights
+(max error 4.4029423e-7). Its five-position result alone missed this.
+At 1b1c6e2 a separate CUDA 13.5 SM120a image retains the carry control
+and computes only the ten selected unbiased sigmoids, denominator
+and weight normalization in binary64 before rounding each weight
+to FP32. Ranking, bias, ties, admission and the supplied FP32 gain
+are unchanged. This control does not alter the ordinary build.
+The ordinary checked expert object's SASS matched 70c3eb0 exactly.
+In the full ordinary executable the disassembly differed only in
+compiler-generated anonymous namespace hashes on function names.
+
+Run each GPU command below with its own idle guard and reservation
+as above. Use fresh private outputs. Supply the original carry trace
+as `carry.bin`. The last command requires 65f81e4 or later.
+
+```sh
+make CUDA_ARCH=120a CUDA_ROOT=/usr/local/cuda-13.5 \
+    .build/nano-weight-route-cuda .build/nano-weight-lane
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-weight-route-cuda "$ROOT"
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME_PATH" \
+    .build/nano-weight-lane "$ROOT" weight.bin --turns
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B test/nano_connected.py \
+    unused "$ROOT" --trace weight.bin --turns >weight-oracle.log
+python3 -B test/nano_trace_summary.py weight-oracle.log --turns
+python3 -B test/nano_route_rounding.py carry.bin weight.bin
+```
+
+The operator test matched all 512 logits and ten IDs, with max weight
+error 2.9802322e-8 against CPU. All 7680 individual and 768 aggregate
+BF16 values matched. The conversation passed cancellation, retry, reset,
+capacity, nonfinite carry rejection and prefill/decode. The new image
+**passed** all 239208476 local higher precision checks. State max
+absolute error 4.7641133e-7, mean 1.5282625e-10. Weight max error
+1.0357845e-7, mean 9.7939963e-9. SHA-256 digests of the two traces follow.
+
+| Capture | SHA-256 |
+|---|---|
+| Carry | `4be404d574fb63651493262b98e755012e368ee63f06910f47a066647b7623e5` |
+| Weight | `4c72aeb959e03b5127a01e3d5946ed5766bc64a4b4617e6b4ca96b818899b711` |
+
+On each trajectory separately, reconstruct every weight and sum exactly
+before changing normalization with fixed logits, IDs and individual rows.
+For disputed sums recompute the ideal weighted sum at 80 and 140 decimal
+digits and require the same nearest BF16. On carry inputs 8 values favored
+the original and 20 the new method. On weight inputs the counts were
+11 and 18. The first disagreement at position 0, sublayer 7, sum channel
+214 favored the new method. The changed sum propagated. Compared with
+carry, 1341 expert slots, 540 sparse slots and one greedy decision
+changed (position 3, 1073 to 25415, KL from carry .770381).
+
+Against the mixed reference, 197 groups had membership changes, 218
+substitutions, 1633 slot differences and 231/260 top-ten overlap.
+Mean KL from this image was .026276 and peak .283379. Greedy agreement
+fell to 23/26 (positions 3, 5 and 17 differed). Passing the local
+bound does not establish profile parity, and this image retains the
+extra binary64 history. Keep it out of ordinary inference.
+
+### Five-position weight control
+
+Repeat the weight lane and connected replay with `--five` and fresh
+paths. On core-1 all 46001210 higher precision checks passed. The
+trace digest is
+`ea07ad02f4d702dc91f4682543d19e4ee84c06902d25a38e4916e90bc545b0f4`.
+The five greedy IDs were 1468, 1010, 1032, 1010, 1096. The fifth
+margin was .22414017. The top ten were 1096 (8.114613), 2104
+(7.890472), 3704 (7.876396), 1049 (7.770541), 1097 (7.746193),
+3980 (7.633508), 33852 (7.612893), 1110 (7.548828), 1050
+(7.521179), 1065 (7.491789). Fifth KL from ordered was .02770926
+and from wide .02138063. Each shared nine of the top ten. KL from
+the weight control to the serial-route mixed reference was .07297406.
+The fifth decision disagreed with all three. No official result is
+inferred from this comparison.
