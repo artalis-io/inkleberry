@@ -48,6 +48,7 @@ def report(rows, traffic):
                                      'nano-device-ordered-grouped-v1',
                                      'nano-device-ordered-index-v1',
                                      'nano-device-ordered-head-v1',
+                                     'nano-device-ordered-rms-v1',
                                      'nano-device-bf16-octet-v1',
                                      'nano-device-bf16-aligned-v1',
                                      'nano-device-mx4-vector-batch-v1'):
@@ -197,6 +198,11 @@ def bitonic_index(before, candidate, after):
 def parallel_heads(before, candidate, after):
     return retained(before, candidate, after, 'nano-device-ordered-index-v1',
                     'nano-device-ordered-head-v1', 0)
+
+
+def warp_rms(before, candidate, after):
+    return retained(before, candidate, after, 'nano-device-ordered-head-v1',
+                    'nano-device-ordered-rms-v1', 0)
 
 
 def timing_gate(before, candidate, after):
@@ -394,7 +400,8 @@ def check():
                  median=dict(trial['median'], decode_tps=2000))
     if not grouped(ranks, batch, dict(ranks, warm_samples=post['warm_samples']))['timing_passed']:
         raise AssertionError('valid grouped comparison rejected')
-    for compare, name, rate in ((bitonic_index, 'index', 2100), (parallel_heads, 'head', 2200)):
+    for compare, name, rate in ((bitonic_index, 'index', 2100), (parallel_heads, 'head', 2200),
+                                (warp_rms, 'rms', 2300)):
         faster = dict(batch, profile=f'nano-device-ordered-{name}-v1',
                       median=dict(trial['median'], decode_tps=rate))
         if not compare(batch, faster, dict(batch, warm_samples=post['warm_samples']))['timing_passed']:
@@ -415,7 +422,7 @@ if __name__ == '__main__':
     trials = parser.add_mutually_exclusive_group()
     comparisons = dict(full=full, routed=routed, feed=feed, bank=bank, warp=warp,
                        resident=residency, mx8=mx8, bf16=bf16, parallel=parallel,
-                       grouped=grouped, index=bitonic_index, head=parallel_heads)
+                       grouped=grouped, index=bitonic_index, head=parallel_heads, rms=warp_rms)
     for option in comparisons:
         trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)

@@ -86,6 +86,26 @@ static __device__ float ifn_row_fast_sigmoid(float x) {
 static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigned width,
                                    float epsilon, float *out) {
     __shared__ float inv;
+#ifdef IFN_RMS_WARP_CONTROL
+    /* Coalesce reads in warp zero. Fold each complete group in the same
+     * order as the scalar loop before consuming the tail. The barrier below
+     * keeps in-place writes behind every input read. */
+    if (threadIdx.x < 32) {
+        float sum = 0;
+        const unsigned end = width - width % 32;
+#pragma unroll 4
+        for (unsigned base = 0; base < end; base += 32) {
+            float v = x[base + threadIdx.x];
+            sum = ifn_ordered_add_warp(sum, __fmul_rn(v, v));
+        }
+        if (!threadIdx.x) {
+            for (unsigned i = end; i < width; ++i)
+                sum = __fadd_rn(sum, __fmul_rn(x[i], x[i]));
+            inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
+                                : __uint_as_float(0x7fc00000u);
+        }
+    }
+#else
     if (!threadIdx.x) {
         float sum = 0;
 #ifdef IFN_RMS_PAIRWISE_CONTROL
@@ -110,6 +130,7 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
         inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
                             : __uint_as_float(0x7fc00000u);
     }
+#endif
     __syncthreads();
     for (unsigned i = threadIdx.x; i < width; i += blockDim.x)
         out[i] = ifn_row_round(x[i] * inv * ifn_row_weight(gain[i]));
