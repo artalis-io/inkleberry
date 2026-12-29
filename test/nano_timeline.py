@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Attribute warm indexed-sparse Nano steps in a private Nsight Systems SQLite export."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import sqlite3
+from statistics import median
+
+from nano_performance import load, report
+
+
+def split_gap(previous, start, submitted, returned):
+    """Split idle time at the correlated API's entry and return, without double counting."""
+    if start < previous or submitted > start or returned < submitted:
+        raise ValueError('overlap, missing correlation or invalid timestamps')
+    entry = max(previous, submitted)
+    leave = max(entry, min(returned, start))
+    return entry - previous, leave - entry, start - leave
+
+
+def step(begin, end, rows):
+    elapsed, calls, host = Counter(), Counter(), Counter()
+    previous = begin
+    for start, finish, name, submitted, returned in rows:
+        if finish <= start or finish > end:
+            raise ValueError('invalid activity span')
+        gaps = split_gap(previous, start, submitted, returned)
+        for key, duration in zip(('before_api', 'during_api', 'after_api'), gaps):
+            elapsed[key] += duration
+        elapsed[name] += finish - start
+        calls[name] += 1
+        if name.startswith('ifn_'):
+            host['launch_api'] += returned - submitted
+        previous = finish
+    if previous != end or sum(elapsed.values()) != end - begin:
+        raise ValueError('incomplete step')
+    return elapsed, calls, host
+
+
+def activities(db, first, last):
+    api = {}
+    for key, start, end in db.execute(
+            'SELECT correlationId,start,end FROM CUPTI_ACTIVITY_KIND_RUNTIME '
+            'WHERE end>=? AND start<?', (first, last)):
+        if key in api:
+            raise ValueError('ambiguous API ID')
+        api[key] = start, end
+    streams = set()
+    rows = []
+    queries = (
+        ('KERNEL', 'value,gridX', 'JOIN StringIds ON id=shortName'),
+        ('MEMCPY', 'copyKind,bytes', ''),
+        ('MEMSET', '"fill",bytes', ''),
+    )
+    for table, fields, join in queries:
+        query = (f'SELECT start,end,contextId,streamId,correlationId,{fields} '
+                 f'FROM CUPTI_ACTIVITY_KIND_{table} {join} WHERE start>=? AND end<=?')
+        for start, end, ctx, stream, key, label, size in db.execute(query, (first, last)):
+            streams.add((ctx, stream))
+            if table == 'KERNEL':
+                if label in ('ifn_spark_bf16_gemv', 'ifn_mx4_vector_rows'):
+                    label += f'/{size}'
+            elif table == 'MEMCPY':
+                label = {2: 'd2h', 8: 'd2d'}[label] + f'/{size}'
+            rows.append((start, end, label, *api[key]))
+    if len(streams) != 1:
+        raise ValueError('expected one GPU stream')
+    return sorted(rows)
+
+
+def analyze(db, samples):
+    timing = report(samples, False)
+    if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
+        raise ValueError('unexpected field output')
+    marks = [r[0] for r in db.execute(
+        'SELECT end FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE copyKind=2 AND bytes=1048576 '
+        'ORDER BY end')]
+    if len(marks) != 7 * 31:
+        raise ValueError('expected one cold and six warm requests')
+    rows = iter(activities(db, marks[31], marks[-1]))
+    current = next(rows, None)
+    total, api = Counter(), Counter()
+    spans = []
+    counts = None
+    for i in range(31, len(marks)-1):
+        # Exclude reset and prefill through the next request's first logit row.
+        begin, end = marks[i:i+2]
+        window = []
+        while current and current[0] < end:
+            window.append(current)
+            current = next(rows, None)
+        if (i+1) % 31 == 0:
+            continue
+        elapsed, calls, host = step(begin, end, window)
+        if (calls['ifn_mx4_vector_rows/192'] != 28 or calls['ifn_mx4_vector_rows/256'] != 28
+                or calls['d2h/1048576'] != 1 or calls['d2h/4'] != 1
+                or (counts is not None and counts != calls)):
+            raise ValueError('unexpected decode schedule')
+        counts = calls
+        total.update(elapsed)
+        api.update(host)
+        spans.append(end-begin)
+    scale = len(spans)*1e6
+    return dict(steps=len(spans), profiled_tps=timing['median']['decode_tps'],
+                mean_ms=sum(spans)/scale, median_ms=median(spans)/1e6,
+                overlapping_launch_ms=api['launch_api']/scale,
+                activities={k: [counts[k], v/scale] for k, v in total.most_common()})
+
+
+def check():
+    rows = [(4, 6, 'ifn_op', 1, 3), (9, 12, 'd2h', 5, 15), (14, 16, 'fill', 8, 10)]
+    elapsed, _, host = step(0, 16, rows)
+    if elapsed != dict(before_api=1, during_api=5, after_api=3, ifn_op=2, d2h=3, fill=2) or host['launch_api'] != 2:
+        raise AssertionError('gap split')
+    for bad in (rows[:-1], list(reversed(rows)), [rows[0], (5, 16, 'overlap', 2, 4)],
+                [(1, 16, 'late', 2, 4)]):
+        try:
+            step(0, 16, bad)
+        except ValueError:
+            continue
+        raise AssertionError('invalid timeline accepted')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('directory', nargs='?', type=Path)
+    args = parser.parse_args()
+    if args.check:
+        check()
+    elif args.directory:
+        uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
+        with sqlite3.connect(uri, uri=True) as db:
+            print(json.dumps(analyze(db, load(args.directory, 'ordinary')), indent=2))
+    else:
+        parser.error('expected --check or a trace directory')
