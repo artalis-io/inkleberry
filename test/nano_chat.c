@@ -510,6 +510,10 @@ static ifn_status ifn_prepare_chat(const ifn_infer_api_v1 *api, ifn_infer_sessio
         /* Reproduce each private lane's decision after four-tap eviction. */
 #ifdef IFN_GDP_CARRY_CONTROL
     const int32_t fifth = 1096;
+#elif defined(IFN_NANO_VECTOR_TRIAL)
+    /* Reproduce the joint vector trace before checking the typed answer.
+     * This profile still disagrees with ordered and mixed references. */
+    const int32_t fifth = 1682;
 #else
     const int32_t fifth = 3980;
 #endif
