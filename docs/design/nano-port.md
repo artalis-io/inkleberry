@@ -2062,3 +2062,45 @@ Keep the same device budget, transfer counters, ordered binary traces,
 digest and two-sided timing gates. The `--grouped` comparison expects
 the parallel router on both sides. Test swapped output ranges, partial
 grids, bad scale spans and invalid group counts before model runs.
+
+### BF16 reduction results on core-1
+
+At cc69538 on SM120a, the vector kernel passed the independent FMA
+replay and the FP64 bound. For 257 rows each of LM head, GDP query
+and router, maximum absolute errors vs FP64 were 9.58e-8, 2.09e-7
+and 2.42e-7. The respective differences from sequential FP32 reached
+6.26e-7, 1.55e-6 and 1.85e-6. Both output rounding modes passed.
+
+**Failed ordered equivalence.** Compare against ada1e6e with
+`test/nano_profile_delta.py LEFT RIGHT --summary` at b3627df, adding
+`--literal` or `--turns` for the corresponding trace. The KL direction
+is ordered to vector. Counts refer to routed blocks with any changed
+membership or ordered ID list, and sparse blocks with a changed index
+list. Cancellation, retry, reset and split execution passed within the
+trial. Do not promote it to the ordered profile.
+
+| Trace | Membership / ordered changes | Sparse changes | Greedy agreement | Peak KL | Minimum top-10 overlap |
+| --- | --- | --- | --- | --- | --- |
+| Five | 61 / 97 of 140 | 4 | 4/5 | 0.205024 | 6 |
+| Literal | 31 / 78 of 140 | 3 | 5/5 | 0.005529 | 9 |
+| Turns | 161 / 417 of 728 | 109 | 25/26 | 0.076321 | 8 |
+
+For five, position 4 changed from 3980 to 3704 (margins 0.011566
+and 0.045349, KL 0.057401, eight common top-ten entries). The first
+expert swap was 194 to 130 at position 0, sublayer 50. For turns the
+only greedy change was at zero-based position 5.
+
+Use `python3 -B test/nano_bf16_reduction.py ROOT LEFT RIGHT` at
+e59ceda for five or literal, appending `--turns` for the conversation.
+This replays the first changed GDP output from identical captured
+inputs and the pinned weight row. It checks all products fit exactly
+in FP32 and sums them independently with decimal inexact traps.
+Five and turns share the first token. Both diverged at position 0,
+sublayer 4, output row 2306. The sequential sum −2.492185116 and the
+tree sum −2.492187738 straddle −2.4921875. The exact dot starts
+−2.492187791 and rounds to −2.5, agreeing with the tree. Literal
+diverged at position 0, sublayer 0, row 1724. The exact dot starts
+0.0015220389368, below the 0.001522064209 midpoint, again agreeing
+with the tree. This isolates addition order at those rows. Neither
+local result establishes full-model accuracy or official parity.
+All 33 CPU trace controls passed on Linux and macOS.
