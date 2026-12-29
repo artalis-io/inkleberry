@@ -141,6 +141,21 @@ static bool ifn_cancel_before_commit(void *ctx) {
     return *(const unsigned *)ctx == 40;
 }
 
+#ifdef IFN_MX4_INDEXED_CONTROL
+/* Simulate an indexed projection rejecting the first routed block.
+ * Later successful routes must not clear the token's failure word. */
+static ifn_status ifn_mark_bad_route(void *ctx, const ifn_nano_device_lane *lane,
+                                     const ifn_nano_block *block, size_t mixer) {
+    (void)mixer;
+    unsigned *routes = ctx;
+    if (block->ffn != 'E' || (*routes)++)
+        return IFN_OK;
+    const ifn_nano_device_history *h = &lane->history;
+    return h->fill(&lane->work->invalid, 1, sizeof lane->work->invalid, h->stream) ? IFN_GPU_ERROR
+                                                                                   : IFN_OK;
+}
+#endif
+
 #ifdef IFN_GDP_CARRY_CONTROL
 #include <math.h>
 
@@ -192,6 +207,20 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
         ifn_nano_device_step(l, 1, NULL, 0, ifn_cancel, &calls, NULL, NULL) != IFN_CANCELLED ||
         l->history.position || l->history.staged_rows)
         return 1;
+#ifdef IFN_MX4_INDEXED_CONTROL
+    unsigned routes = 0;
+    for (size_t i = 0; i < 262144; ++i)
+        logits[i] = -1;
+    if (ifn_nano_device_step(l, tokens[0], logits, 262144, NULL, NULL, ifn_mark_bad_route,
+                             &routes) != IFN_FORMAT ||
+        routes != IFN_NANO_ROUTE_SLOTS || l->history.position || l->history.staged_rows ||
+        !l->history.ready)
+        return 1;
+    for (size_t i = 0; i < 262144; ++i)
+        if (logits[i] != -1)
+            return 1;
+    puts("invalid route rejected before logits and history publication");
+#endif
 #ifdef IFN_GDP_CARRY_CONTROL
     double bad = INFINITY;
     if (ifn_nano_device_step(l, 1, NULL, 0, NULL, NULL, ifn_corrupt_carry, &bad) != IFN_FORMAT ||

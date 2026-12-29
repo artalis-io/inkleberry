@@ -206,6 +206,15 @@ def warp_rms(before, candidate, after):
                     'nano-device-ordered-rms-v1', 0)
 
 
+def indexed(before, candidate, after):
+    """Eliminate only the per-route readbacks in the resident vector image."""
+    profile = 'nano-device-vector-trial-v1'
+    # ifn_route_work has two 512-float arrays, ten weights, ten IDs
+    # and one invalid word. Both arithmetic schedules must stay fixed.
+    return retained(before, candidate, after, profile, profile, 0,
+                    d2h_bytes=28*(512*2+10*2+1)*4, copies=28, syncs=28)
+
+
 def timing_gate(before, candidate, after):
     comparisons = []
     if before['warm_samples'] == after['warm_samples']:
@@ -409,6 +418,25 @@ def check():
         if not compare(batch, faster, dict(batch, warm_samples=post['warm_samples']))['timing_passed']:
             raise AssertionError(f'valid {name} comparison rejected')
         batch = faster
+    control = dict(complete, profile='nano-device-vector-trial-v1', traffic={})
+    indexed_run = dict(control, traffic={}, median=dict(complete['median'], decode_tps=3000))
+    for phase, steps in (('through_first', 35), ('decode', 30)):
+        control['traffic'][phase] = dict(h2d_bytes=0, d2h_bytes=1_165_724*steps,
+                                         d2d_bytes=1_593_344*steps, copies=174*steps, syncs=47*steps)
+        indexed_run['traffic'][phase] = dict(h2d_bytes=0, d2h_bytes=1_048_684*steps,
+                                             d2d_bytes=1_593_344*steps, copies=146*steps, syncs=19*steps)
+    last = dict(control, warm_samples=post['warm_samples'])
+    if not indexed(control, indexed_run, last)['timing_passed']:
+        raise AssertionError('valid device routing comparison rejected')
+    for phase in ('through_first', 'decode'):
+        for field in control['traffic'][phase]:
+            bad = {k: v.copy() for k, v in indexed_run['traffic'].items()}
+            bad[phase][field] += 1
+            try:
+                indexed(control, dict(indexed_run, traffic=bad), last)
+            except ValueError:
+                continue
+            raise AssertionError(f'wrong {phase} {field} accepted')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -424,7 +452,8 @@ if __name__ == '__main__':
     trials = parser.add_mutually_exclusive_group()
     comparisons = dict(full=full, routed=routed, feed=feed, bank=bank, warp=warp,
                        resident=residency, mx8=mx8, bf16=bf16, parallel=parallel,
-                       grouped=grouped, index=bitonic_index, head=parallel_heads, rms=warp_rms)
+                       grouped=grouped, index=bitonic_index, head=parallel_heads, rms=warp_rms,
+                       indexed=indexed)
     for option in comparisons:
         trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)
