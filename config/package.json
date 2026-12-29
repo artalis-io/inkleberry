@@ -303,6 +303,7 @@
     "src/cuda/ordered_gdp.hpp",
     "test/nano_carry_factors.cu",
     "test/nano_bf16_band.cu",
+    "test/nano_expert_graph.cu",
     "cuda/bf16_band.cuh",
     "cuda/bf16_band_pack.cuh",
     "src/cuda/checked_bf16_band.cu",
