@@ -29,6 +29,20 @@ template <class ifn_group>
 static int ifn_launch_mx4_rows(ifn_group group, unsigned count, size_t cols, size_t rows,
                                 void *stream) {
     auto s = static_cast<cudaStream_t>(stream);
+#ifdef IFN_MX4_PAIR_CONTROL
+#ifndef IFN_MX4_UNROLL_CONTROL
+#error "Pairing requires unrolled matrix products"
+#endif
+    if (rows % 2 == 0) {
+        if (cols <= 1024)
+            ifn_cuda::ifn_mx4_vector_rows<8, 2><<<dim3((unsigned)((rows + 31) / 32), count), 128, 0, s>>>(
+                group, rows, cols);
+        else
+            ifn_cuda::ifn_mx4_vector_rows<32, 2><<<dim3((unsigned)((rows + 7) / 8), count), 128, 0, s>>>(
+                group, rows, cols);
+        return cudaGetLastError();
+    }
+#endif
     if (cols <= 1024)
         ifn_cuda::ifn_mx4_vector_rows<8><<<dim3((unsigned)((rows + 15) / 16), count), 128, 0, s>>>(
             group, rows, cols);

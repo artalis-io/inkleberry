@@ -194,64 +194,89 @@ struct ifn_mx4_indexed {
     }
 };
 #ifdef IFN_MX4_UNROLL_CONTROL
-// One vector, eight float4 loads. Keep the 32 ordered FMAs and apply
-// the scale once. Use the attributed spark.cu helper for exceptional
-// scales, including its validation of decoded weight overflow.
-static __device__ void ifn_mx4_dot_unrolled(uint4 data, uint8_t scale, const float4 *x,
-                                            float (&acc)[1]) {
-    if (scale >= 253) {
-        ifn_spark_mxfp4_dot32_ws_f32<1>(data, scale, x, 8, acc);
+// One vector, eight float4 loads. Keep separate 32-FMA chains and
+// apply each scale once. Fall back to the attributed spark.cu helper
+// for exceptional scales, including decoded weight overflow checks.
+template <unsigned ifn_count>
+static __device__ void ifn_mx4_dot_unrolled(const uint4 *weights, const uint8_t *scales,
+                                            size_t stride, const float4 *x,
+                                            float (&acc)[ifn_count]) {
+    uint4 data[ifn_count];
+    uint8_t scale[ifn_count];
+    bool special = false;
+#pragma unroll
+    for (unsigned r = 0; r < ifn_count; ++r) {
+        data[r] = ifn_spark_ld_nc_u4(weights + r * stride);
+        scale[r] = scales[r * stride];
+        special |= scale[r] >= 253;
+    }
+    if (special) {
+#pragma unroll
+        for (unsigned r = 0; r < ifn_count; ++r) {
+            float one[] = {acc[r]};
+            ifn_spark_mxfp4_dot32_ws_f32<1>(data[r], scale[r], x, 8, one);
+            acc[r] = one[0];
+        }
         return;
     }
-    const unsigned words[] = {data.x, data.y, data.z, data.w};
-    float sum = 0;
+    float sum[ifn_count] = {};
 #pragma unroll
     for (unsigned j = 0; j < 8; ++j) {
-        unsigned half = words[j / 2] >> (16 * (j % 2));
-        float2 a = ifn_spark_unpack_e2m1x2((uint8_t)half);
-        float2 b = ifn_spark_unpack_e2m1x2((uint8_t)(half >> 8));
         float4 v = ifn_spark_ld_nc_f4(x + j);
-        sum = __fmaf_rn(a.x, v.x, sum);
-        sum = __fmaf_rn(a.y, v.y, sum);
-        sum = __fmaf_rn(b.x, v.z, sum);
-        sum = __fmaf_rn(b.y, v.w, sum);
+#pragma unroll
+        for (unsigned r = 0; r < ifn_count; ++r) {
+            const unsigned words[] = {data[r].x, data[r].y, data[r].z, data[r].w};
+            unsigned half = words[j / 2] >> (16 * (j % 2));
+            float2 a = ifn_spark_unpack_e2m1x2((uint8_t)half);
+            float2 b = ifn_spark_unpack_e2m1x2((uint8_t)(half >> 8));
+            sum[r] = __fmaf_rn(a.x, v.x, sum[r]);
+            sum[r] = __fmaf_rn(a.y, v.y, sum[r]);
+            sum[r] = __fmaf_rn(b.x, v.z, sum[r]);
+            sum[r] = __fmaf_rn(b.y, v.w, sum[r]);
+        }
     }
-    acc[0] = __fmaf_rn(sum, ifn_spark_ue8m0_to_f32(scale), acc[0]);
+#pragma unroll
+    for (unsigned r = 0; r < ifn_count; ++r)
+        acc[r] = __fmaf_rn(sum[r], ifn_spark_ue8m0_to_f32(scale[r]), acc[r]);
 }
 #endif
 /* Batched adaptation of André Ginja's spark.cu MXFP4 GEMV. See the
  * pinned helper in spark_mxfp4.cuh for the MIT notice and provenance.
- * Each subgroup consumes one independent row. No cross-expert reduction. */
-template <unsigned ifn_width, class ifn_group>
+ * Each subgroup consumes independent rows. No cross-expert reduction. */
+template <unsigned ifn_width, unsigned ifn_count = 1, class ifn_group>
 static __global__ void ifn_mx4_vector_rows(ifn_group group, size_t rows, size_t cols) {
     const auto item = group.resolve(blockIdx.y);
-    const size_t row = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / ifn_width;
+    const size_t row = (((size_t)blockIdx.x * blockDim.x + threadIdx.x) / ifn_width) * ifn_count;
     const unsigned lane = threadIdx.x % ifn_width;
     const unsigned active = __ballot_sync(0xffffffffu, row < rows);
     if (row >= rows)
         return;
     if (ifn_group::ifn_indexed && !item.weights) {
         if (!lane)
-            item.output[row] = 0;
+            for (unsigned r = 0; r < ifn_count; ++r)
+                item.output[row + r] = 0;
         return;
     }
     const size_t blocks = cols / 32;
     const auto w = reinterpret_cast<const uint4 *>(item.weights) + row * blocks;
     const auto x = reinterpret_cast<const float4 *>(item.input);
-    float acc[1] = {};
+    float acc[ifn_count] = {};
     for (size_t j = lane; j < blocks; j += ifn_width)
 #ifdef IFN_MX4_UNROLL_CONTROL
-        ifn_mx4_dot_unrolled(ifn_spark_ld_nc_u4(w + j), item.scales[row * blocks + j],
-                             x + 8 * j, acc);
+        ifn_mx4_dot_unrolled<ifn_count>(w + j, item.scales + row * blocks + j, blocks,
+                                         x + 8 * j, acc);
 #else
         ifn_spark_mxfp4_dot32_ws_f32<1>(ifn_spark_ld_nc_u4(w + j), item.scales[row * blocks + j],
                                         x + 8 * j, (int)(cols / 4), acc);
 #endif
 #pragma unroll
-    for (unsigned step = ifn_width / 2; step; step /= 2)
-        acc[0] += __shfl_xor_sync(active, acc[0], step, ifn_width);
-    if (!lane)
-        item.output[row] = acc[0];
+    for (unsigned r = 0; r < ifn_count; ++r) {
+#pragma unroll
+        for (unsigned step = ifn_width / 2; step; step /= 2)
+            acc[r] += __shfl_xor_sync(active, acc[r], step, ifn_width);
+        if (!lane)
+            item.output[row + r] = acc[r];
+    }
 }
 #else
 static __global__ void ifn_mx4_group_rows(ifn_mx4_group group, size_t rows, size_t cols) {

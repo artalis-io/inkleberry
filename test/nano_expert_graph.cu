@@ -73,6 +73,11 @@ static int ifn_inspect(cudaGraph_t graph) {
     if (cudaGraphGetNodes(graph, nullptr, &count) || count != 84 ||
         cudaGraphGetNodes(graph, nodes, &count))
         return 1;
+#ifdef IFN_MX4_PAIR_CONTROL
+    constexpr unsigned first_grid = 128, second_grid = 96;
+#else
+    constexpr unsigned first_grid = 256, second_grid = 192;
+#endif
     unsigned w1 = 0, w2 = 0;
     for (auto node : nodes) {
         cudaKernelNodeParams p{};
@@ -80,9 +85,9 @@ static int ifn_inspect(cudaGraph_t graph) {
             return 1;
         if (p.gridDim.y != 10)
             continue;
-        if (p.gridDim.x != 256 && p.gridDim.x != 192)
+        if (p.gridDim.x != first_grid && p.gridDim.x != second_grid)
             return 1;
-        if ((p.gridDim.x == 256 ? w1++ : w2++) != 0)
+        if ((p.gridDim.x == first_grid ? w1++ : w2++) != 0)
             continue;
         cudaFuncAttributes f{};
         int active = 0;
