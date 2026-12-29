@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from nano_mx8_reduction import projection as mx8_projection, reductions as mx8_reductions
+from nano_mx_reduction import experts as mx4_experts
+from nano_mx_reduction import projection as mx8_projection, reductions as mx8_reductions
 from nano_bf16_reduction import evaluate, isolate, replay_head, replay_projection
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
@@ -467,6 +468,33 @@ class CaptureControls(unittest.TestCase):
         x[1] = 0.1
         with self.assertRaises(ValueError):
             evaluate(w, x)
+
+    def test_fixed_experts(self):
+        # A scale of 2 and a low nibble of 1 decode to exactly one.
+        # Distinguish both the expert ID and the selected slot weight.
+        data = {}
+        for expert in (3, 5):
+            for name in ('w1', 'w2'):
+                base = f'layers.9.experts.{expert}.{name}.'
+                w = np.zeros((32, 16), dtype=np.uint8)
+                w[0, 0] = 2 if name == 'w2' and expert == 3 else 1
+                data[base+'weight'] = w
+                data[base+'weight_scale'] = np.full((32, 1), 128, dtype=np.uint8)
+        x = np.eye(32)[0]
+        block = dict(ids=[5, 3], latent=x, weights=np.array([1., 2.]),
+                     individual=np.stack([x, 2*x]), sum=5*x)
+        def run():
+            return mx4_experts(data.__getitem__, 9, block, True, lambda a, routed: a)
+        self.assertEqual(run()['aggregated'], 0)
+        block['weights'] = block['weights'][::-1]
+        with self.assertRaises(AssertionError):
+            run()
+        block['ids'].reverse()
+        with self.assertRaises(AssertionError):
+            run()
+        data['layers.9.experts.3.w1.weight_scale'][0, 0] = 255
+        with self.assertRaises(ValueError):
+            run()
 
     def test_mx8_projection(self):
         # Lane 0 and 16 merge before lane 1 cancels the leading term.
