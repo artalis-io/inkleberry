@@ -3475,3 +3475,64 @@ Counting 280 pairs of 768 × 4096 matrices at 17 bytes per 32 weights
 gives 935,854,080 logical bytes per step, about 613 GB/s. Actual DRAM
 traffic and achieved occupancy require hardware counters. The vector
 fifth-token discrepancy remains a release blocker.
+
+### Packed typed retrieval at 28283ee
+
+Build the -band-head-chat target with the same arithmetic and storage.
+Run test/nano_quality.py --recall-prompts with the host client and
+Mistral Common, then --recall-run with this device client under the
+reservation as above. All 12,160 prompt IDs matched. The vector build
+reproduced literal 13125 and fifth 1682 before each request. The
+ordered fifth check remains 3980. The independent disagreement is
+unresolved. The typed answers were exactly otter at 4096 input tokens
+(17 generated) and walnut at 8064 (18 generated), both through EOS.
+The respective device allocations were 55,778,920,452 and
+55,860,185,092 bytes. These are two retrieval examples within the
+8192-token budget. No throughput, concurrency or wider context claim.
+
+### Graph capture and indexed expert controls
+
+At d0c265f build .build/nano-expert-graph and run with the ordinary
+RTX guard. This private probe captures 28 groups of indexed W1, capped
+square and indexed W2 on one stream. All 84 nodes use the actual checked
+operators. Rotate the 280 distinct IDs in a synthetic 512-entry bank,
+inject an out-of-range ID and an invalid route, then restore valid
+selection. Compare every output and the status word against eager
+submission, with different initial contents. The timed loop repeats
+the last valid selection. It excludes setup, route selection and
+aggregation. No graph changes to the runtime or model.
+
+Each arm warms up for 32 sequences then times seven batches of 32.
+Times below are medians per sequence in µs. Submission includes any
+queue backpressure and overlaps execution. Completion includes the
+batch fence. Never add those columns.
+
+| Run | Eager submit | Graph submit | Eager complete | Graph complete | Eager complete after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 926.194 | 1.500 | 1500.290 | 1498.935 | 1519.258 |
+| Repeat | 927.618 | 1.508 | 1502.710 | 1496.084 | 1509.466 |
+
+Both comparisons passed the route and error checks. The first
+completion difference against the leading control was below the graph
+sample SD of 4.610 µs. The second difference was 6.626 µs. Keep this
+as a submission diagnostic. It does not establish a meaningful decoder
+speedup or cover changing attention history or cancellation in graphs.
+
+At 597c483 compare nano-expert-graph / nano-expert-unrolled /
+nano-expert-graph using the same probe and require all five output
+digests to match. The unrolled trial uses the existing MIT-attributed
+spark.cu unpack and scale helpers, retains the exceptional scale path
+and preserves the 32 sequential FMAs and final scale FMA. Both W1
+and W2 used 40 registers per thread versus 36. Neither uses shared
+memory. The CUDA occupancy API returned a limit of 12 active blocks
+of 128 threads per SM in both cases. This is a resource limit, not
+a hardware counter measurement.
+
+| Run | Eager before / trial / after µs | Captured before / trial / after µs |
+| --- | --- | --- |
+| First | 1503.892 / 1472.554 / 1503.541 | 1498.621 / 1464.856 / 1498.252 |
+| Repeat | 1503.891 / 1471.708 / 1502.496 | 1498.592 / 1464.901 / 1498.076 |
+
+All five digests matched in both runs. These are synthetic matrix
+timings. Use a separate full decoder control before drawing conclusions
+about token latency.
