@@ -19,7 +19,9 @@
 #error "Feed residency requires the ordered GDP bank control"
 #endif
 #ifdef IFN_NANO_ALL_WEIGHTS
-#ifdef IFN_MX4_VECTOR_BATCH
+#ifdef IFN_MX8_VECTOR_CONTROL
+#define IFN_NANO_DEVICE_PROFILE "nano-device-mx8-vector-v1"
+#elif defined(IFN_MX4_VECTOR_BATCH)
 #ifndef IFN_MX4_GROUP_CONTROL
 #error "Vector batch requires grouped resident projections"
 #endif

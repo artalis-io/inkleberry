@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #ifndef IFN_NANO_FORWARD_H
 #define IFN_NANO_FORWARD_H
+#if defined(IFN_MX8_VECTOR_CONTROL) && !defined(__cplusplus)
+#include <stdalign.h>
+#endif
 #include "attention_step.h"
 #include "gdp_step.h"
 #include "residual_step.h"
@@ -21,7 +24,11 @@ typedef struct {
     ifn_gdp_result recurrent;
     ifn_nano_attention_scratch attention;
     ifn_nano_residual_scratch residual;
+#ifdef IFN_MX8_VECTOR_CONTROL
+    alignas(16) ifn_nano_scaled_scratch scaled;
+#else
     ifn_nano_scaled_scratch scaled;
+#endif
     ifn_nano_route_scratch experts;
     ifn_nano_dense_scratch dense;
     ifn_nano_device_rows rows, mixed;
@@ -79,6 +86,14 @@ typedef struct {
     ifn_nano_attention_source sparse[8];
     ifn_nano_residual_scratch attention[72], feed[72], shortcut[72], readout;
 } ifn_nano_constants;
+
+#ifdef IFN_MX8_VECTOR_CONTROL
+_Static_assert(offsetof(ifn_nano_device_work, scaled.input) % 16 == 0 &&
+                   sizeof(ifn_nano_device_work) % 16 == 0 &&
+                   offsetof(ifn_nano_constants, sparse) % 16 == 0 &&
+                   sizeof(ifn_nano_attention_source) % 16 == 0,
+               "unaligned MXFP8 vectors or bank");
+#endif
 
 ifn_status ifn_nano_prepare_constants(ifn_nano_device_history *, const ifn_nano_text *,
                                       ifn_nano_device_work *, unsigned *);
