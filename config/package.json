@@ -290,6 +290,7 @@
     "test/nano_cuda.cu",
     "cuda/ordered_mx.cuh",
     "cuda/spark_bf16.cuh",
+    "cuda/spark_mxfp8.cuh",
     "cuda/spark_mxfp4.cuh",
     "cuda/spark_route.cuh",
     "cuda/spark_select.cuh",

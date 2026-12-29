@@ -27,6 +27,11 @@ extern "C" int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, co
         cols > SIZE_MAX / sizeof(float) / rows || rows * cols != count || count / 32 != groups ||
         input == output || reinterpret_cast<uintptr_t>(output) % alignof(float))
         return cudaErrorInvalidValue;
+#ifdef IFN_MX8_VECTOR_CONTROL
+    if (reinterpret_cast<uintptr_t>(packed) % alignof(uint4) ||
+        reinterpret_cast<uintptr_t>(input) % alignof(float4))
+        return cudaErrorInvalidValue;
+#endif
     auto status =
         ifn_cuda::ifn_ordered_dynamic_fp8(input, cols, 32, 0, activation_scales, cols / 32, stream);
     if (status != cudaSuccess)

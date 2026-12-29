@@ -61,5 +61,17 @@
     "adapted": {
       "cuda/spark_mxfp4.cuh": "c654cb34abdf17a5a8ad2173c579c2c0977c7d343e7045b898119b49d7373dbb"
     }
+  },
+  "spark_mxfp8": {
+    "repository": "https://github.com/andginja/spark.cu",
+    "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
+    "license": "MIT",
+    "upstream": {
+      "src/kernels_fp8.cuh": "b18d21208f81969d996b72dde6736a19d8adba2729b826b15b7383924e0798a7",
+      "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
+    },
+    "adapted": {
+      "cuda/spark_mxfp8.cuh": "da84735ee3338dbdef7a1d192adc9b57696ef4bc1c494021afa4ee4eede80164"
+    }
   }
 }

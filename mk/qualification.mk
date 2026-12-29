@@ -1266,6 +1266,10 @@ $(BUILD_DIR)/nano-subgroup-cuda.o: test/nano_cuda.cu cuda/spark_mxfp4.cuh src/en
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_SUBGROUP_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-subgroup-cuda: $(BUILD_DIR)/nano-subgroup-cuda.o $(BUILD_DIR)/checked-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/checked-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-vector8-cuda.o: test/nano_cuda.cu cuda/spark_mxfp8.cuh src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_WARP_CONTROL -DIFN_MX8_WARP_CONTROL -DIFN_BF16_WARP_CONTROL -DIFN_MX8_VECTOR_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-vector8-cuda: $(BUILD_DIR)/nano-vector8-cuda.o $(BUILD_DIR)/vector-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/vector-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-octet-cuda.o: test/nano_cuda.cu cuda/spark_bf16.cuh src/cpu/nemochonk/round.h src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_WARP_CONTROL -DIFN_MX8_WARP_CONTROL -DIFN_BF16_WARP_CONTROL -DIFN_BF16_OCTET_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-octet-cuda: $(BUILD_DIR)/nano-octet-cuda.o $(BUILD_DIR)/warp-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
@@ -1425,8 +1429,9 @@ $(BUILD_DIR)/nano-launch$(EXE): test/nano_launch.c src/engine/nemochonk/sparse_s
 $(BUILD_DIR)/warp-residual.o $(BUILD_DIR)/paired-residual.o $(BUILD_DIR)/packed-residual.o $(BUILD_DIR)/tree-residual.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/checked-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter warp-residual.o,$(@F)),-DIFN_RMS_WARP_CONTROL) $(if $(filter wide-residual.o,$(@F)),-DIFN_RESIDUAL_WIDE_CONTROL) $(if $(filter tree-residual.o paired-residual.o,$(@F)),-DIFN_RMS_PAIRWISE_CONTROL) $(if $(filter packed-residual.o paired-residual.o,$(@F)),-DIFN_RESIDUAL_PACKED_CONTROL) -Iinclude -c $< -o $@
 
-$(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/wide-scaled.o $(BUILD_DIR)/checked-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp $(BUILD_DIR)/config cuda/ordered_math.cuh
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-scaled.o,$(@F)),-DIFN_SCALED_WIDE_CONTROL) $(if $(filter warp-scaled.o,$(@F)),-DIFN_MX8_WARP_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/vector-scaled.o: cuda/spark_mxfp8.cuh
+$(BUILD_DIR)/vector-scaled.o $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/wide-scaled.o $(BUILD_DIR)/checked-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-scaled.o,$(@F)),-DIFN_SCALED_WIDE_CONTROL) $(if $(filter warp-scaled.o,$(@F)),-DIFN_MX8_WARP_CONTROL) $(if $(filter vector-scaled.o,$(@F)),-DIFN_MX8_VECTOR_CONTROL) -Iinclude -c $< -o $@
 
 NANO_DEVICE_ATTENTION = src/engine/nemochonk/history.c src/engine/nemochonk/attention_step.c src/engine/nemochonk/sparse_step.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c
 NANO_ATTENTION_OBJECTS = $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(BUILD_DIR)/checked-scaled.o $(BUILD_DIR)/checked-sparse.o

@@ -6,6 +6,9 @@
 #ifdef IFN_MX4_SUBGROUP_CONTROL
 #include "../../cuda/spark_mxfp4.cuh"
 #endif
+#ifdef IFN_MX8_VECTOR_CONTROL
+#include "../../cuda/spark_mxfp8.cuh"
+#endif
 #include <limits.h>
 #include <float.h>
 
@@ -68,7 +71,14 @@ static inline cudaError_t ifn_ordered_mx_linear(ifn_mx_kind kind, const uint8_t 
         ifn_ordered_mx<true><<<blocks, threads, 0, s>>>(weights, scales, input, out, rows, cols);
 #endif
     } else if (kind == ifn_mx_kind::ifn_e4m3fn && bytes == rows * cols) {
-#ifdef IFN_MX8_WARP_CONTROL
+#ifdef IFN_MX8_VECTOR_CONTROL
+        if (reinterpret_cast<uintptr_t>(weights) % alignof(uint4) ||
+            reinterpret_cast<uintptr_t>(input) % alignof(float4))
+            return cudaErrorInvalidValue;
+        ifn_spark_mxfp8_gemv<<<(unsigned)((rows + 3) / 4), threads, 0, s>>>(
+            reinterpret_cast<const uint4 *>(weights), scales, reinterpret_cast<const float4 *>(input),
+            out, rows, cols / 32);
+#elif defined(IFN_MX8_WARP_CONTROL)
         ifn_ordered_mx_warp<false><<<grid, threads, 0, s>>>(weights, scales, input, out, rows, cols);
 #else
         ifn_ordered_mx<false><<<blocks, threads, 0, s>>>(weights, scales, input, out, rows, cols);
