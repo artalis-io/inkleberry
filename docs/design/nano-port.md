@@ -2104,3 +2104,26 @@ diverged at position 0, sublayer 0, row 1724. The exact dot starts
 with the tree. This isolates addition order at those rows. Neither
 local result establishes full-model accuracy or official parity.
 All 33 CPU trace controls passed on Linux and macOS.
+
+### Sparse operator sweep
+
+The 65-step parallel router trace attributed 22 ms to selection and
+207 ms to sparse softmax. Short prompts understate selection cost.
+The serial selector repeatedly scans every visible row for each of up
+to 2,048 picks (16,775,168 comparisons at 8,192). Compare it with the
+MIT bitonic network adapted from spark.cu kernels_dsa.cuh:833–863.
+Sort all positions against original FP32 scores, earliest first on
+ties, padding last. Storing only IDs bounds shared memory at 32 KiB.
+The largest grid needs 91 compare-exchange stages, each with 4,096
+pairs. No shortlist, pruning or change in value summation order.
+
+Run the separate guarded `nano-sparse-grid` and `nano-bitonic-grid`
+controls in serial / candidate / serial order. Each warms once then
+measures five synchronized attention calls per visible length. Include
+ties, negative scores, powers of two, partial grids and the admission
+limit. Require exact ordered IDs against CPU, existing 5e-5 absolute
+attention bound and identical output hashes across builds. Report
+short-length overhead separately. Require lower medians than both
+controls at 2,047, 2,048, 2,049, 4,097 and 8,192 for a long-context
+win. Confirm with the checkpoint basis via `test/nano_sparse_device.py`
+and `nano-bitonic-cuda`. Operator times cannot establish decoder speed.

@@ -3,6 +3,9 @@
 #ifndef IFN_CHECKED_ORDERED_SPARSE_HPP
 #define IFN_CHECKED_ORDERED_SPARSE_HPP
 #include "../../cuda/ordered_sparse.cuh"
+#ifdef IFN_INDEX_BITONIC_CONTROL
+#include "../../cuda/spark_select.cuh"
+#endif
 
 namespace ifn_cuda {
 /* Dequantized causal rows including current. Inputs, scratch and output
@@ -23,7 +26,14 @@ static inline cudaError_t ifn_ordered_sparse(unsigned visible, const float *inde
     status = cudaGetLastError();
     if (status != cudaSuccess)
         return status;
+#ifdef IFN_INDEX_BITONIC_CONTROL
+    unsigned span = 1;
+    while (span < visible)
+        span *= 2;
+    ifn_bitonic_indices<<<1, 256, span * sizeof(unsigned), s>>>(visible, count, span, work);
+#else
     ifn_index_select<<<1, 1, 0, s>>>(visible, count, work);
+#endif
     status = cudaGetLastError();
     if (status != cudaSuccess)
         return status;

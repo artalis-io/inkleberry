@@ -1352,14 +1352,23 @@ $(BUILD_DIR)/nano-gdp-cuda: $(BUILD_DIR)/nano-gdp-cuda.o $(BUILD_DIR)/checked-or
 nano-gdp-cuda-check: $(BUILD_DIR)/nano-gdp-cuda
 	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
 
-$(BUILD_DIR)/bf16-p.o $(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-sparse.o: src/cuda/checked_sparse.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-sparse.o,$(@F)),-DIFN_SPARSE_WIDE_CONTROL) $(if $(filter bf16-p.o,$(@F)),-DIFN_SPARSE_BF16_P_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/bitonic-sparse.o: cuda/spark_select.cuh
+$(BUILD_DIR)/bitonic-sparse.o $(BUILD_DIR)/bf16-p.o $(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-sparse.o: src/cuda/checked_sparse.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter bitonic-sparse.o,$(@F)),-DIFN_INDEX_BITONIC_CONTROL) $(if $(filter wide-sparse.o,$(@F)),-DIFN_SPARSE_WIDE_CONTROL) $(if $(filter bf16-p.o,$(@F)),-DIFN_SPARSE_BF16_P_CONTROL) -Iinclude -c $< -o $@
 NANO_HISTORY = $(NANO_MODEL) src/engine/nemochonk/history.c
 NANO_DEVICE_SPARSE = $(NANO_SPARSE) $(NANO_HISTORY) src/engine/nemochonk/sparse_step.c
 $(BUILD_DIR)/nano-sparse-cuda.o: test/nano_sparse_cuda.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/engine/nemochonk/history.h src/engine/nemochonk/sparse_step.h src/cuda_abi.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-sparse-cuda: $(BUILD_DIR)/nano-sparse-cuda.o $(BUILD_DIR)/checked-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/checked-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-sparse-grid.o: test/nano_sparse_grid.cu src/platform/host_clock.h src/core/sha256.h src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/engine/nemochonk/history.h src/engine/nemochonk/sparse_step.h src/cuda_abi.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-sparse-grid: $(BUILD_DIR)/nano-sparse-grid.o $(BUILD_DIR)/checked-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/checked-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-bitonic-grid: $(BUILD_DIR)/nano-sparse-grid.o $(BUILD_DIR)/bitonic-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/bitonic-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-bitonic-cuda: $(BUILD_DIR)/nano-sparse-cuda.o $(BUILD_DIR)/bitonic-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/bitonic-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 .PHONY: nano-sparse-cuda-check
 nano-sparse-cuda-check: $(BUILD_DIR)/nano-sparse-cuda $(BUILD_DIR)/nano-real$(EXE)
 	$(PYTHON) -B test/nano_sparse_device.py $(BUILD_DIR)/nano-real$(EXE) "$(NANO_CHECKPOINT)" "$(CUDA_RUNTIME_PATH)" $<

@@ -26,6 +26,18 @@
       "cuda/spark_bf16.cuh": "bf1fa3b07d8ebffe2c6f9111e09181d77666ecc4bd66be14e6309c03a1ddf0fe"
     }
   },
+  "spark_select": {
+    "repository": "https://github.com/andginja/spark.cu",
+    "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
+    "license": "MIT",
+    "upstream": {
+      "src/kernels_dsa.cuh": "d409c0daa5d1d757a1e53da4f66f3cbd23934aa37762bb05eed6aaf24895fd2c",
+      "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
+    },
+    "adapted": {
+      "cuda/spark_select.cuh": "588afd6d65d0c7e52b2a23e6a1d68aa23659ef1fac38ba526957d0a8e4a159ab"
+    }
+  },
   "spark_route": {
     "repository": "https://github.com/andginja/spark.cu",
     "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
