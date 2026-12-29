@@ -48,10 +48,41 @@ def delta(a, b):
                 maximum=float(diff.max()), mean=float(diff.mean()))
 
 
-def route(block, gate, bias):
+def vector_gate(gate, shortcut):
+    """Replay the BF16 octet dot using complete 32-lane tiles."""
+    if (gate.ndim != 2 or not gate.size or gate.shape[1] % 256
+            or shortcut.shape != (gate.shape[1],)):
+        raise ValueError('incomplete router tiles')
+    for operand in (gate, shortcut):
+        f = operand.astype(np.float32)
+        if (not np.isfinite(operand).all() or not np.array_equal(f, operand)
+                or np.any(f.view(np.uint32) & 65535)):
+            raise ValueError('expected BF16 router operands')
+    # Separate multiply and add reproduce FMA only for exact products.
+    products = gate.astype(np.float64, copy=False)*shortcut
+    terms = products.astype(np.float32)
+    if not np.array_equal(terms, products):
+        raise ValueError('inexact router products')
+    # Visit each lane's octets in increasing tile order. Fold high halves
+    # onto low halves to recover the result published by lane zero.
+    tiles = terms.reshape(len(gate), -1, 32, 8)
+    lanes = np.zeros((len(gate), 32), dtype=np.float32)
+    for tile in tiles.transpose(1, 3, 0, 2):
+        for column in tile:
+            lanes += column
+    while lanes.shape[1] > 1:
+        lower, upper = np.split(lanes, 2, axis=1)
+        lanes = lower+upper
+    if not np.isfinite(lanes).all():
+        raise ValueError('nonfinite router projection')
+    return lanes[:, 0]
+
+
+def route(block, gate, bias, *, vector=False, cross=False):
     logits = block['gate']
     shortcut = block['shortcut'].astype(np.float64)
-    if not np.array_equal(ordered(gate, shortcut), logits):
+    projection = vector_gate if vector else ordered
+    if not np.array_equal(projection(gate, shortcut), logits):
         raise ValueError('router projection mismatch')
     scores = device_profile().logistic(logits)
     ranks = scores+bias.astype(np.float32)
@@ -66,12 +97,23 @@ def route(block, gate, bias):
     # Hold the shortcut fixed. Vary only the projection and score arithmetic.
     alt = sigmoid(gate @ shortcut)+bias
     ordered64 = np.argsort(-alt, kind='stable')[:10]
-    return dict(ids=ids.tolist(), margin=float(ranks[ids[-1]]-ranks[order[10]]),
-                runner=int(order[10]), logits=logits.tolist(), sigmoid=scores.tolist(),
-                ranks=ranks.tolist(), weights=weights.tolist(), ids64=ordered64.tolist())
+    result = dict(ids=ids.tolist(), margin=float(ranks[ids[-1]]-ranks[order[10]]),
+                  runner=int(order[10]), logits=logits.tolist(), sigmoid=scores.tolist(),
+                  ranks=ranks.tolist(), weights=weights.tolist(), ids64=ordered64.tolist())
+    if cross:
+        other = ordered if vector else vector_gate
+        replay = other(gate, shortcut).astype(np.float32)
+        crossed = device_profile().logistic(replay)+bias.astype(np.float32)
+        picks = np.argsort(-crossed, kind='stable')[:11]
+        result['cross'] = dict(ids=picks[:10].tolist(), runner=int(picks[10]),
+                               margin=float(crossed[picks[9]]-crossed[picks[10]]),
+                               max_logit_delta=float(abs(replay-logits).max()))
+    return result
 
 
-def compare(left, right, read=None, *, turns=False, literal=False):
+def compare(left, right, read=None, *, turns=False, literal=False, vector_router=False):
+    if vector_router and read is None:
+        raise ValueError('vector router replay requires checkpoint weights')
     if turns and literal:
         raise ValueError('conflicting trace fixtures')
     tokens = [1, 42, 17, 42, 2047]
@@ -97,7 +139,12 @@ def compare(left, right, read=None, *, turns=False, literal=False):
             if read is not None:
                 prefix = f'layers.{layer}.'
                 gate, bias = read(prefix+'gate.weight'), read(prefix+'router_biases')
-                routes = [route(v, gate, bias) for v in (x, y)]
+                routes = [route(x, gate, bias, cross=vector_router),
+                          route(y, gate, bias, vector=vector_router, cross=vector_router)]
+                if vector_router:
+                    row['fixed_input'] = [dict(
+                        membership=set(r['ids']) != set(r['cross']['ids']),
+                        order=r['ids'] != r['cross']['ids'], **r['cross']) for r in routes]
                 if ids != other:
                     row['routes'] = routes
                     row['bias'] = bias.tolist()
@@ -115,7 +162,7 @@ def decisions(report):
         raise ValueError('incomplete prediction trace')
     first = next(((row['pos'], row['layer'], next(iter(row['changes'])))
                   for row in layers if row['changes']), None)
-    return dict(first_block_difference=first,
+    summary = dict(first_block_difference=first,
                 routed=sum('lost' in row for row in layers),
                 membership=sum(bool(row.get('lost')) for row in layers),
                 order_or_membership=sum('ids' in row['changes'] for row in layers),
@@ -124,6 +171,16 @@ def decisions(report):
                                 if row['greedy'][0] != row['greedy'][1]],
                 positions=len(predictions), peak_kl=max(row['kl'] for row in predictions),
                 min_overlap=min(row['overlap'] for row in predictions))
+    fixed = [row['fixed_input'] for row in layers if 'fixed_input' in row]
+    if fixed:
+        if len(fixed) != summary['routed']:
+            raise ValueError('incomplete fixed-input replay')
+        summary['fixed_input'] = [dict(
+            membership=sum(pair[i]['membership'] for pair in fixed),
+            order_or_membership=sum(pair[i]['order'] for pair in fixed),
+            max_logit_delta=max(pair[i]['max_logit_delta'] for pair in fixed))
+            for i in range(2)]
+    return summary
 
 
 if __name__ == '__main__':
@@ -131,6 +188,8 @@ if __name__ == '__main__':
     parser.add_argument('left', type=Path)
     parser.add_argument('right', type=Path)
     parser.add_argument('--root', type=Path)
+    parser.add_argument('--vector-router', action='store_true',
+                        help='check ordered vs octet gates and swap reductions at fixed inputs')
     parser.add_argument('--summary', action='store_true', help='aggregate decisions only')
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument('--literal', action='store_true', help='five literal tokens without BOS')
@@ -138,5 +197,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with contextlib.redirect_stdout(sys.stderr):
         read = reader(args.root) if args.root else None
-    report = compare(args.left, args.right, read, turns=args.turns, literal=args.literal)
+    report = compare(args.left, args.right, read, turns=args.turns, literal=args.literal,
+                     vector_router=args.vector_router)
     print(json.dumps(decisions(report) if args.summary else report, allow_nan=False))

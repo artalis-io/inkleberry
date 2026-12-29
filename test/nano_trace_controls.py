@@ -20,7 +20,7 @@ from nano_route_intervention import first_route, fixed_route, verified
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry, serial_update
-from nano_profile_delta import compare as compare_profiles, decisions, route
+from nano_profile_delta import compare as compare_profiles, decisions, route, vector_gate
 from nano_ordered import device_profile, dot, ordered_read, tree128
 from nano_gdp_reductions import variants
 from nano_gdp_precision import positions
@@ -565,6 +565,36 @@ class CaptureControls(unittest.TestCase):
         bias[10] = 1e-5
         with self.assertRaisesRegex(ValueError, 'selection'):
             route(row, gate, bias)
+
+    def test_fixed_vector_router(self):
+        # Serial accumulation drops the unit term. Lane zero cancels
+        # its two octets before the tree adds lane one's contribution.
+        gate = np.zeros((512, 512))
+        gate[10, [0, 8, 256]] = [2**24, 1, -2**24]
+        shortcut = np.ones(512)
+        serial = dict(shortcut=shortcut, ids=np.arange(10), gate=np.zeros(512, np.float32),
+                      weights=np.full(10, np.float32(3.16)*np.float32(0.1)))
+        bias = np.zeros(512)
+        result = route(serial, gate, bias, cross=True)
+        self.assertEqual(result['margin'], 0)
+        self.assertEqual(result['cross']['ids'], [10, *range(9)])
+        self.assertEqual(result['cross']['runner'], 9)
+        self.assertEqual(result['cross']['max_logit_delta'], 1)
+        with self.assertRaisesRegex(ValueError, 'projection'):
+            route(serial, gate, bias, vector=True)
+        with self.assertRaisesRegex(ValueError, 'requires checkpoint'):
+            compare_profiles('a', 'b', vector_router=True)
+        with self.assertRaisesRegex(ValueError, 'tiles'):
+            vector_gate(gate[:, :-1], shortcut[:-1])
+        for bad in (0.1, np.nan, np.inf):
+            with self.assertRaisesRegex(ValueError, 'BF16'):
+                vector_gate(gate, np.full_like(shortcut, bad))
+        with self.assertRaisesRegex(ValueError, 'products'):
+            vector_gate(np.full_like(gate, 2.**-100), np.full_like(shortcut, 2.**-100))
+        rng = np.random.default_rng(42)
+        x = rng.integers(-20, 20, 3072)*np.exp2(rng.integers(-18, 12, 3072))
+        w = rng.integers(-16, 16, (4, 3072)).astype(np.float64)
+        np.testing.assert_array_equal(vector_gate(w, x), [float(evaluate(row, x)[1]) for row in w])
 
     def test_gate_midpoint(self):
         for sign in (-1, 1):
