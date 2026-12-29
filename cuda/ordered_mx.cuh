@@ -5,6 +5,9 @@
 #include <cuda_runtime.h>
 #include <cuda_fp8.h>
 #include <stdint.h>
+#if defined(IFN_MX4_WARP_CONTROL) || defined(IFN_MX8_WARP_CONTROL)
+#include "ordered_math.cuh"
+#endif
 
 namespace ifn_cuda {
 /* Ordered activation and cache conversion. One thread owns a group.
@@ -120,9 +123,7 @@ static __global__ void ifn_ordered_mx_warp(const uint8_t *weights, const uint8_t
         size_t index = row * cols + base;
         float value = ifn_mx_value<ifn_four>(weights, index + lane, scales[index / 32]);
         float product = __fmul_rn(input[base + lane], value);
-#pragma unroll
-        for (int j = 0; j < 32; ++j)
-            sum = __fadd_rn(sum, __shfl_sync(0xffffffffu, product, j));
+        sum = ifn_ordered_add_warp(sum, product);
     }
     if (!lane)
         out[row] = sum;

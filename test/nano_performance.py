@@ -41,7 +41,9 @@ def report(rows, traffic):
             values = samples[0][key]
             if len(values) != 5 or not all(positive(v) for v in values[1:]):
                 raise ValueError('incomplete backend counters')
-            if header['profile'] in ('nano-device-ordered-resident-v1', 'nano-device-ordered-warp8-v1'):
+            if header['profile'] in ('nano-device-ordered-resident-v1',
+                                     'nano-device-ordered-warp8-v1',
+                                     'nano-device-ordered-warp16-v1'):
                 if type(values[0]) is not int or values[0] != 0:
                     raise ValueError(f'unexpected resident upload in {key}')
             elif not positive(values[0]):
@@ -163,6 +165,11 @@ def full(before, candidate, after):
 def mx8(before, candidate, after):
     return retained(before, candidate, after, 'nano-device-ordered-resident-v1',
                     'nano-device-ordered-warp8-v1', 0)
+
+
+def bf16(before, candidate, after):
+    return retained(before, candidate, after, 'nano-device-ordered-warp8-v1',
+                    'nano-device-ordered-warp16-v1', 0)
 
 
 def timing_gate(before, candidate, after):
@@ -325,6 +332,10 @@ def check():
                   median=dict(trial['median'], decode_tps=1700))
     if not mx8(complete, vector, dict(complete, warm_samples=post['warm_samples']))['timing_passed']:
         raise AssertionError('valid warp8 comparison rejected')
+    wide = dict(vector, profile='nano-device-ordered-warp16-v1',
+                median=dict(trial['median'], decode_tps=1800))
+    if not bf16(vector, wide, dict(vector, warm_samples=post['warm_samples']))['timing_passed']:
+        raise AssertionError('valid warp16 comparison rejected')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -339,7 +350,7 @@ if __name__ == '__main__':
     parser.add_argument('--check', action='store_true')
     trials = parser.add_mutually_exclusive_group()
     comparisons = dict(full=full, routed=routed, feed=feed, bank=bank, warp=warp,
-                       resident=residency, mx8=mx8)
+                       resident=residency, mx8=mx8, bf16=bf16)
     for option in comparisons:
         trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)

@@ -11,5 +11,13 @@ namespace ifn_cuda {
 static __device__ __forceinline__ float ifn_ordered_exp(float x) {
     return __double2float_rn(exp((double)x));
 }
+/* Every lane must participate. All lanes carry the same incoming sum.
+ * Broadcast independent products in column order to preserve FP32 ties. */
+static __device__ __forceinline__ float ifn_ordered_add_warp(float sum, float product) {
+#pragma unroll
+    for (int j = 0; j < 32; ++j)
+        sum = __fadd_rn(sum, __shfl_sync(0xffffffffu, product, j));
+    return sum;
+}
 } // namespace ifn_cuda
 #endif
