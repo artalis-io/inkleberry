@@ -7,6 +7,7 @@
 #include <stdint.h>
 #if defined(IFN_MX4_GROUP_CONTROL) && defined(IFN_MX4_SUBGROUP_CONTROL)
 #include "spark_mxfp4.cuh"
+#include "core/ordered/route_types.h"
 #endif
 #if defined(IFN_MX4_WARP_CONTROL) || defined(IFN_MX8_WARP_CONTROL)
 #include "ordered_math.cuh"
@@ -153,25 +154,61 @@ static __global__ void ifn_ordered_mx_warp(const uint8_t *weights, const uint8_t
 #ifdef IFN_MX4_GROUP_CONTROL
 /* The second grid dimension indexes independent projections. Pass the
  * compact pointer list by value, avoiding device-side table ownership. */
+struct ifn_mx4_slot {
+    const uint8_t *weights, *scales;
+    const float *input;
+    float *output;
+};
 struct ifn_mx4_group {
-    struct {
-        const uint8_t *weights, *scales;
-        const float *input;
-        float *output;
-    } slots[16];
+    static constexpr bool ifn_indexed = false;
+    ifn_mx4_slot slots[16];
+
+    __device__ ifn_mx4_slot resolve(unsigned slot) const {
+        return slots[slot];
+    }
 };
 #ifdef IFN_MX4_SUBGROUP_CONTROL
+struct ifn_mx4_indexed {
+    static constexpr bool ifn_indexed = true;
+    const uint8_t *weights, *scales;
+    size_t weight_stride, scale_stride;
+    unsigned entries;
+    const ifn_route_work *route;
+    const float *input;
+    float *output;
+    size_t input_stride, output_stride;
+    unsigned *invalid;
+
+    __device__ ifn_mx4_slot resolve(unsigned slot) const {
+        float *dst = output + slot * output_stride;
+        // The router can exit before writing any IDs. Never consume a
+        // stale ID or form an offset before both checks succeed.
+        unsigned id = route->invalid ? entries : route->ids[slot];
+        if (id >= entries) {
+            if (!blockIdx.x && !threadIdx.x)
+                atomicOr(invalid, 1u);
+            return {nullptr, nullptr, nullptr, dst};
+        }
+        return {weights + id * weight_stride, scales + id * scale_stride,
+                input + slot * input_stride, dst};
+    }
+};
 /* Batched adaptation of André Ginja's spark.cu MXFP4 GEMV. See the
  * pinned helper in spark_mxfp4.cuh for the MIT notice and provenance.
  * Each subgroup consumes one independent row. No cross-expert reduction. */
-template <unsigned ifn_width>
-static __global__ void ifn_mx4_vector_rows(ifn_mx4_group group, size_t rows, size_t cols) {
-    const auto item = group.slots[blockIdx.y];
+template <unsigned ifn_width, class ifn_group>
+static __global__ void ifn_mx4_vector_rows(ifn_group group, size_t rows, size_t cols) {
+    const auto item = group.resolve(blockIdx.y);
     const size_t row = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / ifn_width;
     const unsigned lane = threadIdx.x % ifn_width;
     const unsigned active = __ballot_sync(0xffffffffu, row < rows);
     if (row >= rows)
         return;
+    if (ifn_group::ifn_indexed && !item.weights) {
+        if (!lane)
+            item.output[row] = 0;
+        return;
+    }
     const size_t blocks = cols / 32;
     const auto w = reinterpret_cast<const uint4 *>(item.weights) + row * blocks;
     const auto x = reinterpret_cast<const float4 *>(item.input);

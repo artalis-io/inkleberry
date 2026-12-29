@@ -26,6 +26,22 @@ typedef struct {
 
 int ifn_checked_mxfp4_group(const ifn_mxfp4_projection *, unsigned count, size_t cols, size_t rows,
                              void *stream);
+
+/* Strided device spans starting at the first weight and scale byte.
+ * Input is shared by all slots or contains count consecutive vectors.
+ * Route and bank remain immutable through stream completion. The caller
+ * clears the disjoint device error word before the token and checks it
+ * after synchronization. An invalid selection never addresses the bank. */
+typedef struct {
+    const uint8_t *weights, *scales;
+    size_t weight_bytes, scale_bytes, weight_stride, scale_stride;
+    unsigned entries;
+} ifn_mxfp4_bank;
+
+int ifn_checked_mxfp4_indexed(const ifn_mxfp4_bank *, const ifn_route_work *, unsigned count,
+                              const float *input, size_t input_elements, float *output,
+                              size_t output_elements, size_t cols, size_t rows, unsigned *invalid,
+                              void *stream);
 #endif
 int ifn_checked_capped_square(float *, unsigned, float, void *);
 int ifn_checked_weighted_sum(float *, const float *, float *, unsigned, unsigned, void *);

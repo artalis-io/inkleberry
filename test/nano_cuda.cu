@@ -270,6 +270,62 @@ static int ifn_octet_reference(const uint8_t *matrix, const float *x, size_t col
 }
 #endif
 
+#if defined(IFN_MX4_GROUP_CONTROL) && defined(IFN_MX4_SUBGROUP_CONTROL)
+static int ifn_indexed_trial(const ifn_device_backend &b, void *stream,
+                             const ifn_mxfp4_projection &first, size_t rows, size_t cols,
+                             const float *expected) {
+    struct ifn_probe {
+        ifn_route_work route;
+        unsigned invalid;
+    } host = {};
+    void *storage = nullptr;
+    if (b.allocate(b.context, &storage, sizeof host))
+        return 1;
+    auto d = static_cast<ifn_probe *>(storage);
+    ifn_mxfp4_bank bank = {first.weights, first.scales, 2 * first.weight_bytes,
+                            2 * first.scale_bytes, first.weight_bytes, first.scale_bytes, 2};
+    auto submit = [&](size_t inputs, size_t outputs) {
+        return ifn_checked_mxfp4_indexed(&bank, &d->route, 2, first.input, inputs, first.output,
+                                         outputs, cols, rows, &d->invalid, stream);
+    };
+    --bank.scale_bytes;
+    int failed = submit(cols, 2 * rows) != cudaErrorInvalidValue;
+    ++bank.scale_bytes;
+    --bank.weight_bytes;
+    failed |= submit(cols, 2 * rows) != cudaErrorInvalidValue;
+    ++bank.weight_bytes;
+    failed |= submit(cols + 1, 2 * rows) != cudaErrorInvalidValue ||
+              submit(cols, 2 * rows - 1) != cudaErrorInvalidValue;
+    float result[257];
+    auto run = [&]() {
+        return b.copy(b.context, d, &host, sizeof host, IFN_COPY_H2D, stream) ||
+               submit(cols, 2 * rows) ||
+               b.copy(b.context, result, first.output, 2 * rows * sizeof(float), IFN_COPY_D2H,
+                      stream) ||
+               b.copy(b.context, &host, d, sizeof host, IFN_COPY_D2H, stream) ||
+               b.sync(b.context, stream);
+    };
+    host.route.ids[0] = 1;
+    failed |= run() || host.invalid || std::memcmp(result, expected + rows, rows * sizeof(float)) ||
+              std::memcmp(result + rows, expected, rows * sizeof(float));
+    // Out-of-range ID must not touch the bank. Preserve earlier failures.
+    host.route.ids[1] = 2;
+    host.invalid = 2;
+    failed |= run() || host.invalid != 3;
+    for (size_t i = rows; !failed && i < 2 * rows; ++i)
+        failed = result[i] != 0;
+    host.route.ids[1] = 0;
+    host.route.invalid = 1;
+    host.invalid = 0;
+    failed |= run() || host.invalid != 1;
+    for (size_t i = 0; !failed && i < 2 * rows; ++i)
+        failed = result[i] != 0;
+    if (b.sync(b.context, stream) || b.release(b.context, storage))
+        return 1;
+    return failed;
+}
+#endif
+
 static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                        const uint8_t *scales = nullptr, bool fp4 = false) {
     float x[4096], actual[257], expected[257];
@@ -473,6 +529,11 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                  b.sync(b.context, stream) ||
                  std::memcmp(swapped, expected + half, half * sizeof(float)) ||
                  std::memcmp(swapped + half, expected, half * sizeof(float));
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+        pair[1].output = y;
+        if (!failed)
+            failed = ifn_indexed_trial(b, stream, pair[1], half, cols, expected);
+#endif
     }
 #endif
     if (raw && b.release(b.context, raw))

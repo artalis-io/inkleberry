@@ -24,6 +24,49 @@ extern "C" int ifn_checked_mxfp4(const uint8_t *w, size_t bytes, const uint8_t *
 }
 
 #ifdef IFN_MX4_GROUP_CONTROL
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+template <class ifn_group>
+static int ifn_launch_mx4_rows(ifn_group group, unsigned count, size_t cols, size_t rows,
+                                void *stream) {
+    auto s = static_cast<cudaStream_t>(stream);
+    if (cols <= 1024)
+        ifn_cuda::ifn_mx4_vector_rows<8><<<dim3((unsigned)((rows + 15) / 16), count), 128, 0, s>>>(
+            group, rows, cols);
+    else
+        ifn_cuda::ifn_mx4_vector_rows<32><<<dim3((unsigned)((rows + 3) / 4), count), 128, 0, s>>>(
+            group, rows, cols);
+    return cudaGetLastError();
+}
+
+static bool ifn_bank_fits(size_t bytes, size_t stride, size_t matrix, unsigned entries) {
+    return stride >= matrix && bytes >= matrix && entries - 1 <= (bytes - matrix) / stride;
+}
+
+extern "C" int ifn_checked_mxfp4_indexed(const ifn_mxfp4_bank *bank, const ifn_route_work *route,
+                                           unsigned count, const float *input, size_t input_elements,
+                                           float *output, size_t output_elements, size_t cols,
+                                           size_t rows, unsigned *invalid, void *stream) {
+    if (!bank || !bank->weights || !bank->scales || !bank->entries || !stream || !route ||
+        !input || !output || !invalid || !count || count > sizeof route->ids / sizeof *route->ids ||
+        !rows || rows > INT_MAX || !cols || cols > INT_MAX || cols % 32 ||
+        cols > SIZE_MAX / sizeof(float) / rows || rows > SIZE_MAX / sizeof(float) / count ||
+        cols > SIZE_MAX / sizeof(float) / count || output_elements != rows * count ||
+        (input_elements != cols && input_elements != cols * count) ||
+        reinterpret_cast<uintptr_t>(bank->weights) % alignof(uint4) ||
+        bank->weight_stride % alignof(uint4) || reinterpret_cast<uintptr_t>(input) % alignof(float4) ||
+        reinterpret_cast<uintptr_t>(output) % alignof(float) ||
+        reinterpret_cast<uintptr_t>(invalid) % alignof(unsigned) ||
+        reinterpret_cast<uintptr_t>(route) % alignof(ifn_route_work) ||
+        !ifn_bank_fits(bank->weight_bytes, bank->weight_stride, rows * cols / 2, bank->entries) ||
+        !ifn_bank_fits(bank->scale_bytes, bank->scale_stride, rows * cols / 32, bank->entries))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_mx4_indexed group = {bank->weights, bank->scales, bank->weight_stride,
+                                       bank->scale_stride, bank->entries, route, input, output,
+                                       input_elements == cols ? 0 : cols, rows, invalid};
+    return ifn_launch_mx4_rows(group, count, cols, rows, stream);
+}
+#endif
+
 extern "C" int ifn_checked_mxfp4_group(const ifn_mxfp4_projection *items, unsigned count,
                                          size_t cols, size_t rows, void *stream) {
     ifn_cuda::ifn_mx4_group group = {};
@@ -45,19 +88,13 @@ extern "C" int ifn_checked_mxfp4_group(const ifn_mxfp4_projection *items, unsign
         group.slots[i] = {p.weights, p.scales, p.input, p.output};
     }
 #ifdef IFN_MX4_SUBGROUP_CONTROL
-    auto s = static_cast<cudaStream_t>(stream);
-    if (cols <= 1024)
-        ifn_cuda::ifn_mx4_vector_rows<8><<<dim3((unsigned)((rows + 15) / 16), count), 128, 0, s>>>(
-            group, rows, cols);
-    else
-        ifn_cuda::ifn_mx4_vector_rows<32><<<dim3((unsigned)((rows + 3) / 4), count), 128, 0, s>>>(
-            group, rows, cols);
+    return ifn_launch_mx4_rows(group, count, cols, rows, stream);
 #else
     dim3 grid((unsigned)((rows + 3) / 4), count);
     ifn_cuda::ifn_mx4_group_rows<<<grid, 128, 0, static_cast<cudaStream_t>(stream)>>>(group, rows,
                                                                                     cols);
-#endif
     return cudaGetLastError();
+#endif
 }
 #endif
 
