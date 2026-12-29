@@ -19,7 +19,11 @@
 #error "Feed residency requires the ordered GDP bank control"
 #endif
 #ifdef IFN_NANO_ALL_WEIGHTS
+#ifdef IFN_MX8_WARP_CONTROL
+#define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-warp8-v1"
+#else
 #define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-resident-v1"
+#endif
 #elif defined(IFN_NANO_RESIDENT_ROUTE)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-route-v1"
 #else

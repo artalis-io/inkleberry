@@ -41,7 +41,11 @@ static inline cudaError_t ifn_ordered_mx_linear(ifn_mx_kind kind, const uint8_t 
         reinterpret_cast<uintptr_t>(out) % alignof(float))
         return cudaErrorInvalidValue;
     constexpr unsigned threads = 128;
-    unsigned blocks = (unsigned)((rows + threads - 1) / threads);
+    [[maybe_unused]] unsigned blocks = (unsigned)((rows + threads - 1) / threads);
+#if defined(IFN_MX4_WARP_CONTROL) || defined(IFN_MX8_WARP_CONTROL)
+    constexpr unsigned warps = threads / 32;
+    unsigned grid = (unsigned)((rows + warps - 1) / warps);
+#endif
     auto s = static_cast<cudaStream_t>(stream);
     if (kind == ifn_mx_kind::ifn_e2m1 && bytes == rows * cols / 2) {
 #ifdef IFN_MX4_SUBGROUP_CONTROL
@@ -59,15 +63,17 @@ static inline cudaError_t ifn_ordered_mx_linear(ifn_mx_kind kind, const uint8_t 
                 <<<(unsigned)((rows + 3) / 4), threads, 0, s>>>(
                     weights, scales, input, out, (int)rows, (int)cols);
 #elif defined(IFN_MX4_WARP_CONTROL)
-        constexpr unsigned warps = threads / 32;
-        unsigned grid = (unsigned)((rows + warps - 1) / warps);
-        ifn_ordered_mx4_warp<<<grid, threads, 0, s>>>(weights, scales, input, out, rows, cols);
+        ifn_ordered_mx_warp<true><<<grid, threads, 0, s>>>(weights, scales, input, out, rows, cols);
 #else
         ifn_ordered_mx<true><<<blocks, threads, 0, s>>>(weights, scales, input, out, rows, cols);
 #endif
-    } else if (kind == ifn_mx_kind::ifn_e4m3fn && bytes == rows * cols)
+    } else if (kind == ifn_mx_kind::ifn_e4m3fn && bytes == rows * cols) {
+#ifdef IFN_MX8_WARP_CONTROL
+        ifn_ordered_mx_warp<false><<<grid, threads, 0, s>>>(weights, scales, input, out, rows, cols);
+#else
         ifn_ordered_mx<false><<<blocks, threads, 0, s>>>(weights, scales, input, out, rows, cols);
-    else
+#endif
+    } else
         return cudaErrorInvalidValue;
     return cudaGetLastError();
 }
