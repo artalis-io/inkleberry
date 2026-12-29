@@ -10,7 +10,7 @@
 
 typedef struct {
     float values[262144];
-    unsigned index;
+    unsigned index, split, scratch[257];
 } ifn_argmax_row;
 
 static int ifn_trial(ifn_device_backend *b, void *s, ifn_argmax_row *d, ifn_argmax_row *h) {
@@ -20,10 +20,22 @@ static int ifn_trial(ifn_device_backend *b, void *s, ifn_argmax_row *d, ifn_argm
         !ifn_checked_argmax(d->values, 1, NULL, s) ||
         !ifn_checked_argmax(d->values, 1, &d->index, NULL))
         return 1;
-    const unsigned sizes[] = {1, 31, 32, 33, 511, 512, 513, 8193, 262144};
+    if (!ifn_checked_argmax_split(NULL, 1, &d->split, d->scratch, 1, s) ||
+        !ifn_checked_argmax_split(d->values, 0, &d->split, d->scratch, 1, s) ||
+        !ifn_checked_argmax_split(d->values, UINT_MAX, &d->split, d->scratch, 256, s) ||
+        !ifn_checked_argmax_split(d->values, 1, NULL, d->scratch, 1, s) ||
+        !ifn_checked_argmax_split(d->values, 1, &d->split, NULL, 1, s) ||
+        !ifn_checked_argmax_split(d->values, 1, d->scratch, d->scratch, 1, s) ||
+        !ifn_checked_argmax_split(d->values, 1, &d->split, d->scratch, 1, NULL))
+        return 1;
+    const unsigned sizes[] = {1,   31,  32,   33,    255,   256,   257,   511,
+                              512, 513, 8193, 65535, 65536, 65537, 262144};
     for (size_t j = 0; j < sizeof sizes / sizeof *sizes; ++j) {
         unsigned n = sizes[j];
-        for (unsigned trial = 0; trial < 9; ++trial) {
+        unsigned capacity = n > 65536 ? 256 : (n + 255) / 256;
+        if (!ifn_checked_argmax_split(d->values, n, &d->split, d->scratch, capacity - 1, s))
+            return 1;
+        for (unsigned trial = 0; trial < 11; ++trial) {
             for (unsigned i = 0; i < n; ++i)
                 h->values[i] = -(float)(1 + (i * 197 + 3) % 521);
             if (trial == 1) {
@@ -47,6 +59,11 @@ static int ifn_trial(ifn_device_backend *b, void *s, ifn_argmax_row *d, ifn_argm
             } else if (trial == 8)
                 for (unsigned i = 0; i < n; ++i)
                     h->values[i] = -3;
+            else if (trial == 9 && n > 65536) {
+                /* A later block sees the first maximum. */
+                h->values[65535] = h->values[65536] = 3;
+            } else if (trial == 10)
+                h->values[n - 1] = NAN;
             unsigned expected = 0;
             for (unsigned i = 0; i < n; ++i) {
                 if (!isfinite(h->values[i])) {
@@ -56,24 +73,40 @@ static int ifn_trial(ifn_device_backend *b, void *s, ifn_argmax_row *d, ifn_argm
                 if (h->values[i] > h->values[expected])
                     expected = i;
             }
-            if (b->copy(b->context, d->values, h->values, n * sizeof(float), IFN_COPY_H2D, s) ||
+            h->scratch[0] = UINT_MAX;
+            if (b->copy(b->context, d->scratch + capacity, h->scratch, sizeof *h->scratch,
+                        IFN_COPY_H2D, s) ||
+                b->copy(b->context, d->values, h->values, n * sizeof(float), IFN_COPY_H2D, s) ||
                 ifn_checked_argmax(d->values, n, &d->index, s) ||
+                ifn_checked_argmax_split(d->values, n, &d->split, d->scratch, capacity, s) ||
+                b->copy(b->context, &h->split, &d->split, sizeof h->split, IFN_COPY_D2H, s) ||
+                b->copy(b->context, h->scratch + capacity, d->scratch + capacity,
+                        sizeof *h->scratch, IFN_COPY_D2H, s) ||
                 b->copy(b->context, &h->index, &d->index, sizeof h->index, IFN_COPY_D2H, s) ||
-                b->sync(b->context, s) || h->index != expected)
+                b->sync(b->context, s) || h->index != expected || h->split != expected ||
+                h->scratch[capacity] != UINT_MAX)
                 return 1;
         }
     }
-    for (unsigned r = 0; r < 7; ++r) {
-        uint64_t start = ifn_host_now_ns();
-        for (unsigned i = 0; i < 128; ++i)
-            if (ifn_checked_argmax(d->values, 262144, &d->index, s))
+    h->values[262143] = 4;
+    if (b->copy(b->context, d->values, h->values, sizeof h->values, IFN_COPY_H2D, s) ||
+        b->sync(b->context, s))
+        return 1;
+    for (unsigned run = 0; run < 3; ++run) {
+        for (unsigned r = 0; r < 7; ++r) {
+            uint64_t start = ifn_host_now_ns();
+            for (unsigned i = 0; i < 128; ++i)
+                if (run == 1
+                        ? ifn_checked_argmax_split(d->values, 262144, &d->split, d->scratch, 256, s)
+                        : ifn_checked_argmax(d->values, 262144, &d->index, s))
+                    return 1;
+            if (b->sync(b->context, s))
                 return 1;
-        if (b->sync(b->context, s))
-            return 1;
-        uint64_t end = ifn_host_now_ns();
-        if (!start || end <= start)
-            return 1;
-        printf("argmax us %.4f\n", (double)(end - start) / 128000.0);
+            uint64_t end = ifn_host_now_ns();
+            if (!start || end <= start)
+                return 1;
+            printf("%s us %.4f\n", run == 1 ? "split" : "argmax", (double)(end - start) / 128000.0);
+        }
     }
     return 0;
 }

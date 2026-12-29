@@ -25,20 +25,11 @@ static __device__ void ifn_max_warp(ifn_maximum &best) {
     }
 }
 
-// One block owns the row. A nonfinite operand beats every legal score
-// with an out-of-range index, regardless of which warp encounters it.
-static __global__ void ifn_argmax_row(const float *values, unsigned count, unsigned *out) {
+// A nonfinite operand beats every legal score, including across blocks.
+// Its sentinel must never be dereferenced by the final reduction.
+static __device__ void ifn_max_block(ifn_maximum best, unsigned count, unsigned *out) {
     __shared__ ifn_maximum partial[32];
     const unsigned tid = threadIdx.x;
-    ifn_maximum best = {-CUDART_INF_F, count};
-#pragma unroll 4
-    for (unsigned i = tid; i < count; i += blockDim.x) {
-        float v = values[i];
-        if (isfinite(v))
-            ifn_keep_first(best, v, i);
-        else
-            best = {CUDART_INF_F, count};
-    }
     ifn_max_warp(best);
     if (!(tid % 32))
         partial[tid / 32] = best;
@@ -49,6 +40,41 @@ static __global__ void ifn_argmax_row(const float *values, unsigned count, unsig
         if (!tid)
             *out = best.index;
     }
+}
+
+static __device__ void ifn_max_scan(const float *values, unsigned count, unsigned first,
+                                    unsigned stride, unsigned *out) {
+    ifn_maximum best = {-CUDART_INF_F, count};
+#pragma unroll 4
+    for (unsigned i = first; i < count; i += stride) {
+        float v = values[i];
+        if (isfinite(v))
+            ifn_keep_first(best, v, i);
+        else
+            best = {CUDART_INF_F, count};
+    }
+    ifn_max_block(best, count, out);
+}
+
+static __global__ void ifn_argmax_row(const float *values, unsigned count, unsigned *out) {
+    ifn_max_scan(values, count, threadIdx.x, blockDim.x, out);
+}
+
+static __global__ void ifn_argmax_parts(const float *values, unsigned count, unsigned *out) {
+    ifn_max_scan(values, count, blockIdx.x * blockDim.x + threadIdx.x,
+                 gridDim.x * blockDim.x, out + blockIdx.x);
+}
+
+// Each block in the first grid owns at least one entry. Read its score
+// from the unchanged row so equal scores still break by original index.
+static __global__ void ifn_argmax_finish(const float *values, unsigned count,
+                                         const unsigned *ids, unsigned blocks, unsigned *out) {
+    ifn_maximum best = {-CUDART_INF_F, count};
+    if (threadIdx.x < blocks) {
+        const unsigned id = ids[threadIdx.x];
+        best = id < count ? ifn_maximum{values[id], id} : ifn_maximum{CUDART_INF_F, count};
+    }
+    ifn_max_block(best, count, out);
 }
 } // namespace ifn_cuda
 #endif
