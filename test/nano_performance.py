@@ -93,45 +93,46 @@ def warp(before, candidate, after):
     return timing_gate(before, candidate, after)
 
 
+def retained(before, candidate, after, source, target, added, **removed):
+    """Charge storage once and check every counter over both request phases."""
+    if (before['profile'] != source or candidate['profile'] != target
+            or after['profile'] != source or before['device_bytes'] != after['device_bytes']
+            or candidate['device_bytes'] != before['device_bytes'] + added
+            or before['sha256'] != candidate['sha256'] or after['sha256'] != before['sha256']):
+        raise ValueError(f'incompatible controls for {target}')
+    for phase, tokens in (('through_first', 35), ('decode', 30)):
+        expected = before['traffic'][phase].copy()
+        for key, delta in removed.items():
+            expected[key] -= delta * tokens
+        if expected != candidate['traffic'][phase]:
+            raise ValueError(f'unexpected {target} traffic in {phase}')
+    return timing_gate(before, candidate, after)
+
+
 def bank(before, candidate, after):
     """Retain 32 sets of seven BF16 matrices instead of staging one."""
     slot = 2 * 3072 * (3072 + 9216 + 4608 + 1536 + 24 + 72 + 1536)
-    if (before['profile'] != 'nano-device-ordered-output-warp-v1'
-            or candidate['profile'] != 'nano-device-ordered-output-warp-gdp-v1'
-            or after['profile'] != before['profile']
-            or before['device_bytes'] != after['device_bytes']
-            or candidate['device_bytes'] != before['device_bytes'] + 31 * slot
-            or before['sha256'] != candidate['sha256'] or after['sha256'] != before['sha256']):
-        raise ValueError('incompatible GDP controls')
-    for phase, tokens in (('through_first', 35), ('decode', 30)):
-        expected = before['traffic'][phase].copy()
-        expected['h2d_bytes'] -= 32 * slot * tokens
-        expected['copies'] -= 32 * 7 * tokens
-        if expected != candidate['traffic'][phase]:
-            raise ValueError(f'unexpected GDP traffic in {phase}')
-    return timing_gate(before, candidate, after)
+    return retained(before, candidate, after, 'nano-device-ordered-output-warp-v1',
+                    'nano-device-ordered-output-warp-gdp-v1', 31 * slot,
+                    h2d_bytes=32 * slot, copies=32 * 7)
 
 
 def feed(before, candidate, after):
     """The immutable dense and shared pairs all use 32-value blocks."""
     weights = 2 * 3072 * (4 * 12288 + 28 * 4096)
     groups = weights // 32
-    if (before['profile'] != 'nano-device-ordered-output-warp-gdp-v1'
-            or candidate['profile'] != 'nano-device-ordered-feed-v1'
-            or after['profile'] != before['profile']
-            or before['device_bytes'] != after['device_bytes']
-            or candidate['device_bytes'] != before['device_bytes'] + weights + groups
-            or before['sha256'] != candidate['sha256'] or after['sha256'] != before['sha256']):
-        raise ValueError('incompatible feed controls')
-    for phase, tokens in (('through_first', 35), ('decode', 30)):
-        expected = before['traffic'][phase].copy()
-        expected['h2d_bytes'] -= (2 * weights + 4 * groups) * tokens
-        expected['d2h_bytes'] -= 64 * 4 * tokens
-        expected['copies'] -= 64 * 3 * tokens
-        expected['syncs'] -= 64 * tokens
-        if expected != candidate['traffic'][phase]:
-            raise ValueError(f'unexpected feed traffic in {phase}')
-    return timing_gate(before, candidate, after)
+    return retained(before, candidate, after, 'nano-device-ordered-output-warp-gdp-v1',
+                    'nano-device-ordered-feed-v1', weights + groups,
+                    h2d_bytes=2 * weights + 4 * groups, d2h_bytes=64 * 4, copies=64 * 3, syncs=64)
+
+
+def routed(before, candidate, after):
+    """All 512 experts reside, but only ten were transferred per step."""
+    expert = 2 * 4096 * 768 // 32 * 17
+    fixed = 2 * (512 * 3072 + 2 * 768 * 3072 + 768) + 4 * 512
+    return retained(before, candidate, after, 'nano-device-ordered-feed-v1',
+                    'nano-device-ordered-route-v1', 28 * (512 * expert + fixed),
+                    h2d_bytes=28 * (10 * expert + fixed), copies=28 * (4 * 10 + 5))
 
 
 def timing_gate(before, candidate, after):
@@ -249,6 +250,25 @@ def check():
         pass
     else:
         raise AssertionError('changed synchronization accepted')
+    resident = dict(packed, profile='nano-device-ordered-route-v1',
+                    median=dict(trial['median'], decode_tps=1500),
+                    device_bytes=packed['device_bytes'] + 48_268_150_784)
+    uploaded = {}
+    for key, n in (('through_first', 35), ('decode', 30)):
+        uploaded[key] = packed['traffic'][key].copy()
+        uploaded[key]['h2d_bytes'] += n * 1_288_275_968
+        uploaded[key]['copies'] += n * 1260
+    start = dict(packed, traffic=uploaded)
+    end = dict(start, warm_samples=post['warm_samples'])
+    if not routed(start, resident, end)['timing_passed']:
+        raise AssertionError('valid routed trial rejected')
+    uploaded['through_first']['copies'] -= 4
+    try:
+        routed(start, resident, end)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('missing expert accepted')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -262,6 +282,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument('--routed', type=Path, help='routed candidate directory with post.jsonl')
     trials.add_argument('--feed', type=Path, help='feed candidate directory with post.jsonl')
     trials.add_argument('--bank', type=Path, help='GDP candidate directory with post.jsonl')
     trials.add_argument('--warp', type=Path, help='warp candidate directory with post.jsonl')
@@ -272,11 +293,12 @@ if __name__ == '__main__':
         check()
     elif args.directory:
         data = read_run(args.directory)
-        trial = args.resident or args.warp or args.bank or args.feed
+        trial = args.resident or args.warp or args.bank or args.feed or args.routed
         if trial:
             candidate = read_run(trial)
             after = report(load(trial, 'post'), False)
-            compare = next(fn for path, fn in ((args.feed, feed), (args.bank, bank),
+            compare = next(fn for path, fn in ((args.routed, routed), (args.feed, feed),
+                                               (args.bank, bank),
                                                (args.warp, warp), (args.resident, residency)) if path)
             verdict = compare(data, candidate, after)
             data = dict(before=data, candidate=candidate, after=after, **verdict)
