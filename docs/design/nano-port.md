@@ -1920,3 +1920,45 @@ backend H2D bytes through first token and in incremental decode after
 session preparation. Per step remove 40 status readbacks and waits
 from packing. D2D must remain unchanged. Preserve exact trace bytes
 and digests, cancellation, retry, capacity and the same timing gates.
+
+### Resident RTX results
+
+Signed d5cb2ad and c2535e6 were built on core-1 with CUDA 13.5 for
+SM120a. The same 35-input, 31-output greedy request ran on the 300 W
+RTX with one cold and six warm samples per process. Each first control
+was the preceding trial's measured candidate. Repeat the old binary
+after the new image and run counters separately. Apply
+`test/nano_performance.py FEED --routed ROUTE` and
+`test/nano_performance.py ROUTE --full FULL` at 308b1d3.
+
+| Image | Warm tok/s before / trial / after | Load / prepare s | TTFT / total s | Warm interval p50 / p95 / p99 ms |
+| --- | --- | --- | --- | --- |
+| Routed | 3.917 / 4.688 / 3.919 | 153.58 / 2.96 | 7.051 / 13.450 | 213.33 / 214.97 / 215.18 |
+| Full | 4.688 / 5.279 / 4.691 | 152.46 / 3.05 | 6.216 / 11.898 | 189.43 / 191.11 / 191.29 |
+
+Both passed the two-sided timing gates and digest checks. The six-run
+decode sample SD was 0.0025 and 0.0027 tok/s respectively. Device plans
+charged 55,058,589,840 and 56,919,554,004 bytes. Two-second samples
+peaked at 53,070 and 54,846 MiB. H2D bytes per decode step fell from
+1,781,217,726 to 492,941,758 and finally zero. The full image also
+recorded zero H2D through the first token. This excludes preparation.
+It still made 174 backend copies and 47 explicit syncs per incremental
+step. Both images matched the ordered five, literal and turns files
+exactly, including 1,440 blocks, and passed cancellation, retry, reset
+and capacity checks. Neither resolves the independent precision failures.
+These are private qualification targets, with no change to default dispatch.
+
+### Projection launch controls
+
+Nsight Systems on a separate full-image traffic request (including
+preparation) attributed 4.638 GPU seconds to MXFP8 projections (39.3%),
+4.171 to BF16 (35.3%), 1.364 to MXFP4 (11.6%) and 0.744 to routing
+(6.3%). Of the MXFP8 time, 2.518 s came from 24-block grids. BF16
+one-block grids accounted for 0.860 s. H2D transfers during preparation
+cost 1.330 s. Host API wait durations overlap device work.
+
+First change MXFP8 row ownership to a warp, then test BF16 separately.
+Retain the independent scalar conversion and exact ordered reduction.
+The corresponding spark.cu kernels_fp8.cuh:64 and :1145 use different
+reductions. Keep the same full-image byte budget, transfers, FP32
+addition order and all previous gates. Reject any trace divergence.
