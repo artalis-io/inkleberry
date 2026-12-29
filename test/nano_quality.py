@@ -118,7 +118,77 @@ def score(output, report=True):
     return passed
 
 
+# Reserve 128 tokens for the answer at the 8192-token admission limit.
+# Digests cover decimal token IDs separated by one space, no trailing LF.
+RECALL = (
+    (4096, 558, 38, "otter", "97a087b91cb88ccbab648198bdc5de5c69744a737cb5a166ab487640586b6d14"),
+    (8064, 1112, 35, "walnut", "176ae65e43d1f1f98cb409cdad7377ce2c71f194609005fb4d278b4cdf54db9b"),
+)
+RECALL_SYSTEM = "Reply with one lowercase word only."
+
+
+def register(count, padding, answer):
+    colors = ("orange", "teal", "red", "blue", "green", "purple")
+    lines = ["Read the following register."]
+    for i in range(count):
+        if i == count // 5:
+            lines.append("The secret password for the harbor is " + answer + ".")
+        lines.append(f"Record {i:04d} is {colors[i % len(colors)]}.")
+    return ("\n".join(lines) + "\nEnd of register." + " x" * padding +
+            "\nWhat is the secret password for the harbor? Reply with the password only.")
+
+
+def recall_answer(output, expected):
+    record = re.fullmatch(rb"([0-9a-f]+)\nevents ([1-9][0-9]{0,2})\n", output)
+    if not record or record[1] != expected.encode().hex().encode() or int(record[2]) > 128:
+        raise ValueError("incorrect retrieval, invalid termination or answer length")
+    return int(record[2])
+
+
+def recall(binary, root, runtime=None):
+    command = [binary, root]
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
+    if runtime is None:
+        from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+        from mistral_common.protocol.instruct.request import ChatCompletionRequest
+        oracle = MistralTokenizer.from_file(str(Path(root) / "tekken.json"))
+    else:
+        guard = Path(__file__).resolve().parents[1] / "tools" / "run_cuda_smoke.py"
+        command = [sys.executable, "-B", guard, runtime, binary, root]
+        env = dict(os.environ, INKLEBERRY_TEST_GUARD_STDERR="1")
+    for size, count, padding, word, expected in RECALL:
+        prompt = register(count, padding, word)
+        flags = ["--effort", "low", "--system", RECALL_SYSTEM]
+        # --prompt-ids exits before model admission or device initialization.
+        raw = subprocess.check_output([*command, prompt, "--prompt-ids", *flags], env=env)
+        ids = raw.split()
+        if len(ids) != size or hashlib.sha256(b" ".join(ids)).hexdigest() != expected:
+            raise ValueError(f"{size} retrieval prompt changed")
+        if runtime is None:
+            request = ChatCompletionRequest(messages=[
+                dict(role="system", content=RECALL_SYSTEM), dict(role="user", content=prompt)],
+                reasoning_effort="low")
+            if oracle.encode_chat_completion(request).tokens != list(map(int, ids)):
+                raise ValueError(f"{size} retrieval prompt differs from Mistral Common")
+            print(size, "prompt IDs match")
+        else:
+            output = subprocess.check_output([*command, prompt, "--typed", *flags], env=env)
+            print(size, "exact retrieval, generated tokens", recall_answer(output, word), flush=True)
+
+
 def check():
+    for _, count, padding, word, _ in RECALL:
+        prompt = register(count, padding, word)
+        correct = word.encode().hex().encode() + b"\nevents 5\n"
+        if prompt.count(word) != 1 or recall_answer(correct, word) != 5:
+            raise ValueError("invalid recall control")
+        for bad in (correct[:-1], correct*2, b"00" + correct,
+                    correct.replace(b" 5", b" 129"), correct.replace(b" 5", b" 0")):
+            try:
+                recall_answer(bad, word)
+            except ValueError:
+                continue
+            raise ValueError("invalid recall response accepted")
     fixture = b"".join(answer.encode().hex().encode() + b"\nevents 5\n"
                        for _, _, answer in ROWS)
     if not score(fixture, False):
@@ -142,8 +212,15 @@ def main():
     modes.add_argument("--unicode", nargs=2, metavar=("HOST_ENCODE", "ROOT"))
     modes.add_argument("--prompts", nargs=2, metavar=("HOST_CHAT", "ROOT"))
     modes.add_argument("--run", nargs=3, metavar=("CUDA_RUNTIME", "DEVICE_CHAT", "ROOT"))
+    modes.add_argument("--recall-prompts", nargs=2, metavar=("HOST_CHAT", "ROOT"))
+    modes.add_argument("--recall-run", nargs=3, metavar=("CUDA_RUNTIME", "DEVICE_CHAT", "ROOT"))
     args = parser.parse_args()
     check()
+    if args.recall_prompts:
+        recall(*args.recall_prompts)
+    if args.recall_run:
+        runtime, binary, root = args.recall_run
+        recall(binary, root, runtime)
     if args.unicode:
         unicode_boundaries(*args.unicode)
     if args.reference or args.prompts:

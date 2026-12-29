@@ -3166,3 +3166,39 @@ GDP8 improved conversation greedy agreement while reducing top-ten
 overlap on all fixtures. All six strict comparisons failed. The mixed
 capture combines independent operators and cannot establish official
 full-model parity. Preserve the existing executor expectation.
+
+### Ordered typed retrieval beyond sparse selection
+
+On core-1 build nano-grouped-rms-join-chat from signed e9d9f25 for
+SM120a. The binary SHA-256 was
+`1ac302fbbf119b910fb9e5b4c040891881f77ed68a6e25c2c3dc23bb04069248`.
+Use the pinned checkpoint, a fresh process for each prompt and the same
+reservation, UUID, idle checks and teardown as above. Set the guarded
+timeout to 3600 seconds. Both prompts insert a unique word one fifth of
+the way through a register of numbered color records. Request a single
+lowercase word at low effort. Reserve 128 generated tokens for each.
+
+| Input tokens | Session limit | Exact answer | Generated through EOS | Owned device bytes |
+| ---: | ---: | --- | ---: | ---: |
+| 4096 | 4224 | otter | 18 | 57,004,034,004 |
+| 8064 | 8192 | walnut | 18 | 57,085,298,644 |
+
+The original run used --prompt-ids with devices hidden and guarded
+--typed for each generated fixture. The reproduction commands below
+also guard the device binary's prompt-only invocation. Run the first
+with Mistral Common 2.0.0rc1 and the second inside the reservation.
+
+```sh
+python3 -B test/nano_quality.py --recall-prompts .build/nano-chat "$ROOT"
+python3 -B test/nano_quality.py --recall-run "$CUDA_RUNTIME" \
+    .build/nano-grouped-rms-join-chat "$ROOT"
+```
+
+All 12,160 IDs matched the independent tokenizer. The ordered RMS
+profile reproduced literal ID 13125 and fifth ID 3980 before each query.
+The typed request checks include prompt processing, visible bytes, EOS
+and successful cleanup. Both GPUs returned to idle and service states
+were unchanged. This covers two single-request examples beyond 2048
+positions. The second exercised 8082 input plus generated tokens within
+an 8192-token budget. No claim for concurrent requests, every context
+position, vector arithmetic, decode rate or prefill throughput.
