@@ -558,6 +558,10 @@ class CaptureControls(unittest.TestCase):
         expected = native.copy()
         expected[0, 0], expected[0, -1], expected[1, 1] = 1, 1.25, 0
         np.testing.assert_array_equal(rounded_head(read, x, native), expected)
+        np.testing.assert_array_equal(rounded_head(read, x, native, expected), expected)
+        expected[1, -1] = 1
+        with self.assertRaises(AssertionError):
+            rounded_head(read, x, native, expected)
         native[1, -1] = 1
         with self.assertRaises(AssertionError):
             rounded_head(read, x, native)

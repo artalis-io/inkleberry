@@ -22,7 +22,7 @@ def reductions(w, scales, x):
     return grouped(weights, scales, x, x, 32)
 
 
-def grouped(weights, scales, serial_x, tree_x, width):
+def grouped(weights, scales, serial_x, tree_x, width, *, raw_output=False):
     if (width not in (8, 32) or weights.ndim != 2 or not weights.size
             or weights.shape[1] % 32 or scales.shape != (len(weights), weights.shape[1]//32)
             or serial_x.shape != (weights.shape[1],) or tree_x.shape != serial_x.shape):
@@ -51,6 +51,8 @@ def grouped(weights, scales, serial_x, tree_x, width):
         lanes = lower+upper
     if not np.isfinite(serial).all() or not np.isfinite(lanes).all():
         raise ValueError('nonfinite MX projection')
+    if raw_output:
+        return serial, lanes[:, 0].astype(np.float64)
     return bf(serial), bf(lanes[:, 0])
 
 
