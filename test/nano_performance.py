@@ -51,7 +51,8 @@ def report(rows, traffic):
                                      'nano-device-ordered-rms-v1',
                                      'nano-device-bf16-octet-v1',
                                      'nano-device-bf16-aligned-v1',
-                                     'nano-device-mx4-vector-batch-v1', 'nano-device-mx8-vector-v1'):
+                                     'nano-device-mx4-vector-batch-v1', 'nano-device-mx8-vector-v1',
+                                     'nano-device-vector-trial-v1'):
                 if type(values[0]) is not int or values[0] != 0:
                     raise ValueError(f'unexpected resident upload in {key}')
             elif not positive(values[0]):
@@ -364,7 +365,8 @@ def check():
             continue
         raise AssertionError('invalid zero-upload report accepted')
     for profile in ('nano-device-bf16-octet-v1', 'nano-device-bf16-aligned-v1',
-                    'nano-device-mx4-vector-batch-v1', 'nano-device-mx8-vector-v1'):
+                    'nano-device-mx4-vector-batch-v1', 'nano-device-mx8-vector-v1',
+                    'nano-device-vector-trial-v1'):
         diagnostic = dict(traffic[0], profile=profile)
         if report([diagnostic, *traffic[1:]], True) != complete['traffic']:
             raise AssertionError('resident diagnostic counters changed')

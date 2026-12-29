@@ -19,7 +19,12 @@
 #error "Feed residency requires the ordered GDP bank control"
 #endif
 #ifdef IFN_NANO_ALL_WEIGHTS
-#ifdef IFN_MX8_VECTOR_CONTROL
+#ifdef IFN_NANO_VECTOR_TRIAL
+#if !defined(IFN_MX8_VECTOR_CONTROL) || !defined(IFN_MX4_VECTOR_BATCH) || !defined(IFN_MX4_GROUP_CONTROL)
+#error "Incomplete vector diagnostic"
+#endif
+#define IFN_NANO_DEVICE_PROFILE "nano-device-vector-trial-v1"
+#elif defined(IFN_MX8_VECTOR_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-mx8-vector-v1"
 #elif defined(IFN_MX4_VECTOR_BATCH)
 #ifndef IFN_MX4_GROUP_CONTROL

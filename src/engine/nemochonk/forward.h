@@ -44,7 +44,7 @@ typedef struct {
 #endif
 } ifn_nano_device_work;
 
-#ifdef IFN_NANO_VECTOR_LAYOUT
+#if defined(IFN_NANO_VECTOR_LAYOUT) || defined(IFN_NANO_VECTOR_TRIAL)
 #if !defined(IFN_NANO_ALL_WEIGHTS) || !defined(IFN_BF16_OCTET_CONTROL)
 #error "Aligned projection trial requires the full BF16 vector image"
 #endif
@@ -87,6 +87,14 @@ typedef struct {
     ifn_nano_residual_scratch attention[72], feed[72], shortcut[72], readout;
 } ifn_nano_constants;
 
+#ifdef IFN_NANO_VECTOR_TRIAL
+_Static_assert(offsetof(ifn_nano_device_work, experts.latent) % 16 == 0 &&
+                   offsetof(ifn_nano_device_work, experts.grouped) % 16 == 0 &&
+                   offsetof(ifn_nano_route_source, experts) % 16 == 0 &&
+                   sizeof(ifn_nano_expert_weights) % 16 == 0 &&
+                   offsetof(ifn_nano_expert_weights, w2) % 16 == 0,
+               "unaligned grouped MXFP4 vectors");
+#endif
 #ifdef IFN_MX8_VECTOR_CONTROL
 _Static_assert(offsetof(ifn_nano_device_work, scaled.input) % 16 == 0 &&
                    sizeof(ifn_nano_device_work) % 16 == 0 &&
