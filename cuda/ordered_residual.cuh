@@ -83,11 +83,53 @@ static __device__ float ifn_row_fast_sigmoid(float x) {
 }
 #endif
 
+#ifdef IFN_NORM_QUAD_CONTROL
+#if !defined(IFN_RMS_WARP_CONTROL) || defined(IFN_RESIDUAL_WIDE_CONTROL) || defined(IFN_RMS_STAGE_CONTROL)
+#error "Quad staging requires ordered warp fallback and FP32 accumulation"
+#endif
+// Complete 64-element groups only. Four shared operands per load,
+// with exactly the scalar FP32 addition chain. All threads enter.
+template <bool ifn_square>
+static __device__ float ifn_row_fold(const float *x, unsigned width, float center,
+                                     float4 *stage) {
+    for (unsigned i = threadIdx.x; i < width / 4; i += blockDim.x) {
+        const float *v = x + 4 * i;
+        float a = v[0] - center, b = v[1] - center, c = v[2] - center, d = v[3] - center;
+        stage[i] = ifn_square ? make_float4(__fmul_rn(a, a), __fmul_rn(b, b),
+                                             __fmul_rn(c, c), __fmul_rn(d, d))
+                              : make_float4(a, b, c, d);
+    }
+    __syncthreads();
+    float sum = 0;
+    if (!threadIdx.x) {
+        for (unsigned base = 0; base < width / 4; base += 16) {
+#pragma unroll
+            for (unsigned i = 0; i < 16; ++i) {
+                const float4 v = stage[base + i];
+                sum = __fadd_rn(sum, v.x);
+                sum = __fadd_rn(sum, v.y);
+                sum = __fadd_rn(sum, v.z);
+                sum = __fadd_rn(sum, v.w);
+            }
+        }
+    }
+    return sum;
+}
+#endif
+
 static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigned width,
                                    float epsilon, float *out) {
     __shared__ float inv;
 #ifdef IFN_RMS_WARP_CONTROL
-#ifdef IFN_RMS_STAGE_CONTROL
+#ifdef IFN_NORM_QUAD_CONTROL
+    __shared__ float4 stage[3072 / 4];
+    if (width <= 3072 && width % 64 == 0) {
+        float sum = ifn_row_fold<true>(x, width, 0, stage);
+        if (!threadIdx.x)
+            inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
+                                : __uint_as_float(0x7fc00000u);
+    } else
+#elif defined(IFN_RMS_STAGE_CONTROL)
     // Stage complete rows cooperatively. Only the load and square are
     // parallel. Keep the dependent FP32 adds in ascending column order.
     __shared__ float squares[3072];
@@ -164,6 +206,19 @@ static __global__ void ifn_normalize_row(const float *x, const uint16_t *gain, c
     using ifn_norm_acc = float;
 #endif
     __shared__ ifn_norm_acc mean, inv;
+#ifdef IFN_NORM_QUAD_CONTROL
+    __shared__ float4 stage[3072 / 4];
+    if (width <= 3072 && width % 64 == 0) {
+        float sum = ifn_row_fold<false>(x, width, 0, stage);
+        if (!threadIdx.x)
+            mean = sum / (float)width;
+        __syncthreads();
+        float variance = ifn_row_fold<true>(x, width, mean, stage);
+        if (!threadIdx.x)
+            inv = isfinite(variance) ? 1 / sqrt(variance / (float)width + epsilon)
+                                     : __uint_as_float(0x7fc00000u);
+    } else
+#endif
     if (!threadIdx.x) {
         ifn_norm_acc sum = 0, variance = 0;
         for (unsigned i = 0; i < width; ++i)
