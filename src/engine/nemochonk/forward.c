@@ -140,8 +140,13 @@ ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_chec
 #else
         const ifn_nano_attention_source *sparse = &b->sparse;
 #endif
+#ifdef IFN_SPARSE_STATUS_CONTROL
+        ifn_nano_attention_status *result = &d->invalid;
+#else
+        ifn_nano_attention_status *result = &host->attention;
+#endif
         status = ifn_nano_device_attention(h, mixer, sparse, d->input, &d->attention, &d->scaled,
-                                           &host->attention);
+                                           result);
         update = d->attention.output;
     } else
         return IFN_FORMAT;

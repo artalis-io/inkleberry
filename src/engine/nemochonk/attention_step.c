@@ -3,6 +3,7 @@
 #include "engine/ordered/checked.h"
 #include "engine/ordered/residual.h"
 #include "engine/ordered/scaled.h"
+#include "engine/ordered/sparse.h"
 
 #ifndef IFN_NANO_ALL_WEIGHTS
 static int ifn_nano_index_norm(ifn_nano_device_history *h, ifn_nano_attention_scratch *w,
@@ -20,9 +21,9 @@ static int ifn_nano_index_norm(ifn_nano_device_history *h, ifn_nano_attention_sc
 ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
                                      const ifn_nano_attention_source *a, const float *input,
                                      ifn_nano_attention_scratch *w, ifn_nano_scaled_scratch *scaled,
-                                     ifn_nano_attention_status *host) {
+                                     ifn_nano_attention_status *result) {
     if (!h || !h->ready || !h->memory.copy || !h->memory.sync || mixer >= 8 || !a || !input || !w ||
-        !scaled || !host)
+        !scaled || !result)
         return IFN_INVALID_ARGUMENT;
 #ifndef IFN_NANO_ALL_WEIGHTS
     if (!a->ik || !a->coeff || !a->q_gain || !a->q_bias || !a->k_gain || !a->k_bias)
@@ -30,8 +31,10 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
 #endif
     if (h->position >= h->plan.capacity)
         return IFN_LIMIT;
-    unsigned *invalid = &host->invalid;
+#ifndef IFN_SPARSE_STATUS_CONTROL
+    unsigned *invalid = &result->invalid;
     const ifn_device_backend *b = &h->memory;
+#endif
     void *s = h->stream;
 #ifdef IFN_NANO_ALL_WEIGHTS
     if (ifn_checked_layer_norm(input, a->q_gain, a->q_bias, 3072, 1e-6f, w->normalized, s) ||
@@ -77,19 +80,29 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
         h->ready = false;
         return IFN_GPU_ERROR;
     }
-    if (b->copy(b->context, host->scales, w->scales, sizeof w->scales, IFN_COPY_D2H, s) ||
+#ifndef IFN_SPARSE_STATUS_CONTROL
+    if (b->copy(b->context, result->scales, w->scales, sizeof w->scales, IFN_COPY_D2H, s) ||
         b->sync(b->context, s)) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }
-    for (size_t i = 0; i < sizeof host->scales; ++i)
-        if (host->scales[i] == 255)
+    for (size_t i = 0; i < sizeof result->scales; ++i)
+        if (result->scales[i] == 255)
             return IFN_FORMAT;
+#endif
     status = ifn_nano_stage_row(h, mixer, w->index, w->key, w->value);
     if (!status)
         status = ifn_nano_sparse_step(h, mixer, w->iq, w->coeff, w->q, &w->work, w->attended);
     if (status)
         return status;
+#ifdef IFN_SPARSE_STATUS_CONTROL
+    /* Conversion errors cannot supply addresses. Selection permutes only
+     * causal positions, and this staged row is discarded on any error. */
+    if (ifn_checked_sparse_status(&w->work, w->scales, sizeof w->scales, result, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+#else
     if (b->copy(b->context, invalid, &w->work.invalid, sizeof *invalid, IFN_COPY_D2H, s) ||
         b->sync(b->context, s)) {
         h->ready = false;
@@ -97,6 +110,7 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
     }
     if (*invalid)
         return IFN_FORMAT;
+#endif
     if (ifn_checked_round_row(w->attended, 4096, s)) {
         h->ready = false;
         return IFN_GPU_ERROR;

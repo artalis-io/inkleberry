@@ -12,10 +12,17 @@ typedef struct {
     ifn_sparse_work work;
 } ifn_nano_attention_scratch;
 
+#ifdef IFN_SPARSE_STATUS_CONTROL
+#ifndef IFN_NANO_ALL_WEIGHTS
+#error "Deferred sparse validation requires resident projections"
+#endif
+typedef unsigned ifn_nano_attention_status;
+#else
 typedef struct {
     unsigned invalid;
     uint8_t scales[9];
 } ifn_nano_attention_status;
+#endif
 
 #ifdef IFN_NANO_ALL_WEIGHTS
 typedef struct {
@@ -29,10 +36,12 @@ typedef ifn_nano_attention ifn_nano_attention_source;
 #endif
 
 /* Borrow the normalized input, session-owned device scratch and
- * host status through synchronization. Stages only the current row.
+ * status through synchronization. With deferred validation pass the
+ * sticky device word and check it before publishing state or logits.
+ * Otherwise pass host scratch. Stages only the current row.
  * The caller commits history once all blocks succeed. */
 ifn_status ifn_nano_device_attention(ifn_nano_device_history *, size_t mixer,
                                      const ifn_nano_attention_source *, const float *input,
                                      ifn_nano_attention_scratch *, ifn_nano_scaled_scratch *,
-                                     ifn_nano_attention_status *host);
+                                     ifn_nano_attention_status *result);
 #endif

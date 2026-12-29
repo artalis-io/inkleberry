@@ -215,6 +215,13 @@ def indexed(before, candidate, after):
                     d2h_bytes=28*(512*2+10*2+1)*4, copies=28, syncs=28)
 
 
+def sparse_status(before, candidate, after):
+    """Eight mixers each defer nine scale bytes and one sparse status word."""
+    profile = 'nano-device-vector-trial-v1'
+    return retained(before, candidate, after, profile, profile, 0,
+                    d2h_bytes=8*(9+4), copies=16, syncs=16)
+
+
 def timing_gate(before, candidate, after):
     comparisons = []
     if before['warm_samples'] == after['warm_samples']:
@@ -428,15 +435,24 @@ def check():
     last = dict(control, warm_samples=post['warm_samples'])
     if not indexed(control, indexed_run, last)['timing_passed']:
         raise AssertionError('valid device routing comparison rejected')
-    for phase in ('through_first', 'decode'):
-        for field in control['traffic'][phase]:
-            bad = {k: v.copy() for k, v in indexed_run['traffic'].items()}
-            bad[phase][field] += 1
-            try:
-                indexed(control, dict(indexed_run, traffic=bad), last)
-            except ValueError:
-                continue
-            raise AssertionError(f'wrong {phase} {field} accepted')
+    deferred = dict(indexed_run, traffic={}, median=dict(complete['median'], decode_tps=4000))
+    for phase, steps in (('through_first', 35), ('decode', 30)):
+        deferred['traffic'][phase] = dict(h2d_bytes=0, d2h_bytes=1_048_580*steps,
+                                         d2d_bytes=1_593_344*steps, copies=130*steps, syncs=3*steps)
+    post_indexed = dict(indexed_run, warm_samples=post['warm_samples'])
+    if not sparse_status(indexed_run, deferred, post_indexed)['timing_passed']:
+        raise AssertionError('valid sparse comparison rejected')
+    for compare, first, trial, final in ((indexed, control, indexed_run, last),
+                                         (sparse_status, indexed_run, deferred, post_indexed)):
+        for phase in ('through_first', 'decode'):
+            for field in first['traffic'][phase]:
+                bad = {k: v.copy() for k, v in trial['traffic'].items()}
+                bad[phase][field] += 1
+                try:
+                    compare(first, dict(trial, traffic=bad), final)
+                except ValueError:
+                    continue
+                raise AssertionError(f'wrong {phase} {field} accepted')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -453,7 +469,7 @@ if __name__ == '__main__':
     comparisons = dict(full=full, routed=routed, feed=feed, bank=bank, warp=warp,
                        resident=residency, mx8=mx8, bf16=bf16, parallel=parallel,
                        grouped=grouped, index=bitonic_index, head=parallel_heads, rms=warp_rms,
-                       indexed=indexed)
+                       indexed=indexed, sparse_status=sparse_status)
     for option in comparisons:
         trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)
