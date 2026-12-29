@@ -2205,3 +2205,77 @@ passed with identical workspace bytes. Require Nsight confirmation
 that all 22,052 launches use vector loads on the same field request,
 plus the original trace gates. The first changed row may move earlier.
 No new fifth-token expectation is authorized. GPU results pending.
+
+### Aligned BF16 and concurrent sparse heads on core-1
+
+Signed f041755, same pinned checkpoint, SM120a, CUDA 13.5 and 35/31
+ordinary field workload as above. The aligned diagnostic dispatched
+22,052 spark.cu BF16 projections in 253.25 ms with zero ordered BF16
+fallbacks in the separate Nsight run. Warm median 18.645 tok/s
+(SD 0.012), TTFT 1.678 s, total 3.287 s and p50/95/99 intervals
+53.56/55.30/55.43 ms. The field SHA matched. This isolated trial uses
+the parallel router and ungrouped experts. It fails numerical admission.
+
+Against 4f0c707 on identical five-token inputs, greedy changed at
+zero-based positions 1, 3 and 4. In 140 routing decisions, membership
+changed in 93 and order or membership in 112. Seven sparse orders
+changed. Peak logit KL was 0.521656. Fifth-position KL was 0.207493
+with three common top-ten IDs and margins 0.011566 and 0.282493.
+The ordered and vector winners were 3980 and 3704 respectively.
+The first captured discrepancy precedes routing, at position 0,
+sublayer 0, WV row 1805. On identical inputs the exact dot was
+0.109130874312541, above the 0.109130859375 BF16 midpoint. Ordered
+FP32 yielded 0.10913074016571045 and the vector tree yielded
+0.10913091897964478. Rounding the exact result once agrees with the
+tree (0.109375). This isolates a rounding mechanism, without proving
+this one row caused the final decision. Reproduce with
+`test/nano_profile_delta.py` and `test/nano_bf16_reduction.py`.
+Reset, capacity, cancellation, retry and prefill/decode agreed within
+the vector image.
+
+The separate ordered sparse operator trial bracketed concurrent heads
+with the bitonic control. All 11 output hashes matched, with no rank
+misses. Checkpoint basis at 1/2047/2048/2049 had zero rank misses and
+maximum absolute error 2.33e-10. Synchronized medians in microseconds
+per call follow. Length one regressed.
+
+| Visible | Before | Concurrent | After |
+| ---: | ---: | ---: | ---: |
+| 1 | 22.354 | 23.446 | 22.614 |
+| 31 | 202.580 | 39.100 | 202.159 |
+| 32 | 207.256 | 38.909 | 207.056 |
+| 33 | 213.867 | 40.461 | 213.526 |
+| 65 | 398.017 | 47.943 | 398.518 |
+| 257 | 1496.374 | 112.471 | 1495.863 |
+| 2047 | 11614.450 | 601.218 | 11613.798 |
+| 2048 | 11619.127 | 600.567 | 11618.455 |
+| 2049 | 11687.812 | 679.668 | 11685.939 |
+| 4097 | 11881.297 | 877.199 | 11879.805 |
+| 8192 | 12195.757 | 1227.814 | 12195.106 |
+
+### Ordinary bandwidth model and grouped MXFP4 diagnostic
+
+One decode step reads approximately 8.12 GB of matrix data if each
+selected weight and scale is read once. Count 3,944,742,912 GDP bytes,
+1,610,612,736 vocabulary, 1,038,090,240 dense/shared, 28 × 10 × 2 ×
+4096 × 768 × 17/32 expert, 28 × 2048 × 3072 × 2 gate and shortcut,
+226,492,416 × 33/32 attention and 8 × 132 × 3072 × 2 indexer bytes.
+This ignores cache reuse, recurrent state, KV, temporary traffic,
+launch and synchronization costs. Using advertised bandwidth gives
+optimistic streaming estimates of 221 tok/s on
+[RTX Max-Q](https://www.nvidia.com/en-us/products/workstations/professional-desktop-gpus/rtx-pro-6000-max-q/)
+and 34 tok/s on [GB10](https://docs.nvidia.com/dgx/dgx-spark/hardware.html).
+15.882 tok/s implies about 129 GB/s of useful matrix reads. No DRAM
+counter was used. The pinned spark.cu README's 144.1 C1 median uses
+a different prompt suite and v10-turbo. Its example supplies EAGLE-3
+and QTIP-2b/EoRA W1, and scripts/launch.sh lines 90–92 enable four
+draft steps. Do not extrapolate ordinary throughput from this figure.
+
+For the grouped vector trial, use nano-grouped-vector-cuda, lane and
+benchmark. Keep ten experts, original E8M0 scales and MXFP4 codes,
+ordered BF16 and the existing capped square. Reuse the MIT-attributed
+spark_mxfp4.cuh dot helper with 8 lanes for 768 columns and 32 lanes
+for 4096 columns. Require CPU arithmetic replay, FP64 bounds, rejected
+unaligned descriptors and byte agreement with the prior subgroup
+diagnostic on the same tokens. Compare separately to ordered traces.
+A field digest match alone cannot qualify this arithmetic change.
