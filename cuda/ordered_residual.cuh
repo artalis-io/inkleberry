@@ -117,6 +117,74 @@ static __device__ float ifn_row_fold(const float *x, unsigned width, float cente
 }
 #endif
 
+#ifdef IFN_RMS_CHUNK_CONTROL
+#ifndef IFN_NORM_QUAD_CONTROL
+#error "Chunked RMS requires the ordered quad fallback"
+#endif
+// One 128-thread block. A parallel prefix only predicts the exponent.
+// Within one normal binade, translation by an even number of ULPs
+// preserves every ties-to-even addition. Tabulate both starting parities.
+// Squares are nonnegative, so checking the end also bounds all prefixes.
+static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
+    __shared__ float squares[96][33], totals[4];
+    __shared__ uint4 table[96];
+    const unsigned t = threadIdx.x, lane = t % 32, warp = t / 32;
+    const unsigned groups = width / 32, mask = 0x7f800000u;
+    for (unsigned i = t; i < width; i += 128)
+        squares[i / 32][i % 32] = __fmul_rn(x[i], x[i]);
+    __syncthreads();
+
+    float prefix = 0;
+    if (t < groups) {
+#pragma unroll
+        for (unsigned j = 0; j < 32; ++j)
+            prefix += squares[t][j];
+    }
+    for (unsigned d = 1; d < 32; d *= 2) {
+        float prior = __shfl_up_sync(0xffffffffu, prefix, d);
+        if (lane >= d)
+            prefix += prior;
+    }
+    if (lane == 31)
+        totals[warp] = prefix;
+    __syncthreads();
+    if (t < groups) {
+        for (unsigned i = 0; i < warp; ++i)
+            prefix += totals[i];
+        unsigned base = __float_as_uint(prefix) & mask;
+        float even = __uint_as_float(base), odd = __uint_as_float(base + 1);
+#pragma unroll
+        for (unsigned j = 0; j < 32; ++j) {
+            even = __fadd_rn(even, squares[t][j]);
+            odd = __fadd_rn(odd, squares[t][j]);
+        }
+        // Reject non-normal predictions and either simulated overflow.
+        bool valid = base && base != mask && (__float_as_uint(odd) & mask) == base &&
+                     (__float_as_uint(even) & mask) == base;
+        table[t] = make_uint4(valid ? base : 0xffffffffu, __float_as_uint(even) - base,
+                              __float_as_uint(odd) - (base + 1), 0);
+    }
+    __syncthreads();
+    unsigned bits = 0;
+    if (!t) {
+        for (unsigned i = 0; i < groups; ++i) {
+            uint4 entry = table[i];
+            unsigned next = bits + ((bits & 1) ? entry.z : entry.y);
+            if ((bits & mask) == entry.x && (next & mask) == entry.x) {
+                bits = next;
+            } else {
+                float sum = __uint_as_float(bits);
+#pragma unroll
+                for (unsigned j = 0; j < 32; ++j)
+                    sum = __fadd_rn(sum, squares[i][j]);
+                bits = __float_as_uint(sum);
+            }
+        }
+    }
+    return __uint_as_float(bits);
+}
+#endif
+
 static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigned width,
                                    float epsilon, float *out) {
     __shared__ float inv;
@@ -124,7 +192,11 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
 #ifdef IFN_NORM_QUAD_CONTROL
     __shared__ float4 stage[3072 / 4];
     if (width <= 3072 && width % 64 == 0) {
+#ifdef IFN_RMS_CHUNK_CONTROL
+        float sum = width >= 768 ? ifn_rms_chunks(x, width) : ifn_row_fold<true>(x, width, 0, stage);
+#else
         float sum = ifn_row_fold<true>(x, width, 0, stage);
+#endif
         if (!threadIdx.x)
             inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
                                 : __uint_as_float(0x7fc00000u);

@@ -308,6 +308,7 @@
     "test/nano_sparse_cuda.cu",
     "test/nano_sparse_grid.cu",
     "test/nano_norm_grid.c",
+    "test/nano_rms_chunks.cu",
     "test/nano_argmax.c",
     "src/engine/ordered/argmax.h",
     "src/cuda/checked_argmax.cu",
