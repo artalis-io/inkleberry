@@ -2623,3 +2623,51 @@ RMS 130.57 ms (17.1%) and vector MXFP8 88.51 ms (11.6%). The GDP decay
 and beta projections alone took 17.44 ms for 4,160 launches. Both GPUs
 returned to idle. The same targets also compiled for SM121a on x86 at
 990dffd. No GB10 execution or promotion of the joint numerical profile.
+
+### Joined GDP projections and fixed expert decisions
+
+At cf4ea4b build `nano-grouped-joint-join-{lane,benchmark}`. All six
+input matrices have the same 3,072 columns and share one source
+vector. Check the offsets of Q/K/V, gate, decay, beta and the excluded
+output matrix at compile time. The existing checked BF16 operation
+writes 18,528 rows in one call. This saves five launches per GDP
+block (160 per token) without new scratch or checkpoint conversion.
+`nano-launch-check` runs both the original eight-call failure sweep
+and the joined three-call sweep with both history banks.
+
+SM120a core-1, same field fixture and pinned build environment. All
+three captures matched the joint control. Field digest and allocation
+matched across one cold and six warm samples per process. The MXFP8
+CPU replay continued. The MXFP4 replay ended before the first timed
+control. Times are local to this bracket.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | ITL p50/p95/p99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Dynamic before | 71.301 | .0223 | 419.65 | 840.42 | 14.023/14.053/14.074 | 152.26/3.24 |
+| Joined | 73.399 | .0149 | 405.72 | 814.46 | 13.621/13.644/13.671 | 153.12/3.21 |
+| Dynamic after | 71.286 | .0728 | 419.91 | 840.78 | 14.027/14.076/14.170 | 153.04/3.20 |
+
+Both GPUs returned to idle. The 2.95% improvement retains the joint
+trial's earlier numerical differences.
+
+For 71369a2 run `test/nano_mx_reduction.py ROOT ORDERED JOINT --experts`
+on Linux, adding `--turns` for conversation. The CPU replay used the
+same per-block check with four workers. Hold the latent vector, selected
+IDs, slot order and router weights fixed on each side. Decode native
+E2M1 and E8M0 independently. Cross serial projection against group-32
+dots with 8 lanes for W1 and 32 lanes for W2. Each schedule propagates
+its own capped, rounded squared activation. Check captured individual
+BF16 rows and the ordered weighted sum before reporting differences.
+
+| Fixture | Selected expert pairs | W1 activation changes | W2 value changes | Aggregate value changes |
+| --- | ---: | ---: | ---: | ---: |
+| Five | 2,800 | 26 | 378 | 20 |
+| Literal | 2,800 | 39 | 329 | 25 |
+| Conversation | 14,560 | 219 | 2,108 | 152 |
+| Total | 20,160 | 284 | 2,815 | 197 |
+
+All native expert rows and 2,016 sums matched. Change counts are
+elements across both fixed-input populations. W1 activations are
+reconstructions, as the trace observes W2 and the weighted sum.
+This isolates the two projections together, without feeding changes
+into subsequent blocks. It does not predict full-model KL.
