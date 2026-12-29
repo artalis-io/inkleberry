@@ -107,13 +107,15 @@ def band_counts(calls):
             and not calls['ifn_spark_bf16_gemv/2048'])
 
 
-def expert_counts(calls, pair):
-    grids = (96, 128) if pair else (192, 256)
+def expert_counts(calls, pair, four=False):
+    if pair and four:
+        raise ValueError('conflicting expert grid profiles')
+    grids = (48, 64) if four else (96, 128) if pair else (192, 256)
     actual = {k: v for k, v in calls.items() if k.startswith('ifn_mx4_vector_rows')}
     return actual == {f'ifn_mx4_vector_rows/{grid}': 28 for grid in grids}
 
 
-def analyze(db, samples, pick=False, split=False, pair=False):
+def analyze(db, samples, pick=False, split=False, pair=False, four=False):
     pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
@@ -146,7 +148,7 @@ def analyze(db, samples, pick=False, split=False, pair=False):
         if (i+1) % 31 == 0:
             continue
         elapsed, calls, host = step(begin, end, window)
-        if (not expert_counts(calls, pair)
+        if (not expert_counts(calls, pair, four)
                 or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls)
                 or (counts is not None and counts != calls)):
@@ -163,12 +165,14 @@ def analyze(db, samples, pick=False, split=False, pair=False):
 
 
 def check():
-    for paired, grids in ((False, (192, 256)), (True, (96, 128))):
+    profiles = {(False, False): (192, 256), (True, False): (96, 128), (False, True): (48, 64)}
+    for profile, grids in profiles.items():
         schedule = {f'ifn_mx4_vector_rows/{grid}': 28 for grid in grids}
-        if not expert_counts(schedule, paired) or expert_counts(schedule, not paired):
-            raise AssertionError('expert grid mismatch')
+        for requested in profiles:
+            if expert_counts(schedule, *requested) != (requested == profile):
+                raise AssertionError('expert grid mismatch')
         schedule['ifn_mx4_vector_rows/1'] = 1
-        if expert_counts(schedule, paired):
+        if expert_counts(schedule, *profile):
             raise AssertionError('unexpected expert launch accepted')
     gdp = Counter({'ifn_band_gemv/4632': 32, 'ifn_spark_bf16_gemv/2048': 32})
     both = Counter({'ifn_band_gemv/4632': 32, 'ifn_band_gemv/2048': 32})
@@ -220,7 +224,9 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--pick', action='store_true')
     mode.add_argument('--split', action='store_true')
-    parser.add_argument('--pair', action='store_true', help='require paired expert grids')
+    rows = parser.add_mutually_exclusive_group()
+    rows.add_argument('--four', action='store_true', help='require four-row expert grids')
+    rows.add_argument('--pair', action='store_true', help='require paired expert grids')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
@@ -229,6 +235,7 @@ if __name__ == '__main__':
     elif args.directory:
         uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
-            print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split, args.pair), indent=2))
+            print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
+                                     args.pair, args.four), indent=2))
     else:
         parser.error('expected --check or a trace directory')
