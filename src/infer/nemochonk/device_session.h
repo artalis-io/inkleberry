@@ -20,10 +20,13 @@
 #endif
 #ifdef IFN_NANO_ALL_WEIGHTS
 #ifdef IFN_NANO_VECTOR_TRIAL
-#if !defined(IFN_MX8_VECTOR_CONTROL) || !defined(IFN_MX4_VECTOR_BATCH) || !defined(IFN_MX4_GROUP_CONTROL)
+#if !defined(IFN_MX8_VECTOR_CONTROL) || !defined(IFN_MX4_VECTOR_BATCH) ||                          \
+    !defined(IFN_MX4_GROUP_CONTROL)
 #error "Incomplete vector diagnostic"
 #endif
-#ifdef IFN_MX8_HEAD_CONTROL
+#ifdef IFN_MX8_GDP_CONTROL
+#define IFN_NANO_DEVICE_PROFILE "nano-device-vector-mx8-gdp-trial-v1"
+#elif defined(IFN_MX8_HEAD_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-vector-mx8-head-trial-v1"
 #else
 #define IFN_NANO_DEVICE_PROFILE "nano-device-vector-trial-v1"

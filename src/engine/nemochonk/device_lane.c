@@ -9,14 +9,14 @@
 #include "engine/ordered/checked.h"
 #endif
 #include <math.h>
-#ifdef IFN_MX8_HEAD_CONTROL
+#if defined(IFN_MX8_HEAD_CONTROL) || defined(IFN_MX8_GDP_CONTROL)
 #include "engine/ordered/scaled.h"
 
-/* Convert one tile at a time in the ordinary projection staging area.
- * Complete each validation before scratch or its status is reused. */
-static ifn_status ifn_nano_prepare_head(ifn_nano_device_lane *lane, const uint8_t *weights) {
-    ifn_nano_device_work *d = lane->work;
-    ifn_nano_scaled_scratch *w = &d->scaled;
+/* Convert an admitted 3072-wide matrix in the ordinary projection staging
+ * area. Complete validation before scratch or its status is reused. */
+static ifn_status ifn_nano_pack_rows(ifn_nano_device_lane *lane, const uint8_t *weights,
+                                     size_t rows, uint8_t *packed, uint8_t *scales) {
+    ifn_nano_scaled_scratch *w = &lane->work->scaled;
     ifn_nano_device_history *h = &lane->history;
     const ifn_device_backend *b = &h->memory;
 
@@ -24,13 +24,14 @@ static ifn_status ifn_nano_prepare_head(ifn_nano_device_lane *lane, const uint8_
 
     _Static_assert(IFN_TILE_VALUES <= sizeof w->source / sizeof *w->source &&
                        IFN_TILE_VALUES / 32 <= sizeof w->divisors / sizeof *w->divisors,
-                   "output tile exceeds staging");
-    for (size_t i = 0; i < 262144; i += 8192) {
-        if (b->copy(b->context, w->source, weights + i * 6144, 2 * IFN_TILE_VALUES, IFN_COPY_H2D,
-                    h->stream) ||
-            ifn_checked_calibrate_mxfp8(w->source, IFN_TILE_VALUES, w->divisors,
-                                        IFN_TILE_VALUES / 32, d->output[i], d->output_scales[i],
-                                        &w->invalid, h->stream) ||
+                   "projection tile exceeds staging");
+    if (!weights || !rows || rows > 262144)
+        return IFN_INVALID_ARGUMENT;
+    for (size_t i = 0; i < rows; i += 8192) {
+        size_t n = rows - i < 8192 ? (rows - i) * 3072 : IFN_TILE_VALUES;
+        if (b->copy(b->context, w->source, weights + i * 6144, 2 * n, IFN_COPY_H2D, h->stream) ||
+            ifn_checked_calibrate_mxfp8(w->source, n, w->divisors, n / 32, packed + i * 3072,
+                                        scales + i * 96, &w->invalid, h->stream) ||
             b->copy(b->context, &lane->status.invalid, &w->invalid, sizeof w->invalid, IFN_COPY_D2H,
                     h->stream) ||
             b->sync(b->context, h->stream))
@@ -38,6 +39,43 @@ static ifn_status ifn_nano_prepare_head(ifn_nano_device_lane *lane, const uint8_
         if (lane->status.invalid)
             return IFN_FORMAT;
     }
+    return IFN_OK;
+}
+#endif
+
+#ifdef IFN_MX8_GDP_CONTROL
+#if !defined(IFN_NANO_RESIDENT_GDP) || !defined(IFN_NANO_VECTOR_TRIAL) ||                          \
+    defined(IFN_MX8_HEAD_CONTROL)
+#error "GDP packing requires a resident vector trial with BF16 head"
+#endif
+static ifn_status ifn_nano_pack_gdp(ifn_nano_device_lane *lane, const ifn_nano_gdp *g,
+                                    ifn_nano_gdp_matrices *d) {
+    const ifn_device_backend *b = &lane->history.memory;
+    void *s = lane->history.stream;
+    if (!g->decay || !g->beta || !g->out)
+        return IFN_INVALID_ARGUMENT;
+
+    const struct {
+        const uint8_t *source;
+        size_t rows;
+    } parts[] = {{g->q, 3072}, {g->k, 9216}, {g->v, 4608}, {g->gate, 1536}};
+
+    size_t row = 0;
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; ++i) {
+        if (parts[i].rows > sizeof d->packed / 3072 - row)
+            return IFN_LIMIT;
+        ifn_status status = ifn_nano_pack_rows(lane, parts[i].source, parts[i].rows,
+                                               d->packed + row * 3072, d->scales + row * 96);
+        if (status)
+            return status;
+        row += parts[i].rows;
+    }
+    if (row != sizeof d->packed / 3072)
+        return IFN_FORMAT;
+    if (b->copy(b->context, d->decay, g->decay, sizeof d->decay, IFN_COPY_H2D, s) ||
+        b->copy(b->context, d->beta, g->beta, sizeof d->beta, IFN_COPY_H2D, s) ||
+        b->copy(b->context, d->out, g->out, sizeof d->out, IFN_COPY_H2D, s))
+        return IFN_GPU_ERROR;
     return IFN_OK;
 }
 #endif
@@ -77,7 +115,8 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     if (code || !base)
         return IFN_GPU_ERROR;
 #ifdef IFN_MX8_HEAD_CONTROL
-    status = ifn_nano_prepare_head(lane, text->output);
+    status = ifn_nano_pack_rows(lane, text->output, 262144, (uint8_t *)(void *)&lane->work->output,
+                                (uint8_t *)(void *)&lane->work->output_scales);
     if (status)
         return status;
 #elif defined(IFN_NANO_RESIDENT_OUTPUT)
@@ -94,7 +133,11 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
         if (slot >= IFN_NANO_GDP_SLOTS)
             return IFN_FORMAT;
         ifn_nano_gdp_matrices *dst = ifn_nano_gdp_bank(lane->work) + slot++;
+#ifdef IFN_MX8_GDP_CONTROL
+        status = ifn_nano_pack_gdp(lane, &block->gdp, dst);
+#else
         status = ifn_nano_upload_gdp_matrices(b, stream, &block->gdp, dst, sizeof *dst);
+#endif
         if (status)
             return status;
     }

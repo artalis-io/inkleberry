@@ -2,6 +2,10 @@
 #include "gdp_step.h"
 #include "engine/ordered/checked.h"
 
+#ifdef IFN_MX8_GDP_CONTROL
+#include "engine/ordered/scaled.h"
+#endif
+
 static int ifn_nano_gdp_inputs(const ifn_nano_gdp_matrices *m, const float *input, ifn_gdp_input *x,
                                void *s) {
 #ifdef IFN_GDP_JOIN_CONTROL
@@ -9,6 +13,23 @@ static int ifn_nano_gdp_inputs(const ifn_nano_gdp_matrices *m, const float *inpu
      * complete spans without extending pointers to individual members. */
     enum { IFN_GDP_STRIDE = 3072 * sizeof(uint16_t) };
 
+    _Static_assert(offsetof(ifn_gdp_input, projected) == 0 &&
+                       offsetof(ifn_gdp_input, gate) == 16896 * sizeof(float) &&
+                       offsetof(ifn_gdp_input, decay) == 18432 * sizeof(float) &&
+                       offsetof(ifn_gdp_input, beta) == 18456 * sizeof(float) &&
+                       sizeof(ifn_gdp_input) == 18528 * sizeof(float),
+                   "GDP input vector order must match matrix rows");
+#ifdef IFN_MX8_GDP_CONTROL
+    _Static_assert(offsetof(ifn_nano_gdp_matrices, beta) ==
+                       offsetof(ifn_nano_gdp_matrices, decay) + 24 * IFN_GDP_STRIDE,
+                   "decay and beta must be contiguous");
+    float *rows = (float *)(void *)x;
+    const uint8_t *tail = (const uint8_t *)(const void *)m + offsetof(ifn_nano_gdp_matrices, decay);
+    return ifn_checked_mxfp8_linear(m->packed, sizeof m->packed, m->scales, sizeof m->scales, input,
+                                    3072, rows, 18432, s) ||
+           ifn_checked_round_row(rows, 18432, s) ||
+           ifn_checked_bf16_project(tail, 96 * IFN_GDP_STRIDE, input, 3072, rows + 18432, 96, s);
+#else
     _Static_assert(offsetof(ifn_nano_gdp_matrices, q) == 0 &&
                        offsetof(ifn_nano_gdp_matrices, k) == 3072 * IFN_GDP_STRIDE &&
                        offsetof(ifn_nano_gdp_matrices, v) == 12288 * IFN_GDP_STRIDE &&
@@ -17,14 +38,9 @@ static int ifn_nano_gdp_inputs(const ifn_nano_gdp_matrices *m, const float *inpu
                        offsetof(ifn_nano_gdp_matrices, beta) == 18456 * IFN_GDP_STRIDE &&
                        offsetof(ifn_nano_gdp_matrices, out) == 18528 * IFN_GDP_STRIDE,
                    "GDP input matrix rows must be contiguous");
-    _Static_assert(offsetof(ifn_gdp_input, projected) == 0 &&
-                       offsetof(ifn_gdp_input, gate) == 16896 * sizeof(float) &&
-                       offsetof(ifn_gdp_input, decay) == 18432 * sizeof(float) &&
-                       offsetof(ifn_gdp_input, beta) == 18456 * sizeof(float) &&
-                       sizeof(ifn_gdp_input) == 18528 * sizeof(float),
-                   "GDP input vector order must match matrix rows");
     return ifn_checked_bf16_project(m, offsetof(ifn_nano_gdp_matrices, out), input, 3072,
                                     (float *)(void *)x, 18528, s);
+#endif
 #else
     return ifn_checked_bf16_project(m->q, sizeof m->q, input, 3072, x->projected, 3072, s) ||
            ifn_checked_bf16_project(m->k, sizeof m->k, input, 3072, x->projected + 3072, 9216, s) ||

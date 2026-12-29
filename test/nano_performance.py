@@ -53,6 +53,7 @@ def report(rows, traffic):
                                      'nano-device-bf16-aligned-v1',
                                      'nano-device-mx4-vector-batch-v1', 'nano-device-mx8-vector-v1',
                                      'nano-device-vector-mx8-head-trial-v1',
+                                     'nano-device-vector-mx8-gdp-trial-v1',
                                      'nano-device-vector-trial-v1'):
                 if type(values[0]) is not int or values[0] != 0:
                     raise ValueError(f'unexpected resident upload in {key}')
