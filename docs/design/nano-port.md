@@ -3259,3 +3259,37 @@ The release and both completed branch runs matched all 113 archived
 request digests. Warm per-request decode sample SDs were 1.184 and .995
 tok/s, short SDs 2.809 and 3.003. TTFT includes first-token work. These
 observations cannot establish absence of regression across workloads.
+
+### Split greedy selection on core-1
+
+At 88b8098 run nano-argmax, then compare the -quad-pick benchmark
+against -quad-pick-split on the same guarded Max-Q, checkpoint and
+35/31 field request. Keep the BF16 head and GDP weights. Each of up
+to 256 blocks returns an index into the unmodified row. The second
+launch reads those scores and breaks ties by original ID. A nonfinite
+score invalidates the row. Borrow the sparse selection scratch only
+after the last layer fence and observer. No additional device allocation.
+
+The isolated 262144-entry call took 102.935 / 3.680 / 102.921 µs
+(control / split / control, seven batches of 128 each). Both paths
+passed 165 cases including the 65536-element stride boundary, cross-block
+ties and nonfinite tails. The split path rejected insufficient scratch
+and preserved the adjacent guard word. All 36 device selections matched
+the full host scans. All three trial captures matched the joint vector
+hashes. The executor passed cancellation, callback stop, repeat and
+release retry. The traffic check retained 56,919,554,052 device bytes,
+eight bytes of host readback, 130 copies and three syncs per decode step.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Pick before | 83.130 | .0042 | 372.96 | 733.84 | 12.030/12.062/12.076 | 152.30/3.07 |
+| Split | 84.539 | .0128 | 372.50 | 727.36 | 11.826/11.856/11.871 | 153.23/3.06 |
+| Pick after | 83.117 | .0158 | 373.04 | 733.97 | 12.028/12.062/12.080 | 152.73/3.03 |
+
+The warm Nsight Systems repeat (test/nano_timeline.py --split warm)
+measured 84.418 tok/s and 11.845 ms mean over 180 steps. Selection
+fell from .20318 ms to .00298 + .00158 ms. The .199 ms difference
+accounts for the observed gain within profiling variation. Both devices
+returned to idle with service states unchanged. The fifth prediction
+remains 1682 on this vector profile. The ordered retrieval results
+above cannot be transferred to it.
