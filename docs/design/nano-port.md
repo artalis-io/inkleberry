@@ -3338,3 +3338,34 @@ time fell from 11.845 to 11.653 ms and the 129 RMS calls fell from
 1.846 to 1.649 ms combined. The fifth vector prediction still differs
 from the independent profiles. Both cards returned to idle and service
 states were unchanged. No default, speculative or serving path changed.
+
+### Reversible BF16 exponent packing probe
+
+At f35daf1 build .build/nano-bf16-band for SM120a and run it under
+tools/run_cuda_smoke.py as above. This test-only layout retains the
+sign and seven fraction bits. Store biased exponents 108 through 123
+as four bits relative to 108. If any exponent falls outside the range,
+keep all 256 original BF16 values. Charge a four-byte word offset per
+group with bit zero indicating raw storage. The matrix remains BF16
+arithmetically. No model file is generated or changed.
+
+On the pinned checkpoint, count consecutive 256-element groups whose
+minimum and maximum exponent both fit. Use bits 7 through 14 of each
+little-endian BF16 word. Across the 32 GDP blocks, count wq, wk, wv,
+wo_gate, w_decay and w_beta only. The six input projections have
+6,933,156 compact groups and 181,596 raw groups (4,158 to 6,694 raw
+per block). The vocabulary output has 3,042,427 compact and 103,301
+raw groups. At 384 or 512 payload bytes plus four index bytes per
+group, this projects to 2,783,768,064 and 1,233,764,992 bytes
+respectively, before any capacity padding. This is a storage estimate.
+
+Rotate four synthetic 18528 × 3072 matrices with every 39th group raw.
+Compare every reconstructed word and every FP32 GEMV output with the
+unpacked input and attributed spark.cu octet control. Each guarded run
+matched 227,672,064 words and 74,112 outputs. Each arm warms up for 128
+calls and measures seven batches of 128. Median µs per projection on
+the same 300 W Max-Q were 71.207 / 57.668 / 71.203 and an independent
+repeat gave 71.213 / 57.686 / 71.197 (original / packed / original).
+The harness reserves worst-case space and holds both copies. No
+resident memory saving or full decoder improvement is established.
+Require checkpoint-backed replay and matched controls before adoption.
