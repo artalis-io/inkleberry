@@ -142,6 +142,12 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
                                       ifn_nano_device_observer observe, void *opaque) {
     ifn_nano_device_history *h = &l->history;
     ifn_nano_device_work *d = l->work;
+#ifdef IFN_MX4_INDEXED_CONTROL
+    /* An invalid first route may leave weights unwritten. The indexed
+     * projections emit zeros and mark the token invalid before readout. */
+    if (h->fill(d->experts.work.weights, 0, sizeof d->experts.work.weights, h->stream))
+        return IFN_GPU_ERROR;
+#endif
     if (h->fill(&d->invalid, 0, sizeof d->invalid, h->stream))
         return IFN_GPU_ERROR;
 #ifdef IFN_NANO_ALL_WEIGHTS

@@ -100,10 +100,11 @@ static ifn_status ifn_nano_expert_product(const ifn_device_backend *b, void *s,
 
 ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
                                const ifn_nano_route_source *owner, const ifn_nano_block *block,
-                               const float *input, ifn_nano_route_scratch *d, ifn_route_work *host,
-                               bool (*cancel)(void *), void *context) {
+                               const float *input, ifn_nano_route_scratch *d,
+                               ifn_nano_route_status *result, bool (*cancel)(void *),
+                               void *context) {
     if (!b || !b->copy || !b->sync || !s || !owner || !block || block->ffn != 'E' || !input || !d ||
-        !host)
+        !result)
         return IFN_INVALID_ARGUMENT;
     const ifn_nano_router *r = &block->router;
     if (!r->gate || !r->bias || !r->down)
@@ -123,12 +124,15 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         return IFN_GPU_ERROR;
 #endif
     if (ifn_checked_bf16_logits(gate, sizeof d->gate, input, 3072, d->logits, 512, s) ||
-        ifn_checked_sigmoid_route(d->logits, bias, 512, 10, 3.16f, &d->work, s) ||
-        b->copy(b->context, host, &d->work, sizeof *host, IFN_COPY_D2H, s) ||
+        ifn_checked_sigmoid_route(d->logits, bias, 512, 10, 3.16f, &d->work, s))
+        return IFN_GPU_ERROR;
+#ifndef IFN_MX4_INDEXED_CONTROL
+    if (b->copy(b->context, result, &d->work, sizeof *result, IFN_COPY_D2H, s) ||
         b->sync(b->context, s))
         return IFN_GPU_ERROR;
-    if (host->invalid)
+    if (result->invalid)
         return IFN_FORMAT;
+#endif
 #ifndef IFN_NANO_RESIDENT_ROUTE
     if (b->copy(b->context, d->down, r->down, sizeof d->down, IFN_COPY_H2D, s))
         return IFN_GPU_ERROR;
@@ -152,14 +156,34 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         return IFN_GPU_ERROR;
     latent = d->hidden;
 #endif
-#ifdef IFN_MX4_GROUP_CONTROL
+#ifdef IFN_MX4_INDEXED_CONTROL
+    /* Keep the same cancellation opportunities before submitting W1.
+     * Slots stay in router order. Only the device resolves the IDs. */
+    for (unsigned j = 0; j < 10; ++j)
+        if (cancel && cancel(context))
+            return IFN_CANCELLED;
+    const uint8_t *base = (const uint8_t *)(const void *)&owner->experts;
+    const size_t span = sizeof owner->experts, stride = sizeof owner->experts[0];
+    const size_t w1 = offsetof(ifn_nano_expert_weights, w1);
+    const size_t s1 = offsetof(ifn_nano_expert_weights, s1);
+    const size_t w2 = offsetof(ifn_nano_expert_weights, w2);
+    const size_t s2 = offsetof(ifn_nano_expert_weights, s2);
+    const ifn_mxfp4_bank first = {base + w1, base + s1, span - w1, span - s1, stride, stride, 512};
+    const ifn_mxfp4_bank second = {base + w2, base + s2, span - w2, span - s2, stride, stride, 512};
+    if (ifn_checked_mxfp4_indexed(&first, &d->work, 10, latent, 768, d->grouped, 10 * 4096, 768,
+                                  4096, result, s) ||
+        ifn_checked_capped_square(d->grouped, 10 * 4096, 16, s) ||
+        ifn_checked_mxfp4_indexed(&second, &d->work, 10, d->grouped, 10 * 4096, d->rows, 10 * 768,
+                                  4096, 768, result, s))
+        return IFN_GPU_ERROR;
+#elif defined(IFN_MX4_GROUP_CONTROL)
     ifn_mxfp4_projection first[10], second[10];
     for (unsigned j = 0; j < 10; ++j) {
         if (cancel && cancel(context))
             return IFN_CANCELLED;
-        if (host->ids[j] >= 512)
+        if (result->ids[j] >= 512)
             return IFN_FORMAT;
-        const ifn_nano_expert_weights *e = owner->experts + host->ids[j];
+        const ifn_nano_expert_weights *e = owner->experts + result->ids[j];
         float *mid = d->grouped + j * 4096;
         first[j] = (ifn_mxfp4_projection){e->w1, e->s1, latent, mid, sizeof e->w1, sizeof e->s1};
         second[j] = (ifn_mxfp4_projection){e->w2,        e->s2,       mid, d->rows + j * 768,
@@ -178,16 +202,17 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         if (cancel && cancel(context))
             return IFN_CANCELLED;
 #ifdef IFN_NANO_RESIDENT_ROUTE
-        if (host->ids[j] >= 512)
+        if (result->ids[j] >= 512)
             return IFN_FORMAT;
-        const ifn_nano_expert_weights *e = owner->experts + host->ids[j];
+        const ifn_nano_expert_weights *e = owner->experts + result->ids[j];
         ifn_status status = ifn_checked_mxfp4(e->w1, sizeof e->w1, e->s1, sizeof e->s1, latent, 768,
                                               d->hidden, 4096, s)
                                 ? IFN_GPU_ERROR
                                 : IFN_OK;
 #else
         ifn_nano_expert e;
-        ifn_status status = ifn_nano_bind_expert(owner->shards, 4, block->layer, host->ids[j], &e);
+        ifn_status status =
+            ifn_nano_bind_expert(owner->shards, 4, block->layer, result->ids[j], &e);
         if (!status)
             status = ifn_nano_expert_product(b, s, d, &e.w1, &e.s1, latent, 768, d->hidden, 4096);
 #endif

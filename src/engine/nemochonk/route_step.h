@@ -11,8 +11,8 @@
 
 /* One reusable device scratch span for serial execution. The caller
  * supplies a normalized device input, an admitted block and writable
- * host route metadata. Keep spans alive until synchronized even on error.
- * Only the route readback synchronizes explicitly. Discard all outputs on
+ * route status storage. Keep spans alive until synchronized even on error.
+ * Only the host route readback synchronizes explicitly. Discard all outputs on
  * error and invalidate the session on device failure. */
 typedef struct {
     float logits[512], bias[512];
@@ -34,6 +34,7 @@ typedef struct {
         uint8_t weights[4096 * 768 / 2];
         float grouped[10 * 4096];
     };
+
     uint8_t scales[4096 * 768 / 32];
 #else
     uint8_t weights[4096 * 768 / 2], scales[4096 * 768 / 32];
@@ -70,8 +71,21 @@ ifn_status ifn_nano_prepare_routes(const ifn_device_backend *, void *, const ifn
 typedef ifn_nano_checkpoint ifn_nano_route_source;
 #endif
 
+#ifdef IFN_MX4_INDEXED_CONTROL
+#if !defined(IFN_MX4_VECTOR_BATCH) || !defined(IFN_MX4_GROUP_CONTROL) ||                           \
+    defined(IFN_EXPERT_GROUP_A8_CONTROL)
+#error "Indexed projections require grouped resident vectors and ordinary activations"
+#endif
+/* In the indexed trial, report failures in the lane's device word.
+ * The caller must check it before publishing state or logits. */
+typedef unsigned ifn_nano_route_status;
+#else
+typedef ifn_route_work ifn_nano_route_status;
+#endif
+
 ifn_status ifn_nano_route_step(const ifn_device_backend *, void *stream,
                                const ifn_nano_route_source *, const ifn_nano_block *,
-                               const float *input, ifn_nano_route_scratch *, ifn_route_work *host,
-                               bool (*cancel)(void *), void *context);
+                               const float *input, ifn_nano_route_scratch *,
+                               ifn_nano_route_status *status, bool (*cancel)(void *),
+                               void *context);
 #endif

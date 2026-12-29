@@ -54,9 +54,14 @@ static ifn_status ifn_nano_device_shortcut(ifn_nano_device_history *h,
     ifn_nano_residual_scratch *shortcut = &d->residual;
 #endif
     ifn_status status = ifn_nano_device_read(h, &r->shortcut, shortcut, &d->rows, d->shortcut);
+#ifdef IFN_MX4_INDEXED_CONTROL
+    ifn_nano_route_status *result = &d->invalid;
+#else
+    ifn_nano_route_status *result = &host->route;
+#endif
     if (!status)
-        status = ifn_nano_route_step(mem, s, source, b, d->shortcut, &d->experts, &host->route,
-                                     cancel, context);
+        status = ifn_nano_route_step(mem, s, source, b, d->shortcut, &d->experts, result, cancel,
+                                     context);
     if (status)
         return status;
     size_t bytes = 3072u * 768 * sizeof(uint16_t);
