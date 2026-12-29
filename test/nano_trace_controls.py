@@ -19,7 +19,7 @@ from nano_route_intervention import first_route, fixed_route, verified
 from nano_gate_rounding import bracket, gate_value
 from nano_mistral_ops import aggregate, packed_sum
 from nano_state_rounding import decimal_readout, evolve, nearest, nearest_bf16, scan_carry, serial_update
-from nano_profile_delta import compare as compare_profiles, route
+from nano_profile_delta import compare as compare_profiles, decisions, route
 from nano_ordered import device_profile, dot, ordered_read, tree128
 from nano_gdp_reductions import variants
 from nano_gdp_precision import positions
@@ -444,6 +444,32 @@ class CaptureControls(unittest.TestCase):
             self.assertEqual(report['routes'][-1]['gained'], [511])
             self.assertEqual(report['routes'][-1]['logit_error'], 1.)
             self.assertTrue(all(not r['slots'] for r in report['routes'][:-1]))
+
+    def test_profile_literal(self):
+        def fixture(path, *, positions):
+            self.assertEqual(positions, 5)
+            rows = {}
+            for pos in range(positions):
+                ids = np.arange(10, dtype=np.uint32)
+                if path == 'right' and pos == 2:
+                    ids = ids[::-1]
+                rows[pos, 5] = dict(ids=ids)
+                rows[pos, 'final'] = dict(logits=np.zeros(12))
+            return rows, path
+
+        with patch('nano_profile_delta.capture', fixture):
+            result = compare_profiles('left', 'right', literal=True)
+            with self.assertRaises(ValueError):
+                compare_profiles('left', 'right', turns=True, literal=True)
+        self.assertEqual(result['inputs'], [2599, 9056, 1398, 10188, 1460])
+        summary = decisions(result)
+        self.assertEqual(summary['first_block_difference'], (2, 5, 'ids'))
+        self.assertEqual(summary['membership'], 0)
+        self.assertEqual(summary['order_or_membership'], 1)
+        self.assertEqual(summary['greedy_changes'], [])
+        result['predictions'].pop()
+        with self.assertRaises(ValueError):
+            decisions(result)
 
     def test_profile_conversation(self):
         def fixture(path, *, positions):

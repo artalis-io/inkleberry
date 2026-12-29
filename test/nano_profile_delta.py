@@ -12,7 +12,7 @@ import numpy as np
 from nano_compare_device import PATTERN, fields
 from nano_connected import ordered, reader, sigmoid
 from nano_logits import describe
-from nano_real import TURN_TOKENS
+from nano_real import LITERAL_TOKENS, TURN_TOKENS
 from nano_ordered import device_profile
 
 
@@ -71,8 +71,12 @@ def route(block, gate, bias):
                 ranks=ranks.tolist(), weights=weights.tolist(), ids64=ordered64.tolist())
 
 
-def compare(left, right, read=None, *, turns=False):
-    tokens = list(TURN_TOKENS) if turns else [1, 42, 17, 42, 2047]
+def compare(left, right, read=None, *, turns=False, literal=False):
+    if turns and literal:
+        raise ValueError('conflicting trace fixtures')
+    tokens = [1, 42, 17, 42, 2047]
+    if turns or literal:
+        tokens = list(TURN_TOKENS if turns else LITERAL_TOKENS)
     a, ha = capture(left, positions=len(tokens))
     b, hb = capture(right, positions=len(tokens))
     report = dict(sha256=[ha, hb], inputs=tokens, layers=[], predictions=[])
@@ -104,14 +108,35 @@ def compare(left, right, read=None, *, turns=False):
     return report
 
 
+def decisions(report):
+    """Report changed groups separately from changed decision slots."""
+    layers, predictions = report['layers'], report['predictions']
+    if len(predictions) != len(report['inputs']) or not predictions:
+        raise ValueError('incomplete prediction trace')
+    first = next(((row['pos'], row['layer'], next(iter(row['changes'])))
+                  for row in layers if row['changes']), None)
+    return dict(first_block_difference=first,
+                routed=sum('lost' in row for row in layers),
+                membership=sum(bool(row.get('lost')) for row in layers),
+                order_or_membership=sum('ids' in row['changes'] for row in layers),
+                sparse_order=sum('selected' in row['changes'] for row in layers),
+                greedy_changes=[i for i, row in enumerate(predictions)
+                                if row['greedy'][0] != row['greedy'][1]],
+                positions=len(predictions), peak_kl=max(row['kl'] for row in predictions),
+                min_overlap=min(row['overlap'] for row in predictions))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('left', type=Path)
     parser.add_argument('right', type=Path)
     parser.add_argument('--root', type=Path)
-    parser.add_argument('--turns', action='store_true', help='26-position conversation')
+    parser.add_argument('--summary', action='store_true', help='aggregate decisions only')
+    fixture = parser.add_mutually_exclusive_group()
+    fixture.add_argument('--literal', action='store_true', help='five literal tokens without BOS')
+    fixture.add_argument('--turns', action='store_true', help='26-position conversation')
     args = parser.parse_args()
     with contextlib.redirect_stdout(sys.stderr):
         read = reader(args.root) if args.root else None
-    report = compare(args.left, args.right, read, turns=args.turns)
-    print(json.dumps(report, allow_nan=False))
+    report = compare(args.left, args.right, read, turns=args.turns, literal=args.literal)
+    print(json.dumps(decisions(report) if args.summary else report, allow_nan=False))
