@@ -2748,3 +2748,157 @@ The last column reports the exact sum before rounding.
 All four cases favor the vector result. The 0.5 maximum reflects a
 single BF16 spacing near a rounding midpoint. These selected cases
 cannot establish an error bound on other rows or end-to-end parity.
+
+### Resident expert selection and sparse validation on SM120a
+
+Continue the joint vector trial with the same arithmetic, original MXFP4
+codes, E8M0 scales and ten selected experts. No draft model or new
+compression. The ordered control and both Inkling paths are unchanged.
+
+* At a2204a3 the checked MXFP4 adapter validates a strided bank of
+  matrices and scales. The kernel resolves each slot from device IDs.
+  It checks the route status before reading IDs and bounds the ID
+  before computing the address. On failure it writes zero and sets
+  a sticky error. The model-side adapter at 05138c1 owns checkpoint
+  offsets. Initialize weights on entry in case the first route fails.
+  The same token error word gates logits and history. No extra storage.
+* Guarded synthetic tests covered swapped IDs, short spans, bad IDs
+  and failed routing. On checkpoint samples of 257 rows at widths
+  768 and 4096 the decoded projections matched the independent CPU
+  schedule bitwise. Maximum absolute differences from FP64 were
+  8.23347e-8 and 1.52802e-7 respectively. At c808e15 a test observer
+  sets the device error on the first routed block. All 28 run, the step
+  returns IFN_FORMAT, the logit sentinel survives and no history is
+  published. The retry matches the original five-position capture.
+* At 737ce96 and cbfa2b1 one warp merges sparse errors and invalid
+  E8M0 codes before scratch reuse. The bitonic comparator orders
+  padding after every causal position independently of score. A bad
+  scale cannot become an address. The staged row stays uncommitted
+  until token validation. The head grid tested 11 lengths from 1 to
+  8192, including 2047/2048/2049. Zero index misses and zero maximum
+  absolute output error against CPU. Invalid counts, scale 255,
+  a sparse error and persistence of a prior error were checked separately.
+
+Use the same guarded core-1 RTX PRO 6000 Blackwell Max-Q GPU 0,
+driver 620.70.10, CUDA 13.5, CUDA_ARCH=120a and 35-input, 31-output
+field request as above. Build nano-grouped-joint-join-benchmark,
+then insert indexed or indexed-sparse before benchmark for each
+successive trial. Use the corresponding lane and executor targets.
+Time one cold and six warm requests per process. Collect --traffic
+in a separate process. Use test/nano_performance.py with --indexed
+or --sparse_status against the preceding build. Require identical
+digest, allocation and exact transfer deltas in both phases. Each
+decode rate must beat both controls with at most 3% TTFT and total
+latency growth.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Join before | 73.522 | .0118 | 405.63 | 813.68 | 13.601/13.616/13.623 | 153.87/3.05 |
+| Indexed | 74.942 | .0177 | 396.49 | 796.77 | 13.344/13.360/13.377 | 153.21/3.04 |
+| Join after | 73.507 | .0110 | 405.55 | 813.69 | 13.604/13.620/13.629 | 154.94/3.04 |
+| Indexed before | 74.998 | .0177 | 395.88 | 795.89 | 13.334/13.361/13.385 | 152.82/3.04 |
+| Indexed sparse | 75.863 | .0073 | 391.13 | 786.60 | 13.181/13.209/13.227 | 152.35/3.06 |
+| Indexed after | 74.983 | .0191 | 396.10 | 796.21 | 13.336/13.358/13.366 | 152.93/3.04 |
+
+Both trials reproduced the joint vector captures byte for byte
+(five, literal, turns, 36 positions and 1,440 blocks per build).
+Cancellation, retry, reset, capacity and prefill/decode checks passed.
+The field output digest remained
+`9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c`.
+This retains the vector fifth choice 1682 vs ordered 3980. The independent
+mixed reference still agrees on 29/36 greedy decisions. These scheduling
+changes do not resolve that numerical difference.
+
+The two trials save roughly 0.26 and 0.15 ms per decode step. At
+75.863 steps/s, the 8.12 GB streaming estimate implies about 616 GB/s
+of useful matrix reads, 34% of advertised peak. This is a workload
+estimate, not a measured DRAM counter or a comparison to speculative
+throughput. No NVFP4 conversion was applied. A conversion of already
+packed MXFP4 expert weights would change scale semantics and would
+need its own quality and performance tests.
+
+Both timing gates passed, as did executor cancellation, callback
+stop, repeat and release retry. At 56,919,554,052 owned device bytes
+the per-step backend counters were as follows. No H2D transfers and
+1,593,344 D2D bytes throughout. Exact deltas also passed for the
+35 steps through first output. The 44 removed synchronizations are
+28 from routing and 16 from attention.
+
+| Build | Copies | Syncs | D2H bytes |
+| --- | ---: | ---: | ---: |
+| Join | 174 | 47 | 1,165,724 |
+| Indexed | 146 | 19 | 1,048,684 |
+| Indexed sparse | 130 | 3 | 1,048,580 |
+
+### Warm single-stream timeline
+
+At cbfa2b1 run the same guarded indexed-sparse benchmark without
+--traffic under Nsight Systems 2026.5.2. Pass the profiler and its
+arguments to the guard as the command. Use
+`nsys profile -t cuda --sample=none --cpuctxsw=none -o warm/profile`
+followed by the benchmark and pinned checkpoint. Save the benchmark
+JSON lines to warm/ordinary.jsonl. Export with
+`nsys export --type sqlite --output warm/profile.sqlite warm/profile.nsys-rep`
+and run `python3 -B test/nano_timeline.py warm` (4b27416).
+Keep both files private. The profiled median was 75.820 tok/s vs
+75.863 unprofiled, with the same field digest.
+
+Use successive 1 MiB logit copy completions as boundaries. Exclude
+the cold request and each reset and prefill through first output.
+All 180 steps had the same schedule, one stream, 1,184 kernels,
+130 copies and ten fills. The mean was 13.19065 ms, median 13.18778.
+Each row below is disjoint. Groups describe operations, so attention
+projections and norms are in their respective rows.
+
+| Activity | Mean ms/step |
+| --- | ---: |
+| BF16 joined GDP inputs, 32 launches | 2.29731 |
+| BF16 vocabulary, 32 tiles | 1.06721 |
+| Remaining BF16 projections | .68038 |
+| Ordered RMS, 129 launches | 2.01912 |
+| Indexer LayerNorm, 16 launches | .52776 |
+| MXFP4 W1 and W2, 28 launches each | 1.52979 |
+| MXFP8 projections | 1.36235 |
+| Residual mix and write | .68852 |
+| GDP convolution and recurrence | .52655 |
+| Index scores, bitonic selection, heads, values, validation | .40463 |
+| Router top-k, capped activation and weighted sum | .32209 |
+| Conversion, rounding, dense activation, finite checks, broadcast | .37413 |
+| Copies and fills | .11940 |
+| GPU gap before next correlated API entry | .84048 |
+| GPU gap during that API | .01471 |
+| GPU gap after API return | .41621 |
+
+Kernel execution accounts for 11.79984 ms. The host spent 2.415 ms
+in kernel launch calls, largely overlapping device work. Adding that
+to elapsed time would double count. Split each gap at the correlated
+API entry and return. A gap after return can include scheduling and
+device dependencies. It cannot all be charged to launch cost or
+assumed recoverable with graphs. Of the .84048 ms before entry,
+.83720 ms precedes the first 40-byte fill of the next step. This
+includes returning from the logit copy, the finite scan in
+src/engine/nemochonk/device_lane.c, history completion, greedy scan
+and callback in src/infer/nemochonk/request.c. Individual host
+functions were not timed. The 1 MiB copy itself took .01941 ms.
+
+Per-step matrix bytes divided by kernel time imply 1,586 GB/s for
+joined GDP (32 × 18528 × 3072 × 2), 1,509 GB/s for vocabulary and
+612 GB/s for experts (936 MB including scales). These estimates
+assume one read per selected element. In cuda/ordered_mx.cuh adjacent
+lanes read adjacent 16-byte chunks and scale bytes within a row.
+W1 uses eight lanes per row and W2 uses 32. The 128-thread kernels
+used 36 registers/thread. Input vectors are reread across rows.
+Packed decoding, scale checks, accumulation and reduction share
+each kernel. Nsight Systems cannot separate those costs. The lab
+account lacks hardware counter access (RmProfilingAdminOnly=1).
+Actual DRAM transactions, cache hits, achieved occupancy and stall
+reasons remain open. No driver or service settings changed.
+
+Prioritize normalization. The ordered RMS and LayerNorm have serial
+dependency chains. Keep the existing reduction order as the control
+and qualify any alternate tree independently. Next isolate host
+selection with the same finite, tie, cancellation and callback rules.
+A perfect removal of both expert projections alone would yield only
+85.8 tok/s at the remaining measured cost. Reaching 100 requires
+saving 3.19 ms across several operations. This is a short-context
+ordinary trace, with no speculative or long-context extrapolation.
