@@ -41,7 +41,7 @@ def report(rows, traffic):
             values = samples[0][key]
             if len(values) != 5 or not all(positive(v) for v in values[1:]):
                 raise ValueError('incomplete backend counters')
-            if header['profile'] == 'nano-device-ordered-resident-v1':
+            if header['profile'] in ('nano-device-ordered-resident-v1', 'nano-device-ordered-warp8-v1'):
                 if type(values[0]) is not int or values[0] != 0:
                     raise ValueError(f'unexpected resident upload in {key}')
             elif not positive(values[0]):
@@ -158,6 +158,11 @@ def full(before, candidate, after):
         if expected['h2d_bytes'] or expected != candidate['traffic'][phase]:
             raise ValueError(f'unexpected resident traffic in {phase}')
     return timing_gate(before, candidate, after)
+
+
+def mx8(before, candidate, after):
+    return retained(before, candidate, after, 'nano-device-ordered-resident-v1',
+                    'nano-device-ordered-warp8-v1', 0)
 
 
 def timing_gate(before, candidate, after):
@@ -316,6 +321,10 @@ def check():
         prior['traffic'][key] = v
     if not full(prior, complete, dict(prior, warm_samples=post['warm_samples']))['timing_passed']:
         raise AssertionError('valid full residency trial rejected')
+    vector = dict(complete, profile='nano-device-ordered-warp8-v1',
+                  median=dict(trial['median'], decode_tps=1700))
+    if not mx8(complete, vector, dict(complete, warm_samples=post['warm_samples']))['timing_passed']:
+        raise AssertionError('valid warp8 comparison rejected')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -329,30 +338,26 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     trials = parser.add_mutually_exclusive_group()
-    trials.add_argument('--full', type=Path, help='fully resident directory with post.jsonl')
-    trials.add_argument('--routed', type=Path, help='routed candidate directory with post.jsonl')
-    trials.add_argument('--feed', type=Path, help='feed candidate directory with post.jsonl')
-    trials.add_argument('--bank', type=Path, help='GDP candidate directory with post.jsonl')
-    trials.add_argument('--warp', type=Path, help='warp candidate directory with post.jsonl')
-    trials.add_argument('--resident', type=Path, help='candidate directory with post.jsonl')
+    comparisons = dict(full=full, routed=routed, feed=feed, bank=bank, warp=warp,
+                       resident=residency, mx8=mx8)
+    for option in comparisons:
+        trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
     if args.check:
         check()
     elif args.directory:
         data = read_run(args.directory)
-        trial = args.resident or args.warp or args.bank or args.feed or args.routed or args.full
-        if trial:
+        choice = next((name for name in comparisons if getattr(args, name)), None)
+        if choice:
+            trial = getattr(args, choice)
             candidate = read_run(trial)
             after = report(load(trial, 'post'), False)
-            compare = next(fn for path, fn in ((args.full, full), (args.routed, routed),
-                                               (args.feed, feed),
-                                               (args.bank, bank),
-                                               (args.warp, warp), (args.resident, residency)) if path)
+            compare = comparisons[choice]
             verdict = compare(data, candidate, after)
             data = dict(before=data, candidate=candidate, after=after, **verdict)
         print(json.dumps(data, indent=2, allow_nan=False))
-        if trial and not data['timing_passed']:
+        if choice and not data['timing_passed']:
             raise SystemExit('candidate missed the timing gate')
     else:
         parser.error('specify --check or a measurement directory')
