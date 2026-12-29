@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "device_lane.h"
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+#include "engine/ordered/argmax.h"
+#endif
 #include "engine/ordered/experts.h"
 #include "engine/ordered/residual.h"
 #include <math.h>
@@ -128,6 +131,18 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
         if (ifn_checked_bf16_logits(tile, bytes, d->input, 3072, d->logits + i, 8192, h->stream))
             return IFN_GPU_ERROR;
     }
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+    if (!logits) {
+        /* Layer validation consumed both status words. Reuse them only
+         * after that fence. The next step clears the device word. */
+        if (ifn_checked_argmax(d->logits, 262144, &d->invalid, h->stream) ||
+            b->copy(b->context, &l->status.invalid, &d->invalid, sizeof d->invalid, IFN_COPY_D2H,
+                    h->stream) ||
+            b->sync(b->context, h->stream))
+            return IFN_GPU_ERROR;
+        return l->status.invalid < 262144 ? IFN_OK : IFN_FORMAT;
+    }
+#endif
     if (b->copy(b->context, logits, d->logits, sizeof d->logits, IFN_COPY_D2H, h->stream) ||
         b->sync(b->context, h->stream))
         return IFN_GPU_ERROR;
@@ -192,9 +207,10 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
     return l->status.invalid ? IFN_FORMAT : IFN_OK;
 }
 
-ifn_status ifn_nano_device_step(ifn_nano_device_lane *l, uint32_t token, float *logits,
-                                size_t count, bool (*cancel)(void *), void *context,
-                                ifn_nano_device_observer observe, void *opaque) {
+static ifn_status ifn_nano_step_impl(ifn_nano_device_lane *l, uint32_t token, float *logits,
+                                     size_t count, unsigned *winner, bool (*cancel)(void *),
+                                     void *context, ifn_nano_device_observer observe,
+                                     void *opaque) {
     if (!l || !l->text || !l->work || !l->history.ready || token >= 262144 ||
         count != (logits ? 262144u : 0u))
         return IFN_INVALID_ARGUMENT;
@@ -204,10 +220,14 @@ ifn_status ifn_nano_device_step(ifn_nano_device_lane *l, uint32_t token, float *
     if (cancel && cancel(context))
         return IFN_CANCELLED;
     ifn_status status = ifn_nano_run_layers(l, token, cancel, context, observe, opaque);
-    if (!status && logits)
+    if (!status && (logits || winner))
         status = ifn_nano_readout(l, logits, cancel, context);
-    if (!status)
-        return ifn_nano_history_finish(h, cancel, context);
+    if (!status) {
+        status = ifn_nano_history_finish(h, cancel, context);
+        if (!status && winner)
+            *winner = l->status.invalid;
+        return status;
+    }
     h->staged_rows = 0;
     if (h->memory.sync(h->memory.context, h->stream) || status == IFN_GPU_ERROR) {
         h->ready = false;
@@ -215,3 +235,16 @@ ifn_status ifn_nano_device_step(ifn_nano_device_lane *l, uint32_t token, float *
     }
     return status;
 }
+
+ifn_status ifn_nano_device_step(ifn_nano_device_lane *l, uint32_t token, float *logits,
+                                size_t count, bool (*cancel)(void *), void *context,
+                                ifn_nano_device_observer observe, void *opaque) {
+    return ifn_nano_step_impl(l, token, logits, count, NULL, cancel, context, observe, opaque);
+}
+
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+ifn_status ifn_nano_device_greedy(ifn_nano_device_lane *l, uint32_t token, unsigned *winner,
+                                  bool (*cancel)(void *), void *context) {
+    return ifn_nano_step_impl(l, token, NULL, 0, winner, cancel, context, NULL, NULL);
+}
+#endif

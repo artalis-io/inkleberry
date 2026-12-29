@@ -31,4 +31,10 @@ ifn_status ifn_nano_device_close(ifn_nano_device_lane *);
 ifn_status ifn_nano_device_step(ifn_nano_device_lane *, uint32_t token, float *logits, size_t count,
                                 bool (*cancel)(void *), void *context, ifn_nano_device_observer,
                                 void *opaque);
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+/* A null winner requests prefill only. Publish the first maximum only
+ * after finite validation, cancellation checks and history commit. */
+ifn_status ifn_nano_device_greedy(ifn_nano_device_lane *, uint32_t token, unsigned *winner,
+                                  bool (*cancel)(void *), void *context);
+#endif
 #endif

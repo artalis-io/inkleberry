@@ -120,6 +120,17 @@ static ifn_status ifn_capture(void *ctx, const ifn_nano_device_lane *l, const if
     return ifn_put(t, h, d->rows.data, 9216) ? IFN_OK : IFN_IO;
 }
 
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+typedef struct {
+    unsigned calls, stop;
+} ifn_poll_count;
+
+static bool ifn_cancel_at_poll(void *ctx) {
+    ifn_poll_count *poll = ctx;
+    return ++poll->calls == poll->stop;
+}
+#endif
+
 static bool ifn_cancel(void *ctx) {
     return ++*(unsigned *)ctx == 9;
 }
@@ -194,6 +205,11 @@ static float *ifn_checkpoint_logits(float *repeat, size_t position) {
 static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint32_t *tokens,
                      float *logits, float *repeat) {
     size_t count = l->history.plan.capacity;
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+    unsigned expected[sizeof ifn_trace_turns / sizeof *ifn_trace_turns];
+    if (count > sizeof expected / sizeof *expected)
+        return 1;
+#endif
     unsigned calls = 0;
     ifn_nano_device_observer replay = NULL;
     void *opaque = NULL;
@@ -249,6 +265,9 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
         for (size_t i = 1; i < 262144; i++)
             if (logits[i] > logits[best])
                 best = i;
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+        expected[pos] = (unsigned)best;
+#endif
         float *saved = ifn_checkpoint_logits(repeat, pos);
         if (saved)
             memcpy(saved, logits, 262144 * sizeof(float));
@@ -278,6 +297,29 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
     if (t->replacements != 1)
         return 1;
     puts("one sum intervention on each pass");
+#endif
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+    if (ifn_nano_history_reset(&l->history))
+        return 1;
+    unsigned pick = 262144;
+    ifn_poll_count poll = {0};
+    if (ifn_nano_device_greedy(l, tokens[0], &pick, ifn_cancel_at_poll, &poll) ||
+        pick != expected[0] || !poll.calls || ifn_nano_history_reset(&l->history))
+        return 1;
+    /* Cancel at the final poll after reduction and transfer. */
+    poll.stop = poll.calls;
+    poll.calls = 0;
+    pick = 262144;
+    if (ifn_nano_device_greedy(l, tokens[0], &pick, ifn_cancel_at_poll, &poll) != IFN_CANCELLED ||
+        pick != 262144 || l->history.position || l->history.staged_rows)
+        return 1;
+    for (size_t pos = 0; pos < count; ++pos) {
+        pick = 262144;
+        if (ifn_nano_device_greedy(l, tokens[pos], &pick, NULL, NULL) || pick != expected[pos] ||
+            l->history.position != pos + 1)
+            return 1;
+    }
+    puts("device greedy matched all full-row selections");
 #endif
     puts("cancel, retry, context bound, reset and prefill/decode exact");
     return 0;
