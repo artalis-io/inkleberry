@@ -28,9 +28,14 @@ ifn_status ifn_nano_device_read(ifn_nano_device_history *h, const ifn_nano_conne
                                 float *out) {
     if (!h || !h->ready || !h->memory.copy || !c || !c->read || !c->norm || !w || !rows || !out)
         return IFN_INVALID_ARGUMENT;
+#ifndef IFN_NANO_ALL_WEIGHTS
     if (ifn_nano_stage_vector(h, w->read, c->read, sizeof w->read) ||
-        ifn_nano_stage_vector(h, w->row, c->norm, sizeof w->row) ||
-        ifn_checked_stream_mix(rows->data, w->read, 3072, 3, out, h->stream) ||
+        ifn_nano_stage_vector(h, w->row, c->norm, sizeof w->row)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+#endif
+    if (ifn_checked_stream_mix(rows->data, w->read, 3072, 3, out, h->stream) ||
         ifn_checked_rms(out, w->row, 3072, 1e-5f, out, h->stream)) {
         h->ready = false;
         return IFN_GPU_ERROR;
@@ -45,9 +50,14 @@ ifn_status ifn_nano_device_write(ifn_nano_device_history *h, const ifn_nano_conn
     if (!h || !h->ready || !h->memory.copy || !c || !c->write || !c->retention || !w || !rows ||
         !update || !out)
         return IFN_INVALID_ARGUMENT;
+#ifndef IFN_NANO_ALL_WEIGHTS
     if (ifn_nano_stage_vector(h, w->write, c->write, sizeof w->write) ||
-        ifn_nano_stage_vector(h, w->retention, c->retention, sizeof w->retention) ||
-        ifn_checked_stream_write(rows->data, update, extra, w->write, w->retention, 3072, 3,
+        ifn_nano_stage_vector(h, w->retention, c->retention, sizeof w->retention)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+#endif
+    if (ifn_checked_stream_write(rows->data, update, extra, w->write, w->retention, 3072, 3,
                                  out->data, h->stream)) {
         h->ready = false;
         return IFN_GPU_ERROR;

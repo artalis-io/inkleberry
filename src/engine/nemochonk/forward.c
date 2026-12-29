@@ -13,12 +13,18 @@ static ifn_status ifn_nano_device_recur(ifn_nano_device_history *h, const ifn_na
     ifn_status status =
         ifn_nano_upload_gdp_matrices(&h->memory, h->stream, g, matrices, sizeof *matrices);
 #endif
+#ifdef IFN_NANO_ALL_WEIGHTS
+    (void)g;
+    const ifn_gdp_coefficients *coefficients = &ifn_nano_constants_at(d)->coefficients[mixer];
+#else
+    const ifn_gdp_coefficients *coefficients = &d->coefficients;
     if (!status)
         status = ifn_nano_upload_gdp_coefficients(&h->memory, h->stream, g, d->scaled.source,
                                                   sizeof d->scaled.source / sizeof(uint16_t),
                                                   &d->coefficients);
+#endif
     if (!status)
-        status = ifn_nano_gdp_step(h, mixer, matrices, &d->coefficients, d->input, &d->projected,
+        status = ifn_nano_gdp_step(h, mixer, matrices, coefficients, d->input, &d->projected,
                                    &d->recurrent, d->update);
     return status;
 }
@@ -42,7 +48,12 @@ static ifn_status ifn_nano_device_shortcut(ifn_nano_device_history *h,
 #else
     const ifn_nano_route_source *source = owner;
 #endif
-    ifn_status status = ifn_nano_device_read(h, &r->shortcut, &d->residual, &d->rows, d->shortcut);
+#ifdef IFN_NANO_ALL_WEIGHTS
+    ifn_nano_residual_scratch *shortcut = &ifn_nano_constants_at(d)->shortcut[b->layer];
+#else
+    ifn_nano_residual_scratch *shortcut = &d->residual;
+#endif
+    ifn_status status = ifn_nano_device_read(h, &r->shortcut, shortcut, &d->rows, d->shortcut);
     if (!status)
         status = ifn_nano_route_step(mem, s, source, b, d->shortcut, &d->experts, &host->route,
                                      cancel, context);
@@ -68,17 +79,22 @@ static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nan
                                        const ifn_nano_block *b, const float *update,
                                        ifn_nano_device_work *d, ifn_nano_device_status *host,
                                        bool (*cancel)(void *), void *context) {
+#ifdef IFN_NANO_ALL_WEIGHTS
+    ifn_nano_residual_scratch *attention = &ifn_nano_constants_at(d)->attention[b->layer];
+    ifn_nano_residual_scratch *feed = &ifn_nano_constants_at(d)->feed[b->layer];
+#else
+    ifn_nano_residual_scratch *attention = &d->residual, *feed = &d->residual;
+#endif
     if (!b->ffn)
-        return ifn_nano_device_write(h, &b->attention, &d->residual, &d->rows, update, NULL,
-                                     &d->rows);
+        return ifn_nano_device_write(h, &b->attention, attention, &d->rows, update, NULL, &d->rows);
     ifn_status status =
-        ifn_nano_device_write(h, &b->attention, &d->residual, &d->rows, update, NULL, &d->mixed);
+        ifn_nano_device_write(h, &b->attention, attention, &d->rows, update, NULL, &d->mixed);
     /* Route from the pre-mixer streams. Only the shared branch reads mixed. */
     bool moe = b->ffn == 'E';
     if (!status && moe)
         status = ifn_nano_device_shortcut(h, owner, b, d, host, cancel, context);
     if (!status)
-        status = ifn_nano_device_read(h, &b->feed, &d->residual, &d->mixed, d->feed);
+        status = ifn_nano_device_read(h, &b->feed, feed, &d->mixed, d->feed);
     if (!status)
 #ifdef IFN_NANO_RESIDENT_FEED
         status = ifn_nano_device_feed_pair(h, b, d->feed, &d->dense, &d->scaled, &host->feed);
@@ -86,7 +102,7 @@ static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nan
         status = ifn_nano_device_dense(h, b, d->feed, &d->dense, &d->scaled, &host->invalid);
 #endif
     if (!status)
-        status = ifn_nano_device_write(h, &b->feed, &d->residual, &d->mixed, d->dense.shared,
+        status = ifn_nano_device_write(h, &b->feed, feed, &d->mixed, d->dense.shared,
                                        moe ? d->routed : NULL, &d->rows);
     return status;
 }
@@ -99,7 +115,14 @@ ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_chec
         return IFN_INVALID_ARGUMENT;
     if (h->position >= h->plan.capacity)
         return IFN_LIMIT;
-    ifn_status status = ifn_nano_device_read(h, &b->attention, &d->residual, &d->rows, d->input);
+#ifdef IFN_NANO_ALL_WEIGHTS
+    if (b->layer >= 72)
+        return IFN_FORMAT;
+    ifn_nano_residual_scratch *attention = &ifn_nano_constants_at(d)->attention[b->layer];
+#else
+    ifn_nano_residual_scratch *attention = &d->residual;
+#endif
+    ifn_status status = ifn_nano_device_read(h, &b->attention, attention, &d->rows, d->input);
     if (status)
         return status;
     const float *update;
@@ -107,8 +130,13 @@ ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_chec
         status = ifn_nano_device_recur(h, &b->gdp, mixer, d);
         update = d->update;
     } else if (b->mixer == '*' && mixer < 8) {
-        status = ifn_nano_device_attention(h, mixer, &b->sparse, d->input, &d->attention,
-                                           &d->scaled, &host->attention);
+#ifdef IFN_NANO_ALL_WEIGHTS
+        const ifn_nano_attention_source *sparse = &ifn_nano_constants_at(d)->sparse[mixer];
+#else
+        const ifn_nano_attention_source *sparse = &b->sparse;
+#endif
+        status = ifn_nano_device_attention(h, mixer, sparse, d->input, &d->attention, &d->scaled,
+                                           &host->attention);
         update = d->attention.output;
     } else
         return IFN_FORMAT;

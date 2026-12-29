@@ -63,6 +63,30 @@ static ifn_status ifn_nano_project_scaled(ifn_nano_device_history *h, const uint
     return IFN_OK;
 }
 
+#ifdef IFN_NANO_ALL_WEIGHTS
+static bool ifn_nano_scaled_span(size_t cols, size_t rows, size_t capacity) {
+    return cols && cols <= 12288 && cols % 32 == 0 && rows && rows <= 12288 &&
+           capacity == rows * cols / 32 * 33;
+}
+
+ifn_status ifn_nano_prepare_scaled(ifn_nano_device_history *h, const ifn_nano_scaled *m,
+                                   size_t cols, size_t rows, ifn_nano_scaled_scratch *w,
+                                   uint8_t *dst, size_t capacity, unsigned *invalid) {
+    if (!dst || !ifn_nano_scaled_span(cols, rows, capacity))
+        return IFN_INVALID_ARGUMENT;
+    return ifn_nano_pack_scaled(h, m, cols, rows, w, dst, dst + rows * cols, invalid);
+}
+
+ifn_status ifn_nano_apply_scaled(ifn_nano_device_history *h, const uint8_t *src, size_t capacity,
+                                 const float *x, size_t cols, float *out, size_t rows,
+                                 ifn_nano_scaled_scratch *w) {
+    if (!h || !h->ready || !h->memory.copy || !src || !x || !out || !w ||
+        !ifn_nano_scaled_span(cols, rows, capacity))
+        return IFN_INVALID_ARGUMENT;
+    return ifn_nano_project_scaled(h, src, src + rows * cols, x, cols, out, rows, w);
+}
+#endif
+
 ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_scaled *m,
                                   const float *x, size_t cols, float *y, size_t rows,
                                   ifn_nano_scaled_scratch *w, unsigned *host_invalid) {

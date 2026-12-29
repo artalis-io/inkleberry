@@ -17,6 +17,16 @@ typedef struct {
     float curve[0x7f80];
 } ifn_nano_scaled_scratch;
 
+#ifdef IFN_NANO_ALL_WEIGHTS
+/* Pinned row-major shape. The scale bytes immediately follow packed data. */
+ifn_status ifn_nano_prepare_scaled(ifn_nano_device_history *, const ifn_nano_scaled *, size_t cols,
+                                   size_t rows, ifn_nano_scaled_scratch *, uint8_t *,
+                                   size_t capacity, unsigned *);
+ifn_status ifn_nano_apply_scaled(ifn_nano_device_history *, const uint8_t *, size_t capacity,
+                                 const float *, size_t cols, float *, size_t rows,
+                                 ifn_nano_scaled_scratch *);
+#endif
+
 /* Borrow the admitted matrix, disjoint device spans and a host status
  * word until sync. Caller checks numerical results before publication. */
 ifn_status ifn_nano_device_scaled(ifn_nano_device_history *, const ifn_nano_scaled *,

@@ -4,6 +4,7 @@
 #include "engine/ordered/residual.h"
 #include "engine/ordered/scaled.h"
 
+#ifndef IFN_NANO_ALL_WEIGHTS
 static int ifn_nano_index_norm(ifn_nano_device_history *h, ifn_nano_attention_scratch *w,
                                const uint8_t *gain, const uint8_t *bias, const float *input,
                                unsigned width, float *out) {
@@ -14,19 +15,41 @@ static int ifn_nano_index_norm(ifn_nano_device_history *h, ifn_nano_attention_sc
            ifn_checked_layer_norm(input, w->gain, w->bias, width, 1e-6f, out, h->stream);
 }
 
+#endif
+
 ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
-                                     const ifn_nano_attention *a, const float *input,
+                                     const ifn_nano_attention_source *a, const float *input,
                                      ifn_nano_attention_scratch *w, ifn_nano_scaled_scratch *scaled,
                                      ifn_nano_attention_status *host) {
-    if (!h || !h->ready || !h->memory.copy || !h->memory.sync || mixer >= 8 || !a || !a->ik ||
-        !a->coeff || !a->q_gain || !a->q_bias || !a->k_gain || !a->k_bias || !input || !w ||
+    if (!h || !h->ready || !h->memory.copy || !h->memory.sync || mixer >= 8 || !a || !input || !w ||
         !scaled || !host)
         return IFN_INVALID_ARGUMENT;
+#ifndef IFN_NANO_ALL_WEIGHTS
+    if (!a->ik || !a->coeff || !a->q_gain || !a->q_bias || !a->k_gain || !a->k_bias)
+        return IFN_INVALID_ARGUMENT;
+#endif
     if (h->position >= h->plan.capacity)
         return IFN_LIMIT;
     unsigned *invalid = &host->invalid;
     const ifn_device_backend *b = &h->memory;
     void *s = h->stream;
+#ifdef IFN_NANO_ALL_WEIGHTS
+    if (ifn_checked_layer_norm(input, a->q_gain, a->q_bias, 3072, 1e-6f, w->normalized, s) ||
+        ifn_checked_bf16_project(a->ik, sizeof a->ik, input, 3072, w->index, 128, s) ||
+        ifn_checked_layer_norm(w->index, a->k_gain, a->k_bias, 128, 1e-6f, w->index, s) ||
+        ifn_checked_bf16_project(a->coeff, sizeof a->coeff, input, 3072, w->coeff, 4, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    ifn_status status =
+        ifn_nano_apply_scaled(h, a->iq, sizeof a->iq, w->normalized, 3072, w->iq, 512, scaled);
+    if (!status)
+        status = ifn_nano_apply_scaled(h, a->q, sizeof a->q, input, 3072, w->q, 4096, scaled);
+    if (!status)
+        status = ifn_nano_apply_scaled(h, a->k, sizeof a->k, input, 3072, w->key, 256, scaled);
+    if (!status)
+        status = ifn_nano_apply_scaled(h, a->v, sizeof a->v, input, 3072, w->value, 256, scaled);
+#else
     if (ifn_nano_index_norm(h, w, a->q_gain, a->q_bias, input, 3072, w->normalized) ||
         b->copy(b->context, w->ik, a->ik, sizeof w->ik, IFN_COPY_H2D, s) ||
         ifn_checked_bf16_project(w->ik, sizeof w->ik, input, 3072, w->index, 128, s) ||
@@ -44,6 +67,7 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
         status = ifn_nano_device_scaled(h, &a->k, input, 3072, w->key, 256, scaled, invalid);
     if (!status)
         status = ifn_nano_device_scaled(h, &a->v, input, 3072, w->value, 256, scaled, invalid);
+#endif
     if (status)
         return status;
     if (ifn_checked_fp8_groups(w->iq, 512, 128, 1e-10f, w->scales, 4, s) ||
@@ -77,5 +101,9 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
         h->ready = false;
         return IFN_GPU_ERROR;
     }
+#ifdef IFN_NANO_ALL_WEIGHTS
+    return ifn_nano_apply_scaled(h, a->o, sizeof a->o, w->attended, 4096, w->output, 3072, scaled);
+#else
     return ifn_nano_device_scaled(h, &a->o, w->attended, 4096, w->output, 3072, scaled, invalid);
+#endif
 }

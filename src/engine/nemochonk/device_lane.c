@@ -75,6 +75,11 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     if (status)
         return status;
 #endif
+#ifdef IFN_NANO_ALL_WEIGHTS
+    status = ifn_nano_prepare_constants(&lane->history, text, lane->work, &lane->status.invalid);
+    if (status)
+        return status;
+#endif
     status = ifn_nano_prepare_curve(b, stream, &lane->work->scaled);
     if (!status)
         lane->text = text;
@@ -100,8 +105,12 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
     ifn_nano_device_history *h = &l->history;
     ifn_nano_device_work *d = l->work;
     const ifn_device_backend *b = &h->memory;
-    ifn_status status =
-        ifn_nano_device_read(h, &l->text->readout, &d->residual, &d->rows, d->input);
+#ifdef IFN_NANO_ALL_WEIGHTS
+    ifn_nano_residual_scratch *readout = &ifn_nano_constants_at(d)->readout;
+#else
+    ifn_nano_residual_scratch *readout = &d->residual;
+#endif
+    ifn_status status = ifn_nano_device_read(h, &l->text->readout, readout, &d->rows, d->input);
     if (status)
         return status;
     for (size_t i = 0; i < 262144; i += 8192) {
@@ -135,7 +144,14 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
     ifn_nano_device_work *d = l->work;
     if (h->fill(&d->invalid, 0, sizeof d->invalid, h->stream))
         return IFN_GPU_ERROR;
+#ifdef IFN_NANO_ALL_WEIGHTS
+    ifn_status status = ifn_checked_broadcast(ifn_nano_constants_at(d)->embedding[token], 3072, 3,
+                                              d->rows.data, h->stream)
+                            ? IFN_GPU_ERROR
+                            : IFN_OK;
+#else
     ifn_status status = ifn_nano_device_embed(h, l->text, token, &d->residual, &d->rows);
+#endif
     size_t g = 0, s = 0;
     for (size_t i = 0; !status && i < 40; ++i) {
         if (cancel && cancel(context))

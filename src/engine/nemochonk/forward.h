@@ -45,23 +45,54 @@ static inline ifn_nano_gdp_matrices *ifn_nano_gdp_bank(ifn_nano_device_work *wor
 }
 #endif
 
+#ifdef IFN_NANO_ALL_WEIGHTS
+#ifndef IFN_NANO_RESIDENT_ROUTE
+#error "Full residency requires all earlier banks"
+#endif
+/* Final device span in the workspace. Indexed by mixer ordinal for
+ * attention and recurrence, original sublayer ID for residuals. */
+typedef struct {
+    uint16_t embedding[262144][3072];
+    ifn_gdp_coefficients coefficients[32];
+    ifn_nano_attention_source sparse[8];
+    ifn_nano_residual_scratch attention[72], feed[72], shortcut[72], readout;
+} ifn_nano_constants;
+
+ifn_status ifn_nano_prepare_constants(ifn_nano_device_history *, const ifn_nano_text *,
+                                      ifn_nano_device_work *, unsigned *);
+#endif
+
 static inline size_t ifn_nano_work_bytes(void) {
+    size_t bytes = sizeof(ifn_nano_device_work);
 #ifdef IFN_NANO_RESIDENT_GDP
-    size_t bytes =
-        sizeof(ifn_nano_device_work) + IFN_NANO_GDP_SLOTS * sizeof(ifn_nano_gdp_matrices);
+    bytes += IFN_NANO_GDP_SLOTS * sizeof(ifn_nano_gdp_matrices);
+#endif
 #ifdef IFN_NANO_RESIDENT_FEED
     _Static_assert(SIZE_MAX > UINT32_MAX, "resident feed bank requires 64-bit addressing");
     bytes += IFN_NANO_FEED_BYTES;
+#endif
 #ifdef IFN_NANO_RESIDENT_ROUTE
     _Static_assert(IFN_NANO_ROUTE_BYTES == UINT64_C(48268150784), "unexpected expert layout");
     bytes += IFN_NANO_ROUTE_BYTES;
 #endif
+#ifdef IFN_NANO_ALL_WEIGHTS
+    bytes += sizeof(ifn_nano_constants);
 #endif
     return bytes;
-#else
-    return sizeof(ifn_nano_device_work);
-#endif
 }
+
+#ifdef IFN_NANO_ALL_WEIGHTS
+static inline ifn_nano_constants *ifn_nano_constants_at(ifn_nano_device_work *work) {
+    _Static_assert((sizeof(ifn_nano_device_work) +
+                    IFN_NANO_GDP_SLOTS * sizeof(ifn_nano_gdp_matrices) + IFN_NANO_FEED_BYTES +
+                    IFN_NANO_ROUTE_BYTES) %
+                           _Alignof(ifn_nano_constants) ==
+                       0,
+                   "unaligned device constants");
+    size_t offset = ifn_nano_work_bytes() - sizeof(ifn_nano_constants);
+    return (ifn_nano_constants *)(void *)((uint8_t *)work + offset);
+}
+#endif
 
 /* Host-side status destinations must outlive completion on the stream. */
 typedef struct {
