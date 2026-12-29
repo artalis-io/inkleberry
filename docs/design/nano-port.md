@@ -2671,3 +2671,39 @@ elements across both fixed-input populations. W1 activations are
 reconstructions, as the trace observes W2 and the weighted sum.
 This isolates the two projections together, without feeding changes
 into subsequent blocks. It does not predict full-model KL.
+
+### Conservative arithmetic and resident request checks
+
+At 79a9f82, `nano-grouped-rms-join-{lane,benchmark}` combines staged
+RMS, tiled GDP state, warp FP8 conversion and the joined GDP launch
+with the original ordered BF16, MXFP8 and grouped MXFP4 reductions.
+This measures their combined effect, not individual contributions.
+All three full captures matched the ordered 4f0c707 traces byte for
+byte. Same guarded GPU 0, field digest, one cold and six warm samples,
+56,919,554,004 device bytes and MXFP8 CPU replay on the host.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | ITL p50/p95/p99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Ordered before | 18.213 | .0127 | 1729.88 | 3377.01 | 54.913/55.011/55.078 | 152.50/3.21 |
+| Ordered joined | 21.492 | .0065 | 1436.90 | 2832.85 | 46.531/46.570/46.585 | 153.05/3.21 |
+| Ordered after | 18.222 | .0065 | 1729.16 | 3375.34 | 54.874/54.938/54.958 | 152.47/3.25 |
+
+The 17.97% speedup preserves the conservative decisions on these
+fixtures. It does not resolve parity with the external mixed profile.
+An initial ae14837 build inadvertently reused the isolated 79a9f82
+directory after timing, replacing its build log. The control and trial
+binary hashes, all three trace hashes and timing summaries were
+rechecked against the original run. No executor from the reused
+build was run. Use a fresh checkout for reproduction.
+
+At ae14837 clean-build `nano-grouped-{rms,joint}-join-executor` and
+`nano-grouped-rms-join-chat`. Under the same exclusive guard both
+executors rejected the four-position device budget one byte short,
+admitted the exact budget, refused a second owner and passed cancellation,
+callback stop, repeat and release retry. The original nonresident
+executor still uses its 512 MiB limit. The ordered typed recall and
+first-stop commands above reproduced literal ID 13125, fifth ID 3980,
+visible mango through EOS at 58 events, ce through stop at 30 and cedar
+through EOS at 31 on reuse. Both GPUs returned to idle with service
+state unchanged. The earlier vector fifth-token mismatch still excludes
+that trial from ordered typed qualification.
