@@ -2,7 +2,9 @@
 #include "gdp_step.h"
 #include "engine/ordered/checked.h"
 
-#ifdef IFN_MX8_GDP_CONTROL
+#ifdef IFN_BAND_GDP_CONTROL
+#include "engine/ordered/bf16_band.h"
+#elif defined(IFN_MX8_GDP_CONTROL)
 #include "engine/ordered/scaled.h"
 #endif
 
@@ -19,7 +21,10 @@ static int ifn_nano_gdp_inputs(const ifn_nano_gdp_matrices *m, const float *inpu
                        offsetof(ifn_gdp_input, beta) == 18456 * sizeof(float) &&
                        sizeof(ifn_gdp_input) == 18528 * sizeof(float),
                    "GDP input vector order must match matrix rows");
-#ifdef IFN_MX8_GDP_CONTROL
+#ifdef IFN_BAND_GDP_CONTROL
+    return ifn_checked_band_project(m->index, IFN_NANO_GDP_GROUPS, m->words, input,
+                                    (float *)(void *)x, 18528, s);
+#elif defined(IFN_MX8_GDP_CONTROL)
     _Static_assert(offsetof(ifn_nano_gdp_matrices, beta) ==
                        offsetof(ifn_nano_gdp_matrices, decay) + 24 * IFN_GDP_STRIDE,
                    "decay and beta must be contiguous");

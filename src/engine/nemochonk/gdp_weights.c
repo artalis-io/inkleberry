@@ -2,7 +2,7 @@
 #include "gdp_weights.h"
 #include "engine/ordered/residual.h"
 
-#ifndef IFN_MX8_GDP_CONTROL
+#if !defined(IFN_MX8_GDP_CONTROL) && !defined(IFN_BAND_GDP_CONTROL)
 ifn_status ifn_nano_upload_gdp_matrices(const ifn_device_backend *b, void *stream,
                                         const ifn_nano_gdp *g, ifn_nano_gdp_matrices *d,
                                         size_t bytes) {
