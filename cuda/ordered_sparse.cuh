@@ -13,6 +13,10 @@
 
 #include "ordered_math.cuh"
 
+#if defined(IFN_SPARSE_HEAD_CONTROL) && (defined(IFN_SPARSE_WIDE_CONTROL) || defined(IFN_SPARSE_BF16_P_CONTROL))
+#error "Parallel heads require ordered FP32 probability arithmetic"
+#endif
+
 namespace ifn_cuda {
 static __device__ float ifn_sparse_dot(const float *a, const float *b, unsigned n) {
     float sum = 0;
@@ -87,6 +91,42 @@ static __global__ void ifn_sparse_wide(const float *keys, const float *values, c
     out[h * 256 + d] = (float)sum;
 }
 #else
+#ifdef IFN_SPARSE_HEAD_CONTROL
+/* Independent keys share one head's query. Keep every dot in original
+ * column order and accumulate the denominator in selected rank order. */
+static __global__ void ifn_head_softmax(const float *keys, const float *q, unsigned count,
+                                        ifn_sparse_work *work) {
+    unsigned h = blockIdx.x, t = threadIdx.x;
+    __shared__ float scores[2048];
+    __shared__ float peak;
+    for (unsigned j = t; j < count; j += blockDim.x) {
+        float x = ifn_sparse_dot(q + h * 256, keys + work->ids[j] * 256, 256) / 16;
+        if (!isfinite(x))
+            atomicOr(&work->invalid, 2u);
+        scores[j] = x;
+    }
+    __syncthreads();
+    if (!t) {
+        float high = -CUDART_INF_F;
+        for (unsigned j = 0; j < count; ++j)
+            high = fmaxf(high, scores[j]);
+        peak = high;
+    }
+    __syncthreads();
+    for (unsigned j = t; j < count; j += blockDim.x) {
+        float term = ifn_ordered_exp(scores[j] - peak);
+        scores[j] = term;
+        work->prob[h][j] = term;
+    }
+    __syncthreads();
+    if (!t) {
+        float mass = 0;
+        for (unsigned j = 0; j < count; ++j)
+            mass += scores[j];
+        work->mass[h] = mass;
+    }
+}
+#else
 static __global__ void ifn_sparse_softmax(const float *keys, const float *q, unsigned count,
                                           ifn_sparse_work *work) {
     unsigned h = threadIdx.x;
@@ -112,6 +152,7 @@ static __global__ void ifn_sparse_softmax(const float *keys, const float *q, uns
     work->mass[h] = mass;
 }
 
+#endif
 static __global__ void ifn_sparse_values(const float *values, unsigned count, ifn_sparse_work *work,
                                          float *out) {
     unsigned h = blockIdx.x, d = threadIdx.x;

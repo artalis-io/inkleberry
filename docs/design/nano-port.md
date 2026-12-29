@@ -2127,3 +2127,11 @@ short-length overhead separately. Require lower medians than both
 controls at 2,047, 2,048, 2,049, 4,097 and 8,192 for a long-context
 win. Confirm with the checkpoint basis via `test/nano_sparse_device.py`
 and `nano-bitonic-cuda`. Operator times cannot establish decoder speed.
+
+For the second comparison bracket `nano-head-grid` with the bitonic
+operator. Keep the selector fixed. Compute the 16 softmax heads in
+separate blocks, as in the existing wide control, with independent
+FP32 ordered dots and exponentials per key. Accumulate the denominator
+in the original rank order. Apply the same gates and checkpoint-basis
+check with `nano-head-cuda`. The extra static shared storage is 2,049
+floats per block. The independent switches remain qualification only.
