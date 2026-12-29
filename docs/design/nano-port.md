@@ -3689,3 +3689,47 @@ batches of 128) were 57.7281 / 55.3754 / 57.7085 and
 The paired baseline reads 2,794,078,208 logical packed GDP bytes
 per step including the index, about 1,491 GB/s. This excludes cache
 effects and does not measure physical DRAM throughput.
+
+For the integrated 5b7a2dd trial append -loop after -pair-span.
+The same packed kernel serves both matrix sizes. All three full
+captures matched, the executor passed its stop, cancellation, repeat
+and cleanup checks, and timing and traffic gates passed. Same
+allocation, field workload, hardware and sample counts as fde983d.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Spans before | 97.450 | .0466 | 325.87 | 633.74 | 10.261/10.292/10.305 | 152.46/3.143 |
+| Full unroll | 97.886 | .0307 | 322.99 | 629.48 | 10.213/10.247/10.257 | 152.20/3.218 |
+| Spans after | 97.464 | .0384 | 325.85 | 633.66 | 10.257/10.288/10.304 | 152.07/3.167 |
+
+In 180 profiled steps, mean 10.23780 ms, GDP fell from 1.87409 to
+1.79259 ms. Vocabulary regressed from .82548 to .86629 ms.
+The shared change therefore gives up half the GDP gain. Test
+selective unrolling by shape separately.
+
+### Four-row expert projections
+
+At 11355c2 compare nano-expert-four with nano-expert-pair. On the
+signed 9a99b87 probe all five digests matched across both triplets
+including invalid route controls. First eager medians in µs were
+937.298 / 821.558 / 939.923 and 942.354 / 823.595 / 944.208.
+W1 used 56 registers, W2 used 60, versus 48 each for paired rows.
+The resource limit fell from ten blocks per SM to nine and eight
+respectively. These limits do not measure achieved occupancy.
+
+At 70a5191 use -four-span-loop in place of -pair-span-loop and
+`test/nano_timeline.py --split --four` for the 64 and 48 grids.
+nano-four-cuda passed the same operator checks as nano-pair-cuda.
+All three full captures, executor checks, traffic and timing passed.
+Same ordinary field configuration and allocation as 5b7a2dd.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Paired before | 97.876 | .0251 | 323.02 | 629.55 | 10.214/10.247/10.255 | 152.45/3.168 |
+| Four | 99.060 | .0181 | 318.74 | 621.61 | 10.090/10.125/10.137 | 151.83/3.179 |
+| Paired after | 97.895 | .0205 | 322.91 | 629.38 | 10.211/10.246/10.258 | 151.75/3.178 |
+
+Nsight measured 10.11751 ms across 180 warm steps. W1 and W2
+used .40236 and .37697 ms. Their combined saving of .11772 ms
+accounts for most of the .12029 ms overall reduction. This is
+about 1,201 GB/s of logical matrix bytes with the same caveats.
