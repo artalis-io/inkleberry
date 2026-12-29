@@ -1962,3 +1962,60 @@ Retain the independent scalar conversion and exact ordered reduction.
 The corresponding spark.cu kernels_fp8.cuh:64 and :1145 use different
 reductions. Keep the same full-image byte budget, transfers, FP32
 addition order and all previous gates. Reject any trace divergence.
+
+### Ordered projections and parallel router on core-1
+
+Same RTX, workload, clock policy, full image, byte checks and two-sided
+timing gates as above. Each row changes one operation. Use
+`.build/nano-{mx8,bf16,parallel}-{cuda,lane,benchmark}` with the guarded
+operator and trace runs first. Give `test/nano_performance.py` the prior
+profile directory and the candidate directory under the matching
+`--mx8`, `--bf16` or `--parallel` option. The latter directory includes
+the repeat control in post.jsonl. Launches keep FP32 column order,
+separate products and the existing output rounding. BF16 widths that
+do not fill a warp retain scalar execution.
+
+| Change | Before / candidate / after tok/s | Warm SD | Load / prepare s | First / total s | Interval p50 / p95 / p99 ms |
+| --- | --- | --- | --- | --- | --- |
+| MXFP8 warp (612cc1b) | 5.279 / 7.774 / 5.281 | 0.0044 | 153.75 / 3.07 | 4.088 / 7.947 | 128.63 / 130.28 / 130.50 |
+| BF16 warp (080f567) | 7.774 / 11.659 / 7.777 | 0.0140 | 153.07 / 3.04 | 2.680 / 5.255 | 85.77 / 87.46 / 87.69 |
+| Parallel router (ada1e6e) | 11.659 / 13.431 / 11.665 | 0.0070 | 154.25 / 3.04 | 2.285 / 4.518 | 74.46 / 76.11 / 76.31 |
+
+All three passed the operator and 36-position byte comparisons,
+including the BF16 scalar tail and checkpoint-width projection tests.
+The warm numbers exclude the substantial checkpoint verification cost.
+
+The next trial adapts spark.cu's
+`moe_router_topk10_fast_v10_kernel` (kernels_moe_v10_fast.cuh:996–1080,
+revision and MIT notice in UPSTREAM.json and cuda/spark_route.cuh).
+It replaces one thread scanning 512 ranks ten times with 256 threads,
+two packed keys per thread, warp maxima and a final eight-way reduction.
+A zero sentinel sorts below all finite ranks. Equal ranks prefer the
+lower index. Reject nonfinite inputs and keep the original ordered
+sigmoid and serial normalization over unbiased scores. No upstream
+split-K globals, launch dependencies or approximate exponentials enter
+the adapter. The guarded router test on block 3 matched 512 CPU logits,
+ten ordered IDs and all ten weights exactly. Individual and aggregate
+BF16 mismatch counts were 0/7,680 and 0/768. Separate synthetic checks
+cover partial warps, masked NaNs, negative ranks, ties across both halves
+and invalid inputs.
+
+Each trial passed both timing comparisons, the field token digest,
+cancellation, retry, reset and capacity checks. Each peaked at 54,846 MiB
+sampled, with 56,919,554,004 planned bytes and unchanged transfer and
+synchronization counts. The first reporting attempt rejected the new
+parallel profile's zero H2D count. The checker now requires zero for this
+profile too, with negative controls in both phases. Replaying the original
+records passed without changing the timing gates.
+
+In a separate Nsight Systems traffic run the parallel router used 13.72 ms
+over 1,820 launches (0.3% of kernel time), down from 744 ms for the serial
+control on the full image. The combined MXFP4/MXFP8 warp kernels used
+2.034 s (45.9%) and BF16 used 1.492 s (33.7%). The demangled kernel
+records split MX into 1.367 s for MXFP4 (36,400 launches) and 0.667 s for
+MXFP8 (6,760 launches). BF16 is now the largest single projection format.
+A change to a tree
+sum or FMA needs separate numerical evidence given the earlier subgroup
+disagreements. These results establish agreement with the ordered control
+on these fixtures only. Independent numerical acceptance, GB10, long
+contexts and production qualification remain open.
