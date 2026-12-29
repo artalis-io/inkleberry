@@ -2506,3 +2506,40 @@ The combined A8 result recovered the fourth prediction while worsening
 mean KL relative to .355427 and missing the mixed fifth ID 1050. No
 promotion or speed claim. In particular these comparisons do not
 establish that a single conversion can match fused expert arithmetic.
+
+### Fixed final readout and staged RMS trial
+
+At d9f56d0 run `test/nano_bf16_reduction.py ROOT ORDERED JOINT --readout`
+(add `--turns` for conversation). The CPU replay reconstructs the final
+normalized input from each capture's three streams. It checks every
+native logit before swapping the output projection reduction on that
+same input. On core-1 all 72 × 262144 logits matched their native
+schedule across five, literal and conversation. Changing only the
+reduction preserved all 72 ordered top tens, maximum absolute change
+3.815e-5 and maximum KL(serial || tree) 5.370e-11. At the fifth
+position both reductions chose 3980 on ordered streams (margins
+.011566 / .011570) and 1682 on joint streams (.455616 / .455618).
+The disagreement precedes the output projection. This test cannot
+establish which earlier activation is correct.
+
+At 1259d2a compare `nano-grouped-joint-stage-{lane,benchmark}` with
+the joint control. Stage up to 3072 squared inputs in shared memory
+for complete 64-column tiles, preserving the serial FP32 sum. Other
+widths retain the warp path. Even removing the entire 17.9% RMS
+kernel share would yield only 1.22× kernel speed at fixed other costs.
+Guarded SM120a, same core-1 GPU 0, pinned checkpoint and ordinary
+35/31 field workload as above. All three full captures matched the
+joint control byte for byte before timing. One cold and six warm
+requests per process, 56,919,554,052 device bytes and identical field
+digest throughout.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | ITL p50/p95/p99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Joint before | 59.795 | .0126 | 514.32 | 1016.04 | 16.723/16.753/16.764 | 154.66/3.05 |
+| Staged | 61.853 | .0136 | 495.15 | 980.20 | 16.169/16.204/16.209 | 152.64/3.05 |
+| Joint after | 59.866 | .0115 | 513.61 | 1014.73 | 16.703/16.726/16.755 | 154.71/3.04 |
+
+The gain was 3.38% over the control mean. Both GPUs returned to
+idle and service state was unchanged. This remains an opt-in trial
+with the same earlier joint numerical failures. No additional
+requantization, speculation or change to the ordered default.
