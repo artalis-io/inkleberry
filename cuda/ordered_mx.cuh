@@ -111,7 +111,7 @@ static __global__ void ifn_ordered_mx(const uint8_t *weights, const uint8_t *sca
  * decoding and multiplication. A tree reduction would change routing.
  * One complete warp owns each row, including in the partial last CTA. */
 template <bool ifn_four>
-static __global__ void ifn_ordered_mx_warp(const uint8_t *weights, const uint8_t *scales,
+static __device__ __forceinline__ void ifn_ordered_mx_row(const uint8_t *weights, const uint8_t *scales,
                                             const float *input, float *out, size_t rows,
                                             size_t cols) {
     size_t row = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / 32;
@@ -128,6 +128,28 @@ static __global__ void ifn_ordered_mx_warp(const uint8_t *weights, const uint8_t
     if (!lane)
         out[row] = sum;
 }
+
+template <bool ifn_four>
+static __global__ void ifn_ordered_mx_warp(const uint8_t *weights, const uint8_t *scales,
+                                            const float *input, float *out, size_t rows,
+                                            size_t cols) {
+    ifn_ordered_mx_row<ifn_four>(weights, scales, input, out, rows, cols);
+}
+#ifdef IFN_MX4_GROUP_CONTROL
+/* The second grid dimension indexes independent projections. Pass the
+ * compact pointer list by value, avoiding device-side table ownership. */
+struct ifn_mx4_group {
+    struct {
+        const uint8_t *weights, *scales;
+        const float *input;
+        float *output;
+    } slots[16];
+};
+static __global__ void ifn_mx4_group_rows(ifn_mx4_group group, size_t rows, size_t cols) {
+    auto item = group.slots[blockIdx.y];
+    ifn_ordered_mx_row<true>(item.weights, item.scales, item.input, item.output, rows, cols);
+}
+#endif
 #endif
 } // namespace ifn_cuda
 #endif

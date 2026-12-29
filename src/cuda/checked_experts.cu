@@ -23,6 +23,29 @@ extern "C" int ifn_checked_mxfp4(const uint8_t *w, size_t bytes, const uint8_t *
                                                 length, x, cols, y, rows, s);
 }
 
+#ifdef IFN_MX4_GROUP_CONTROL
+extern "C" int ifn_checked_mxfp4_group(const ifn_mxfp4_projection *items, unsigned count,
+                                         size_t cols, size_t rows, void *stream) {
+    ifn_cuda::ifn_mx4_group group = {};
+    if (!items || !stream || !count || count > sizeof group.slots / sizeof *group.slots || !rows ||
+        rows > INT_MAX || !cols || cols % 32 || cols > SIZE_MAX / sizeof(float) / rows)
+        return cudaErrorInvalidValue;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto &p = items[i];
+        if (!p.weights || !p.scales || !p.input || !p.output ||
+            p.weight_bytes != rows * cols / 2 || p.scale_bytes != rows * cols / 32 ||
+            reinterpret_cast<uintptr_t>(p.input) % alignof(float) ||
+            reinterpret_cast<uintptr_t>(p.output) % alignof(float))
+            return cudaErrorInvalidValue;
+        group.slots[i] = {p.weights, p.scales, p.input, p.output};
+    }
+    dim3 grid((unsigned)((rows + 3) / 4), count);
+    ifn_cuda::ifn_mx4_group_rows<<<grid, 128, 0, static_cast<cudaStream_t>(stream)>>>(group, rows,
+                                                                                    cols);
+    return cudaGetLastError();
+}
+#endif
+
 extern "C" int ifn_checked_capped_square(float *x, unsigned width, float cap, void *s) {
     return (int)ifn_cuda::ifn_ordered_capped_square(x, width, cap, s);
 }

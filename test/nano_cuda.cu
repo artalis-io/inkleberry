@@ -3,6 +3,9 @@
 #include "cuda/ordered_bf16.hpp"
 #include "engine/device_cuda.h"
 #include "engine/ordered/scaled.h"
+#ifdef IFN_MX4_GROUP_CONTROL
+#include "engine/ordered/experts.h"
+#endif
 #include "cuda/ordered_mx.hpp"
 extern "C" {
 #include "cpu/weights.h"
@@ -416,6 +419,32 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
             float ref = ifn_nano_round(expected[i]);
             failed = std::memcmp(&ref, &rounded[i], sizeof ref) != 0;
         }
+    }
+#endif
+#ifdef IFN_MX4_GROUP_CONTROL
+    if (!failed && fp4 && rows >= 3) {
+        // Swap two row ranges, including an incomplete last CTA. The final
+        // descriptor must be validated before any part of the batch launches.
+        size_t half = (rows - 1) / 2, n = half * cols;
+        auto w = static_cast<const uint8_t *>(weights);
+        auto sc = static_cast<const uint8_t *>(device_scales);
+        auto in = static_cast<const float *>(input);
+        auto y = static_cast<float *>(output);
+        ifn_mxfp4_projection pair[] = {{w + n / 2, sc + n / 32, in, y, n / 2, n / 32},
+                                       {w, sc, in, y + half, n / 2, n / 32}};
+        auto submit = [&](unsigned count) {
+            return ifn_checked_mxfp4_group(pair, count, cols, half, stream);
+        };
+        float swapped[257];
+        pair[1].scale_bytes--;
+        failed = submit(2) != cudaErrorInvalidValue || submit(0) != cudaErrorInvalidValue ||
+                 submit(17) != cudaErrorInvalidValue;
+        pair[1].scale_bytes++;
+        failed = failed || submit(2) ||
+                 b.copy(b.context, swapped, output, 2 * half * sizeof(float), IFN_COPY_D2H, stream) ||
+                 b.sync(b.context, stream) ||
+                 std::memcmp(swapped, expected + half, half * sizeof(float)) ||
+                 std::memcmp(swapped + half, expected, half * sizeof(float));
     }
 #endif
     if (raw && b.release(b.context, raw))

@@ -13,6 +13,20 @@ int ifn_checked_sigmoid_route(const float *, const float *, unsigned, unsigned, 
                               ifn_route_work *, void *);
 int ifn_checked_mxfp4(const uint8_t *, size_t, const uint8_t *, size_t, const float *, size_t,
                       float *, size_t, void *);
+#ifdef IFN_MX4_GROUP_CONTROL
+/* Host descriptors borrowed until submission. Each device span remains
+ * live until stream completion. Inputs may alias, outputs must be disjoint.
+ * All projections in a launch have the same shape. */
+typedef struct {
+    const uint8_t *weights, *scales;
+    const float *input;
+    float *output;
+    size_t weight_bytes, scale_bytes;
+} ifn_mxfp4_projection;
+
+int ifn_checked_mxfp4_group(const ifn_mxfp4_projection *, unsigned count, size_t cols, size_t rows,
+                             void *stream);
+#endif
 int ifn_checked_capped_square(float *, unsigned, float, void *);
 int ifn_checked_weighted_sum(float *, const float *, float *, unsigned, unsigned, void *);
 #ifdef __cplusplus
