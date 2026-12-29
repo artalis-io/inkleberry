@@ -16,6 +16,69 @@ static int ifn_nano_expert_quantize(float *values, size_t count, uint8_t *scales
 }
 #endif
 
+#ifdef IFN_NANO_RESIDENT_ROUTE
+static ifn_status ifn_nano_upload_expert(const ifn_device_backend *b, void *stream,
+                                         const ifn_nano_expert *e, ifn_nano_expert_weights *dst) {
+    const struct {
+        const ifn_tensor_binding *binding;
+        void *target;
+        size_t bytes;
+    } parts[] = {{&e->w1, dst->w1, sizeof dst->w1},
+                 {&e->s1, dst->s1, sizeof dst->s1},
+                 {&e->w2, dst->w2, sizeof dst->w2},
+                 {&e->s2, dst->s2, sizeof dst->s2}};
+
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; ++i) {
+        const ifn_tensor_binding *t = parts[i].binding;
+        if (!t->data || !t->info || t->info->bytes != parts[i].bytes)
+            return IFN_FORMAT;
+        if (b->copy(b->context, parts[i].target, t->data, parts[i].bytes, IFN_COPY_H2D, stream))
+            return IFN_GPU_ERROR;
+    }
+    return IFN_OK;
+}
+
+ifn_status ifn_nano_prepare_routes(const ifn_device_backend *b, void *stream,
+                                   const ifn_nano_text *text, void *storage, size_t bytes,
+                                   ifn_nano_route_bank *bank) {
+    if (!b || !b->copy || !stream || !text || !text->owner || !storage || !bank ||
+        (uintptr_t)storage % _Alignof(ifn_nano_route_source) || bytes != IFN_NANO_ROUTE_BYTES)
+        return IFN_INVALID_ARGUMENT;
+    ifn_nano_route_bank pending = {0};
+    ifn_nano_route_source *base = storage;
+    size_t slots = 0;
+    for (size_t i = 0; i < sizeof text->blocks / sizeof *text->blocks; ++i) {
+        const ifn_nano_block *block = &text->blocks[i];
+        if (block->ffn != 'E')
+            continue;
+        size_t layer = block->layer;
+        const ifn_nano_router *r = &block->router;
+        if (layer >= sizeof pending.block / sizeof *pending.block || pending.block[layer] ||
+            slots >= IFN_NANO_ROUTE_SLOTS || !r->gate || !r->bias || !r->down || !r->up || !r->norm)
+            return IFN_FORMAT;
+        ifn_nano_route_source *dst = base + slots++;
+        if (b->copy(b->context, dst->gate, r->gate, sizeof dst->gate, IFN_COPY_H2D, stream) ||
+            b->copy(b->context, dst->bias, r->bias, sizeof dst->bias, IFN_COPY_H2D, stream) ||
+            b->copy(b->context, dst->down, r->down, sizeof dst->down, IFN_COPY_H2D, stream) ||
+            b->copy(b->context, dst->up, r->up, sizeof dst->up, IFN_COPY_H2D, stream) ||
+            b->copy(b->context, dst->norm, r->norm, sizeof dst->norm, IFN_COPY_H2D, stream))
+            return IFN_GPU_ERROR;
+        for (size_t id = 0; id < 512; ++id) {
+            ifn_nano_expert e;
+            ifn_status status = ifn_nano_bind_expert(text->owner->shards, 4, layer, id, &e);
+            if (!status)
+                status = ifn_nano_upload_expert(b, stream, &e, dst->experts + id);
+            if (status)
+                return status;
+        }
+        pending.block[layer] = dst;
+    }
+    if (slots != IFN_NANO_ROUTE_SLOTS)
+        return IFN_FORMAT;
+    *bank = pending;
+    return IFN_OK;
+}
+#else
 static ifn_status ifn_nano_expert_product(const ifn_device_backend *b, void *s,
                                           ifn_nano_route_scratch *d, const ifn_tensor_binding *w,
                                           const ifn_tensor_binding *scale, const float *x,
@@ -30,9 +93,10 @@ static ifn_status ifn_nano_expert_product(const ifn_device_backend *b, void *s,
         return IFN_GPU_ERROR;
     return IFN_OK;
 }
+#endif
 
 ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
-                               const ifn_nano_checkpoint *owner, const ifn_nano_block *block,
+                               const ifn_nano_route_source *owner, const ifn_nano_block *block,
                                const float *input, ifn_nano_route_scratch *d, ifn_route_work *host,
                                bool (*cancel)(void *), void *context) {
     if (!b || !b->copy || !b->sync || !s || !owner || !block || block->ffn != 'E' || !input || !d ||
@@ -43,17 +107,30 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         return IFN_INVALID_ARGUMENT;
     if (cancel && cancel(context))
         return IFN_CANCELLED;
+#ifdef IFN_NANO_RESIDENT_ROUTE
+    const void *gate = owner->gate;
+    const float *bias = owner->bias;
+    const void *down = owner->down;
+#else
+    const void *gate = d->gate;
+    const float *bias = d->bias;
+    const void *down = d->down;
     if (b->copy(b->context, d->gate, r->gate, sizeof d->gate, IFN_COPY_H2D, s) ||
-        b->copy(b->context, d->bias, r->bias, sizeof d->bias, IFN_COPY_H2D, s) ||
-        ifn_checked_bf16_logits(d->gate, sizeof d->gate, input, 3072, d->logits, 512, s) ||
-        ifn_checked_sigmoid_route(d->logits, d->bias, 512, 10, 3.16f, &d->work, s) ||
+        b->copy(b->context, d->bias, r->bias, sizeof d->bias, IFN_COPY_H2D, s))
+        return IFN_GPU_ERROR;
+#endif
+    if (ifn_checked_bf16_logits(gate, sizeof d->gate, input, 3072, d->logits, 512, s) ||
+        ifn_checked_sigmoid_route(d->logits, bias, 512, 10, 3.16f, &d->work, s) ||
         b->copy(b->context, host, &d->work, sizeof *host, IFN_COPY_D2H, s) ||
         b->sync(b->context, s))
         return IFN_GPU_ERROR;
     if (host->invalid)
         return IFN_FORMAT;
-    if (b->copy(b->context, d->down, r->down, sizeof d->down, IFN_COPY_H2D, s) ||
-        ifn_checked_bf16_project(d->down, sizeof d->down, input, 3072, d->latent, 768, s))
+#ifndef IFN_NANO_RESIDENT_ROUTE
+    if (b->copy(b->context, d->down, r->down, sizeof d->down, IFN_COPY_H2D, s))
+        return IFN_GPU_ERROR;
+#endif
+    if (ifn_checked_bf16_project(down, sizeof d->down, input, 3072, d->latent, 768, s))
         return IFN_GPU_ERROR;
     const float *latent = d->latent;
 #ifdef IFN_EXPERT_A8_CONTROL
@@ -66,19 +143,35 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
     for (unsigned j = 0; j < 10; j++) {
         if (cancel && cancel(context))
             return IFN_CANCELLED;
+#ifdef IFN_NANO_RESIDENT_ROUTE
+        if (host->ids[j] >= 512)
+            return IFN_FORMAT;
+        const ifn_nano_expert_weights *e = owner->experts + host->ids[j];
+        ifn_status status = ifn_checked_mxfp4(e->w1, sizeof e->w1, e->s1, sizeof e->s1, latent, 768,
+                                              d->hidden, 4096, s)
+                                ? IFN_GPU_ERROR
+                                : IFN_OK;
+#else
         ifn_nano_expert e;
         ifn_status status = ifn_nano_bind_expert(owner->shards, 4, block->layer, host->ids[j], &e);
         if (!status)
             status = ifn_nano_expert_product(b, s, d, &e.w1, &e.s1, latent, 768, d->hidden, 4096);
+#endif
         if (!status && ifn_checked_capped_square(d->hidden, 4096, 16, s))
             status = IFN_GPU_ERROR;
 #ifdef IFN_EXPERT_A8_CONTROL
         if (!status && ifn_nano_expert_quantize(d->hidden, 4096, d->activation_scales, s))
             status = IFN_GPU_ERROR;
 #endif
+#ifdef IFN_NANO_RESIDENT_ROUTE
+        if (!status && ifn_checked_mxfp4(e->w2, sizeof e->w2, e->s2, sizeof e->s2, d->hidden, 4096,
+                                         d->rows + j * 768, 768, s))
+            status = IFN_GPU_ERROR;
+#else
         if (!status)
             status = ifn_nano_expert_product(b, s, d, &e.w2, &e.s2, d->hidden, 4096,
                                              d->rows + j * 768, 768);
+#endif
         if (status)
             return status;
     }

@@ -33,19 +33,34 @@ static ifn_status ifn_nano_device_shortcut(ifn_nano_device_history *h,
         return IFN_INVALID_ARGUMENT;
     const ifn_device_backend *mem = &h->memory;
     void *s = h->stream;
+#ifdef IFN_NANO_RESIDENT_ROUTE
+    (void)owner;
+    if (b->layer >= sizeof host->routes.block / sizeof *host->routes.block ||
+        !host->routes.block[b->layer])
+        return IFN_FORMAT;
+    const ifn_nano_route_source *source = host->routes.block[b->layer];
+#else
+    const ifn_nano_route_source *source = owner;
+#endif
     ifn_status status = ifn_nano_device_read(h, &r->shortcut, &d->residual, &d->rows, d->shortcut);
     if (!status)
-        status = ifn_nano_route_step(mem, s, owner, b, d->shortcut, &d->experts, &host->route,
+        status = ifn_nano_route_step(mem, s, source, b, d->shortcut, &d->experts, &host->route,
                                      cancel, context);
     if (status)
         return status;
     size_t bytes = 3072u * 768 * sizeof(uint16_t);
+#ifdef IFN_NANO_RESIDENT_ROUTE
+    if (ifn_checked_rms(d->experts.sum, source->norm, 768, 1e-5f, d->normalized, s) ||
+        ifn_checked_bf16_project(source->up, bytes, d->normalized, 768, d->routed, 3072, s))
+        return IFN_GPU_ERROR;
+#else
     if (mem->copy(mem->context, d->residual.row, r->norm, 768 * sizeof(uint16_t), IFN_COPY_H2D,
                   s) ||
         ifn_checked_rms(d->experts.sum, d->residual.row, 768, 1e-5f, d->normalized, s) ||
         mem->copy(mem->context, d->scaled.source, r->up, bytes, IFN_COPY_H2D, s) ||
         ifn_checked_bf16_project(d->scaled.source, bytes, d->normalized, 768, d->routed, 3072, s))
         return IFN_GPU_ERROR;
+#endif
     return IFN_OK;
 }
 

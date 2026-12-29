@@ -271,7 +271,9 @@ int main(int argc, char **argv) {
     ifn_nano_device_lane lane = {0};
     ifn_capture_target *t = calloc(1, sizeof *t);
     float *output = malloc((count > 5 ? 5u : 2u) * 262144 * sizeof(float));
-#ifdef IFN_NANO_RESIDENT_FEED
+#ifdef IFN_NANO_RESIDENT_ROUTE
+    const size_t budget = (size_t)54 << 30;
+#elif defined(IFN_NANO_RESIDENT_FEED)
     const size_t budget = (size_t)7 << 30;
 #elif defined(IFN_NANO_RESIDENT_GDP)
     const size_t budget = (size_t)6 << 30;

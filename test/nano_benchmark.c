@@ -207,7 +207,9 @@ int main(int argc, char **argv) {
         cfg.extensions = (ifn_infer_array){&ext, 1, sizeof ext, 0};
         cfg.context_tokens = IFN_PROMPT_COUNT + IFN_OUTPUT_CAP;
         cfg.max_owned_host_bytes = UINT64_MAX;
-#ifdef IFN_NANO_RESIDENT_FEED
+#ifdef IFN_NANO_RESIDENT_ROUTE
+        cfg.max_owned_device_bytes = (size_t)54 << 30;
+#elif defined(IFN_NANO_RESIDENT_FEED)
         cfg.max_owned_device_bytes = (size_t)7 << 30;
 #elif defined(IFN_NANO_RESIDENT_GDP)
         cfg.max_owned_device_bytes = (size_t)6 << 30;

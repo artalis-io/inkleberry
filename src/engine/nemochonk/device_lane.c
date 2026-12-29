@@ -69,6 +69,12 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     if (status)
         return status;
 #endif
+#ifdef IFN_NANO_RESIDENT_ROUTE
+    status = ifn_nano_prepare_routes(b, stream, text, feed + IFN_NANO_FEED_BYTES,
+                                     IFN_NANO_ROUTE_BYTES, &lane->status.routes);
+    if (status)
+        return status;
+#endif
     status = ifn_nano_prepare_curve(b, stream, &lane->work->scaled);
     if (!status)
         lane->text = text;

@@ -32,8 +32,34 @@ typedef struct {
 #endif
 } ifn_nano_route_scratch;
 
+#ifdef IFN_NANO_RESIDENT_ROUTE
+/* Device storage for one admitted routed block. Keep packed checkpoint
+ * bytes and group scales disjoint, indexed by the original expert ID. */
+typedef struct {
+    uint8_t w1[4096 * 384], s1[4096 * 24], w2[768 * 2048], s2[768 * 128];
+} ifn_nano_expert_weights;
+
+typedef struct {
+    uint16_t gate[512][3072], down[768][3072], up[3072][768], norm[768];
+    float bias[512];
+    ifn_nano_expert_weights experts[512];
+} ifn_nano_route_source;
+
+#define IFN_NANO_ROUTE_SLOTS 28u
+#define IFN_NANO_ROUTE_BYTES (IFN_NANO_ROUTE_SLOTS * sizeof(ifn_nano_route_source))
+
+typedef struct {
+    const ifn_nano_route_source *block[72];
+} ifn_nano_route_bank;
+
+ifn_status ifn_nano_prepare_routes(const ifn_device_backend *, void *, const ifn_nano_text *,
+                                   void *, size_t, ifn_nano_route_bank *);
+#else
+typedef ifn_nano_checkpoint ifn_nano_route_source;
+#endif
+
 ifn_status ifn_nano_route_step(const ifn_device_backend *, void *stream,
-                               const ifn_nano_checkpoint *, const ifn_nano_block *,
+                               const ifn_nano_route_source *, const ifn_nano_block *,
                                const float *input, ifn_nano_route_scratch *, ifn_route_work *host,
                                bool (*cancel)(void *), void *context);
 #endif

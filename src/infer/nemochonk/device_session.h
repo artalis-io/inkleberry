@@ -18,7 +18,11 @@
     defined(IFN_MX4_SUBGROUP_CONTROL)
 #error "Feed residency requires the ordered GDP bank control"
 #endif
+#ifdef IFN_NANO_RESIDENT_ROUTE
+#define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-route-v1"
+#else
 #define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-feed-v1"
+#endif
 #elif defined(IFN_MX4_SUBGROUP_CONTROL)
 #if !defined(IFN_NANO_RESIDENT_GDP) || !defined(IFN_NANO_RESIDENT_OUTPUT) ||                       \
     defined(IFN_MX4_WARP_CONTROL)

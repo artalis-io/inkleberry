@@ -52,6 +52,10 @@ static inline size_t ifn_nano_work_bytes(void) {
 #ifdef IFN_NANO_RESIDENT_FEED
     _Static_assert(SIZE_MAX > UINT32_MAX, "resident feed bank requires 64-bit addressing");
     bytes += IFN_NANO_FEED_BYTES;
+#ifdef IFN_NANO_RESIDENT_ROUTE
+    _Static_assert(IFN_NANO_ROUTE_BYTES == UINT64_C(48268150784), "unexpected expert layout");
+    bytes += IFN_NANO_ROUTE_BYTES;
+#endif
 #endif
     return bytes;
 #else
@@ -63,6 +67,9 @@ static inline size_t ifn_nano_work_bytes(void) {
 typedef struct {
 #ifdef IFN_NANO_RESIDENT_FEED
     ifn_nano_feed_bank feed;
+#ifdef IFN_NANO_RESIDENT_ROUTE
+    ifn_nano_route_bank routes;
+#endif
 #endif
     ifn_nano_attention_status attention;
     ifn_route_work route;
