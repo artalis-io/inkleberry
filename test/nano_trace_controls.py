@@ -15,6 +15,7 @@ import numpy as np
 from nano_mx_reduction import experts as mx4_experts
 from nano_mx_reduction import projection as mx8_projection, reductions as mx8_reductions
 from nano_head_precision import rounded_head
+from nano_gdp_packed import packed_rows
 from nano_bf16_reduction import evaluate, isolate, replay_head, replay_projection
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
@@ -539,6 +540,21 @@ class CaptureControls(unittest.TestCase):
             self.assertEqual(result, dict(rows=3, tree=1, serial=1, neither=0))
         with self.assertRaises(AssertionError):
             replay_projection(read, 'w', np.ones(256), serial, vector=True)
+
+    def test_packed_gdp_rows(self):
+        w = np.zeros((3, 3072))
+        w[0, [0, 31, 32, 63]] = [1.0625, 448, 1/512, 896]
+        w[1, [0, 31, 32, 63]] = [-1.1875, 448, 1/512, 448]
+        x = np.zeros((3, 3072))
+        x[0, 0] = x[1, 32] = 1
+        x[2] = x[0] + x[1]
+        expected = [[1, -1.25, 0], [0, 1/512, 0], [1, -1.25, 0]]
+        np.testing.assert_array_equal(packed_rows(w, x), expected)
+        with self.assertRaises(ValueError):
+            packed_rows(w[:, :-1], x[:, :-1])
+        w[0, 0] = 1.0001
+        with self.assertRaises(ValueError):
+            packed_rows(w, x)
 
     def test_head_weight_rounding(self):
         w = np.zeros((257, 256), dtype=np.float64)

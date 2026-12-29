@@ -419,6 +419,7 @@
     "test/nano_gdp_reductions.py",
     "test/nano_gdp_factors.py",
     "test/nano_gdp_math.py",
+    "test/nano_gdp_packed.py",
     "test/nano_route_rounding.py",
     "test/ordered_shards.c",
     "test/adaptive_compare.c",
