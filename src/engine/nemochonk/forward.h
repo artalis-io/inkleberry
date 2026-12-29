@@ -14,7 +14,14 @@
 typedef struct {
 #ifdef IFN_NANO_RESIDENT_OUTPUT
     /* Read-only after prepare. A multiple of the device allocation alignment. */
+#ifdef IFN_MX8_HEAD_CONTROL
+#if !defined(IFN_NANO_VECTOR_TRIAL) || !defined(IFN_MX8_VECTOR_CONTROL)
+#error "Calibrated head requires the vector qualification image"
+#endif
+    uint8_t output[262144][3072], output_scales[262144][3072 / 32];
+#else
     uint16_t output[262144][3072];
+#endif
 #endif
 #ifndef IFN_NANO_RESIDENT_GDP
     ifn_nano_gdp_matrices matrices;

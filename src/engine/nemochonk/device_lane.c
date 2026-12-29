@@ -5,9 +5,41 @@
 #endif
 #include "engine/ordered/experts.h"
 #include "engine/ordered/residual.h"
-#include <math.h>
 #ifdef IFN_GDP_CARRY_CONTROL
 #include "engine/ordered/checked.h"
+#endif
+#include <math.h>
+#ifdef IFN_MX8_HEAD_CONTROL
+#include "engine/ordered/scaled.h"
+
+/* Convert one tile at a time in the ordinary projection staging area.
+ * Complete each validation before scratch or its status is reused. */
+static ifn_status ifn_nano_prepare_head(ifn_nano_device_lane *lane, const uint8_t *weights) {
+    ifn_nano_device_work *d = lane->work;
+    ifn_nano_scaled_scratch *w = &d->scaled;
+    ifn_nano_device_history *h = &lane->history;
+    const ifn_device_backend *b = &h->memory;
+
+    enum { IFN_TILE_VALUES = 8192 * 3072 };
+
+    _Static_assert(IFN_TILE_VALUES <= sizeof w->source / sizeof *w->source &&
+                       IFN_TILE_VALUES / 32 <= sizeof w->divisors / sizeof *w->divisors,
+                   "output tile exceeds staging");
+    for (size_t i = 0; i < 262144; i += 8192) {
+        if (b->copy(b->context, w->source, weights + i * 6144, 2 * IFN_TILE_VALUES, IFN_COPY_H2D,
+                    h->stream) ||
+            ifn_checked_calibrate_mxfp8(w->source, IFN_TILE_VALUES, w->divisors,
+                                        IFN_TILE_VALUES / 32, d->output[i], d->output_scales[i],
+                                        &w->invalid, h->stream) ||
+            b->copy(b->context, &lane->status.invalid, &w->invalid, sizeof w->invalid, IFN_COPY_D2H,
+                    h->stream) ||
+            b->sync(b->context, h->stream))
+            return IFN_GPU_ERROR;
+        if (lane->status.invalid)
+            return IFN_FORMAT;
+    }
+    return IFN_OK;
+}
 #endif
 
 ifn_status ifn_nano_device_prepare(ifn_nano_device_lane *lane, const ifn_nano_text *text,
@@ -44,7 +76,11 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     lane->work = base;
     if (code || !base)
         return IFN_GPU_ERROR;
-#ifdef IFN_NANO_RESIDENT_OUTPUT
+#ifdef IFN_MX8_HEAD_CONTROL
+    status = ifn_nano_prepare_head(lane, text->output);
+    if (status)
+        return status;
+#elif defined(IFN_NANO_RESIDENT_OUTPUT)
     if (b->copy(b->context, lane->work->output, text->output, sizeof lane->work->output,
                 IFN_COPY_H2D, stream))
         return IFN_GPU_ERROR;
@@ -119,6 +155,12 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
     for (size_t i = 0; i < 262144; i += 8192) {
         if (cancel && cancel(context))
             return IFN_CANCELLED;
+#ifdef IFN_MX8_HEAD_CONTROL
+        if (ifn_checked_mxfp8_linear(d->output[i], 8192u * 3072, d->output_scales[i],
+                                     8192u * (3072 / 32), d->input, 3072, d->logits + i, 8192,
+                                     h->stream))
+            return IFN_GPU_ERROR;
+#else
         size_t bytes = 8192u * 3072 * sizeof(uint16_t);
 #ifdef IFN_NANO_RESIDENT_OUTPUT
         const void *tile = d->output[i];
@@ -130,6 +172,7 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
 #endif
         if (ifn_checked_bf16_logits(tile, bytes, d->input, 3072, d->logits + i, 8192, h->stream))
             return IFN_GPU_ERROR;
+#endif
     }
 #ifdef IFN_DEVICE_GREEDY_CONTROL
     if (!logits) {
