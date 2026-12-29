@@ -43,7 +43,8 @@ def report(rows, traffic):
                 raise ValueError('incomplete backend counters')
             if header['profile'] in ('nano-device-ordered-resident-v1',
                                      'nano-device-ordered-warp8-v1',
-                                     'nano-device-ordered-warp16-v1'):
+                                     'nano-device-ordered-warp16-v1',
+                                     'nano-device-ordered-parallel-v1'):
                 if type(values[0]) is not int or values[0] != 0:
                     raise ValueError(f'unexpected resident upload in {key}')
             elif not positive(values[0]):
@@ -222,6 +223,18 @@ def check():
         except ValueError:
             continue
         raise AssertionError('invalid traffic run accepted')
+
+    # Exercise raw counters before constructing already summarized trials.
+    for name in ('resident', 'warp8', 'warp16', 'parallel'):
+        header = dict(meter[0], profile=f'nano-device-ordered-{name}-v1')
+        counters = dict(meter[1], through_first=[0, 1, 1, 1, 1], decode=[0, 30, 30, 30, 30])
+        report([header, counters, meter[2]], True)
+        for key in ('through_first', 'decode'):
+            try:
+                report([header, dict(counters, **{key: [1]*5}), meter[2]], True)
+            except ValueError:
+                continue
+            raise AssertionError(f'{name} accepted an unexpected upload')
 
     # A faster result must still preserve bytes, calls and both latency gates.
     matrix = 262144 * 3072 * 2
