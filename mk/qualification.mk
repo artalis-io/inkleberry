@@ -1354,10 +1354,12 @@ $(BUILD_DIR)/nano-rms-chunks.o: test/nano_rms_chunks.cu cuda/ordered_residual.cu
 $(BUILD_DIR)/nano-rms-chunks: $(BUILD_DIR)/nano-rms-chunks.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 
-$(BUILD_DIR)/nano-bf16-band.o: test/nano_bf16_band.cu cuda/spark_bf16.cuh src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+$(BUILD_DIR)/checked-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
-$(BUILD_DIR)/nano-bf16-band: $(BUILD_DIR)/nano-bf16-band.o $(GPU_STATIC) $(HOST_STATIC)
-	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-bf16-band.o: test/nano_bf16_band.cu cuda/bf16_band.cuh src/engine/ordered/bf16_band.h cuda/spark_bf16.cuh src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-band: $(BUILD_DIR)/nano-bf16-band.o $(BUILD_DIR)/checked-bf16-band.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(BUILD_DIR)/checked-bf16-band.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 
 $(BUILD_DIR)/nano-carry-factors.o: test/nano_carry_factors.cu cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/core/ordered/gdp_types.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_GDP_WIDE_CONTROL -DIFN_GDP_CARRY_CONTROL -Iinclude -c $< -o $@

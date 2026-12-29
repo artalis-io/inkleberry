@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+/* Checked stream adapters for reversible BF16 matrices. */
+#include "../engine/ordered/bf16_band.h"
+#include "../../cuda/bf16_band_pack.cuh"
+#include <limits.h>
+
+extern "C" int ifn_checked_band_append(const uint16_t *src, unsigned groups, unsigned first,
+                                       unsigned *index, unsigned entries, unsigned *words,
+                                       unsigned capacity, unsigned *invalid, void *stream) {
+    if (!src || !groups || !index || !words || !capacity || !invalid || !stream ||
+        entries > UINT_MAX / 256 || first >= entries || groups > entries - first ||
+        (uintptr_t)src % 2 || ((uintptr_t)index | (uintptr_t)words | (uintptr_t)invalid) % 4)
+        return cudaErrorInvalidValue;
+    auto s = static_cast<cudaStream_t>(stream);
+    unsigned grid = (groups + 3) / 4;
+    ifn_cuda::ifn_band_mark<<<grid, 128, 0, s>>>(src, groups, index + first);
+    cudaError_t status = cudaGetLastError();
+    if (status != cudaSuccess)
+        return status;
+    ifn_cuda::ifn_band_offsets<<<1, 32, 0, s>>>(index, first, groups, capacity, invalid);
+    status = cudaGetLastError();
+    if (status != cudaSuccess)
+        return status;
+    ifn_cuda::ifn_band_store<<<grid, 128, 0, s>>>(src, groups, index + first, words, invalid);
+    status = cudaGetLastError();
+    if (status != cudaSuccess)
+        return status;
+    ifn_cuda::ifn_band_verify<<<grid, 128, 0, s>>>(src, groups, index + first, words, capacity,
+                                                  invalid);
+    return cudaGetLastError();
+}
+
+extern "C" int ifn_checked_band_project(const unsigned *index, unsigned entries,
+                                        const unsigned *words, const float *input, float *out,
+                                        unsigned rows, void *stream) {
+    if (!index || !words || !input || !out || !stream || !rows || rows % 4 ||
+        rows > UINT_MAX / 3072 || rows * 12 != entries || (uintptr_t)input % alignof(float4) ||
+        ((uintptr_t)index | (uintptr_t)words | (uintptr_t)out) % 4)
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_band_gemv<<<rows / 4, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+        index, words, reinterpret_cast<const float4 *>(input), out, true);
+    return cudaGetLastError();
+}

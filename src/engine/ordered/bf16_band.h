@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+#ifndef IFN_ORDERED_BF16_BAND_H
+#define IFN_ORDERED_BF16_BAND_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Borrow disjoint device spans until stream synchronization. Append complete
+ * groups of 256 BF16 words in order, starting at first=0. Each index entry
+ * holds a word offset and a raw flag. Payload capacity is in uint32_t units.
+ * Check invalid after each synchronized append. Discard the whole matrix on
+ * overflow, verification failure or launch error. */
+int ifn_checked_band_append(const uint16_t *src, unsigned groups, unsigned first, unsigned *index,
+                            unsigned entries, unsigned *words, unsigned capacity, unsigned *invalid,
+                            void *stream);
+/* Immutable verified append result only. Each row has 3072 columns.
+ * Four rows per CTA, rounded BF16 result in FP32 storage. */
+int ifn_checked_band_project(const unsigned *index, unsigned entries, const unsigned *words,
+                             const float *input, float *out, unsigned rows, void *stream);
+#ifdef __cplusplus
+}
+#endif
+#endif
