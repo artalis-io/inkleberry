@@ -9,12 +9,27 @@
 #include "residual_step.h"
 #include "route_step.h"
 
+#ifdef IFN_BAND_HEAD_CONTROL
+#if !defined(IFN_BAND_GDP_CONTROL) || !defined(IFN_NANO_RESIDENT_OUTPUT) ||                        \
+    defined(IFN_MX8_HEAD_CONTROL)
+#error "Band readout requires the resident BF16 band trial"
+#endif
+/* Pinned vocabulary has 103301 raw exceptions. Bound the allocation and
+ * reject excess exceptions during preparation. */
+enum {
+    IFN_NANO_HEAD_GROUPS = 262144 * (3072 / 256),
+    IFN_NANO_HEAD_WORDS = 96 * IFN_NANO_HEAD_GROUPS + 32 * 106496
+};
+#endif
+
 /* Serial control profile. One session allocation, reusing matrix staging
  * across layers. This type describes device memory only. */
 typedef struct {
 #ifdef IFN_NANO_RESIDENT_OUTPUT
     /* Read-only after prepare. A multiple of the device allocation alignment. */
-#ifdef IFN_MX8_HEAD_CONTROL
+#ifdef IFN_BAND_HEAD_CONTROL
+    unsigned output_index[IFN_NANO_HEAD_GROUPS], output_words[IFN_NANO_HEAD_WORDS];
+#elif defined(IFN_MX8_HEAD_CONTROL)
 #if !defined(IFN_NANO_VECTOR_TRIAL) || !defined(IFN_MX8_VECTOR_CONTROL)
 #error "Calibrated head requires the vector qualification image"
 #endif
@@ -60,9 +75,8 @@ _Static_assert(offsetof(ifn_nano_device_work, input) % 16 == 0 &&
                    offsetof(ifn_nano_device_work, normalized) % 16 == 0 &&
                    offsetof(ifn_nano_device_work, recurrent.output) % 16 == 0,
                "unaligned projection input");
-_Static_assert(sizeof(ifn_nano_device_work) % 16 == 0 &&
-                   sizeof(ifn_nano_gdp_matrices) % 16 == 0 && IFN_NANO_FEED_BYTES % 16 == 0 &&
-                   sizeof(ifn_nano_route_source) % 16 == 0,
+_Static_assert(sizeof(ifn_nano_device_work) % 16 == 0 && sizeof(ifn_nano_gdp_matrices) % 16 == 0 &&
+                   IFN_NANO_FEED_BYTES % 16 == 0 && sizeof(ifn_nano_route_source) % 16 == 0,
                "unaligned projection bank");
 #endif
 

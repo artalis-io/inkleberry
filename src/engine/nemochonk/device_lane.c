@@ -46,11 +46,32 @@ static ifn_status ifn_nano_pack_rows(ifn_nano_device_lane *lane, const uint8_t *
 #ifdef IFN_BAND_GDP_CONTROL
 #include "engine/ordered/bf16_band.h"
 
+static ifn_status ifn_nano_append_rows(ifn_nano_device_lane *lane, const uint8_t *src,
+                                       unsigned rows, unsigned first, unsigned *index,
+                                       unsigned entries, unsigned *words, unsigned capacity) {
+    ifn_nano_device_history *h = &lane->history;
+    const ifn_device_backend *b = &h->memory;
+    ifn_nano_scaled_scratch *w = &lane->work->scaled;
+    if (!src || !rows || rows > sizeof w->source / (3072 * sizeof(uint16_t)))
+        return IFN_FORMAT;
+    size_t bytes = (size_t)rows * 3072 * sizeof(uint16_t);
+    unsigned groups = rows * (3072 / 256);
+    if (first >= entries || groups > entries - first)
+        return IFN_FORMAT;
+    if (b->copy(b->context, w->source, src, bytes, IFN_COPY_H2D, h->stream) ||
+        ifn_checked_band_append(w->source, groups, first, index, entries, words, capacity,
+                                &w->invalid, h->stream) ||
+        b->copy(b->context, &lane->status.invalid, &w->invalid, sizeof w->invalid, IFN_COPY_D2H,
+                h->stream) ||
+        b->sync(b->context, h->stream))
+        return IFN_GPU_ERROR;
+    return lane->status.invalid ? IFN_FORMAT : IFN_OK;
+}
+
 static ifn_status ifn_nano_pack_gdp(ifn_nano_device_lane *lane, const ifn_nano_gdp *g,
                                     ifn_nano_gdp_matrices *d) {
     ifn_nano_device_history *h = &lane->history;
     const ifn_device_backend *b = &h->memory;
-    ifn_nano_scaled_scratch *w = &lane->work->scaled;
 
     const struct {
         const uint8_t *source;
@@ -60,20 +81,12 @@ static ifn_status ifn_nano_pack_gdp(ifn_nano_device_lane *lane, const ifn_nano_g
 
     unsigned first = 0;
     for (size_t i = 0; i < sizeof parts / sizeof *parts; ++i) {
-        size_t bytes = (size_t)parts[i].rows * 3072 * sizeof(uint16_t);
-        unsigned groups = parts[i].rows * (3072 / 256);
-        if (!parts[i].source || bytes > sizeof w->source || groups > IFN_NANO_GDP_GROUPS - first)
-            return IFN_FORMAT;
-        if (b->copy(b->context, w->source, parts[i].source, bytes, IFN_COPY_H2D, h->stream) ||
-            ifn_checked_band_append(w->source, groups, first, d->index, IFN_NANO_GDP_GROUPS,
-                                    d->words, IFN_NANO_GDP_WORDS, &w->invalid, h->stream) ||
-            b->copy(b->context, &lane->status.invalid, &w->invalid, sizeof w->invalid, IFN_COPY_D2H,
-                    h->stream) ||
-            b->sync(b->context, h->stream))
-            return IFN_GPU_ERROR;
-        if (lane->status.invalid)
-            return IFN_FORMAT;
-        first += groups;
+        ifn_status status =
+            ifn_nano_append_rows(lane, parts[i].source, parts[i].rows, first, d->index,
+                                 IFN_NANO_GDP_GROUPS, d->words, IFN_NANO_GDP_WORDS);
+        if (status)
+            return status;
+        first += parts[i].rows * (3072 / 256);
     }
     if (first != IFN_NANO_GDP_GROUPS || !g->out)
         return IFN_FORMAT;
@@ -152,7 +165,15 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     lane->work = base;
     if (code || !base)
         return IFN_GPU_ERROR;
-#ifdef IFN_MX8_HEAD_CONTROL
+#ifdef IFN_BAND_HEAD_CONTROL
+    for (unsigned i = 0; i < 262144; i += 8192) {
+        status = ifn_nano_append_rows(lane, text->output + (size_t)i * 6144, 8192, i * 12,
+                                      lane->work->output_index, IFN_NANO_HEAD_GROUPS,
+                                      lane->work->output_words, IFN_NANO_HEAD_WORDS);
+        if (status)
+            return status;
+    }
+#elif defined(IFN_MX8_HEAD_CONTROL)
     status = ifn_nano_pack_rows(lane, text->output, 262144, (uint8_t *)(void *)&lane->work->output,
                                 (uint8_t *)(void *)&lane->work->output_scales);
     if (status)
@@ -236,7 +257,11 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
     for (size_t i = 0; i < 262144; i += 8192) {
         if (cancel && cancel(context))
             return IFN_CANCELLED;
-#ifdef IFN_MX8_HEAD_CONTROL
+#ifdef IFN_BAND_HEAD_CONTROL
+        if (ifn_checked_band_logits(d->output_index + i * 12, 8192 * 12, d->output_words, d->input,
+                                    d->logits + i, 8192, h->stream))
+            return IFN_GPU_ERROR;
+#elif defined(IFN_MX8_HEAD_CONTROL)
         if (ifn_checked_mxfp8_linear(d->output[i], 8192u * 3072, d->output_scales[i],
                                      8192u * (3072 / 32), d->input, 3072, d->logits + i, 8192,
                                      h->stream))

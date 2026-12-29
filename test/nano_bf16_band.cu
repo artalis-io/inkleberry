@@ -80,7 +80,8 @@ struct ifn_device_rows {
 static int ifn_launch_band(ifn_device_rows *d, unsigned i, bool packed, cudaStream_t s) {
     auto &f = d->f[i];
     if (packed)
-        ifn_band_gemv<<<ifn_rows / 4, 128, 0, s>>>(f.packed.index, f.packed.words, d->x, f.trial, false);
+        return ifn_checked_band_logits(f.packed.index, ifn_groups, f.packed.words,
+                                       reinterpret_cast<const float *>(d->x), f.trial, ifn_rows, s);
     else
         ifn_spark_bf16_gemv<<<ifn_rows / 4, 128, 0, s>>>(
             reinterpret_cast<const uint4 *>(f.raw), d->x, f.control, ifn_rows, ifn_cols, false);
