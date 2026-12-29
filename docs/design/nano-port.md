@@ -3597,3 +3597,95 @@ bytes respectively. Both GPUs returned to idle (2 and 26 MiB) with
 hs-infer inactive and hs-metrics active as before. This covers two
 retrieval examples within the 8192-token budget. Keep the paired
 variant experimental and the signed 91.12 tok/s control reproducible.
+
+### Parallel composition of ordered RMS sums
+
+At e1a7291 build nano-rms-spans and nano-norm-span. Compare with
+nano-norm-chunk. For each 32-square group the exact ordered control
+already predicts a normal exponent and tabulates increments for both
+incoming parities. Compose up to eight adjacent tables by warp shuffle.
+The outgoing parity of the left span selects the right increment.
+Only concatenate complete left spans with contiguous right spans
+inside the warp and in the same predicted exponent. Saturate either
+increment at 2^23 ULPs so an out-of-range endpoint always fails the
+exponent test without unsigned wrap. Nonnegative squares make the
+endpoint sufficient to bound all intermediate sums. On rejection
+replay just the first group in order and try again at the next group.
+
+All 2368 direct FP32 sums matched serial CPU results (NaN by class).
+The in-place and out-of-place grid passed. Median 3072-wide times in
+µs, seven batches of 512, were 10.0114 / 9.0887 / 10.0077 and
+10.0057 / 9.0789 / 10.0072. Only width 3072 uses this path in the
+decoder. Shorter rows retain the existing fallback.
+
+At fde983d append -span after -pair before the lane, executor,
+benchmark or chat suffix. Same guarded 300 W SM120a field workload,
+one cold and six warm requests per arm, b147fff paired control.
+All 36 positions across three full traces matched byte for byte.
+All arms produced the expected field digest and used 55,694,440,452
+device bytes. These comparisons retain the vector fifth ID 1682.
+The ordered ID 3980 remains a separate qualification issue.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Paired before | 96.392 | .0341 | 329.89 | 641.14 | 10.372/10.403/10.433 | 152.54/3.164 |
+| Spans | 97.430 | .0385 | 325.92 | 633.85 | 10.259/10.292/10.315 | 152.89/3.194 |
+| Paired after | 96.375 | .0344 | 329.93 | 641.25 | 10.373/10.408/10.430 | 153.41/3.141 |
+
+Executor cancellation, callback stop, repeat, release retry and
+timing gates passed. Byte traffic stayed fixed at zero H2D, eight
+D2H and 1,593,344 D2D bytes per decode step. The two independent
+Nsight Systems captures below each include 180 warm steps. Use
+`python3 -B test/nano_timeline.py --split --pair warm` on each
+export. Assign each activity exactly once by kernel name or copy
+kind, including all grid sizes for each GEMV family except the packed
+GDP (4632) and vocabulary (2048) kernels. Count device activities
+only. Divide idle intervals at the correlated API entry and return.
+The 2.418 and 2.420 ms of overlapping host launch time are excluded
+from the sum. A gap after API return alone cannot identify its cause.
+
+| Activity | Count/step | Paired ms | Spans ms |
+| --- | ---: | ---: | ---: |
+| GDP input | 32 | 1.87411 | 1.87409 |
+| RMS | 129 | 1.65738 | 1.53789 |
+| MXFP8 GEMV | 104 | 1.36306 | 1.36320 |
+| Vocabulary | 32 | 0.82574 | 0.82548 |
+| Expert W1 and W2 | 56 | 0.90091 | 0.90062 |
+| GDP convolution and update | 64 | 0.54373 | 0.54361 |
+| Residual writes, mixes and broadcast | 174 | 0.69551 | 0.69385 |
+| Other BF16 GEMV | 132 | 0.69089 | 0.69167 |
+| Top-k and weighted sum | 56 | 0.29097 | 0.29095 |
+| Row normalization | 16 | 0.20887 | 0.20861 |
+| Sparse index, sort, softmax, values and status | 40 | 0.40394 | 0.40317 |
+| Dynamic FP8 and scaled rounding | 248 | 0.25395 | 0.25354 |
+| Square activations | 60 | 0.07985 | 0.07767 |
+| Finite checks | 41 | 0.07051 | 0.07017 |
+| Greedy selection | 2 | 0.00467 | 0.00464 |
+| Copies and fills | 140 | 0.10053 | 0.10056 |
+| Gap before API | 0 | 0.00561 | 0.00609 |
+| Gap during API | 0 | 0.01363 | 0.01447 |
+| Gap after API | 0 | 0.41693 | 0.41677 |
+| Total | 1326 | 10.40078 | 10.27705 |
+
+Totals use unrounded values. RMS saved .11949 ms of the .12373 ms
+profiled step reduction. The isolated 3072-wide improvement cannot be
+applied uniformly to the 129 launches. Profiled rates were 96.142
+and 97.308 tok/s. The primary throughput estimates above exclude
+profiling. At 97.430 tok/s, 100 tok/s requires another .264 ms.
+
+Both typed retrieval cases also passed on fde983d with 17 and 18
+generated tokens through EOS at 4096 and 8064 prompt tokens.
+
+### Packed projection loop trial
+
+At af6dbfd compare nano-bf16-band with nano-bf16-band-unrolled.
+Change the 12-group loop unroll factor from four to twelve. Same
+rotating synthetic GDP shape, four matrices, exact packed roundtrip
+and FP32 comparison against the attributed BF16 implementation on
+every run. CUDA 13.5 cuobjdump reported 40 to 44 registers per thread,
+zero local, stack and shared bytes. Packed medians in µs (seven
+batches of 128) were 57.7281 / 55.3754 / 57.7085 and
+57.7214 / 55.3828 / 57.7154. Raw arms ranged from 71.18 to 71.22.
+The paired baseline reads 2,794,078,208 logical packed GDP bytes
+per step including the index, about 1,491 GB/s. This excludes cache
+effects and does not measure physical DRAM throughput.
