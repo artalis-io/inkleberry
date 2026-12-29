@@ -29,6 +29,29 @@ def packed_rows(weights, inputs):
     return np.stack([grouped(converted, scales, x, x, 32)[1] for x in inputs])
 
 
+def isolate_first(read, baseline, trial):
+    """Cross the reduction with rounded weights at the first common input."""
+    np.testing.assert_array_equal(baseline['input'], trial['input'])
+    x = baseline['input'].astype(np.float64)
+    native, rounded, packed = [], [], []
+    for name, count in [('q', 3072), ('k', 9216), ('v', 4608)]:
+        for i in range(0, count, 512):
+            w = read('layers.0.attention.w'+name+'.weight', slice(i, i+512))
+            native.extend(bf(vector_gate(w, x)))
+            rounded.extend(bf(vector_gate(dynamic(w), x)))
+            packed.extend(packed_rows(w, x[None, :])[0])
+    np.testing.assert_array_equal(native, baseline['projected'])
+    np.testing.assert_array_equal(packed, trial['projected'])
+
+    def errors(a, b):
+        diff = abs(np.subtract(a, b))
+        return dict(changed=int(np.count_nonzero(diff)), maximum=float(diff.max()),
+                    mean=float(diff.mean()))
+
+    return dict(weight=errors(native, rounded), reduction=errors(rounded, packed),
+                combined=errors(native, packed))
+
+
 def check_layer(read, layer, sequences):
     def weight(name, rows=slice(None)):
         return read(f'layers.{layer}.attention.'+name, rows)
@@ -74,10 +97,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('directory', type=Path)
+    parser.add_argument('--baseline', type=Path, help='BF16 five-position trace')
     args = parser.parse_args()
     read = reader(args.root)
     traces = [(capture(args.directory/(name+'.bin'), positions=n)[0], n)
               for name, n in [('five', 5), ('literal', 5), ('turns', 26)]]
+    if args.baseline:
+        base = capture(args.baseline)[0]
+        print(json.dumps(isolate_first(read, base[0, 0], traces[0][0][0, 0])), flush=True)
     for (pos, layer), block in traces[0][0].items():
         if pos == 0 and 'projected' in block:
             sequences = [[trace[i, layer] for i in range(n)] for trace, n in traces]

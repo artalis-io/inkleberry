@@ -15,7 +15,7 @@ import numpy as np
 from nano_mx_reduction import experts as mx4_experts
 from nano_mx_reduction import projection as mx8_projection, reductions as mx8_reductions
 from nano_head_precision import rounded_head
-from nano_gdp_packed import packed_rows
+from nano_gdp_packed import isolate_first, packed_rows
 from nano_bf16_reduction import evaluate, isolate, replay_head, replay_projection
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
@@ -540,6 +540,31 @@ class CaptureControls(unittest.TestCase):
             self.assertEqual(result, dict(rows=3, tree=1, serial=1, neither=0))
         with self.assertRaises(AssertionError):
             replay_projection(read, 'w', np.ones(256), serial, vector=True)
+
+    def test_first_gdp_projection(self):
+        def read(name, rows):
+            self.assertIn(name, ['layers.0.attention.w'+n+'.weight' for n in 'qkv'])
+            w = np.zeros((rows.stop-rows.start, 256))
+            w[:, 31] = 448
+            w[:, 0] = 1.0625 if name.endswith('wq.weight') else -1
+            return w
+
+        x = np.eye(1, 256)[0]
+        native = np.full(16896, -1.)
+        native[:3072] = 1.0625
+        rounded = native.copy()
+        rounded[:3072] = 1
+        left, right = dict(input=x, projected=native), dict(input=x, projected=rounded)
+        result = isolate_first(read, left, right)
+        self.assertEqual(result['weight']['changed'], 3072)
+        self.assertEqual(result['reduction']['changed'], 0)
+        right['input'] = -x
+        with self.assertRaises(AssertionError):
+            isolate_first(read, left, right)
+        right['input'] = x
+        right['projected'] = np.roll(rounded, 1)
+        with self.assertRaises(AssertionError):
+            isolate_first(read, left, right)
 
     def test_packed_gdp_rows(self):
         w = np.zeros((3, 3072))
