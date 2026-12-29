@@ -193,6 +193,32 @@ struct ifn_mx4_indexed {
                 input + slot * input_stride, dst};
     }
 };
+#ifdef IFN_MX4_UNROLL_CONTROL
+// One vector, eight float4 loads. Keep the 32 ordered FMAs and apply
+// the scale once. Use the attributed spark.cu helper for exceptional
+// scales, including its validation of decoded weight overflow.
+static __device__ void ifn_mx4_dot_unrolled(uint4 data, uint8_t scale, const float4 *x,
+                                            float (&acc)[1]) {
+    if (scale >= 253) {
+        ifn_spark_mxfp4_dot32_ws_f32<1>(data, scale, x, 8, acc);
+        return;
+    }
+    const unsigned words[] = {data.x, data.y, data.z, data.w};
+    float sum = 0;
+#pragma unroll
+    for (unsigned j = 0; j < 8; ++j) {
+        unsigned half = words[j / 2] >> (16 * (j % 2));
+        float2 a = ifn_spark_unpack_e2m1x2((uint8_t)half);
+        float2 b = ifn_spark_unpack_e2m1x2((uint8_t)(half >> 8));
+        float4 v = ifn_spark_ld_nc_f4(x + j);
+        sum = __fmaf_rn(a.x, v.x, sum);
+        sum = __fmaf_rn(a.y, v.y, sum);
+        sum = __fmaf_rn(b.x, v.z, sum);
+        sum = __fmaf_rn(b.y, v.w, sum);
+    }
+    acc[0] = __fmaf_rn(sum, ifn_spark_ue8m0_to_f32(scale), acc[0]);
+}
+#endif
 /* Batched adaptation of André Ginja's spark.cu MXFP4 GEMV. See the
  * pinned helper in spark_mxfp4.cuh for the MIT notice and provenance.
  * Each subgroup consumes one independent row. No cross-expert reduction. */
@@ -214,8 +240,13 @@ static __global__ void ifn_mx4_vector_rows(ifn_group group, size_t rows, size_t 
     const auto x = reinterpret_cast<const float4 *>(item.input);
     float acc[1] = {};
     for (size_t j = lane; j < blocks; j += ifn_width)
+#ifdef IFN_MX4_UNROLL_CONTROL
+        ifn_mx4_dot_unrolled(ifn_spark_ld_nc_u4(w + j), item.scales[row * blocks + j],
+                             x + 8 * j, acc);
+#else
         ifn_spark_mxfp4_dot32_ws_f32<1>(ifn_spark_ld_nc_u4(w + j), item.scales[row * blocks + j],
                                         x + 8 * j, (int)(cols / 4), acc);
+#endif
 #pragma unroll
     for (unsigned step = ifn_width / 2; step; step /= 2)
         acc[0] += __shfl_xor_sync(active, acc[0], step, ifn_width);

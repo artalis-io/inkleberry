@@ -5,6 +5,7 @@
 #include "engine/ordered/experts.h"
 extern "C" {
 #include "platform/host_clock.h"
+#include "core/sha256.h"
 }
 #include <cuda_runtime.h>
 #include <cmath>
@@ -132,6 +133,12 @@ static int ifn_compare(ifn_device_backend &b, ifn_fixture *d, ifn_host_rows &h, 
             for (float v : row)
                 if (!std::isfinite(v))
                     return 1;
+        unsigned char digest[32];
+        char hex[65];
+        if (!ifn_sha256_hash(&h.eager, sizeof h.eager, digest))
+            return 1;
+        ifn_sha256_hex(digest, hex);
+        std::printf("trial %u %s\n", trial, hex);
         if (!trial)
             first = h.eager.rows[0][0];
         else if (first == h.eager.rows[0][0])
