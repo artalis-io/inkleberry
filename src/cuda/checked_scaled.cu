@@ -19,6 +19,32 @@ extern "C" int ifn_checked_pack_mxfp8(const uint16_t *src, size_t count, const f
     return cudaGetLastError();
 }
 
+extern "C" int ifn_checked_calibrate_mxfp8(const uint16_t *src, size_t count, float *scratch,
+                                            size_t groups, uint8_t *packed, uint8_t *scales,
+                                            unsigned *invalid, void *stream) {
+    if (!src || !scratch || !packed || !scales || !invalid || !stream || !groups ||
+        groups > INT_MAX || count > SIZE_MAX / sizeof *src || count % 32 || count / 32 != groups ||
+        reinterpret_cast<uintptr_t>(src) % alignof(uint16_t) ||
+        reinterpret_cast<uintptr_t>(scratch) % alignof(float) ||
+        reinterpret_cast<uintptr_t>(invalid) % alignof(unsigned))
+        return cudaErrorInvalidValue;
+    auto s = static_cast<cudaStream_t>(stream);
+    ifn_cuda::ifn_mxfp8_divisors<<<(unsigned)((groups + 3) / 4), 128, 0, s>>>(src, groups, scratch);
+    cudaError_t status = cudaGetLastError();
+    if (status != cudaSuccess)
+        return status;
+    return ifn_checked_pack_mxfp8(src, count, scratch, groups, packed, scales, invalid, stream);
+}
+
+extern "C" int ifn_checked_mxfp8_linear(const uint8_t *packed, size_t count, const uint8_t *scales,
+                                         size_t groups, const float *input, size_t cols,
+                                         float *output, size_t rows, void *stream) {
+    if (input == output)
+        return cudaErrorInvalidValue;
+    return (int)ifn_cuda::ifn_ordered_mx_linear(ifn_cuda::ifn_mx_kind::ifn_e4m3fn, packed, count,
+                                                scales, groups, input, cols, output, rows, stream);
+}
+
 extern "C" int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t *scales,
                                          size_t groups, float *input, size_t cols,
                                          uint8_t *activation_scales, float *output, size_t rows,

@@ -10,6 +10,16 @@ extern "C" {
  * invalid flag, checked before publication. One F32 power per 32 weights. */
 int ifn_checked_pack_mxfp8(const uint16_t *src, size_t count, const float *divisors, size_t groups,
                            uint8_t *packed, uint8_t *scales, unsigned *invalid, void *);
+/* Optional calibration only for weights without prescribed scales.
+ * One scratch float per group. Zero rows use unit scale. Reject a
+ * nonzero group requiring a subnormal scale and any nonfinite input
+ * through the same invalid flag as the explicit-divisor packer. */
+int ifn_checked_calibrate_mxfp8(const uint16_t *src, size_t count, float *scratch, size_t groups,
+                               uint8_t *packed, uint8_t *scales, unsigned *invalid, void *);
+/* No activation conversion or output rounding. Check finite results. */
+int ifn_checked_mxfp8_linear(const uint8_t *packed, size_t count, const uint8_t *scales,
+                             size_t groups, const float *input, size_t cols, float *output,
+                             size_t rows, void *);
 int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t *scales,
                               size_t groups, float *rounded_input, size_t cols,
                               uint8_t *activation_scales, float *output, size_t rows, void *);

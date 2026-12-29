@@ -8,6 +8,28 @@
 #include <stdint.h>
 
 namespace ifn_cuda {
+// Optional per-group divisor for weights without checkpoint scales.
+// BF16 magnitude codes are ordered as unsigned integers. For a finite
+// normal peak with biased exponent E, 448 = 1.75 * 2^8, so the smallest
+// fitting divisor has biased exponent E-8 or E-7. The existing packer
+// rejects zero divisors, including unsupported nonzero underflow groups.
+static __global__ void ifn_mxfp8_divisors(const uint16_t *src, size_t groups, float *divisors) {
+    size_t i = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / 32;
+    if (i >= groups)
+        return;
+    unsigned lane = threadIdx.x % 32;
+    unsigned peak = src[32 * i + lane] & 0x7fffu;
+    for (int step = 16; step; step >>= 1)
+        peak = max(peak, __shfl_xor_sync(0xffffffffu, peak, step));
+    if (!lane) {
+        unsigned exponent = peak >> 7;
+        unsigned shift = (peak & 127u) > 96u ? 7u : 8u;
+        divisors[i] = !peak ? 1.0f : exponent > shift && exponent < 255
+                                          ? __uint_as_float((exponent - shift) << 23)
+                                          : 0.0f;
+    }
+}
+
 static __global__ void ifn_pack_mxfp8(const uint16_t *src, const float *divisors, size_t groups,
                                       uint8_t *values, uint8_t *scales, unsigned *invalid) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;

@@ -327,10 +327,27 @@ static int ifn_indexed_trial(const ifn_device_backend &b, void *stream,
 #endif
 
 static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
-                       const uint8_t *scales = nullptr, bool fp4 = false) {
+                       const uint8_t *scales = nullptr, bool fp4 = false, bool calibrate = false) {
     float x[4096], actual[257], expected[257];
     if (!matrix || !rows || rows > 257 || !cols || cols > 4096 || (scales && cols % 32))
         return 1;
+    std::vector<float> divisors;
+    if (calibrate) {
+        if (fp4 || scales || cols % 32)
+            return 1;
+        divisors.resize(rows * cols / 32);
+        for (size_t i = 0; i < divisors.size(); ++i) {
+            double peak = 0;
+            for (size_t j = 0; j < 32; ++j) {
+                float value;
+                if (ifn_cpu_decode_bf16(matrix + 2 * (32 * i + j), &value))
+                    return 1;
+                peak = std::fmax(peak, std::fabs((double)value));
+            }
+            divisors[i] = peak ? (float)std::exp2(std::ceil(std::log2(peak / 448))) : 1;
+        }
+        scales = reinterpret_cast<const uint8_t *>(divisors.data());
+    }
     for (size_t j = 0; j < cols; j++)
         x[j] = (float)((int)(j % 97) - 48) / 97;
     float original[4096];
@@ -352,7 +369,7 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
             return 1;
         packed.resize(bytes);
         powers.resize(scale_bytes);
-        for (size_t j = 0; j < cols; j += 32) {
+        for (size_t j = 0; !calibrate && j < cols; j += 32) {
             uint8_t power;
             if (ifn_cpu_dynamic_fp8(x + j, 32, 0, x + j, &power))
                 return 1;
@@ -409,6 +426,11 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
             auto div = reinterpret_cast<float *>(src + bytes);
             auto flag = reinterpret_cast<unsigned *>(div + scale_bytes);
             auto pack = [&](size_t n) {
+                if (calibrate)
+                    return ifn_checked_calibrate_mxfp8(src, n, div, scale_bytes,
+                                                       static_cast<uint8_t *>(weights),
+                                                       static_cast<uint8_t *>(device_scales),
+                                                       flag, stream);
                 return ifn_checked_pack_mxfp8(src, n, div, scale_bytes,
                                               static_cast<uint8_t *>(weights),
                                               static_cast<uint8_t *>(device_scales), flag, stream);
@@ -420,13 +442,19 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
             };
             float bad = 1.5f;
             uint16_t inf = 0x7f80;
-            failed =
+            // Underflow and nonfinite peaks must both fail calibration.
+            uint16_t tiny[32] = {1};
+            if (calibrate && (b.copy(b.context, src, matrix, 2 * bytes, IFN_COPY_H2D, stream) ||
+                              b.copy(b.context, src, tiny, sizeof tiny, IFN_COPY_H2D, stream) ||
+                              check() || invalid != 1))
+                failed = 1;
+            failed = failed ||
                 pack(bytes - 1) != cudaErrorInvalidValue ||
                 b.copy(b.context, src, matrix, 2 * bytes, IFN_COPY_H2D, stream) ||
                 b.copy(b.context, div, scales, 4 * scale_bytes, IFN_COPY_H2D, stream) ||
                 b.copy(b.context, div, &bad, sizeof bad, IFN_COPY_H2D, stream) ||
                 b.copy(b.context, src + 32, &inf, sizeof inf, IFN_COPY_H2D, stream) || check() ||
-                invalid != 3 || b.copy(b.context, div, scales, 4, IFN_COPY_H2D, stream) ||
+                invalid != (calibrate ? 1u : 3u) || b.copy(b.context, div, scales, 4, IFN_COPY_H2D, stream) ||
                 b.copy(b.context, src + 32, matrix + 64, 2, IFN_COPY_H2D, stream) || check() ||
                 invalid ||
                 b.copy(b.context, converted.data(), weights, bytes, IFN_COPY_D2H, stream) ||
@@ -434,7 +462,7 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                 b.sync(b.context, stream) || converted != packed || codes != powers;
         }
     }
-    if (!failed && scales && !fp4) {
+    if (!failed && scales && !fp4 && !calibrate) {
         // Device output scratch can hold the temporary per-group scales only
         // when there is enough space. They expire before projection.
         failed = rows * sizeof(float) < cols / 32 ||
@@ -446,6 +474,10 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
     }
     if (!failed) {
         auto launch = [&](size_t n) {
+            if (calibrate)
+                return (cudaError_t)ifn_checked_mxfp8_linear(static_cast<uint8_t *>(weights), n,
+                    static_cast<uint8_t *>(device_scales), scale_bytes, static_cast<float *>(input),
+                    cols, static_cast<float *>(output), rows, stream);
             if (scales)
                 return ifn_cuda::ifn_ordered_mx_linear(
                     fp4 ? ifn_cuda::ifn_mx_kind::ifn_e2m1 : ifn_cuda::ifn_mx_kind::ifn_e4m3fn,
@@ -616,6 +648,15 @@ int main(int argc, char **argv) {
         powers[i] = (uint8_t)(i == 0 ? 0 : 120 + i);
     if (ifn_compare(codes, 8, 64, powers, true))
         return 1;
+#ifdef IFN_DYNAMIC_WARP_CONTROL
+    // Zero group, exactly 448 and the next BF16 number, opposite signs.
+    uint16_t boundary[8 * 64] = {};
+    boundary[32] = 0x43e0;
+    boundary[64] = 0xc3e1;
+    boundary[95] = 0x3f98;
+    if (ifn_compare(reinterpret_cast<const uint8_t *>(boundary), 8, 64, nullptr, false, true))
+        return 1;
+#endif
     if (argc == 1)
         return 0;
     if (argc != 2)
@@ -626,6 +667,10 @@ int main(int argc, char **argv) {
                  ifn_compare(text.output, 257, 3072) ||
                  ifn_compare(text.blocks[0].gdp.q, 257, 3072) ||
                  ifn_compare(text.blocks[3].router.gate, 257, 3072);
+#ifdef IFN_DYNAMIC_WARP_CONTROL
+    if (!failed)
+        failed = ifn_compare(text.output, 257, 3072, nullptr, false, true);
+#endif
     ifn_nano_expert e = {};
     if (!failed)
         failed =
