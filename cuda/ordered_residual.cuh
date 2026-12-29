@@ -148,6 +148,9 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     if (lane == 31)
         totals[warp] = prefix;
     __syncthreads();
+#ifdef IFN_RMS_SPAN_CONTROL
+    unsigned active = __ballot_sync(0xffffffffu, t < groups);
+#endif
     if (t < groups) {
         for (unsigned i = 0; i < warp; ++i)
             prefix += totals[i];
@@ -161,8 +164,29 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
         // Reject non-normal predictions and either simulated overflow.
         bool valid = base && base != mask && (__float_as_uint(odd) & mask) == base &&
                      (__float_as_uint(even) & mask) == base;
+#ifdef IFN_RMS_SPAN_CONTROL
+        // Compose adjacent translations. The right half sees the parity
+        // produced by the left. Cap the increment at one full binade so
+        // the final endpoint test cannot be fooled by integer wraparound.
+        uint4 step = make_uint4(valid ? base : 0xffffffffu, __float_as_uint(even) - base,
+                                __float_as_uint(odd) - (base + 1), 1);
+#pragma unroll
+        for (unsigned d = 1; d <= 4; d *= 2) {
+            unsigned exponent = __shfl_down_sync(active, step.x, d);
+            unsigned y = __shfl_down_sync(active, step.y, d);
+            unsigned z = __shfl_down_sync(active, step.z, d);
+            unsigned span = __shfl_down_sync(active, step.w, d);
+            if (valid && lane + d < 32 && t + d < groups && step.w == d && exponent == base) {
+                step.y = min(0x800000u, step.y + ((step.y & 1) ? z : y));
+                step.z = min(0x800000u, step.z + ((step.z & 1) ? y : z));
+                step.w += span;
+            }
+        }
+        table[t] = step;
+#else
         table[t] = make_uint4(valid ? base : 0xffffffffu, __float_as_uint(even) - base,
                               __float_as_uint(odd) - (base + 1), 0);
+#endif
     }
     __syncthreads();
     unsigned bits = 0;
@@ -172,6 +196,9 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
             unsigned next = bits + ((bits & 1) ? entry.z : entry.y);
             if ((bits & mask) == entry.x && (next & mask) == entry.x) {
                 bits = next;
+#ifdef IFN_RMS_SPAN_CONTROL
+                i += entry.w - 1;
+#endif
             } else {
                 float sum = __uint_as_float(bits);
 #pragma unroll
