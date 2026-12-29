@@ -172,6 +172,11 @@ def bf16(before, candidate, after):
                     'nano-device-ordered-warp16-v1', 0)
 
 
+def parallel(before, candidate, after):
+    return retained(before, candidate, after, 'nano-device-ordered-warp16-v1',
+                    'nano-device-ordered-parallel-v1', 0)
+
+
 def timing_gate(before, candidate, after):
     comparisons = []
     if before['warm_samples'] == after['warm_samples']:
@@ -336,6 +341,10 @@ def check():
                 median=dict(trial['median'], decode_tps=1800))
     if not bf16(vector, wide, dict(vector, warm_samples=post['warm_samples']))['timing_passed']:
         raise AssertionError('valid warp16 comparison rejected')
+    ranks = dict(wide, profile='nano-device-ordered-parallel-v1',
+                 median=dict(trial['median'], decode_tps=1900))
+    if not parallel(wide, ranks, dict(wide, warm_samples=post['warm_samples']))['timing_passed']:
+        raise AssertionError('valid parallel selection comparison rejected')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -350,7 +359,7 @@ if __name__ == '__main__':
     parser.add_argument('--check', action='store_true')
     trials = parser.add_mutually_exclusive_group()
     comparisons = dict(full=full, routed=routed, feed=feed, bank=bank, warp=warp,
-                       resident=residency, mx8=mx8, bf16=bf16)
+                       resident=residency, mx8=mx8, bf16=bf16, parallel=parallel)
     for option in comparisons:
         trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)

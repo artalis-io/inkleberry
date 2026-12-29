@@ -73,6 +73,25 @@ static int ifn_trial(const ifn_device_backend &b, void *stream, ifn_route_buffer
     for (unsigned j = 1; j < 10; j++)
         if (result.ids[j] != j - 1)
             return 1;
+    // A masked tail must never outrank negative scores. Exercise both halves
+    // of the block, partial warps and ties across the 256-candidate boundary.
+    const unsigned widths[] = {1, 31, 32, 33, 255, 256, 257, 511};
+    for (unsigned n : widths) {
+        unsigned k = n < 10 ? n : 10;
+        for (unsigned j = 0; j < 512; ++j)
+            tie[j] = j == n - 1 ? -1.0f : j < n ? -2.0f : NAN;
+        float zeros[512] = {};
+        if (b.copy(b.context, d->bias, tie, sizeof tie, IFN_COPY_H2D, stream) ||
+            b.copy(b.context, d->logits, zeros, sizeof zeros, IFN_COPY_H2D, stream) ||
+            ifn_checked_sigmoid_route(d->logits, d->bias, n, k, 1.0f, &d->work, stream) ||
+            b.copy(b.context, &result, &d->work, sizeof result, IFN_COPY_D2H, stream) ||
+            b.sync(b.context, stream) || result.invalid)
+            return 1;
+        for (unsigned j = 0; j < k; ++j)
+            if (result.ids[j] != (j ? j - 1 : n - 1) || result.weights[j] != 1.0f / k)
+                return 1;
+    }
+    tie[511] = 0;
     tie[0] = NAN;
     if (b.copy(b.context, d->bias, tie, sizeof tie, IFN_COPY_H2D, stream) || collect() ||
         !result.invalid)

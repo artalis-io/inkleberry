@@ -12,6 +12,7 @@ for name,expected in manifest['files'].items():
     actual=hashlib.sha256(payload).hexdigest()
     if actual!=expected:raise SystemExit('Unreviewed upstream drift: '+name)
 print('Pinned dependency sources verified:',manifest['revision'])
-for name,expected in manifest['spark_mxfp4']['adapted'].items():
-    if hashlib.sha256((root/name).read_bytes()).hexdigest()!=expected:
-        raise SystemExit('Unreviewed spark.cu adaptation drift: '+name)
+for component in ('spark_mxfp4', 'spark_route'):
+    for name,expected in manifest[component]['adapted'].items():
+        if hashlib.sha256((root/name).read_bytes()).hexdigest()!=expected:
+            raise SystemExit('Unreviewed spark.cu adaptation drift: '+name)

@@ -290,6 +290,7 @@
     "test/nano_cuda.cu",
     "cuda/ordered_mx.cuh",
     "cuda/spark_mxfp4.cuh",
+    "cuda/spark_route.cuh",
     "src/cuda/ordered_mx.hpp",
     "src/infer/cpu/nemochonk/executor.h",
     "src/infer/cpu/nemochonk/executor.c",
