@@ -2322,3 +2322,102 @@ inverse and BF16 rounding. Against the head control, require identical
 traces, field digest, storage and transfer counts and both timing gates
 via nano_performance.py --rms. Keep the aligned BF16 and subgroup
 arithmetic changes out of this comparison.
+
+Each row below passed the 36-position byte comparison against 4f0c707
+and both timing gates, including the same field digest, device plan,
+copy and synchronization counts. Same single RTX, six warm requests.
+The previous candidate supplied the first control, then each new trial
+was followed by a fresh run of that control. Processes verified the
+checkpoint separately. The grouped control for index came from the
+earlier run. Times exclude checkpoint verification and prepare.
+
+| Revision and trial | Before / trial / after tok/s | Warm SD | Load / prepare s | First / total s | Interval p50/95/99 ms |
+| --- | --- | ---: | --- | --- | --- |
+| f041755 index | 15.882 / 16.031 / 15.884 | .0081 | 152.69 / 3.04 | 1.880 / 3.751 | 62.40 / 63.74 / 63.86 |
+| f041755 heads | 16.031 / 17.355 / 16.025 | .0069 | 153.72 / 3.05 | 1.824 / 3.552 | 57.62 / 57.69 / 57.72 |
+| eaebc11 RMS | 17.355 / 18.221 / 17.357 | .0122 | 153.51 / 3.06 | 1.729 / 3.376 | 54.89 / 55.00 / 55.05 |
+
+### MXFP8 port and combined ordinary diagnostic
+
+At 4b9ea52, nano-vector8-cuda and nano-grouped-vector8-{lane,benchmark}
+isolate the FP32 MXFP8 GEMV adapted from the pinned spark.cu
+kernels_fp8.cuh lines 46–146. The packed weight codes and activation
+conversion stay unchanged. Compare each 32-value dot, group-scale FMA
+and warp fold via the independent scalar replay and FP64 error bound.
+The 5 × 96 and 8 × 1024 synthetic cases passed on core-1. On 257
+checkpoint rows of widths 3072 and 4096 the replay agreed bitwise,
+with peak FP64 errors 4.564e-8 and 7.451e-8 rounded up. Both observed
+maximum absolute differences from ordered FP32 were 1.193e-7 or less.
+
+At 537471b nano-grouped-joint-{lane,benchmark} combines the three
+vector projection schedules with the ordered RMS, sparse heads,
+selector and router. Keep this integration measurement separate from
+the one-change comparisons. Use the same five fixed inputs, comparison
+against the mixed reference, seven field requests and a separate
+Nsight traffic run. Confirm dispatch for all three projections before
+drawing conclusions. Neither diagnostic can pass the ordered timing
+checker by profile substitution.
+
+MXFP8 alone retained the five ordered greedy IDs while changing
+membership in 89/140 groups and the order in six sparse selections.
+The first captured difference was the shared branch in the first
+block at position zero. Maximum ordered-to-vector KL was .438484.
+Against the hash-verified mixed reference the MXFP8 trial had 2/5
+greedy, 40/50 top-ten overlap, 84/140 changed sets, 694/1400 changed
+slots and mean KL .137206 (fifth .139236). Within-profile cancellation,
+retry, capacity and reset passed. Workspace grew by 16 bytes.
+The field SHA matched at 18.363 tok/s (SD .1454), TTFT 1.572 s,
+total 3.205 s and interval p50/95/99 54.51/56.42/56.78 ms.
+
+The combined ordinary trial measured **59.924 tok/s** on the same
+SM120a field workload (warm SD .0369, TTFT .513 s, total 1.014 s,
+interval p50/95/99 16.69/16.72/16.89 ms, verified load 152.87 s,
+prepare 3.04 s, device plan 56,919,554,052 bytes). The output digest
+matched. This separate timing has no two-sided promotion claim.
+No speculative execution, reduced expert counts or W1 recompression.
+The SM121a image compiled and linked on x86 without running on GB10.
+
+**Rejected for ordered equivalence.** All 200 blocks ran and within-image
+reset, capacity, cancellation, retry and prefill/decode passed. Against
+ordered the first difference was position zero, layer zero, GDP
+projection. Expert membership changed in 90/140 groups, order or
+membership in 108, and six sparse orders changed. Maximum KL .751890.
+Only the fifth greedy ID changed, to 1682 (margin .455618, KL .312466
+from ordered). The vector fifth top ten by ID and logit follow.
+
+| ID | Logit |
+|---:|---:|
+| 1682 | 9.404964 |
+| 3704 | 8.949347 |
+| 1332 | 8.926449 |
+| 1266 | 8.804551 |
+| 1010 | 8.425836 |
+| 1379 | 8.366451 |
+| 1050 | 8.314469 |
+| 1049 | 8.241581 |
+| 2104 | 8.122459 |
+| 2276 | 8.012883 |
+
+Against the same mixed reference, 96/140 changed sets, 702/1400
+changed slots, 39/50 top-ten overlap, 2/5 greedy, mean KL .355427 and
+fifth KL .263931. The five-token result is insufficient to establish
+task-level accuracy. Retain the ordered decoder and its gates.
+
+Separate Nsight Systems traffic run, same field digest, no observed
+scalar or ordered-warp fallback in the projection families.
+
+| Kernel | Launches | Total ms | Kernel time |
+| --- | ---: | ---: | ---: |
+| Vector BF16 | 22052 | 253.48 | 26.9% |
+| Ordered RMS | 8351 | 168.81 | 17.9% |
+| GDP update | 2080 | 113.49 | 12.1% |
+| Vector MXFP8 | 6760 | 88.31 | 9.4% |
+| Dynamic FP8 | 8840 | 63.86 | 6.8% |
+| Grouped MXFP4 W1 | 1820 | 47.91 | 5.1% |
+| Grouped MXFP4 W2 | 1820 | 49.40 | 5.2% |
+
+Zero host-to-device bytes after prepare. Per incremental token the
+backend counted 47 synchronizations, 174 copies, 1,165,724 D2H and
+1,593,344 D2D bytes. This counts explicit backend operations only.
+The next numerical comparison should isolate one vector schedule at
+a time under fixed inputs before any change to serving precision.
