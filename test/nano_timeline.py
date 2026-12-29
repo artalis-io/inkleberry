@@ -59,7 +59,7 @@ def activities(db, first, last):
         for start, end, ctx, stream, key, label, size in db.execute(query, (first, last)):
             streams.add((ctx, stream))
             if table == 'KERNEL':
-                if label in ('ifn_spark_bf16_gemv', 'ifn_mx4_vector_rows'):
+                if label in ('ifn_spark_bf16_gemv', 'ifn_band_gemv', 'ifn_mx4_vector_rows'):
                     label += f'/{size}'
             elif table == 'MEMCPY':
                 label = {2: 'd2h', 8: 'd2d'}[label] + f'/{size}'
@@ -92,6 +92,19 @@ def selection_counts(calls, pick, split):
     return (calls['ifn_argmax_row'] == int(pick and not split)
             and calls['ifn_argmax_parts'] == int(split)
             and calls['ifn_argmax_finish'] == int(split))
+
+
+def band_counts(calls):
+    """Distinguish packed GDP launches from tiled vocabulary launches."""
+    packed = {key: n for key, n in calls.items() if key.startswith('ifn_band_gemv')}
+    if not packed:
+        return True
+    if packed.get('ifn_band_gemv/4632') != 32 or calls['ifn_spark_bf16_gemv/4632']:
+        return False
+    if len(packed) == 1:
+        return calls['ifn_spark_bf16_gemv/2048'] == 32
+    return (len(packed) == 2 and packed.get('ifn_band_gemv/2048') == 32
+            and not calls['ifn_spark_bf16_gemv/2048'])
 
 
 def analyze(db, samples, pick=False, split=False):
@@ -129,7 +142,7 @@ def analyze(db, samples, pick=False, split=False):
         elapsed, calls, host = step(begin, end, window)
         if (calls['ifn_mx4_vector_rows/192'] != 28 or calls['ifn_mx4_vector_rows/256'] != 28
                 or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
-                or not selection_counts(calls, pick, split)
+                or not selection_counts(calls, pick, split) or not band_counts(calls)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
         counts = calls
@@ -144,6 +157,19 @@ def analyze(db, samples, pick=False, split=False):
 
 
 def check():
+    gdp = Counter({'ifn_band_gemv/4632': 32, 'ifn_spark_bf16_gemv/2048': 32})
+    both = Counter({'ifn_band_gemv/4632': 32, 'ifn_band_gemv/2048': 32})
+    for sample in (gdp, both):
+        if not band_counts(sample):
+            raise AssertionError('valid packed matrix schedule rejected')
+        for key in sample:
+            bad = sample.copy()
+            bad[key] -= 1
+            if band_counts(bad):
+                raise AssertionError('missing matrix launch accepted')
+    for extra in ('ifn_band_gemv/1', 'ifn_spark_bf16_gemv/2048', 'ifn_spark_bf16_gemv/4632'):
+        if band_counts(both + Counter({extra: 1})):
+            raise AssertionError('extra projection accepted')
     single = Counter(ifn_argmax_row=1)
     pair = Counter(ifn_argmax_parts=1, ifn_argmax_finish=1)
     for calls in (single, pair, Counter(), Counter(ifn_argmax_finish=1),
