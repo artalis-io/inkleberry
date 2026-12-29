@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from nano_bf16_reduction import evaluate, isolate
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
 from nano_sum_intervention import SingleSum
@@ -444,6 +445,27 @@ class CaptureControls(unittest.TestCase):
             self.assertEqual(report['routes'][-1]['gained'], [511])
             self.assertEqual(report['routes'][-1]['logit_error'], 1.)
             self.assertTrue(all(not r['slots'] for r in report['routes'][:-1]))
+
+    def test_bf16_reduction(self):
+        w = np.ones(256, np.float32)
+        x = np.zeros_like(w)
+        x[[0, 1, 8, 128]] = [1, 2**-8, 2**-25, -2**-25]
+        serial, tree, exact = evaluate(w, x)
+        self.assertEqual(serial, Decimal('1.00390625'))
+        self.assertEqual(tree, exact)
+        x[128:136] = 2**-25
+        serial, tree, exact = evaluate(w, x)
+        self.assertLess(serial, tree)
+        self.assertLess(tree, exact)
+        a = {(0, 4): dict(gated=x, update=np.array([1.]))}
+        b = {(0, 4): dict(gated=x, update=np.array([1.0078125]))}
+        with contextlib.redirect_stdout(io.StringIO()):
+            isolate(lambda key, row: w, a, b)
+            with self.assertRaises(AssertionError):
+                isolate(lambda key, row: -w, a, b)
+        x[1] = 0.1
+        with self.assertRaises(ValueError):
+            evaluate(w, x)
 
     def test_profile_literal(self):
         def fixture(path, *, positions):
