@@ -39,7 +39,12 @@ def report(rows, traffic):
         result = dict(sha256=digest)
         for key in ('through_first', 'decode'):
             values = samples[0][key]
-            if len(values) != 5 or not all(positive(v) for v in values):
+            if len(values) != 5 or not all(positive(v) for v in values[1:]):
+                raise ValueError('incomplete backend counters')
+            if header['profile'] == 'nano-device-ordered-resident-v1':
+                if type(values[0]) is not int or values[0] != 0:
+                    raise ValueError(f'unexpected resident upload in {key}')
+            elif not positive(values[0]):
                 raise ValueError('incomplete backend counters')
             result[key] = dict(zip(('h2d_bytes', 'd2h_bytes', 'd2d_bytes', 'copies', 'syncs'), values))
         result['decode_h2d_per_token'] = result['decode']['h2d_bytes'] / (samples[0]['outputs']-1)
@@ -133,6 +138,26 @@ def routed(before, candidate, after):
     return retained(before, candidate, after, 'nano-device-ordered-feed-v1',
                     'nano-device-ordered-route-v1', 28 * (512 * expert + fixed),
                     h2d_bytes=28 * (10 * expert + fixed), copies=28 * (4 * 10 + 5))
+
+
+def full(before, candidate, after):
+    """Readout vectors are staged only on the last prefill position."""
+    if (before['profile'] != 'nano-device-ordered-route-v1'
+            or candidate['profile'] != 'nano-device-ordered-resident-v1'
+            or after['profile'] != before['profile']
+            or before['device_bytes'] != after['device_bytes']
+            or candidate['device_bytes'] != before['device_bytes'] + 1_860_964_164
+            or before['sha256'] != candidate['sha256'] or after['sha256'] != before['sha256']):
+        raise ValueError('incompatible full residency controls')
+    for phase, tokens, readouts in (('through_first', 35, 1), ('decode', 30, 30)):
+        expected = before['traffic'][phase].copy()
+        expected['h2d_bytes'] -= (492_941_758 - 6150) * tokens + 6150 * readouts
+        expected['d2h_bytes'] -= 40 * 4 * tokens
+        expected['copies'] -= 705 * tokens + 2 * readouts
+        expected['syncs'] -= 40 * tokens
+        if expected['h2d_bytes'] or expected != candidate['traffic'][phase]:
+            raise ValueError(f'unexpected resident traffic in {phase}')
+    return timing_gate(before, candidate, after)
 
 
 def timing_gate(before, candidate, after):
@@ -269,6 +294,28 @@ def check():
         pass
     else:
         raise AssertionError('missing expert accepted')
+    complete = dict(resident, profile='nano-device-ordered-resident-v1',
+                    median=dict(trial['median'], decode_tps=1600),
+                    device_bytes=resident['device_bytes'] + 1_860_964_164)
+    traffic = [dict(meter[0], profile=complete['profile']),
+               dict(meter[1], through_first=[0, 1, 1, 1, 1], decode=[0, 30, 30, 30, 30]), meter[2]]
+    complete['traffic'] = report(traffic, True)
+    for value in (False, 1, -1):
+        try:
+            report([traffic[0], dict(traffic[1], decode=[value, 30, 30, 30, 30]), traffic[2]], True)
+        except ValueError:
+            continue
+        raise AssertionError('invalid zero-upload report accepted')
+    prior = dict(resident, traffic={})
+    for key, n, skipped in (('through_first', 35, 34), ('decode', 30, 0)):
+        v = complete['traffic'][key].copy()
+        v['h2d_bytes'] = 492_941_758 * n - 6150 * skipped
+        v['copies'] += 707 * n - 2 * skipped
+        v['d2h_bytes'] += 160 * n
+        v['syncs'] += 40 * n
+        prior['traffic'][key] = v
+    if not full(prior, complete, dict(prior, warm_samples=post['warm_samples']))['timing_passed']:
+        raise AssertionError('valid full residency trial rejected')
     for wrong, final in ((candidate, baseline), (dict(candidate, sha256='c'*64), post),
                          (dict(candidate, traffic=baseline['traffic']), post)):
         try:
@@ -282,6 +329,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     trials = parser.add_mutually_exclusive_group()
+    trials.add_argument('--full', type=Path, help='fully resident directory with post.jsonl')
     trials.add_argument('--routed', type=Path, help='routed candidate directory with post.jsonl')
     trials.add_argument('--feed', type=Path, help='feed candidate directory with post.jsonl')
     trials.add_argument('--bank', type=Path, help='GDP candidate directory with post.jsonl')
@@ -293,11 +341,12 @@ if __name__ == '__main__':
         check()
     elif args.directory:
         data = read_run(args.directory)
-        trial = args.resident or args.warp or args.bank or args.feed or args.routed
+        trial = args.resident or args.warp or args.bank or args.feed or args.routed or args.full
         if trial:
             candidate = read_run(trial)
             after = report(load(trial, 'post'), False)
-            compare = next(fn for path, fn in ((args.routed, routed), (args.feed, feed),
+            compare = next(fn for path, fn in ((args.full, full), (args.routed, routed),
+                                               (args.feed, feed),
                                                (args.bank, bank),
                                                (args.warp, warp), (args.resident, residency)) if path)
             verdict = compare(data, candidate, after)
