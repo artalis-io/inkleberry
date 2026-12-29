@@ -2135,3 +2135,73 @@ FP32 ordered dots and exponentials per key. Accumulate the denominator
 in the original rank order. Apply the same gates and checkpoint-basis
 check with `nano-head-cuda`. The extra static shared storage is 2,049
 floats per block. The independent switches remain qualification only.
+
+### Grouped expert and selector evidence
+
+On the same SM120a field workload at 4f0c707, the grouped expert
+trial passed the two-sided gates. Warm medians were 13.431 / 15.882 /
+13.435 tok/s (candidate SD 0.0106). First token 1.884 s, total 3.773 s,
+interval p50/95/99 62.93/64.67/64.81 ms. Load 152.93 s and prepare
+3.05 s excluded. Device plan 56,919,554,004 bytes, sampled peak
+54,846 MiB, same transfer and synchronization counts, zero steady
+H2D. All 36 trace positions matched byte for byte, including 1,440
+blocks, with the same field digest, cancellation, retry, capacity and
+reset results. Swapped row ranges, invalid descriptors, checkpoint
+rows and partial grids passed. The separate Nsight run recorded 3,640
+grouped projection launches in 653 ms vs 36,400 in 1,367 ms for
+ada1e6e. Ordered BF16 accounted for 40.3% of kernel time, MXFP8
+18.0%, grouped MXFP4 17.6%, RMS 9.2% and softmax 5.6%.
+
+Isolated SM120a measurements at 318a10c, in microseconds per
+synchronized attention call. Each build passed CPU ordered selection
+and output checks. All output hashes matched across all three runs.
+
+| Visible | Serial | Bitonic | Repeat serial |
+| ---: | ---: | ---: | ---: |
+| 1 | 22.294 | 22.334 | 22.354 |
+| 31 | 228.929 | 202.129 | 228.178 |
+| 32 | 234.578 | 207.366 | 234.418 |
+| 33 | 240.267 | 213.967 | 240.096 |
+| 65 | 509.348 | 398.939 | 510.129 |
+| 257 | 3269.372 | 1496.765 | 3268.140 |
+| 2047 | 124337.323 | 11616.566 | 124262.149 |
+| 2048 | 124390.665 | 11623.246 | 124331.084 |
+| 2049 | 124310.573 | 11689.918 | 124297.433 |
+| 4097 | 237001.585 | 11885.196 | 236937.517 |
+| 8192 | 462320.213 | 12203.882 | 462168.452 |
+
+The long-length gate passed. No improvement established for length 1.
+The separate checkpoint-basis run matched all ranks at 1, 2,047,
+2,048 and 2,049 with maximum absolute error 2.33e-10. This does
+not qualify an 8,192-token session.
+
+Use `nano-grouped-index-*` then `nano-grouped-head-*` for connected
+qualification. Their `boundary` targets use the 54 GiB full-image cap
+and the existing 2,050-position gate. The original boundary target
+keeps its 512 MiB cap. Use `--index` then `--head` for bracketed field
+timings. Connected sparse results remain pending.
+
+### BF16 dispatch coverage and aligned trial
+
+The guarded grouped chat run passed 8/8 with the same visible answers
+and event counts as ada1e6e. The cc69538 BF16 chat run returned
+`IFN_FORMAT` at the fifth-token precheck after the literal control,
+before the eight questions. The separate field benchmark matched the
+complete field digest and measured 13.431 / 13.606 / 13.437 tok/s.
+This is diagnostic only. It fails the ordered trace gate.
+
+Nsight Systems recorded 2,080 vector BF16 calls (14.85 ms) and 19,972
+ordered fallback calls (1,416.24 ms) in the 65-step cc69538 request.
+Only the recurrent output input to the GDP output projection met the
+16-byte vector requirement. In the 1,742,270,608-byte work record the
+input, shortcut and normalized spans all began at offsets congruent
+to 12 mod 16. Thus the original trial measures **partial dispatch**.
+The standalone projection fixtures used individually aligned buffers.
+
+The separate `nano-octet-aligned-*` layout moves the status word ahead
+of the projection vectors. Static checks cover each activation offset
+and the resident banks. The CPU layout probe and resident-plan ledger
+passed with identical workspace bytes. Require Nsight confirmation
+that all 22,052 launches use vector loads on the same field request,
+plus the original trace gates. The first changed row may move earlier.
+No new fifth-token expectation is authorized. GPU results pending.
