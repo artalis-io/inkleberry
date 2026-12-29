@@ -2707,3 +2707,44 @@ visible mango through EOS at 58 events, ce through stop at 30 and cedar
 through EOS at 31 on reuse. Both GPUs returned to idle with service
 state unchanged. The earlier vector fifth-token mismatch still excludes
 that trial from ordered typed qualification.
+
+### MXFP8 fixed-input results
+
+At b984347 run `test/nano_mx8_reduction.py ROOT ORDERED JOINT` for the
+same three fixtures (add `--turns` for conversation). The command is
+now `test/nano_mx_reduction.py` without `--experts`. Compare dense and
+shared W1/W2 plus sparse Q/K/V/O. Use the independent E4M3 codebook
+and group scales. The vector replay forms sequential 32-element dots
+before scaling and folding across lanes. Reject inexact products that
+would invalidate the separate multiply/add emulation of FMA. Check each
+schedule against its own native trace after the observed activation or
+cache conversion. Cross the two schedules on each identical input.
+This does not test the indexer query projection or propagate changes.
+
+| Fixture | Native values matched | BF16 projection differences | Observed differences |
+| --- | ---: | ---: | ---: |
+| Five | 3,235,840 | 286 | 229 |
+| Literal | 3,235,840 | 274 | 230 |
+| Conversation | 16,826,368 | 1,521 | 1,288 |
+| Total | 23,298,048 | 2,081 | 1,747 |
+
+All 6,912 projection checks passed. Cache conversion masked all
+eleven K/V changes. W1 activation retained 276 of 599 differences.
+W2 contributed 1,023 observed differences, Q 141 and O 307.
+
+For the first five-token discrepancy and all maximum absolute changes,
+replayed the affected W2 matrices again at 71369a2. Use the preceding
+mixer's captured activation with `dynamic`, decoded `fp8` checkpoint
+rows and exact binary64 products of E4M3 operands with dyadic scales.
+Sum with 400-digit Decimal, trapping Inexact, then `nearest_bf16`.
+The last column reports the exact sum before rounding.
+
+| Fixed input | Position | Layer / row | Ordered | Vector | Exact sum |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Five ordered | 0 | 1 / 580 | 22.75 | 22.625 | 22.687498391722328960895538330078125 |
+| Five and conversation vector | 0 | 71 / 1297 | -73 | -73.5 | -73.25004136562347412109375 |
+| Literal ordered | 3 | 71 / 2590 | -104.5 | -105 | -104.750020198523998260498046875 |
+
+All four cases favor the vector result. The 0.5 maximum reflects a
+single BF16 spacing near a rounding midpoint. These selected cases
+cannot establish an error bound on other rows or end-to-end parity.
