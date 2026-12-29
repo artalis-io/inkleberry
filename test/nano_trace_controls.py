@@ -14,6 +14,7 @@ import numpy as np
 
 from nano_mx_reduction import experts as mx4_experts
 from nano_mx_reduction import projection as mx8_projection, reductions as mx8_reductions
+from nano_head_precision import rounded_head
 from nano_bf16_reduction import evaluate, isolate, replay_head, replay_projection
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
@@ -538,6 +539,30 @@ class CaptureControls(unittest.TestCase):
             self.assertEqual(result, dict(rows=3, tree=1, serial=1, neither=0))
         with self.assertRaises(AssertionError):
             replay_projection(read, 'w', np.ones(256), serial, vector=True)
+
+    def test_head_weight_rounding(self):
+        w = np.zeros((257, 256), dtype=np.float64)
+        w[:, 31] = 448
+        w[:, 63] = 896
+        w[0, 0] = 1.0625
+        w[-1, 0] = 1.1875
+        w[1, 32] = 1/512  # half the least positive code under scale 2
+        w[2, 0] = 1/512   # exact under scale 1
+        x = np.eye(256, dtype=np.float64)[[0, 32]]
+        native = x @ w.T
+
+        def read(name, rows):
+            self.assertEqual(name, 'output.weight')
+            return w[rows]
+
+        expected = native.copy()
+        expected[0, 0], expected[0, -1], expected[1, 1] = 1, 1.25, 0
+        np.testing.assert_array_equal(rounded_head(read, x, native), expected)
+        native[1, -1] = 1
+        with self.assertRaises(AssertionError):
+            rounded_head(read, x, native)
+        with self.assertRaises(ValueError):
+            rounded_head(read, x[:, :-1], native)
 
     def test_head_order(self):
         # The last row wins only under octet reduction. A stable tie
