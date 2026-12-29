@@ -19,8 +19,14 @@
 #error "Feed residency requires the ordered GDP bank control"
 #endif
 #ifdef IFN_NANO_ALL_WEIGHTS
-#if defined(IFN_MX4_GROUP_CONTROL)
+#if defined(IFN_MX4_GROUP_CONTROL) && defined(IFN_SPARSE_HEAD_CONTROL)
+#define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-head-v1"
+#elif defined(IFN_MX4_GROUP_CONTROL) && defined(IFN_INDEX_BITONIC_CONTROL)
+#define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-index-v1"
+#elif defined(IFN_MX4_GROUP_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-ordered-grouped-v1"
+#elif defined(IFN_NANO_VECTOR_LAYOUT)
+#define IFN_NANO_DEVICE_PROFILE "nano-device-bf16-aligned-v1"
 #elif defined(IFN_BF16_OCTET_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-bf16-octet-v1"
 #elif defined(IFN_ROUTE_PARALLEL_CONTROL)

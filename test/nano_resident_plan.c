@@ -7,6 +7,30 @@
 #define IFN_NANO_ALL_WEIGHTS
 #include "engine/nemochonk/forward.h"
 
+#ifdef IFN_NANO_VECTOR_LAYOUT
+/* A vector load needs both the first row and every subsequent row aligned. */
+#define IFN_NANO_CHECK_MATRIX(type, field)                                                         \
+    _Static_assert(offsetof(type, field) % 16 == 0 && sizeof(((type *)0)->field[0]) % 16 == 0,     \
+                   "unaligned BF16 rows in " #type "." #field)
+IFN_NANO_CHECK_MATRIX(ifn_nano_device_work, output);
+IFN_NANO_CHECK_MATRIX(ifn_nano_gdp_matrices, q);
+IFN_NANO_CHECK_MATRIX(ifn_nano_gdp_matrices, k);
+IFN_NANO_CHECK_MATRIX(ifn_nano_gdp_matrices, v);
+IFN_NANO_CHECK_MATRIX(ifn_nano_gdp_matrices, gate);
+IFN_NANO_CHECK_MATRIX(ifn_nano_gdp_matrices, decay);
+IFN_NANO_CHECK_MATRIX(ifn_nano_gdp_matrices, beta);
+IFN_NANO_CHECK_MATRIX(ifn_nano_gdp_matrices, out);
+IFN_NANO_CHECK_MATRIX(ifn_nano_route_source, gate);
+IFN_NANO_CHECK_MATRIX(ifn_nano_route_source, down);
+IFN_NANO_CHECK_MATRIX(ifn_nano_route_source, up);
+IFN_NANO_CHECK_MATRIX(ifn_nano_attention_source, ik);
+IFN_NANO_CHECK_MATRIX(ifn_nano_attention_source, coeff);
+IFN_NANO_CHECK_MATRIX(ifn_nano_constants, sparse);
+#undef IFN_NANO_CHECK_MATRIX
+_Static_assert(sizeof(ifn_nano_device_work) == 1742270608u,
+               "aligned trial changed workspace budget");
+#endif
+
 int main(void) {
     /* Independent byte ledger from the admitted shapes. The resident
      * scratch record already includes the vocabulary projection. */

@@ -151,13 +151,18 @@ int main(int argc, char **argv) {
     void *s = NULL;
     ifn_nano_device_lane lane = {0};
     ifn_probe *p = calloc(1, sizeof *p);
+#ifdef IFN_NANO_ALL_WEIGHTS
+    const size_t budget = (size_t)54 << 30;
+#else
+    const size_t budget = 512u << 20;
+#endif
     int failed = !p || ifn_nano_open(argv[1], IFN_LENGTH, NULL, &owner) ||
                  ifn_nano_bind_text(&owner, &text) || b.enter(b.context, 0, &scope) ||
                  b.stream_create(b.context, &s) ||
-                 ifn_nano_device_prepare(&lane, &text, &b, s, 512u << 20, ifn_cuda_memset_async) ||
+                 ifn_nano_device_prepare(&lane, &text, &b, s, budget, ifn_cuda_memset_async) ||
                  b.allocate(b.context, &p->device, sizeof p->replay);
     if (!failed) {
-        printf("workspace %zu history %zu replay %zu\n", sizeof *lane.work, lane.history.plan.bytes,
+        printf("workspace %zu history %zu replay %zu\n", ifn_nano_work_bytes(), lane.history.plan.bytes,
                sizeof p->replay);
         fflush(stdout);
         failed = ifn_trial(&lane, p);

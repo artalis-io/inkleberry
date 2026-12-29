@@ -25,10 +25,32 @@ typedef struct {
     ifn_nano_route_scratch experts;
     ifn_nano_dense_scratch dense;
     ifn_nano_device_rows rows, mixed;
+#ifdef IFN_NANO_VECTOR_LAYOUT
+    /* Move the existing status word ahead of the projection vectors to
+     * align them without adding padding or moving the matrix bank. */
+    unsigned invalid;
+#endif
     float input[3072], update[3072], feed[3072], shortcut[3072], normalized[768], routed[3072];
     float logits[262144];
+#ifndef IFN_NANO_VECTOR_LAYOUT
     unsigned invalid;
+#endif
 } ifn_nano_device_work;
+
+#ifdef IFN_NANO_VECTOR_LAYOUT
+#if !defined(IFN_NANO_ALL_WEIGHTS) || !defined(IFN_BF16_OCTET_CONTROL)
+#error "Aligned projection trial requires the full BF16 vector image"
+#endif
+_Static_assert(offsetof(ifn_nano_device_work, input) % 16 == 0 &&
+                   offsetof(ifn_nano_device_work, shortcut) % 16 == 0 &&
+                   offsetof(ifn_nano_device_work, normalized) % 16 == 0 &&
+                   offsetof(ifn_nano_device_work, recurrent.output) % 16 == 0,
+               "unaligned projection input");
+_Static_assert(sizeof(ifn_nano_device_work) % 16 == 0 &&
+                   sizeof(ifn_nano_gdp_matrices) % 16 == 0 && IFN_NANO_FEED_BYTES % 16 == 0 &&
+                   sizeof(ifn_nano_route_source) % 16 == 0,
+               "unaligned projection bank");
+#endif
 
 #ifdef IFN_NANO_RESIDENT_GDP
 /* Append the immutable bank to the same allocation. Keep the C record

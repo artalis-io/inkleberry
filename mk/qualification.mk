@@ -1386,10 +1386,12 @@ $(BUILD_DIR)/nano-history$(EXE): test/nano_history.c $(NANO_HISTORY) src/engine/
 
 .PHONY: nano-resident-plan-check
 nano-check: nano-resident-plan-check
-nano-resident-plan-check: $(BUILD_DIR)/nano-resident-plan$(EXE)
-	$<
-$(BUILD_DIR)/nano-resident-plan$(EXE): test/nano_resident_plan.c $(wildcard src/engine/nemochonk/*.h src/core/ordered/*.h src/model/nemochonk/*.h) $(NANO_HISTORY) src/engine/nemochonk/history.h src/engine/device_backend.h src/core/state_layout.h src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
-	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+NANO_PLAN_TESTS = $(BUILD_DIR)/nano-resident-plan$(EXE) $(BUILD_DIR)/nano-octet-aligned-plan$(EXE)
+nano-resident-plan-check: $(NANO_PLAN_TESTS)
+	$(BUILD_DIR)/nano-resident-plan$(EXE)
+	$(BUILD_DIR)/nano-octet-aligned-plan$(EXE)
+$(NANO_PLAN_TESTS): test/nano_resident_plan.c $(wildcard src/engine/nemochonk/*.h src/core/ordered/*.h src/model/nemochonk/*.h) $(NANO_HISTORY) src/engine/nemochonk/history.h src/engine/device_backend.h src/core/state_layout.h src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(if $(filter nano-octet-aligned-%,$(@F)),-DIFN_NANO_VECTOR_LAYOUT -DIFN_BF16_OCTET_CONTROL) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
 $(BUILD_DIR)/subgroup-experts.o: cuda/spark_mxfp4.cuh
 $(BUILD_DIR)/octet-experts.o: cuda/spark_bf16.cuh cuda/spark_route.cuh
@@ -1458,17 +1460,26 @@ NANO_BF16_OBJECTS = $(subst checked-ordered.o,warp-gdp.o,$(subst warp-experts.o,
 NANO_PARALLEL_OBJECTS = $(subst bf16-warp-experts.o,parallel-experts.o,$(NANO_BF16_OBJECTS))
 NANO_OCTET_OBJECTS = $(subst warp-gdp.o,octet-gdp.o,$(subst parallel-experts.o,octet-experts.o,$(NANO_PARALLEL_OBJECTS)))
 NANO_GROUPED_OBJECTS = $(subst parallel-experts.o,grouped-experts.o,$(NANO_PARALLEL_OBJECTS))
-NANO_VECTOR_FLAGS = $(if $(filter nano-grouped-%,$(@F)),-DIFN_MX4_GROUP_CONTROL) $(if $(filter nano-octet-%,$(@F)),-DIFN_BF16_OCTET_CONTROL) $(if $(filter nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_ROUTE_PARALLEL_CONTROL) $(NANO_WARP_FLAGS) -DIFN_MX8_WARP_CONTROL $(if $(filter nano-bf16-% nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_BF16_WARP_CONTROL)
+NANO_VECTOR_FLAGS = $(if $(filter nano-octet-aligned-%,$(@F)),-DIFN_NANO_VECTOR_LAYOUT) \
+    $(if $(filter nano-grouped-index-% nano-grouped-head-%,$(@F)),-DIFN_INDEX_BITONIC_CONTROL) \
+    $(if $(filter nano-grouped-head-%,$(@F)),-DIFN_SPARSE_HEAD_CONTROL) \
+    $(if $(filter nano-grouped-%,$(@F)),-DIFN_MX4_GROUP_CONTROL) $(if $(filter nano-octet-%,$(@F)),-DIFN_BF16_OCTET_CONTROL) $(if $(filter nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_ROUTE_PARALLEL_CONTROL) $(NANO_WARP_FLAGS) -DIFN_MX8_WARP_CONTROL $(if $(filter nano-bf16-% nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_BF16_WARP_CONTROL)
 NANO_VECTOR_OBJECTS = $(filter $(BUILD_DIR)/%.o,$^)
 $(BUILD_DIR)/nano-mx8-lane $(BUILD_DIR)/nano-mx8-chat $(BUILD_DIR)/nano-mx8-benchmark: $(NANO_MX8_OBJECTS)
 $(BUILD_DIR)/nano-bf16-lane $(BUILD_DIR)/nano-bf16-chat $(BUILD_DIR)/nano-bf16-benchmark: $(NANO_BF16_OBJECTS)
 $(BUILD_DIR)/nano-parallel-lane $(BUILD_DIR)/nano-parallel-chat $(BUILD_DIR)/nano-parallel-benchmark: $(NANO_PARALLEL_OBJECTS)
 $(BUILD_DIR)/nano-octet-lane $(BUILD_DIR)/nano-octet-chat $(BUILD_DIR)/nano-octet-benchmark: $(NANO_OCTET_OBJECTS)
+$(BUILD_DIR)/nano-octet-aligned-lane $(BUILD_DIR)/nano-octet-aligned-chat $(BUILD_DIR)/nano-octet-aligned-benchmark: $(NANO_OCTET_OBJECTS)
 $(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-grouped-chat $(BUILD_DIR)/nano-grouped-benchmark: $(NANO_GROUPED_OBJECTS)
+$(BUILD_DIR)/nano-grouped-index-lane $(BUILD_DIR)/nano-grouped-index-chat $(BUILD_DIR)/nano-grouped-index-benchmark $(BUILD_DIR)/nano-grouped-index-boundary: $(subst checked-sparse.o,bitonic-sparse.o,$(NANO_GROUPED_OBJECTS))
+$(BUILD_DIR)/nano-grouped-head-lane $(BUILD_DIR)/nano-grouped-head-chat $(BUILD_DIR)/nano-grouped-head-benchmark $(BUILD_DIR)/nano-grouped-head-boundary: $(subst checked-sparse.o,head-sparse.o,$(NANO_GROUPED_OBJECTS))
+$(BUILD_DIR)/nano-grouped-index-boundary $(BUILD_DIR)/nano-grouped-head-boundary: test/nano_boundary.c src/cpu/nemochonk/round.h src/cpu/nemochonk/sparse.h $(NANO_DEVICE_LANE) $(NANO_SPARSE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_SPARSE) $(NANO_TEXT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
 NANO_RESIDENCY = $(if $(filter nano-resident-%,$(@F)),-DIFN_NANO_RESIDENT_OUTPUT)
 $(BUILD_DIR)/nano-subgroup-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_SUBGROUP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_SUBGROUP_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_SUBGROUP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
-$(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-octet-lane $(BUILD_DIR)/nano-parallel-lane $(BUILD_DIR)/nano-bf16-lane $(BUILD_DIR)/nano-mx8-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+$(BUILD_DIR)/nano-grouped-index-lane $(BUILD_DIR)/nano-grouped-head-lane $(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-octet-aligned-lane $(BUILD_DIR)/nano-octet-lane $(BUILD_DIR)/nano-parallel-lane $(BUILD_DIR)/nano-bf16-lane $(BUILD_DIR)/nano-mx8-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-warp-lane $(BUILD_DIR)/nano-bank-lane $(BUILD_DIR)/nano-feed-lane $(BUILD_DIR)/nano-rbank-lane $(BUILD_DIR)/nano-full-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WARP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_WARP_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(filter $(NANO_CONSTANTS),$^) $(NANO_WARP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
@@ -1482,7 +1493,7 @@ NANO_DEVICE_EXECUTOR = $(sort $(NANO_TEXT) $(NANO_REQUEST) $(NANO_DEVICE_LANE)) 
 NANO_DEVICE_CHAT = $(sort $(NANO_DEVICE_EXECUTOR) $(NANO_CHAT_REQUEST)) src/infer/nemochonk/provider.c src/infer/nemochonk/device_provider.c
 $(BUILD_DIR)/nano-subgroup-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_SUBGROUP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_SUBGROUP_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_SUBGROUP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
-$(BUILD_DIR)/nano-grouped-chat $(BUILD_DIR)/nano-octet-chat $(BUILD_DIR)/nano-parallel-chat $(BUILD_DIR)/nano-bf16-chat $(BUILD_DIR)/nano-mx8-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+$(BUILD_DIR)/nano-grouped-index-chat $(BUILD_DIR)/nano-grouped-head-chat $(BUILD_DIR)/nano-grouped-chat $(BUILD_DIR)/nano-octet-aligned-chat $(BUILD_DIR)/nano-octet-chat $(BUILD_DIR)/nano-parallel-chat $(BUILD_DIR)/nano-bf16-chat $(BUILD_DIR)/nano-mx8-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-warp-chat $(BUILD_DIR)/nano-bank-chat $(BUILD_DIR)/nano-feed-chat $(BUILD_DIR)/nano-rbank-chat $(BUILD_DIR)/nano-full-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_WARP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_WARP_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(filter $(NANO_CONSTANTS),$^) $(NANO_WARP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
@@ -1490,7 +1501,7 @@ $(BUILD_DIR)/nano-device-chat $(BUILD_DIR)/nano-resident-chat: test/nano_chat.c 
 	$(CC) $(CPPFLAGS) $(NANO_RESIDENCY) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-subgroup-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_SUBGROUP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_SUBGROUP_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_SUBGROUP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
-$(BUILD_DIR)/nano-grouped-benchmark $(BUILD_DIR)/nano-octet-benchmark $(BUILD_DIR)/nano-parallel-benchmark $(BUILD_DIR)/nano-bf16-benchmark $(BUILD_DIR)/nano-mx8-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+$(BUILD_DIR)/nano-grouped-index-benchmark $(BUILD_DIR)/nano-grouped-head-benchmark $(BUILD_DIR)/nano-grouped-benchmark $(BUILD_DIR)/nano-octet-aligned-benchmark $(BUILD_DIR)/nano-octet-benchmark $(BUILD_DIR)/nano-parallel-benchmark $(BUILD_DIR)/nano-bf16-benchmark $(BUILD_DIR)/nano-mx8-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-warp-benchmark $(BUILD_DIR)/nano-bank-benchmark $(BUILD_DIR)/nano-feed-benchmark $(BUILD_DIR)/nano-rbank-benchmark $(BUILD_DIR)/nano-full-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_WARP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_WARP_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(filter $(NANO_CONSTANTS),$^) $(NANO_WARP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
