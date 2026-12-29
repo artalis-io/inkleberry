@@ -2902,3 +2902,64 @@ A perfect removal of both expert projections alone would yield only
 85.8 tok/s at the remaining measured cost. Reaching 100 requires
 saving 3.19 ms across several operations. This is a short-context
 ordinary trace, with no speculative or long-context extrapolation.
+
+### Ordinary decode comparisons on RTX Blackwell
+
+The next target is 185–200 ordinary tokens/s (5.41–5.00 ms per
+incremental step). Report draft-assisted generation separately. Public
+figures are context for engineering decisions. No third-party executable
+was run here.
+
+* [ZaoSeq](https://compute.zaoseq.com/en/articles/mistral5-nano-basalt-llamacpp/)
+  reports 185.1–187.6 for Basalt 0.10.0 and 142.4–143.1 for llama.cpp
+  6a72ead across three prompts with drafting disabled. One active user,
+  300 W RTX PRO 6000 Max-Q, 32K configured context, eight slots,
+  low reasoning effort and sampling. Our short greedy field test is
+  a different workload. Reproduce the same requests, sampling and
+  output limits before claiming parity.
+* [NInfer-all](https://iamwavecut.github.io/ninfer-all/docs/mistral5.html)
+  reports 184.8 on a 600 W Workstation with 4,096 inputs and 128 greedy
+  outputs, 12-bit dense matrices and host experts with a 44.6 GiB device
+  cache. Its 10,900 prompt tokens/s at one million inputs uses resident
+  experts. Neither configuration qualifies this build.
+* [willyb23's vLLM recipe](https://huggingface.co/willyb23/Mistral-5-Nano-95B)
+  includes drafting. Its NVFP4 head is for proposals. The linked report
+  does not establish 222.7 ordinary tokens/s on our card.
+  [Penny Royal 3.5](https://forums.developer.nvidia.com/t/393746)
+  reports aggregate throughput at eight concurrent requests with
+  verification. Exclude that figure from the single-stream comparison.
+
+#### Basalt precision and execution review
+
+Inspected [v0.10.0](https://github.com/jesdga95/basalt/tree/a4cfc94f798402d9895a55a68fdd3fafcc6ec429)
+at a4cfc94f798402d9895a55a68fdd3fafcc6ec429 outside this tree.
+The root license is MIT, copyright 2026 Jesús Gulfo. No source,
+packs, weights, data or scripts incorporated. Paths below refer to
+that commit.
+
+* tools/convert/checkpoint_mistral5.py:235–256 and
+  src/models/mistral5/model.cpp:318–342 put GDP Q/K/V, output gate,
+  output projection and the vocabulary head into MXFP8 with computed
+  power-of-two scales per 32 weights. Decay and beta stay BF16.
+  Inkleberry's 18,528-row joined BF16 input includes those last 96
+  rows. Converting that whole bank would lose this distinction.
+* src/models/mistral5/session_forward.cpp:45–78,107–108,122–156,298,401–405
+  stages window data before graph replay, keys graphs on visible
+  extent and row counts, and uses quantized input vectors for dense
+  and routed products. src/kernels/cuda/native_mmvq_mx.cu:1–12,218–221,503–505
+  describes and implements a different reduction with matrix instructions.
+  Separate weight rounding, activation quantization and accumulation
+  order in experiments. A pack of native 4-bit experts alone cannot
+  describe the numerical profile.
+* docs/precision/mistral5.md describes an independent H200 reference
+  from Mistral's fork. docs/precision/quality-suite.md:61–88 documents
+  the capture format and how to generate it. The source does not supply
+  those captured logits. tools/mistral5_reference.py evaluates the
+  converted pack with Torch. It cannot establish the unconverted
+  checkpoint's exact greedy decisions.
+
+For a first isolated measurement, test/nano_head_precision.py reuses
+the existing dynamic E4M3 reference and vector replay. Keep the final
+normalized BF16 activations fixed. Require exact native vector logits
+before comparing any rounded projection. This measures weight rounding
+only, without changing production or introducing a derived checkpoint.
