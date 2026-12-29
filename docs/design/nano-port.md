@@ -3081,3 +3081,88 @@ margin rose from .455618 to .500398, with nine shared top-ten IDs and
 KL .003890. Both chose 1682, still different from ordered 3980. Keep
 the BF16 head as the vector control. Neither short greedy agreement
 nor replay of a specified reduction resolves full-model fidelity.
+
+### Rejected MXFP8 GDP input trial on core-1
+
+At 70ea578 compare nano-grouped-joint-join-indexed-sparse-quad-pick
+with its -gdp8 variant. Only nano-device-vector-mx8-gdp-trial-v1 converts
+Q, K, V and gate weights during preparation. The 96 decay and beta rows,
+output projection and vocabulary retain BF16. Calibration reuses the head
+staging area and checked E4M3 path. Round FP32 projection results to BF16
+before convolution. The previous head-only five-position capture matched
+its hash after sharing the packer.
+
+Guarded SM120a, same Max-Q, checkpoint, 35/31 field request and six warm
+samples. Removing all 2.297 ms of joined inputs from the 12.043 ms trace
+would cap this change alone at 102.6 tok/s. Actual gain was 5.0%.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Pick before | 83.139 | .0126 | 372.97 | 733.80 | 12.029/12.062/12.080 | 153.49/3.04 |
+| GDP8 | 87.293 | .0071 | 352.77 | 696.44 | 11.454/11.487/11.498 | 153.51/3.07 |
+| Pick after | 83.122 | .0141 | 373.06 | 734.01 | 12.029/12.063/12.079 | 154.26/3.05 |
+
+Device storage fell by 1,755,316,224 bytes to 55,164,237,828. The field
+digest matched. The executor failed the existing two-token callback check
+for [1, 42], returning 2142 instead of 1010. The trace reproduces this
+difference. Subsequent repeat and release checks did not complete.
+A separate guarded traffic run matched the pick counters including eight
+bytes returned per decode step. Both services retained their initial
+states and GPU 0 returned to 2 MiB. Timing passed, numerical promotion
+failed. Retain the BF16 input path.
+
+Use test/nano_profile_delta.py with the joint vector and trial captures
+for each fixture, selecting --literal or --turns where applicable.
+These are teacher-forced positions. All prefixes here are short enough
+that sparse ordering changes do not discard any eligible token.
+
+| Fixture | Routed sets changed | Order or set changed | Sparse order changes | Greedy changes (zero-based) | Peak KL |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Five | 95/140 | 120 | 6 | 1, 4 | .574974 |
+| Literal | 61/140 | 115 | 5 | none | .011310 |
+| Turns | 197/728 | 512 | 119 | 3, 12, 17 | 2.234284 |
+
+Greedy agreement was 31/36, top-ten overlap 314/360 and same-rank
+agreement 196/360. Mean KL was .124739, mean absolute logit error .247964,
+maximum 9.149716 and peak relative error 1.7544e6 near zero. At position
+five the prediction moved from 1682 to 33852, margin .455618 to .014849,
+KL .323936 and three shared top-ten entries. This introduces another
+disagreement with ordered 3980.
+
+Run test/nano_gdp_packed.py WEIGHTS TRIAL --baseline JOINT/five.bin.
+At the first common layer-0 input weight rounding alone changed 14,138
+of 16,896 BF16 Q/K/V outputs, maximum .125. At fixed rounded weights,
+switching reductions changed two outputs, maximum .00048828125. The first
+Q value moved from -.291015625 to -.310546875 solely from weight rounding.
+The first five-fixture routing set change came later at sublayer 14,
+where 74 replaced 221. This isolates the initial difference without
+assigning every downstream decision to any one component.
+
+Independent CPU replay at 33b9166 matched all 1,152 GDP steps across
+the three sequences. This covers 19,464,192 projected Q/K/V values,
+the same number of convolution outputs, 226,492,416 FP32 state values
+and 1,769,472 gated outputs. The gate projection is checked indirectly
+through the gated output. The replay starts each sequence with empty
+history and uses each layer's captured input. This verifies the local
+packed arithmetic. Full-model agreement with the official reference
+remains open. The isolated first-input control at e9d9f25 reproduced
+the rounding counts above.
+
+For a second comparison, use test/nano_nemo_compare.py --router-detail
+with the mixed reference logits verified against the five, literal and
+conversation hashes recorded above and in nano-precision.md. Use --turns
+for the conversation. KL here runs from each native image to mixed.
+
+| Fixture and image | Greedy | Shared top ten | Changed sets | Changed slots | Mean KL |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Five vector | 2/5 | 39/50 | 96 | 702 | .355427 |
+| Five GDP8 | 2/5 | 38/50 | 92 | 754 | .260007 |
+| Literal vector | 5/5 | 48/50 | 50 | 392 | .004463 |
+| Literal GDP8 | 5/5 | 46/50 | 56 | 478 | .006697 |
+| Turns vector | 22/26 | 236/260 | 222 | 1761 | .044563 |
+| Turns GDP8 | 25/26 | 231/260 | 191 | 1684 | .060286 |
+
+GDP8 improved conversation greedy agreement while reducing top-ten
+overlap on all fixtures. All six strict comparisons failed. The mixed
+capture combines independent operators and cannot establish official
+full-model parity. Preserve the existing executor expectation.
