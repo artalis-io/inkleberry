@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from nano_bf16_reduction import evaluate, isolate, replay_head
+from nano_bf16_reduction import evaluate, isolate, replay_head, replay_projection
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
 from nano_sum_intervention import SingleSum
@@ -466,6 +466,25 @@ class CaptureControls(unittest.TestCase):
         x[1] = 0.1
         with self.assertRaises(ValueError):
             evaluate(w, x)
+
+    def test_projection_rounding(self):
+        # The partial half-ulp increments disappear individually after 1.
+        w = np.zeros((3, 256))
+        w[:, 0] = 1
+        w[0, 1] = 2**-8
+        w[0, 128:136] = 2**-25
+        # The octet tree adds the tiny value to 1 before cancellation.
+        w[1, 8] = -1
+        w[1, 128] = 2**-25
+        serial = np.array([1., 2**-25, 1.])
+        tree = np.array([1.+2**-7, 0., 1.])
+        def read(name, rows):
+            return w[rows]
+        for vector, observed in enumerate((serial, tree)):
+            result = replay_projection(read, 'w', np.ones(256), observed, vector=bool(vector))
+            self.assertEqual(result, dict(rows=3, tree=1, serial=1, neither=0))
+        with self.assertRaises(AssertionError):
+            replay_projection(read, 'w', np.ones(256), serial, vector=True)
 
     def test_head_order(self):
         # The last row wins only under octet reduction. A stable tie

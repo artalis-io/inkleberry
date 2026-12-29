@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Adjudicate the first GDP projection change with identical BF16 operands."""
+"""Adjudicate BF16 projection changes on identical captured operands."""
 import argparse
 import json
 from decimal import Inexact, localcontext
@@ -10,6 +10,7 @@ import numpy as np
 from nano_compare_device import PATTERN
 from nano_connected import mix, norm, ordered, reader
 from nano_logits import describe
+from nano_real import bf
 from nano_gate_rounding import bracket
 from nano_profile_delta import capture, vector_gate
 from nano_state_rounding import dec, nearest_bf16
@@ -76,6 +77,43 @@ def isolate(read, a, b):
     raise ValueError('expected a projection mismatch')
 
 
+def replay_projection(read, key, x, observed, *, vector):
+    """Compare only differing BF16 decisions with once-rounded exact dots."""
+    counts = dict(rows=len(observed), serial=0, tree=0, neither=0)
+    for start in range(0, len(observed), 512):
+        rows = slice(start, min(start+512, len(observed)))
+        w = read(key, rows)
+        tree = bf(vector_gate(w, x))
+        serial = bf(ordered(w, x))
+        np.testing.assert_array_equal(tree if vector else serial, observed[rows])
+        for i in np.flatnonzero(tree != serial):
+            # Also check the batched emulation against the scalar one.
+            a, b, exact = evaluate(w[i], x)
+            if nearest_bf16(a) != serial[i] or nearest_bf16(b) != tree[i]:
+                raise ValueError('inconsistent reduction replay')
+            target = nearest_bf16(exact)
+            which = 'serial' if serial[i] == target else 'tree' if tree[i] == target else 'neither'
+            counts[which] += 1
+    return counts
+
+
+def projections(read, traces):
+    for vector, trace in enumerate(traces):
+        for (pos, layer), block in trace.items():
+            def check(name, source, expected):
+                key = f'layers.{layer}.{name}.weight'
+                counts = replay_projection(read, key, block[source], expected, vector=bool(vector))
+                print(json.dumps(dict(position=pos, layer=layer, vector_input=bool(vector),
+                                      projection=name, **counts)), flush=True)
+            if 'projected' in block:
+                for part, values in zip('qkv', np.split(block['projected'], [3072, 12288])):
+                    check('attention.w'+part, 'input', values)
+                check('attention.wo', 'gated', block['update'])
+            if 'latent' in block:
+                check('routed_expert_down_proj', 'shortcut', block['latent'])
+                check('routed_expert_up_proj', 'norm', block['up'])
+
+
 def replay_head(read, x, observed, *, vector):
     """Check all native logits before attributing any change to the head."""
     serial = np.empty(observed.size, np.float64)
@@ -110,12 +148,17 @@ if __name__ == '__main__':
     parser.add_argument('ordered', type=Path)
     parser.add_argument('octet', type=Path)
     parser.add_argument('--turns', action='store_true')
-    parser.add_argument('--readout', action='store_true',
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--projections', action='store_true',
+                       help='verify captured GDP and latent BF16 projections')
+    modes.add_argument('--readout', action='store_true',
                         help='cross the final reductions on both captured stream inputs')
     args = parser.parse_args()
     traces = [capture(path, positions=26 if args.turns else 5)[0]
               for path in (args.ordered, args.octet)]
-    if args.readout:
+    if args.projections:
+        projections(reader(args.root), traces)
+    elif args.readout:
         readout(reader(args.root), traces, 26 if args.turns else 5)
     else:
         isolate(reader(args.root), *traces)
