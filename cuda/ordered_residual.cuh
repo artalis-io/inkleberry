@@ -87,6 +87,26 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
                                    float epsilon, float *out) {
     __shared__ float inv;
 #ifdef IFN_RMS_WARP_CONTROL
+#ifdef IFN_RMS_STAGE_CONTROL
+    // Stage complete rows cooperatively. Only the load and square are
+    // parallel. Keep the dependent FP32 adds in ascending column order.
+    __shared__ float squares[3072];
+    if (width <= 3072 && width % 64 == 0) {
+        for (unsigned i = threadIdx.x; i < width; i += blockDim.x)
+            squares[i] = __fmul_rn(x[i], x[i]);
+        __syncthreads();
+        if (!threadIdx.x) {
+            float sum = 0;
+            for (unsigned base = 0; base < width; base += 64) {
+#pragma unroll
+                for (unsigned j = 0; j < 64; ++j)
+                    sum = __fadd_rn(sum, squares[base + j]);
+            }
+            inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
+                                : __uint_as_float(0x7fc00000u);
+        }
+    } else
+#endif
     /* Coalesce reads in warp zero. Fold each complete group in the same
      * order as the scalar loop before consuming the tail. The barrier below
      * keeps in-place writes behind every input read. */
