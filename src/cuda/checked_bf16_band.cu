@@ -37,8 +37,20 @@ static int ifn_band_linear(const unsigned *index, unsigned entries, const unsign
         rows > UINT_MAX / 3072 || rows * 12 != entries || (uintptr_t)input % alignof(float4) ||
         ((uintptr_t)index | (uintptr_t)words | (uintptr_t)out) % 4)
         return cudaErrorInvalidValue;
-    ifn_cuda::ifn_band_gemv<<<rows / 4, 128, 0, static_cast<cudaStream_t>(stream)>>>(
-        index, words, reinterpret_cast<const float4 *>(input), out, round);
+#if defined(IFN_BAND_SHAPE_CONTROL)
+    // Only the larger measured matrix benefited from full unrolling.
+    const bool full = rows == 18528;
+#elif defined(IFN_BAND_UNROLL_CONTROL)
+    constexpr bool full = true;
+#else
+    constexpr bool full = false;
+#endif
+    if (full)
+        ifn_cuda::ifn_band_gemv<12><<<rows / 4, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+            index, words, reinterpret_cast<const float4 *>(input), out, round);
+    else
+        ifn_cuda::ifn_band_gemv<4><<<rows / 4, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+            index, words, reinterpret_cast<const float4 *>(input), out, round);
     return cudaGetLastError();
 }
 
