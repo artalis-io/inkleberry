@@ -235,6 +235,22 @@ def device_pick(before, candidate, after):
     return retained(dict(before, traffic=adjusted), candidate, after, profile, profile, 0)
 
 
+def band_gdp(before, candidate, after):
+    """Charge allocated raw fallback capacity, including unused groups."""
+    profile = 'nano-device-vector-trial-v1'
+    groups = 18528 * 3072 // 256
+    delta = 32 * (groups * (384 + 4 - 512) + 8192 * 128)
+    return retained(before, candidate, after, profile, profile, delta)
+
+
+def band_head(before, candidate, after):
+    """Only the vocabulary changes relative to the packed GDP control."""
+    profile = 'nano-device-vector-trial-v1'
+    groups = 262144 * 3072 // 256
+    delta = groups * (384 + 4 - 512) + 106496 * 128
+    return retained(before, candidate, after, profile, profile, delta)
+
+
 def timing_gate(before, candidate, after):
     comparisons = []
     if before['warm_samples'] == after['warm_samples']:
@@ -461,9 +477,26 @@ def check():
     post_deferred = dict(deferred, warm_samples=post['warm_samples'])
     if not device_pick(deferred, pick, post_deferred)['timing_passed']:
         raise AssertionError('valid device selection comparison rejected')
+    split = dict(pick, device_bytes=56_919_554_052)
+    gdp = dict(split, device_bytes=56_070_879_236, median=dict(pick['median'], decode_tps=6000))
+    vocab = dict(gdp, device_bytes=55_694_440_452, median=dict(pick['median'], decode_tps=7000))
+    post_split = dict(split, warm_samples=post['warm_samples'])
+    post_gdp = dict(gdp, warm_samples=post['warm_samples'])
+    for compare, first, run, end in ((band_gdp, split, gdp, post_split),
+                                     (band_head, gdp, vocab, post_gdp)):
+        if not compare(first, run, end)['timing_passed']:
+            raise AssertionError('valid reversible packing rejected')
+        for change in (dict(device_bytes=run['device_bytes'] - 128), dict(sha256='d' * 64)):
+            try:
+                compare(first, dict(run, **change), end)
+            except ValueError:
+                continue
+            raise AssertionError('incorrect allocation or output accepted')
     for compare, first, trial, final in ((indexed, control, indexed_run, last),
                                          (sparse_status, indexed_run, deferred, post_indexed),
-                                         (device_pick, deferred, pick, post_deferred)):
+                                         (device_pick, deferred, pick, post_deferred),
+                                         (band_gdp, split, gdp, post_split),
+                                         (band_head, gdp, vocab, post_gdp)):
         for phase in ('through_first', 'decode'):
             for field in first['traffic'][phase]:
                 bad = {k: v.copy() for k, v in trial['traffic'].items()}
@@ -489,7 +522,8 @@ if __name__ == '__main__':
     comparisons = dict(full=full, routed=routed, feed=feed, bank=bank, warp=warp,
                        resident=residency, mx8=mx8, bf16=bf16, parallel=parallel,
                        grouped=grouped, index=bitonic_index, head=parallel_heads, rms=warp_rms,
-                       indexed=indexed, sparse_status=sparse_status, device_pick=device_pick)
+                       indexed=indexed, sparse_status=sparse_status, device_pick=device_pick,
+                       band_gdp=band_gdp, band_head=band_head)
     for option in comparisons:
         trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)
