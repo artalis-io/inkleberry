@@ -1908,3 +1908,15 @@ additional device bytes if retaining staging for the control. Expect
 1,288,275,968 fewer H2D bytes and 1,260 fewer copies for every input
 and decode step. Keep all other counters unchanged. Retain all ten
 experts and their order. Use the same memory plan and release path.
+
+### Full text weight residency contract
+
+For the next image remove the last 492,941,758 H2D bytes per step
+(including the vocabulary readout). Keep all eight attention projection
+sets packed with the checked MXFP8 converter, plus indexer parameters,
+GDP coefficients, connection vectors and embeddings. Omit the final
+readout for intermediate prefill positions as before. Require **zero**
+backend H2D bytes through first token and in incremental decode after
+session preparation. Per step remove 40 status readbacks and waits
+from packing. D2D must remain unchanged. Preserve exact trace bytes
+and digests, cancellation, retry, capacity and the same timing gates.
