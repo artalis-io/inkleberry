@@ -222,6 +222,17 @@ def sparse_status(before, candidate, after):
                     d2h_bytes=8*(9+4), copies=16, syncs=16)
 
 
+def device_pick(before, candidate, after):
+    """Replace each returned logit row with one ID. Prefill returns only one row."""
+    profile = 'nano-device-vector-trial-v1'
+    adjusted = {}
+    for phase, rows in (('through_first', 1), ('decode', 30)):
+        counters = before['traffic'][phase].copy()
+        counters['d2h_bytes'] -= rows * (262144 - 1) * 4
+        adjusted[phase] = counters
+    return retained(dict(before, traffic=adjusted), candidate, after, profile, profile, 0)
+
+
 def timing_gate(before, candidate, after):
     comparisons = []
     if before['warm_samples'] == after['warm_samples']:
@@ -427,23 +438,30 @@ def check():
         batch = faster
     control = dict(complete, profile='nano-device-vector-trial-v1', traffic={})
     indexed_run = dict(control, traffic={}, median=dict(complete['median'], decode_tps=3000))
-    for phase, steps in (('through_first', 35), ('decode', 30)):
-        control['traffic'][phase] = dict(h2d_bytes=0, d2h_bytes=1_165_724*steps,
-                                         d2d_bytes=1_593_344*steps, copies=174*steps, syncs=47*steps)
-        indexed_run['traffic'][phase] = dict(h2d_bytes=0, d2h_bytes=1_048_684*steps,
-                                             d2d_bytes=1_593_344*steps, copies=146*steps, syncs=19*steps)
+    deferred = dict(indexed_run, traffic={}, median=dict(complete['median'], decode_tps=4000))
+    pick = dict(deferred, traffic={}, median=dict(complete['median'], decode_tps=5000))
+    for phase, steps, rows in (('through_first', 35, 1), ('decode', 30, 30)):
+        common = dict(h2d_bytes=0, d2d_bytes=1_593_344*steps)
+        control['traffic'][phase] = dict(common, d2h_bytes=117148*steps + 1048576*rows,
+                                         copies=173*steps + rows, syncs=46*steps + rows)
+        indexed_run['traffic'][phase] = dict(common, d2h_bytes=108*steps + 1048576*rows,
+                                             copies=145*steps + rows, syncs=18*steps + rows)
+        deferred['traffic'][phase] = dict(common, d2h_bytes=4*steps + 1048576*rows,
+                                          copies=129*steps + rows, syncs=2*steps + rows)
+        pick['traffic'][phase] = dict(common, d2h_bytes=4*(steps + rows),
+                                      copies=129*steps + rows, syncs=2*steps + rows)
     last = dict(control, warm_samples=post['warm_samples'])
     if not indexed(control, indexed_run, last)['timing_passed']:
         raise AssertionError('valid device routing comparison rejected')
-    deferred = dict(indexed_run, traffic={}, median=dict(complete['median'], decode_tps=4000))
-    for phase, steps in (('through_first', 35), ('decode', 30)):
-        deferred['traffic'][phase] = dict(h2d_bytes=0, d2h_bytes=1_048_580*steps,
-                                         d2d_bytes=1_593_344*steps, copies=130*steps, syncs=3*steps)
     post_indexed = dict(indexed_run, warm_samples=post['warm_samples'])
     if not sparse_status(indexed_run, deferred, post_indexed)['timing_passed']:
         raise AssertionError('valid sparse comparison rejected')
+    post_deferred = dict(deferred, warm_samples=post['warm_samples'])
+    if not device_pick(deferred, pick, post_deferred)['timing_passed']:
+        raise AssertionError('valid device selection comparison rejected')
     for compare, first, trial, final in ((indexed, control, indexed_run, last),
-                                         (sparse_status, indexed_run, deferred, post_indexed)):
+                                         (sparse_status, indexed_run, deferred, post_indexed),
+                                         (device_pick, deferred, pick, post_deferred)):
         for phase in ('through_first', 'decode'):
             for field in first['traffic'][phase]:
                 bad = {k: v.copy() for k, v in trial['traffic'].items()}
@@ -469,7 +487,7 @@ if __name__ == '__main__':
     comparisons = dict(full=full, routed=routed, feed=feed, bank=bank, warp=warp,
                        resident=residency, mx8=mx8, bf16=bf16, parallel=parallel,
                        grouped=grouped, index=bitonic_index, head=parallel_heads, rms=warp_rms,
-                       indexed=indexed, sparse_status=sparse_status)
+                       indexed=indexed, sparse_status=sparse_status, device_pick=device_pick)
     for option in comparisons:
         trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)

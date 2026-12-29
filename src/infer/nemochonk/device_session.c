@@ -39,11 +39,18 @@ static ifn_status ifn_nano_device_reset(ifn_infer_session *s) {
     return ifn_nano_history_reset(&lane->history);
 }
 
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+static ifn_status ifn_nano_device_token(ifn_infer_request *r, uint32_t token, unsigned *winner) {
+    ifn_nano_device_owner *o = (ifn_nano_device_owner *)r->session;
+    return ifn_nano_device_greedy(&o->lane, token, winner, ifn_infer_request_cancelled, r);
+}
+#else
 static ifn_status ifn_nano_device_token(ifn_infer_request *r, uint32_t token, float *logits) {
     ifn_nano_device_owner *o = (ifn_nano_device_owner *)r->session;
     return ifn_nano_device_step(&o->lane, token, logits, logits ? 262144u : 0,
                                 ifn_infer_request_cancelled, r, NULL, NULL);
 }
+#endif
 
 ifn_status ifn_nano_device_session_open(ifn_infer_model *model, uint64_t host_limit,
                                         size_t device_limit, const ifn_device_backend *backend,

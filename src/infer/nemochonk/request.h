@@ -22,8 +22,13 @@ typedef struct {
     ifn_infer_session_cleanup cleanup;
     ifn_status (*prepare)(ifn_infer_session *);
     ifn_infer_memory_plan_v1 plan;
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+    /* Greedy-only trial. The caller borrows one selected ID per step. */
+    ifn_status (*step)(ifn_infer_request *, uint32_t, unsigned *);
+#else
     ifn_status (*step)(ifn_infer_request *, uint32_t, float *);
     float logits[262144];
+#endif
 } ifn_nano_session;
 
 const ifn_nano_checkpoint *ifn_nano_admitted(const ifn_infer_model *);
