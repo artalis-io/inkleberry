@@ -2,6 +2,40 @@
 #include "gdp_step.h"
 #include "engine/ordered/checked.h"
 
+static int ifn_nano_gdp_inputs(const ifn_nano_gdp_matrices *m, const float *input, ifn_gdp_input *x,
+                               void *s) {
+#ifdef IFN_GDP_JOIN_CONTROL
+    /* Both device allocations already use the same row order. Bind their
+     * complete spans without extending pointers to individual members. */
+    enum { IFN_GDP_STRIDE = 3072 * sizeof(uint16_t) };
+
+    _Static_assert(offsetof(ifn_nano_gdp_matrices, q) == 0 &&
+                       offsetof(ifn_nano_gdp_matrices, k) == 3072 * IFN_GDP_STRIDE &&
+                       offsetof(ifn_nano_gdp_matrices, v) == 12288 * IFN_GDP_STRIDE &&
+                       offsetof(ifn_nano_gdp_matrices, gate) == 16896 * IFN_GDP_STRIDE &&
+                       offsetof(ifn_nano_gdp_matrices, decay) == 18432 * IFN_GDP_STRIDE &&
+                       offsetof(ifn_nano_gdp_matrices, beta) == 18456 * IFN_GDP_STRIDE &&
+                       offsetof(ifn_nano_gdp_matrices, out) == 18528 * IFN_GDP_STRIDE,
+                   "GDP input matrix rows must be contiguous");
+    _Static_assert(offsetof(ifn_gdp_input, projected) == 0 &&
+                       offsetof(ifn_gdp_input, gate) == 16896 * sizeof(float) &&
+                       offsetof(ifn_gdp_input, decay) == 18432 * sizeof(float) &&
+                       offsetof(ifn_gdp_input, beta) == 18456 * sizeof(float) &&
+                       sizeof(ifn_gdp_input) == 18528 * sizeof(float),
+                   "GDP input vector order must match matrix rows");
+    return ifn_checked_bf16_project(m, offsetof(ifn_nano_gdp_matrices, out), input, 3072,
+                                    (float *)(void *)x, 18528, s);
+#else
+    return ifn_checked_bf16_project(m->q, sizeof m->q, input, 3072, x->projected, 3072, s) ||
+           ifn_checked_bf16_project(m->k, sizeof m->k, input, 3072, x->projected + 3072, 9216, s) ||
+           ifn_checked_bf16_project(m->v, sizeof m->v, input, 3072, x->projected + 12288, 4608,
+                                    s) ||
+           ifn_checked_bf16_project(m->gate, sizeof m->gate, input, 3072, x->gate, 1536, s) ||
+           ifn_checked_bf16_project(m->decay, sizeof m->decay, input, 3072, x->decay, 24, s) ||
+           ifn_checked_bf16_project(m->beta, sizeof m->beta, input, 3072, x->beta, 72, s);
+#endif
+}
+
 ifn_status ifn_nano_gdp_step(ifn_nano_device_history *h, size_t mixer,
                              const ifn_nano_gdp_matrices *m, const ifn_gdp_coefficients *w,
                              const float *input, ifn_gdp_input *x, ifn_gdp_result *y,
@@ -14,13 +48,7 @@ ifn_status ifn_nano_gdp_step(ifn_nano_device_history *h, size_t mixer,
     if (status)
         return status;
     void *s = h->stream;
-    if (ifn_checked_bf16_project(m->q, sizeof m->q, input, 3072, x->projected, 3072, s) ||
-        ifn_checked_bf16_project(m->k, sizeof m->k, input, 3072, x->projected + 3072, 9216, s) ||
-        ifn_checked_bf16_project(m->v, sizeof m->v, input, 3072, x->projected + 12288, 4608, s) ||
-        ifn_checked_bf16_project(m->gate, sizeof m->gate, input, 3072, x->gate, 1536, s) ||
-        ifn_checked_bf16_project(m->decay, sizeof m->decay, input, 3072, x->decay, 24, s) ||
-        ifn_checked_bf16_project(m->beta, sizeof m->beta, input, 3072, x->beta, 72, s) ||
-        ifn_checked_gdp(w, x, current, next, y, s) ||
+    if (ifn_nano_gdp_inputs(m, input, x, s) || ifn_checked_gdp(w, x, current, next, y, s) ||
         ifn_checked_bf16_project(m->out, sizeof m->out, y->output, 1536, output, 3072, s)) {
         h->ready = false;
         return IFN_GPU_ERROR;
