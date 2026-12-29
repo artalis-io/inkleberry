@@ -307,6 +307,7 @@
     "src/cuda/ordered_sparse.hpp",
     "test/nano_sparse_cuda.cu",
     "test/nano_sparse_grid.cu",
+    "test/nano_norm_grid.c",
     "test/nano_sparse_device.py",
     "src/engine/nemochonk/history.h",
     "src/engine/nemochonk/history.c",
