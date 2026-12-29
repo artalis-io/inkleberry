@@ -2590,3 +2590,36 @@ where both agree is possible from this test.
 Vector reduction more frequently recovers the once-rounded value
 locally. That result cannot override changed full-model decisions.
 These captures lack separate GDP beta, decay and gate projections.
+
+### Warp FP8 conversion
+
+Use 9ba2b7a for `nano-grouped-joint-dynamic-{lane,benchmark}` against
+the GDP tile control. At 9d327b1 the isolated build was linked to the
+older staged control and only compiled. The new trial keeps the scale
+rule, conversion and rounding code in `ordered_mx.cuh`. A full warp
+now cooperates on the maximum and checks validity before and after
+conversion. A single overflow must poison all values and scale 255.
+No extra allocation or copies. Other images keep one thread per group.
+
+On guarded SM120a, `nano-vector8-cuda` and `nano-dynamic-cuda` passed
+including 129 groups, widths 32 and 128, tiny and near-boundary peaks,
+floor, NaN and overflow. All 36 connected positions matched the joint
+captures byte for byte. Same pinned 35/31 ordinary workload, 56,919,554,052
+device bytes and field digest, one cold and six warm requests each.
+The CPU MX replays shared the host throughout the timings. Compare
+within this bracket, particularly for load and prepare time.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | ITL p50/p95/p99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Tiled before | 66.429 | .0347 | 450.61 | 902.14 | 15.062/15.168/15.218 | 153.67/7.99 |
+| Warp conversion | 70.100 | .0398 | 422.90 | 850.91 | 14.278/14.373/14.390 | 154.50/8.09 |
+| Tiled after | 66.524 | .0526 | 450.01 | 901.12 | 15.037/15.148/15.171 | 154.19/8.10 |
+
+Decode gained 5.45% over the control mean. A separate Nsight Systems
+traffic capture reproduced the field digest. Dynamic conversion took
+10.04 ms in 8,840 launches (1.3% of kernel time), GDP update 29.18 ms
+(3.8%). BF16 projection still took 253.41 ms in 22,052 launches (33.1%),
+RMS 130.57 ms (17.1%) and vector MXFP8 88.51 ms (11.6%). The GDP decay
+and beta projections alone took 17.44 ms for 4,160 launches. Both GPUs
+returned to idle. The same targets also compiled for SM121a on x86 at
+990dffd. No GB10 execution or promotion of the joint numerical profile.
