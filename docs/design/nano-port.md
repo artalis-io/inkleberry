@@ -1883,3 +1883,28 @@ per weight and an E8M0 byte per 32 costs 1,038,090,240 device bytes.
 For each step expect 2,139,095,040 fewer H2D bytes, 256 fewer D2H
 bytes, 192 fewer copies, 64 fewer sync calls and unchanged D2D.
 Require the same exact traces, digest and bracketed timing gates.
+
+The direct subgroup diagnostic measured 2.9082 tok/s, 11.632 s TTFT
+and 21.947 s total. Its benchmark digest matched C, despite the separate
+trace failures above. No matched speed claim for that arithmetic change.
+
+The ordered feed trial at cb1db1b on the same RTX passed the 5547068
+checker. The earlier C control was reused, with the subgroup diagnostic
+intervening. Warm medians were 2.8541, **3.9170**, 2.8647 tok/s.
+Feed TTFT was 8.520 s and total latency 16.179 s. Inter-token p50,
+p95 and p99 were 255.30, 256.98 and 257.21 ms. Load took 152.938 s,
+prepare 0.573 s and planned storage was 6,790,439,056 bytes. All three
+traces remained byte-identical. Traffic matched the predicted deltas.
+At the observed 29.6 GB/s the 1,781,217,726 remaining H2D bytes cap
+decode around 16.6 tok/s even if computation is fully hidden.
+
+### Routed residency contract
+
+Keep the same ordered arithmetic and qualification gates. Bind all
+512 expert pairs in each of 28 routed blocks through the admitted
+checkpoint directory at preparation time. Keep gate, bias, shortcut
+projections and gain with each block. This costs 48,268,150,784
+additional device bytes if retaining staging for the control. Expect
+1,288,275,968 fewer H2D bytes and 1,260 fewer copies for every input
+and decode step. Keep all other counters unchanged. Retain all ten
+experts and their order. Use the same memory plan and release path.
