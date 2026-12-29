@@ -3202,3 +3202,60 @@ were unchanged. This covers two single-request examples beyond 2048
 positions. The second exercised 8082 input plus generated tokens within
 an 8192-token budget. No claim for concurrent requests, every context
 position, vector arithmetic, decode rate or prefill throughput.
+
+### Matched Inkling rerun at e9d9f25
+
+On core-1 compare fresh archives of 8d7f3ee and e9d9f25, before adding
+split selection. Verify both source manifests, binaries and frozen cases.
+Use the [matched Inkling controls](#matched-inkling-controls) above with
+CUDA 13.5.37, driver 620.70.10, SM120a, 300 W Max-Q cards. Hold both
+shared locks and the isolated lock. Check the two UUIDs separately
+before use and after successful trials. Check memory and services on
+every exit. GPU 0 and GPU 1 returned to 2 and 26 MiB. No service changes.
+
+Mini ran release, branch, branch, release. All 24 copy-8192 responses
+matched the prior output digest and exact retrieval, terminated at
+EOS with 361 tokens and showed no sampled thermal slowdown. Peak
+sampled usage stayed at 17,184 MiB. Exclude one warmup per process.
+
+| Mini, ten measured samples per arm | Release | Branch |
+| --- | ---: | ---: |
+| Median prefill tok/s (sample SD) | 10393.18 (35.80) | 10381.30 (21.22) |
+| Median post-first decode tok/s (sample SD) | 218.816 (.162) | 218.788 (.094) |
+| Median TTFT / total ms | 788.71 / 2432.70 | 789.61 / 2434.90 |
+| Pooled inter-token p50 / p95 / p99 ms | 4.569 / 4.579 / 4.583 | 4.571 / 4.580 / 4.584 |
+
+Small P1 used six OpenMP threads and the published request panel
+`25f431371c17529e130f35d3595281687d6264d79628cefe01b50a297f6e07b6`.
+Both builds passed admission. The execution sequence was:
+
+1. Branch failed after the two isolated 8192-token requests matched.
+2. Release passed all 113 requests.
+3. Branch repeated the failure.
+4. Branch under GDB passed all 113 requests. Exclude its timings.
+5. The same branch binary without instrumentation passed all 113.
+
+Both failures reported status 1 at the final close before logging the
+first persistent request. In test/small_persistent/run.c the close line
+combines earlier status with cleanup, so it cannot identify the failing
+check. Neither log reported the generation or reset-probe error. The
+diagnostic watched the token comparisons, both logit digest comparisons
+and GPU counter checks without altering return values. It did not trigger.
+Each arm's executable was byte-identical to its earlier passing build.
+For both frame and persistent libraries, SM120a disassembly matched
+across the four builds after excluding function-name lines. The staging
+libraries were byte-identical. These checks do not exclude an intermittent
+runtime defect. Leave the Small stability gate open.
+
+| Small P1, completed uninstrumented runs only | Release | Branch |
+| --- | ---: | ---: |
+| Six warm 8192-token requests, median TTFT s | 7.5079 | 7.5453 |
+| Warm pooled decode tok/s | 43.894 | 43.741 |
+| 100 short requests, median TTFT s | 1.5502 | 1.5704 |
+| Short pooled decode tok/s | 27.564 | 26.974 |
+| Peak reported GPU 0 / GPU 1 MiB | 91907.25 / 93249.31 | 91907.25 / 93249.31 |
+
+The release and both completed branch runs matched all 113 archived
+request digests. Warm per-request decode sample SDs were 1.184 and .995
+tok/s, short SDs 2.809 and 3.003. TTFT includes first-token work. These
+observations cannot establish absence of regression across workloads.
