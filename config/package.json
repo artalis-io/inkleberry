@@ -302,6 +302,7 @@
     "cuda/ordered_gdp.cuh",
     "src/cuda/ordered_gdp.hpp",
     "test/nano_carry_factors.cu",
+    "test/nano_bf16_band.cu",
     "test/nano_gdp_cuda.cu",
     "cuda/ordered_sparse.cuh",
     "src/cuda/ordered_sparse.hpp",
