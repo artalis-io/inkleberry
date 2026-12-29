@@ -18,6 +18,18 @@
 #endif
 
 namespace ifn_cuda {
+// Merge the sparse result and E8M0 conversion failures before either
+// scratch span is reused. One warp, one sticky token status word.
+static __global__ void ifn_sparse_status(const ifn_sparse_work *work, const uint8_t *scales,
+                                         unsigned count, unsigned *invalid) {
+    unsigned lane = threadIdx.x;
+    bool bad = lane < count && scales[lane] == 255;
+    if (__any_sync(0xffffffffu, bad) || work->invalid) {
+        if (!lane)
+            atomicOr(invalid, 1u);
+    }
+}
+
 static __device__ float ifn_sparse_dot(const float *a, const float *b, unsigned n) {
     float sum = 0;
     for (unsigned i = 0; i < n; i++)

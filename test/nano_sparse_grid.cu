@@ -19,6 +19,8 @@ struct ifn_grid_rows {
     float iq[512], weights[4], query[4096];
     ifn_sparse_work work;
     float output[4096];
+    uint8_t scales[32];
+    unsigned invalid;
 };
 
 static int ifn_trial(const ifn_device_backend &b, void *s, ifn_grid_rows *d, ifn_grid_rows &h) {
@@ -83,6 +85,29 @@ static int ifn_trial(const ifn_device_backend &b, void *s, ifn_grid_rows *d, ifn
         std::printf("visible %u rank misses 0 max %.9g median_us %.3f output %s\n", n,
                     (double)peak, (double)times[2] / 1000, hex);
     }
+    auto check = [&](unsigned count) {
+        return ifn_checked_sparse_status(&d->work, d->scales, count, &d->invalid, s);
+    };
+    if (check(0) != cudaErrorInvalidValue || check(33) != cudaErrorInvalidValue)
+        return 1;
+    auto verify = [&](unsigned n, unsigned expected) {
+        return check(n) || b.copy(b.context, &h.invalid, &d->invalid, sizeof h.invalid,
+                                  IFN_COPY_D2H, s) || b.sync(b.context, s) || h.invalid != expected;
+    };
+    h.invalid = 2;
+    h.scales[8] = 255;
+    if (b.copy(b.context, d, &h, sizeof h, IFN_COPY_H2D, s) || verify(8, 2) ||
+        verify(9, 3) || verify(8, 3))
+        return 1;
+    h.invalid = 0;
+    h.scales[8] = 254;
+    h.scales[31] = 255;
+    if (b.copy(b.context, d, &h, sizeof h, IFN_COPY_H2D, s) || verify(31, 0) || verify(32, 1))
+        return 1;
+    h.invalid = 0;
+    h.work.invalid = 4;
+    if (b.copy(b.context, d, &h, sizeof h, IFN_COPY_H2D, s) || verify(9, 1))
+        return 1;
     return 0;
 }
 

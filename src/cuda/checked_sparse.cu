@@ -9,3 +9,12 @@ extern "C" int ifn_checked_sparse(unsigned visible, const float *index, const fl
     return (int)ifn_cuda::ifn_ordered_sparse(visible, index, iq, weights, keys, values, q, work,
                                              out, stream);
 }
+
+extern "C" int ifn_checked_sparse_status(const ifn_sparse_work *work, const uint8_t *scales,
+                                         unsigned count, unsigned *invalid, void *stream) {
+    if (!work || !scales || !count || count > 32 || !invalid || !stream)
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_sparse_status<<<1, 32, 0, static_cast<cudaStream_t>(stream)>>>(
+        work, scales, count, invalid);
+    return (int)cudaGetLastError();
+}
