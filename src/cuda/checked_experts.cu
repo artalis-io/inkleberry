@@ -33,6 +33,17 @@ static int ifn_launch_mx4_rows(ifn_group group, unsigned count, size_t cols, siz
 #ifndef IFN_MX4_UNROLL_CONTROL
 #error "Pairing requires unrolled matrix products"
 #endif
+#ifdef IFN_MX4_FOUR_CONTROL
+    if (rows % 4 == 0) {
+        if (cols <= 1024)
+            ifn_cuda::ifn_mx4_vector_rows<8, 4><<<dim3((unsigned)((rows + 63) / 64), count), 128, 0, s>>>(
+                group, rows, cols);
+        else
+            ifn_cuda::ifn_mx4_vector_rows<32, 4><<<dim3((unsigned)((rows + 15) / 16), count), 128, 0, s>>>(
+                group, rows, cols);
+        return cudaGetLastError();
+    }
+#endif
     if (rows % 2 == 0) {
         if (cols <= 1024)
             ifn_cuda::ifn_mx4_vector_rows<8, 2><<<dim3((unsigned)((rows + 31) / 32), count), 128, 0, s>>>(

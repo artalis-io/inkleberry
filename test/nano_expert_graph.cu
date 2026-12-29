@@ -73,7 +73,9 @@ static int ifn_inspect(cudaGraph_t graph) {
     if (cudaGraphGetNodes(graph, nullptr, &count) || count != 84 ||
         cudaGraphGetNodes(graph, nodes, &count))
         return 1;
-#ifdef IFN_MX4_PAIR_CONTROL
+#ifdef IFN_MX4_FOUR_CONTROL
+    constexpr unsigned first_grid = 64, second_grid = 48;
+#elif defined(IFN_MX4_PAIR_CONTROL)
     constexpr unsigned first_grid = 128, second_grid = 96;
 #else
     constexpr unsigned first_grid = 256, second_grid = 192;
