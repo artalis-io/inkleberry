@@ -2421,3 +2421,88 @@ backend counted 47 synchronizations, 174 copies, 1,165,724 D2H and
 1,593,344 D2D bytes. This counts explicit backend operations only.
 The next numerical comparison should isolate one vector schedule at
 a time under fixed inputs before any change to serving precision.
+
+### Router replay with fixed inputs
+
+At 9a85ca9 use the original ordered trace on the left and the combined
+537471b trace on the right. Run separately for the five-token probe,
+literal completion and conversation. Add `--literal` or `--turns` for
+the latter two. Full reports include private per-expert scores.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python3 -B test/nano_profile_delta.py \
+    "$ORDERED" "$JOINT" --root "$CHECKPOINT" --vector-router --summary
+```
+
+The CPU replay verifies both native gate projections, rankings and
+normalized weights before recomputing the selection with the opposite
+projection reduction. The octet replay rejects non-BF16 operands or
+products that require rounding before addition. It visits each lane's
+octets in column order and folds upper halves onto lower halves.
+A synthetic case drops a unit term between opposite large products in
+the serial sum. Its tree crosses the selection boundary. This negative
+control also checks lower-ID tie handling.
+
+| Inputs | Groups | Changed sets | Changed ordered lists | Either selection margin below 1e-4 | Greedy vs ordered | Greedy vs mixed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five | 140 | 90 | 108 | 14 | 4/5 | 2/5 |
+| Literal | 140 | 32 | 92 | 2 | 5/5 | 5/5 |
+| Conversation | 728 | 178 | 454 | 19 | 24/26 | 22/26 |
+
+On the pinned checkpoint, all 300 membership changes had different
+incoming shortcut vectors. No changed set had an exact boundary tie.
+Swapping only the gate reduction on each of the 2,016 fixed inputs
+changed **zero sets and zero orderings**. Peak absolute logit change
+was 2.575e-5. This local test does not hold earlier routing weights fixed.
+
+The first swap on the five-token and conversation probes occurred at
+position zero, sublayer 14. Of 3072 shortcut elements, 1575 differed.
+Ordered scores for experts 74 and 221 were .06988049 and .06978536.
+Combined scores were .06989138 and .06990045. The ordered tenth-to-
+eleventh margin was .00004824 (runner 231), combined .00000907
+(runner 74). Both the BF16-only and MXFP8-only projection trials
+reproduced the same swap on the five-token probe. MXFP4 alone first
+changed a set at position one, sublayer 14. The evidence directs the
+investigation to the incoming activations. It does not isolate a
+single cause of the last prediction.
+
+Against the same mixed captures the combined image retained Paris,
+with mean KL .004463 for the literal and .044563 for the conversation.
+Conversation predictions changed relative to ordered at positions
+5 and 12. All three sessions passed cancellation, retry, capacity,
+reset and within-profile prefill/decode checks.
+
+### Grouped expert activation experiment
+
+At 64cd5e5 use nano-grouped-a8-lane and nano-grouped-joint-a8-lane
+for the same five inputs. Apply the earlier [expert conversions](nano-precision.md#matched-input-conversions)
+to the latent and ten squared hidden rows, borrowing the unused serial
+row and upload-scale scratch. Require byte equality of the first image
+against the original serial A8 trace before testing the combined
+projection schedules. Only this diagnostic changes expert input
+conversion. Keep original expert weights, later rounding and selected
+order. It does not reproduce the entire Mistral fused implementation.
+
+On core-1 the first SSH session disconnected during checkpoint
+verification. Its ordered process finished and the trace was identical,
+but continuous reservation through teardown was unconfirmed. The full
+guarded repeat in a fresh directory passed both idle checks, byte
+comparison and teardown. Both lanes passed capacity, reset,
+cancellation, retry and within-lane prefill/decode checks. The grouped
+trace equalled the original serial A8 trace across all 184,004,640
+bytes (SHA-256 7dd8be0129b91c403eb66a6446bc01ce3a6771d57d18df2fa67dbd3725085fea).
+Workspace remained unchanged on each lane.
+
+On the combined kernels, enabling A8 first changed individual expert
+outputs at (0, 5), changed 77/140 sets, 108 ordered lists and greedy
+positions 1, 3 and 4. Against the hash-verified mixed reference:
+
+| Five-token lane | Changed sets | Changed slots | Top-ten overlap | Greedy | Mean KL | Fifth KL | Fifth ID |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordered A8 | 96 | 737 | 42/50 | 2/5 | .243942 | .121832 | 1682 |
+| Combined A8 | 94 | 742 | 36/50 | 3/5 | .456448 | .221780 | 3704 |
+
+The combined A8 result recovered the fourth prediction while worsening
+mean KL relative to .355427 and missing the mixed fifth ID 1050. No
+promotion or speed claim. In particular these comparisons do not
+establish that a single conversion can match fused expert arithmetic.
