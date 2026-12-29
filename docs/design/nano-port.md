@@ -2963,3 +2963,121 @@ the existing dynamic E4M3 reference and vector replay. Keep the final
 normalized BF16 activations fixed. Require exact native vector logits
 before comparing any rounded projection. This measures weight rounding
 only, without changing production or introducing a derived checkpoint.
+
+### Ordered normalization on core-1
+
+At eeb4b9b and de00c80 compare nano-norm-stage, nano-norm-quad,
+nano-norm-stage. Seven batches of 512 calls per width after checks.
+Both RMSNorm and LayerNorm matched the independent scalar BF16 outputs
+on all 240 cases, including zero and near-constant inputs, in-place
+and disjoint rows, 63/64, 127/128/129 and 3071/3072/3073. Times in µs
+include submission and the amortized end-of-batch fence.
+
+| Operator and width | Before | Trial | After |
+| --- | ---: | ---: | ---: |
+| RMS 128 | 1.766 | 1.796 | 1.770 |
+| RMS 768 | 4.422 | 4.022 | 4.419 |
+| RMS 3072 | 13.499 | 11.825 | 13.491 |
+| Layer 128 | 3.454 | 2.360 | 3.453 |
+| Layer 768 | 15.079 | 5.856 | 15.073 |
+| Layer 3072 | 56.947 | 18.158 | 56.928 |
+
+The small RMS case slowed by about 2%. Quad staging is a separate
+qualification object. It groups shared operands in fours but preserves
+ascending scalar FP32 addition, the original inverse, BF16 rounding and
+the fallback for incomplete tiles. cuobjdump showed 128-bit shared loads.
+The ceiling from eliminating all 2.547 ms of normalization would be
+94 tok/s. The actual change preserves the dependent add chains.
+
+At 2de9e9d compare nano-grouped-joint-join-indexed-sparse against its
+-quad variant with the same guarded lane, executor and benchmark
+commands above. Both controls and trial used the original pinned weights
+and all ten experts. Six warm requests per process on the same 300 W
+Max-Q. The trial matched every byte of the three joint vector captures.
+The executor passed cancellation, callback stop, repeat and release retry.
+All transfer counts, field output digest and device bytes stayed fixed.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Sparse before | 75.830 | .0149 | 391.10 | 786.74 | 13.188/13.220/13.237 | 156.13/3.08 |
+| Quad | 78.791 | .0164 | 373.81 | 754.58 | 12.688/12.723/12.741 | 153.68/3.12 |
+| Sparse after | 75.836 | .0136 | 391.05 | 786.74 | 13.185/13.224/13.247 | 152.85/3.09 |
+
+The warm Nsight Systems repeat (78.592 tok/s) found 1.851 ms RMS and
+.210 ms LayerNorm across 180 decode steps. The combined .486 ms saving
+agrees with the .495 ms unprofiled improvement. No GB10 measurements.
+
+### Greedy selection on core-1
+
+At adb9460 compare the quad benchmark with its -pick build under the
+same controls. A single block reduces finite logits with lowest-ID tie
+breaking. Nonfinite rows return the out-of-range sentinel. The caller
+publishes the ID only after committing history. This is a private greedy
+path. Full logit capture and the ordinary host consumer remain available.
+
+The guarded grid passed 81 cases including signed zeros, equal maxima,
+adjacent values and invalid rows. The isolated 262144-entry call took
+101.703 µs (median over seven batches of 128). All 36 device IDs matched
+the corresponding host scans. All three full captures matched the joint
+vector hashes. Final-poll cancellation, retry and executor checks passed.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Quad before | 78.797 | .0165 | 373.84 | 754.55 | 12.689/12.718/12.739 | 153.33/3.03 |
+| Pick | 83.137 | .0054 | 372.95 | 733.81 | 12.030/12.062/12.069 | 153.19/3.05 |
+| Quad after | 78.831 | .0095 | 373.71 | 754.33 | 12.683/12.713/12.737 | 153.09/3.04 |
+
+The digest and 56,919,554,052 device bytes stayed fixed. Host readback
+fell from 1,048,580 to eight bytes per decode step (status and ID).
+Copies stayed at 130 and backend syncs at three. The warm timeline
+(test/nano_timeline.py --pick warm, 180 steps, 83.025 tok/s) found
+the gap before API submission fell from .936 to .006 ms. Selection
+itself cost .203 ms in context. The 12.043 ms mean includes 3.364 ms
+in BF16 grids 4632 and 2048, 2.057 ms in normalization and 1.528 ms
+in the two MXFP4 expert grids. The 2.692 ms of overlapping launches
+cannot be added to wall time. Even eliminating both MXFP4 grids would
+leave about 10.52 ms, well above the 5.41 ms budget for 185 tok/s.
+
+### MXFP8 output projection trial on core-1
+
+Compare the -pick benchmark with -pick-mx8 at ff53315. The dedicated
+nano-device-vector-mx8-head-trial-v1 build converts only the vocabulary
+weights at preparation, in 32 tiles of 8192 rows. It reuses the E4M3
+packer with computed power-of-two scales per 32 values and the attributed
+spark.cu MXFP8 projection with BF16 input and raw FP32 output. GDP,
+routing, expert counts, state and the source checkpoint stay fixed.
+This lossy trial has its own identity and cannot qualify the BF16 path.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Pick before | 83.123 | .0088 | 372.97 | 733.87 | 12.029/12.064/12.080 | 154.64/3.07 |
+| MXFP8 head | 84.303 | .0147 | 373.10 | 728.94 | 11.860/11.893/11.901 | 154.51/3.05 |
+| Pick after | 83.148 | .0049 | 372.90 | 733.73 | 12.029/12.058/12.070 | 155.33/3.04 |
+
+The field digest stayed fixed. Device storage fell by 780,140,544 bytes
+to 56,139,413,508. This saved only .17 ms per token. It gives no direct
+estimate for recurrent projections, whose rounding can affect routing.
+Traffic matched both controls and the executor passed cancellation,
+callback stop, repeat and release retry. Both service states were
+unchanged at teardown. GPU 0 returned to 2 MiB.
+
+Run test/nano_head_precision.py WEIGHTS JOINT --packed TRIAL against
+the five, literal and turns files after checking the joint hashes.
+CPU replay at checkpoint 001e8a39c5a0559a4da5683056bcc5547f0a2a18
+reproduced 9,437,184 logits for each GPU path. Every captured tensor
+before the head was byte-identical across the two paths. Compare the
+vector projection to rounded weights under the same arithmetic, then
+isolate the effect of the new reduction with rounded weights fixed.
+
+| Pair | Greedy | Top ten shared / same rank | Mean / max KL | Mean / max absolute error | Max relative (nonzero) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vector to weight-only | 36/36 | 349 / 271 of 360 | .00247508 / .02331493 | .0593973 / .6546154 | 1040188 |
+| Vector to packed | 36/36 | 349 / 271 of 360 | .00247508 / .02331484 | .0593973 / .6546144 | 1040187 |
+| Weight-only to packed | 36/36 | 360 / 360 of 360 | 1.42e-13 / 5.84e-13 | 1.94e-7 / 4.77e-6 | .2 |
+
+Near-zero denominators dominate relative maxima. Weight rounding
+accounts for all observed top-ten changes. At position five, the
+margin rose from .455618 to .500398, with nine shared top-ten IDs and
+KL .003890. Both chose 1682, still different from ordered 3980. Keep
+the BF16 head as the vector control. Neither short greedy agreement
+nor replay of a specified reduction resolves full-model fidelity.
