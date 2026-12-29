@@ -2,7 +2,7 @@
 #ifndef IFN_NANO_ROUTE_STEP_H
 #define IFN_NANO_ROUTE_STEP_H
 #include <stdbool.h>
-#if defined(IFN_MX4_SUBGROUP_CONTROL) && !defined(__cplusplus)
+#if (defined(IFN_MX4_SUBGROUP_CONTROL) || defined(IFN_MX4_VECTOR_BATCH)) && !defined(__cplusplus)
 #include <stdalign.h>
 #endif
 #include "device_backend.h"
@@ -18,7 +18,7 @@ typedef struct {
     float logits[512], bias[512];
     ifn_route_work work;
     uint16_t gate[512][3072], down[768][3072];
-#ifdef IFN_MX4_SUBGROUP_CONTROL
+#if defined(IFN_MX4_SUBGROUP_CONTROL) || defined(IFN_MX4_VECTOR_BATCH)
     /* Both activation vectors and the following weight tile use 128-bit loads. */
     alignas(16) float latent[768];
 #else
