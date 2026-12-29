@@ -3536,3 +3536,64 @@ a hardware counter measurement.
 All five digests matched in both runs. These are synthetic matrix
 timings. Use a separate full decoder control before drawing conclusions
 about token latency.
+
+### Indexed expert projections on the packed decoder
+
+Run the same guarded single-GPU ordinary field request as the signed
+1f37f11 baseline. First append -unroll before -lane, -benchmark and
+-executor at f68286f. This produced 91.287 tok/s (sample SD .041)
+between 91.137 and 91.117. TTFT was 350.15 ms and total 678.80 ms.
+On the 180-step timeline W1 fell to .728 ms but W2 rose to .772 ms,
+versus .766 and .760 ms. Keep 1f37f11 as the named comparison baseline.
+
+At 522f52c the -pair specialization reuses each activation load across
+two consecutive output rows. The two FP32 accumulators are independent.
+A scale requiring overflow checks takes the attributed helper for both
+rows. Use the single-row fallback for odd extents. Invalid routes
+zero both outputs and set the existing status word. No change to
+membership, weights, activation function, reduction width or stream.
+
+On the synthetic probe at 21193ef, nano-expert-pair matched all five
+original output digests twice. Two rows used 48 registers per thread,
+zero shared bytes and a resource limit of ten blocks per SM, down from
+twelve. Median eager µs before / pair / after for the first arm of each
+probe were 1480.882 / 916.742 / 1479.199 and 1479.940 / 916.694 /
+1479.024 against nano-expert-unrolled. The paired completion times
+after graph replay were 942.969 and 944.612 µs. Do not extrapolate
+from only the faster initial arm.
+
+At b147fff use -pair in place of -unroll and the archived 1f37f11
+benchmark executable for both controls. Check the original binary
+digest before running. One cold and six warm samples each.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Packed before | 91.086 | .0358 | 350.96 | 680.33 | 10.972/11.005/11.018 | 153.50/3.134 |
+| Paired | 96.380 | .0369 | 329.91 | 641.19 | 10.372/10.408/10.416 | 151.73/3.103 |
+| Packed after | 91.098 | .0347 | 350.98 | 680.31 | 10.975/11.006/11.019 | 154.22/3.107 |
+
+Both trials passed the timing and traffic checks, retained 55,694,440,452
+device bytes and matched all three full traces across 36 positions.
+Executor cancellation, callback stop, repeat and release retry passed.
+The paired run with test/nano_timeline.py --split --pair covered 180
+steps at 96.142 tok/s. The mean step fell from 11.001 to 10.401 ms.
+W1 used 28 launches of grid width 128 totalling .434 ms and W2 used
+28 of width 96 totalling .467 ms. The combined .901 ms implies
+1,039 GB/s of logical matrix bytes. The time saved in these kernels
+(.626 ms) accounts for the observed step reduction (.600 ms), with
+a small increase elsewhere. No graph replay in either decoder trial.
+
+At ce40fb0, nano-pair-cuda passed the guarded checkpoint controls.
+On the 257-row MXFP4 fixtures with 768 and 4096 columns, the subgroup
+reference had maximum absolute errors of 8.24e-8 and 1.53e-7 or less
+against FP64. The indexed test compared swapped 128-row ranges bitwise
+against that reference and exercised invalid routes. These operator
+checks do not resolve the fifth prediction disagreement.
+
+The paired typed chat target passed the same two retrieval prompts
+through EOS (4096 and 8064 input tokens, 17 and 18 generated).
+Reported device allocations were 55,778,920,452 and 55,860,185,092
+bytes respectively. Both GPUs returned to idle (2 and 26 MiB) with
+hs-infer inactive and hs-metrics active as before. This covers two
+retrieval examples within the 8192-token budget. Keep the paired
+variant experimental and the signed 91.12 tok/s control reproducible.
