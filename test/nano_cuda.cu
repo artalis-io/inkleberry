@@ -440,6 +440,14 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
         failed = submit(2) != cudaErrorInvalidValue || submit(0) != cudaErrorInvalidValue ||
                  submit(17) != cudaErrorInvalidValue;
         pair[1].scale_bytes++;
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+        pair[1].input = in + 1;
+        failed = failed || submit(2) != cudaErrorInvalidValue;
+        pair[1].input = in;
+        pair[1].weights = w + 1;
+        failed = failed || submit(2) != cudaErrorInvalidValue;
+        pair[1].weights = w;
+#endif
         failed = failed || submit(2) ||
                  b.copy(b.context, swapped, output, 2 * half * sizeof(float), IFN_COPY_D2H, stream) ||
                  b.sync(b.context, stream) ||

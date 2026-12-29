@@ -5,6 +5,9 @@
 #include <cuda_runtime.h>
 #include <cuda_fp8.h>
 #include <stdint.h>
+#if defined(IFN_MX4_GROUP_CONTROL) && defined(IFN_MX4_SUBGROUP_CONTROL)
+#include "spark_mxfp4.cuh"
+#endif
 #if defined(IFN_MX4_WARP_CONTROL) || defined(IFN_MX8_WARP_CONTROL)
 #include "ordered_math.cuh"
 #endif
@@ -145,10 +148,37 @@ struct ifn_mx4_group {
         float *output;
     } slots[16];
 };
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+/* Batched adaptation of André Ginja's spark.cu MXFP4 GEMV. See the
+ * pinned helper in spark_mxfp4.cuh for the MIT notice and provenance.
+ * Each subgroup consumes one independent row. No cross-expert reduction. */
+template <unsigned ifn_width>
+static __global__ void ifn_mx4_vector_rows(ifn_mx4_group group, size_t rows, size_t cols) {
+    const auto item = group.slots[blockIdx.y];
+    const size_t row = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / ifn_width;
+    const unsigned lane = threadIdx.x % ifn_width;
+    const unsigned active = __ballot_sync(0xffffffffu, row < rows);
+    if (row >= rows)
+        return;
+    const size_t blocks = cols / 32;
+    const auto w = reinterpret_cast<const uint4 *>(item.weights) + row * blocks;
+    const auto x = reinterpret_cast<const float4 *>(item.input);
+    float acc[1] = {};
+    for (size_t j = lane; j < blocks; j += ifn_width)
+        ifn_spark_mxfp4_dot32_ws_f32<1>(ifn_spark_ld_nc_u4(w + j), item.scales[row * blocks + j],
+                                        x + 8 * j, (int)(cols / 4), acc);
+#pragma unroll
+    for (unsigned step = ifn_width / 2; step; step /= 2)
+        acc[0] += __shfl_xor_sync(active, acc[0], step, ifn_width);
+    if (!lane)
+        item.output[row] = acc[0];
+}
+#else
 static __global__ void ifn_mx4_group_rows(ifn_mx4_group group, size_t rows, size_t cols) {
     auto item = group.slots[blockIdx.y];
     ifn_ordered_mx_row<true>(item.weights, item.scales, item.input, item.output, rows, cols);
 }
+#endif
 #endif
 #endif
 } // namespace ifn_cuda

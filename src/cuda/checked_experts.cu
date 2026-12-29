@@ -37,11 +37,26 @@ extern "C" int ifn_checked_mxfp4_group(const ifn_mxfp4_projection *items, unsign
             reinterpret_cast<uintptr_t>(p.input) % alignof(float) ||
             reinterpret_cast<uintptr_t>(p.output) % alignof(float))
             return cudaErrorInvalidValue;
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+        if (cols > INT_MAX || reinterpret_cast<uintptr_t>(p.weights) % alignof(uint4) ||
+            reinterpret_cast<uintptr_t>(p.input) % alignof(float4))
+            return cudaErrorInvalidValue;
+#endif
         group.slots[i] = {p.weights, p.scales, p.input, p.output};
     }
+#ifdef IFN_MX4_SUBGROUP_CONTROL
+    auto s = static_cast<cudaStream_t>(stream);
+    if (cols <= 1024)
+        ifn_cuda::ifn_mx4_vector_rows<8><<<dim3((unsigned)((rows + 15) / 16), count), 128, 0, s>>>(
+            group, rows, cols);
+    else
+        ifn_cuda::ifn_mx4_vector_rows<32><<<dim3((unsigned)((rows + 3) / 4), count), 128, 0, s>>>(
+            group, rows, cols);
+#else
     dim3 grid((unsigned)((rows + 3) / 4), count);
     ifn_cuda::ifn_mx4_group_rows<<<grid, 128, 0, static_cast<cudaStream_t>(stream)>>>(group, rows,
                                                                                     cols);
+#endif
     return cudaGetLastError();
 }
 #endif
