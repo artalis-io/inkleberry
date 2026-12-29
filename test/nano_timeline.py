@@ -88,16 +88,24 @@ def selection_marks(events):
     return ends
 
 
-def analyze(db, samples, pick=False):
+def selection_counts(calls, pick, split):
+    return (calls['ifn_argmax_row'] == int(pick and not split)
+            and calls['ifn_argmax_parts'] == int(split)
+            and calls['ifn_argmax_finish'] == int(split))
+
+
+def analyze(db, samples, pick=False, split=False):
+    pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
         raise ValueError('unexpected field output')
     if pick:
+        marker = 'ifn_argmax_finish' if split else 'ifn_argmax_row'
         marks = selection_marks(db.execute(
             "SELECT start,end,0 FROM CUPTI_ACTIVITY_KIND_KERNEL JOIN StringIds "
-            "ON id=shortName WHERE value='ifn_argmax_row' UNION ALL "
+            "ON id=shortName WHERE value=? UNION ALL "
             "SELECT start,end,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE copyKind=2 "
-            "ORDER BY start"))
+            "ORDER BY start", (marker,)))
     else:
         marks = [r[0] for r in db.execute(
             'SELECT end FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE copyKind=2 AND bytes=1048576 '
@@ -121,7 +129,7 @@ def analyze(db, samples, pick=False):
         elapsed, calls, host = step(begin, end, window)
         if (calls['ifn_mx4_vector_rows/192'] != 28 or calls['ifn_mx4_vector_rows/256'] != 28
                 or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
-                or calls['ifn_argmax_row'] != int(pick)
+                or not selection_counts(calls, pick, split)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
         counts = calls
@@ -136,6 +144,15 @@ def analyze(db, samples, pick=False):
 
 
 def check():
+    single = Counter(ifn_argmax_row=1)
+    pair = Counter(ifn_argmax_parts=1, ifn_argmax_finish=1)
+    for calls in (single, pair, Counter(), Counter(ifn_argmax_finish=1),
+                  Counter(ifn_argmax_parts=2, ifn_argmax_finish=1), pair+single):
+        for pick, split, expected in [(False, False, Counter()), (True, False, single),
+                                      (True, True, pair)]:
+            if selection_counts(calls, pick, split) != (calls == expected):
+                raise AssertionError('unexpected greedy launch count')
+
     events = [(1, 2, 4), (3, 5, 0), (6, 8, 4)]
     if selection_marks(events) != [8]:
         raise AssertionError('status confused with selected ID')
@@ -161,7 +178,9 @@ def check():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--pick', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--pick', action='store_true')
+    mode.add_argument('--split', action='store_true')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
@@ -170,6 +189,6 @@ if __name__ == '__main__':
     elif args.directory:
         uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
-            print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick), indent=2))
+            print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split), indent=2))
     else:
         parser.error('expected --check or a trace directory')

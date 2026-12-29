@@ -221,7 +221,16 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
     if (!logits) {
         /* Layer validation consumed both status words. Reuse them only
          * after that fence. The next step clears the device word. */
-        if (ifn_checked_argmax(d->logits, 262144, &d->invalid, h->stream) ||
+#ifdef IFN_SPLIT_PICK_CONTROL
+        /* All attention observers and layer validation have completed.
+         * These indices are per-step scratch, separate from KV and history. */
+        int code =
+            ifn_checked_argmax_split(d->logits, 262144, &d->invalid, d->attention.work.ids,
+                                     sizeof d->attention.work.ids / sizeof(unsigned), h->stream);
+#else
+        int code = ifn_checked_argmax(d->logits, 262144, &d->invalid, h->stream);
+#endif
+        if (code ||
             b->copy(b->context, &l->status.invalid, &d->invalid, sizeof d->invalid, IFN_COPY_D2H,
                     h->stream) ||
             b->sync(b->context, h->stream))
