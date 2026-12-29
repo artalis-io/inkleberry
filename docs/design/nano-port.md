@@ -3369,3 +3369,63 @@ repeat gave 71.213 / 57.686 / 71.197 (original / packed / original).
 The harness reserves worst-case space and holds both copies. No
 resident memory saving or full decoder improvement is established.
 Require checkpoint-backed replay and matched controls before adoption.
+
+### Resident reversible GDP input bank
+
+At 9aa1ba4 the checked CUDA packer matches the independent CPU packing
+of the four synthetic matrices, including an append after 79 groups.
+The last group of that prefix is raw. One word short fails, as do
+empty input and a suffix beyond the index. The test compares the
+entire index and used payload before timing. Each append marks groups,
+computes offsets from the previous verified end, checks total capacity
+before any payload stores, packs, and verifies all reconstructed words.
+The caller synchronizes and checks the invalid flag before reusing
+staging or publishing weights. Only immutable successful packs may
+enter the projection adapter.
+
+At 3de3975 use the same guarded Max-Q and append -band to the
+-quad-pick-split-chunk targets before -lane, -benchmark and -executor.
+This changes storage for the six joined GDP inputs only. The output
+matrix and vocabulary stay unpacked. The existing scaled staging span
+handles one source at a time. Each of the 32 resident slots reserves
+222336 indices, 96 payload words per group and 8192 raw exceptions
+at 32 extra words each. This reduces the single device allocation by
+848,674,816 bytes to 56,070,879,236 including history. All 1,821,376,512
+GDP input words verified during preparation. The three vector traces
+were byte-identical across 36 positions, including full-row checks of
+the device selections. Cancellation, callback stop, repeat and release
+retry passed.
+
+Same 35/31 ordinary request, one cold and six warm samples per arm.
+TTFT excludes load and preparation. The small preparation increase
+must be charged separately on a cold start.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Chunk before | 85.937 | .0091 | 365.85 | 714.97 | 11.636/11.663/11.676 | 153.70/3.042 |
+| GDP band | 89.061 | .0135 | 351.48 | 688.35 | 11.225/11.259/11.274 | 152.68/3.086 |
+| Chunk after | 85.985 | .0086 | 365.66 | 714.59 | 11.626/11.662/11.676 | 154.07/3.058 |
+
+Both timing gates passed and both phases retained the archived chunk
+traffic. The warm Nsight Systems repeat covered 180 steps at 88.920
+tok/s, mean 11.247 ms. The fifth vector prediction still disagrees
+with other arithmetic profiles. No independent correctness gate changed.
+The devices returned to idle and the service states were unchanged.
+
+### Reversible vocabulary trial
+
+At 1f37f11 insert -head after -band in those targets and compare with
+-band alone. Reuse the same verified packer, with 106496 raw exceptions
+reserved for the 103301 needed in the pinned output. Each 8192-row tile
+slices the index while keeping payload offsets relative to the full
+matrix. Keep all 32 cancellation checks and FP32 logits. The expected
+additional storage reduction is 376,438,784 bytes. The SM120a targets
+compiled. Model-backed results for this extension are pending.
+
+Use test/nano_performance.py --band_gdp TRIAL CONTROL for the first
+comparison or --band_head TRIAL CONTROL for the second. Both directories
+supply ordinary.jsonl and traffic.jsonl. TRIAL also supplies post.jsonl
+from a distinct trailing control. The storage gate charges reserved
+capacity, including unused exceptions. Require the existing output,
+traffic, synchronization and timing checks plus full trace comparison
+separately. These private controls do not enable a production path.
