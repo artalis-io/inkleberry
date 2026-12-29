@@ -69,13 +69,39 @@ def activities(db, first, last):
     return sorted(rows)
 
 
-def analyze(db, samples):
+def selection_marks(events):
+    """Distinguish returned IDs from the four-byte validation reads."""
+    ends = []
+    pending = None
+    for start, end, size in events:
+        if size == 0:
+            if pending is not None:
+                raise ValueError('missing selected ID')
+            pending = end
+        elif pending is not None:
+            if start < pending or size != 4:
+                raise ValueError('unexpected selection transfer')
+            ends.append(end)
+            pending = None
+    if pending is not None:
+        raise ValueError('truncated selection')
+    return ends
+
+
+def analyze(db, samples, pick=False):
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
         raise ValueError('unexpected field output')
-    marks = [r[0] for r in db.execute(
-        'SELECT end FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE copyKind=2 AND bytes=1048576 '
-        'ORDER BY end')]
+    if pick:
+        marks = selection_marks(db.execute(
+            "SELECT start,end,0 FROM CUPTI_ACTIVITY_KIND_KERNEL JOIN StringIds "
+            "ON id=shortName WHERE value='ifn_argmax_row' UNION ALL "
+            "SELECT start,end,bytes FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE copyKind=2 "
+            "ORDER BY start"))
+    else:
+        marks = [r[0] for r in db.execute(
+            'SELECT end FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE copyKind=2 AND bytes=1048576 '
+            'ORDER BY end')]
     if len(marks) != 7 * 31:
         raise ValueError('expected one cold and six warm requests')
     rows = iter(activities(db, marks[31], marks[-1]))
@@ -94,7 +120,8 @@ def analyze(db, samples):
             continue
         elapsed, calls, host = step(begin, end, window)
         if (calls['ifn_mx4_vector_rows/192'] != 28 or calls['ifn_mx4_vector_rows/256'] != 28
-                or calls['d2h/1048576'] != 1 or calls['d2h/4'] != 1
+                or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
+                or calls['ifn_argmax_row'] != int(pick)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
         counts = calls
@@ -109,6 +136,16 @@ def analyze(db, samples):
 
 
 def check():
+    events = [(1, 2, 4), (3, 5, 0), (6, 8, 4)]
+    if selection_marks(events) != [8]:
+        raise AssertionError('status confused with selected ID')
+    for invalid in (events[:-1], events[:-1] + [(4, 6, 4)], events[:-1] + [(6, 8, 8)],
+                    events[:-1] + [(6, 8, 0)]):
+        try:
+            selection_marks(invalid)
+        except ValueError:
+            continue
+        raise AssertionError('invalid selection markers accepted')
     rows = [(4, 6, 'ifn_op', 1, 3), (9, 12, 'd2h', 5, 15), (14, 16, 'fill', 8, 10)]
     elapsed, _, host = step(0, 16, rows)
     if elapsed != dict(before_api=1, during_api=5, after_api=3, ifn_op=2, d2h=3, fill=2) or host['launch_api'] != 2:
@@ -124,6 +161,7 @@ def check():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pick', action='store_true')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
@@ -132,6 +170,6 @@ if __name__ == '__main__':
     elif args.directory:
         uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
-            print(json.dumps(analyze(db, load(args.directory, 'ordinary')), indent=2))
+            print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick), indent=2))
     else:
         parser.error('expected --check or a trace directory')
