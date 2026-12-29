@@ -193,7 +193,7 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
     __shared__ float4 stage[3072 / 4];
     if (width <= 3072 && width % 64 == 0) {
 #ifdef IFN_RMS_CHUNK_CONTROL
-        float sum = width >= 768 ? ifn_rms_chunks(x, width) : ifn_row_fold<true>(x, width, 0, stage);
+        float sum = width == 3072 ? ifn_rms_chunks(x, width) : ifn_row_fold<true>(x, width, 0, stage);
 #else
         float sum = ifn_row_fold<true>(x, width, 0, stage);
 #endif
