@@ -133,7 +133,20 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
         beta[r] = ifn_gdp_gate(x->beta[group]);
     }
     __syncthreads();
-#ifdef IFN_GDP_CARRY_CONTROL
+#ifdef IFN_GDP_TILE_CONTROL
+#ifdef IFN_GDP_WIDE_CONTROL
+#error "Tiled state requires FP32 recurrence"
+#endif
+    // Each half-row is transferred by the full block. Padding keeps
+    // adjacent row owners on distinct banks during ordered contractions.
+    __shared__ float tile[64][129];
+    for (unsigned i = 0; i < 64; ++i) {
+        tile[i][r] = decay * current->state[h][i][r];
+        tile[i][64 + r] = decay * current->state[h][i][64 + r];
+    }
+    __syncthreads();
+    float *row = tile[r];
+#elif defined(IFN_GDP_CARRY_CONTROL)
     double *row = next->carry[h][r];
     for (unsigned i = 0; i < 128; i++)
         row[i] = decay * current->carry[h][r][i];
@@ -161,6 +174,13 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
     u[r] =
         ifn_gdp_round(ifn_gdp_dot(row, q) / sqrt(ifn_gdp_acc(128))) * (gate * ifn_gdp_gate(gate));
     __syncthreads();
+#ifdef IFN_GDP_TILE_CONTROL
+    // All three corrections are visible to both exporting warps.
+    for (unsigned i = 0; i < 64; ++i) {
+        next->state[h][i][r] = tile[i][r];
+        next->state[h][i][64 + r] = tile[i][64 + r];
+    }
+#endif
     if (r == 0) {
         ifn_gdp_acc sum = 0;
         for (unsigned i = 0; i < 64; i++)
