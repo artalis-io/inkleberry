@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Adjudicate the first GDP projection change with identical BF16 operands."""
 import argparse
+import json
 from decimal import Inexact, localcontext
 from pathlib import Path
 
 import numpy as np
 
-from nano_connected import reader
+from nano_compare_device import PATTERN
+from nano_connected import mix, norm, ordered, reader
+from nano_logits import describe
 from nano_gate_rounding import bracket
-from nano_profile_delta import capture
+from nano_profile_delta import capture, vector_gate
 from nano_state_rounding import dec, nearest_bf16
 
 
@@ -73,13 +76,46 @@ def isolate(read, a, b):
     raise ValueError('expected a projection mismatch')
 
 
+def replay_head(read, x, observed, *, vector):
+    """Check all native logits before attributing any change to the head."""
+    serial = np.empty(observed.size, np.float64)
+    tree = np.empty_like(serial)
+    for start in range(0, observed.size, 512):
+        rows = slice(start, min(start+512, observed.size))
+        w = read('output.weight', rows)
+        tree[rows] = vector_gate(w, x)
+        serial[rows] = ordered(w, x)
+    np.testing.assert_array_equal(tree if vector else serial, observed)
+    return describe(serial, tree)
+
+
+def readout(read, traces, positions):
+    # The normalized input isn't captured. Reconstruct from the last
+    # captured write and require exact agreement on the entire vocabulary.
+    last = max(i for i, kind in enumerate(PATTERN) if kind in 'M*')
+    params = read('wide_residual_readout.read_logit')
+    gain = read('norm.weight')
+    for pos in range(positions):
+        for vector, trace in enumerate(traces):
+            streams = trace[pos, last]['streams'].astype(np.float64).reshape(3, 3072)
+            x = norm(mix(streams, params), gain)
+            metrics = replay_head(read, x, trace[pos, 'final']['logits'], vector=bool(vector))
+            print(json.dumps(dict(position=pos, vector_input=bool(vector), **metrics),
+                             allow_nan=False), flush=True)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('ordered', type=Path)
     parser.add_argument('octet', type=Path)
     parser.add_argument('--turns', action='store_true')
+    parser.add_argument('--readout', action='store_true',
+                        help='cross the final reductions on both captured stream inputs')
     args = parser.parse_args()
     traces = [capture(path, positions=26 if args.turns else 5)[0]
               for path in (args.ordered, args.octet)]
-    isolate(reader(args.root), *traces)
+    if args.readout:
+        readout(reader(args.root), traces, 26 if args.turns else 5)
+    else:
+        isolate(reader(args.root), *traces)

@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from nano_bf16_reduction import evaluate, isolate
+from nano_bf16_reduction import evaluate, isolate, replay_head
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
 from nano_sum_intervention import SingleSum
@@ -466,6 +466,28 @@ class CaptureControls(unittest.TestCase):
         x[1] = 0.1
         with self.assertRaises(ValueError):
             evaluate(w, x)
+
+    def test_head_order(self):
+        # The last row wins only under octet reduction. A stable tie
+        # under sequential addition must choose the first vocabulary ID.
+        w = np.zeros((513, 256))
+        w[:, 0] = 1
+        w[-1, 128:136] = 2**-25
+        x = np.ones(256)
+        def read(name, rows):
+            self.assertEqual(name, 'output.weight')
+            return w[rows]
+        observed = np.ones(len(w))
+        result = replay_head(read, x, observed, vector=False)
+        self.assertEqual(result['greedy'], [0, 512])
+        self.assertEqual(result['margins'], [0, 2**-22])
+        with self.assertRaises(AssertionError):
+            replay_head(read, x, observed, vector=True)
+        observed[-1] += 2**-22
+        replay_head(read, x, observed, vector=True)
+        observed[400] -= 0.5
+        with self.assertRaises(AssertionError):
+            replay_head(read, x, observed, vector=True)
 
     def test_profile_literal(self):
         def fixture(path, *, positions):
