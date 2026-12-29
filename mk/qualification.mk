@@ -1431,6 +1431,10 @@ nano-launch-check: $(BUILD_DIR)/nano-launch$(EXE) $(BUILD_DIR)/nano-join-launch$
 $(BUILD_DIR)/nano-join-launch$(EXE) $(BUILD_DIR)/nano-launch$(EXE): test/nano_launch.c src/engine/nemochonk/sparse_step.c src/engine/nemochonk/sparse_step.h src/engine/ordered/sparse.h src/core/ordered/sparse_types.h src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_step.h src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h $(NANO_HISTORY) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
 	$(call ifn_program,$(CC),$(CPPFLAGS) $(if $(filter nano-join-launch$(EXE),$(@F)),-DIFN_GDP_JOIN_CONTROL) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< src/engine/nemochonk/sparse_step.c src/engine/nemochonk/gdp_step.c $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
 
+$(BUILD_DIR)/checked-argmax.o: src/cuda/checked_argmax.cu cuda/ordered_argmax.cuh src/engine/ordered/argmax.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-argmax: test/nano_argmax.c src/engine/ordered/argmax.h src/platform/host_clock.h $(BUILD_DIR)/checked-argmax.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(BUILD_DIR)/checked-argmax.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-norm-stage: $(BUILD_DIR)/stage-residual.o
 $(BUILD_DIR)/nano-norm-quad: $(BUILD_DIR)/quad-residual.o
 $(BUILD_DIR)/nano-norm-stage $(BUILD_DIR)/nano-norm-quad: test/nano_norm_grid.c src/engine/ordered/residual.h src/cpu/nemochonk/round.h src/platform/host_clock.h $(GPU_STATIC) $(HOST_STATIC)
