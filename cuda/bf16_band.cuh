@@ -25,7 +25,11 @@ static __device__ uint4 ifn_read_band(const unsigned *index, const unsigned *pay
 static __global__ void ifn_band_gemv(const unsigned *index, const unsigned *payload, const float4 *input, float *out, bool round) {
     unsigned row = blockIdx.x * 4 + threadIdx.x / 32, lane = threadIdx.x % 32;
     float acc = 0;
+#ifdef IFN_BAND_UNROLL_CONTROL
+#pragma unroll 12
+#else
 #pragma unroll 4
+#endif
     for (unsigned j = 0; j < 12; ++j) {
         uint4 v = ifn_read_band(index, payload, row * 12 + j, lane);
         unsigned words[] = {v.x, v.y, v.z, v.w};
