@@ -3,6 +3,9 @@
 #include "nano_callback.h"
 #include "infer/nemochonk/device_session.h"
 #include "engine/device_cuda.h"
+#ifdef IFN_NANO_ALL_WEIGHTS
+#include "engine/nemochonk/device_lane.h"
+#endif
 #include "cuda_abi.h"
 
 /* The checked CUDA backend is stateless. Interpose one refusal before
@@ -29,12 +32,30 @@ int main(int argc, char **argv) {
     void *stream = NULL;
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_release_probe probe = {b, 0};
+#ifdef IFN_NANO_ALL_WEIGHTS
+    /* The resident images own the immutable weight bank. Admit only the
+     * exact four-position plan and reject it one byte short. */
+    ifn_nano_history_plan plan;
+    size_t work = ifn_nano_work_bytes();
+    if (ifn_nano_plan_history(4, SIZE_MAX - work, &plan)) {
+        ifn_nano_model_close(&m);
+        return 1;
+    }
+    size_t limit = work + plan.bytes;
+#else
     size_t limit = 512u << 20;
+#endif
     int failed = b.context || b.enter(b.context, 0, &scope) || b.stream_create(b.context, &stream);
     if (!failed) {
         b.context = &probe;
         b.release = ifn_refuse_once;
+#ifdef IFN_NANO_ALL_WEIGHTS
+        failed = ifn_nano_device_session_open(m, UINT64_MAX, limit - 1, &b, stream,
+                                              ifn_cuda_memset_async, &s) != IFN_LIMIT ||
+                 s;
+#endif
         failed =
+            failed ||
             ifn_nano_device_session_open(m, 1, limit, &b, stream, ifn_cuda_memset_async, &s) !=
                 IFN_LIMIT ||
             s ||
