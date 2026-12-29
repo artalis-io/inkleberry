@@ -150,6 +150,19 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     __syncthreads();
 #ifdef IFN_RMS_SPAN_CONTROL
     unsigned active = __ballot_sync(0xffffffffu, t < groups);
+#ifdef IFN_RMS_SEED_CONTROL
+    // At most 96 groups. While the first three warps compose increments,
+    // start the serial fold on the spare warp. Early groups change
+    // exponent frequently and the initial zero always needs replay.
+    __shared__ float seed;
+    if (t == 96 && groups >= 4) {
+        float sum = 0;
+#pragma unroll
+        for (unsigned j = 0; j < 128; ++j)
+            sum = __fadd_rn(sum, squares[j / 32][j % 32]);
+        seed = sum;
+    }
+#endif
 #endif
     if (t < groups) {
         for (unsigned i = 0; i < warp; ++i)
@@ -191,7 +204,13 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     __syncthreads();
     unsigned bits = 0;
     if (!t) {
-        for (unsigned i = 0; i < groups; ++i) {
+#ifdef IFN_RMS_SEED_CONTROL
+        bits = groups >= 4 ? __float_as_uint(seed) : 0;
+        unsigned first = groups >= 4 ? 4 : 0;
+#else
+        constexpr unsigned first = 0;
+#endif
+        for (unsigned i = first; i < groups; ++i) {
             uint4 entry = table[i];
             unsigned next = bits + ((bits & 1) ? entry.z : entry.y);
             if ((bits & mask) == entry.x && (next & mask) == entry.x) {

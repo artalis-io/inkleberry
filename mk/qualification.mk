@@ -1357,6 +1357,10 @@ $(BUILD_DIR)/nano-rms-spans.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-rms-spans: $(BUILD_DIR)/nano-rms-spans.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-rms-seed.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-seed: $(BUILD_DIR)/nano-rms-seed.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-rms-chunks.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-rms-chunks: $(BUILD_DIR)/nano-rms-chunks.o $(GPU_STATIC) $(HOST_STATIC)
@@ -1479,10 +1483,13 @@ $(BUILD_DIR)/nano-argmax: test/nano_argmax.c src/engine/ordered/argmax.h src/pla
 $(BUILD_DIR)/span-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-norm-span: $(BUILD_DIR)/span-residual.o
+$(BUILD_DIR)/seed-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-norm-seed: $(BUILD_DIR)/seed-residual.o
 $(BUILD_DIR)/nano-norm-stage: $(BUILD_DIR)/stage-residual.o
 $(BUILD_DIR)/nano-norm-quad: $(BUILD_DIR)/quad-residual.o
 $(BUILD_DIR)/nano-norm-chunk: $(BUILD_DIR)/chunk-residual.o
-$(BUILD_DIR)/nano-norm-stage $(BUILD_DIR)/nano-norm-quad $(BUILD_DIR)/nano-norm-chunk $(BUILD_DIR)/nano-norm-span: test/nano_norm_grid.c src/engine/ordered/residual.h src/cpu/nemochonk/round.h src/platform/host_clock.h $(GPU_STATIC) $(HOST_STATIC)
+$(BUILD_DIR)/nano-norm-stage $(BUILD_DIR)/nano-norm-quad $(BUILD_DIR)/nano-norm-chunk $(BUILD_DIR)/nano-norm-span $(BUILD_DIR)/nano-norm-seed: test/nano_norm_grid.c src/engine/ordered/residual.h src/cpu/nemochonk/round.h src/platform/host_clock.h $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) test/nano_norm_grid.c $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/chunk-residual.o $(BUILD_DIR)/quad-residual.o $(BUILD_DIR)/stage-residual.o $(BUILD_DIR)/warp-residual.o $(BUILD_DIR)/paired-residual.o $(BUILD_DIR)/packed-residual.o $(BUILD_DIR)/tree-residual.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/checked-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter warp-residual.o stage-residual.o quad-residual.o chunk-residual.o,$(@F)),-DIFN_RMS_WARP_CONTROL) $(if $(filter quad-residual.o chunk-residual.o,$(@F)),-DIFN_NORM_QUAD_CONTROL) $(if $(filter chunk-residual.o,$(@F)),-DIFN_RMS_CHUNK_CONTROL) $(if $(filter stage-residual.o,$(@F)),-DIFN_RMS_STAGE_CONTROL) $(if $(filter wide-residual.o,$(@F)),-DIFN_RESIDUAL_WIDE_CONTROL) $(if $(filter tree-residual.o paired-residual.o,$(@F)),-DIFN_RMS_PAIRWISE_CONTROL) $(if $(filter packed-residual.o paired-residual.o,$(@F)),-DIFN_RESIDUAL_PACKED_CONTROL) -Iinclude -c $< -o $@
