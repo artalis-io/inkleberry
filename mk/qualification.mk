@@ -1472,7 +1472,8 @@ NANO_OCTET_OBJECTS = $(subst warp-gdp.o,octet-gdp.o,$(subst parallel-experts.o,o
 NANO_GROUPED_OBJECTS = $(subst parallel-experts.o,grouped-experts.o,$(NANO_PARALLEL_OBJECTS))
 NANO_JOINT_FLAGS = -DIFN_NANO_VECTOR_TRIAL -DIFN_MX4_VECTOR_BATCH -DIFN_MX8_VECTOR_CONTROL \
     -DIFN_BF16_OCTET_CONTROL -DIFN_RMS_WARP_CONTROL -DIFN_INDEX_BITONIC_CONTROL -DIFN_SPARSE_HEAD_CONTROL
-NANO_VECTOR_FLAGS = $(if $(filter nano-grouped-joint-%,$(@F)),$(NANO_JOINT_FLAGS)) \
+NANO_VECTOR_FLAGS = $(if $(filter nano-grouped-a8-lane nano-grouped-joint-a8-lane,$(@F)),-DIFN_EXPERT_GROUP_A8_CONTROL) \
+    $(if $(filter nano-grouped-joint-%,$(@F)),$(NANO_JOINT_FLAGS)) \
     $(if $(filter nano-grouped-vector8-%,$(@F)),-DIFN_MX8_VECTOR_CONTROL) \
     $(if $(filter nano-grouped-rms-%,$(@F)),-DIFN_RMS_WARP_CONTROL) $(if $(filter nano-grouped-vector-%,$(@F)),-DIFN_MX4_VECTOR_BATCH) $(if $(filter nano-octet-aligned-%,$(@F)),-DIFN_NANO_VECTOR_LAYOUT) \
     $(if $(filter nano-grouped-index-% nano-grouped-head-% nano-grouped-rms-%,$(@F)),-DIFN_INDEX_BITONIC_CONTROL) \
@@ -1484,13 +1485,13 @@ $(BUILD_DIR)/nano-bf16-lane $(BUILD_DIR)/nano-bf16-chat $(BUILD_DIR)/nano-bf16-b
 $(BUILD_DIR)/nano-parallel-lane $(BUILD_DIR)/nano-parallel-chat $(BUILD_DIR)/nano-parallel-benchmark: $(NANO_PARALLEL_OBJECTS)
 $(BUILD_DIR)/nano-octet-lane $(BUILD_DIR)/nano-octet-chat $(BUILD_DIR)/nano-octet-benchmark: $(NANO_OCTET_OBJECTS)
 $(BUILD_DIR)/nano-octet-aligned-lane $(BUILD_DIR)/nano-octet-aligned-chat $(BUILD_DIR)/nano-octet-aligned-benchmark: $(NANO_OCTET_OBJECTS)
-$(BUILD_DIR)/nano-grouped-joint-lane $(BUILD_DIR)/nano-grouped-joint-benchmark: \
+$(BUILD_DIR)/nano-grouped-joint-a8-lane $(BUILD_DIR)/nano-grouped-joint-lane $(BUILD_DIR)/nano-grouped-joint-benchmark: \
     $(BUILD_DIR)/octet-gdp.o $(BUILD_DIR)/warp-residual.o $(BUILD_DIR)/vector-scaled.o \
     $(BUILD_DIR)/head-sparse.o $(BUILD_DIR)/joint-experts.o
 $(BUILD_DIR)/nano-grouped-vector8-lane $(BUILD_DIR)/nano-grouped-vector8-benchmark: $(subst warp-scaled.o,vector-scaled.o,$(NANO_GROUPED_OBJECTS))
 $(BUILD_DIR)/nano-grouped-rms-lane $(BUILD_DIR)/nano-grouped-rms-benchmark: $(subst checked-residual.o,warp-residual.o,$(subst checked-sparse.o,head-sparse.o,$(NANO_GROUPED_OBJECTS)))
 $(BUILD_DIR)/nano-grouped-vector-lane $(BUILD_DIR)/nano-grouped-vector-benchmark: $(subst grouped-experts.o,vector-grouped-experts.o,$(NANO_GROUPED_OBJECTS))
-$(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-grouped-chat $(BUILD_DIR)/nano-grouped-benchmark: $(NANO_GROUPED_OBJECTS)
+$(BUILD_DIR)/nano-grouped-a8-lane $(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-grouped-chat $(BUILD_DIR)/nano-grouped-benchmark: $(NANO_GROUPED_OBJECTS)
 $(BUILD_DIR)/nano-grouped-index-lane $(BUILD_DIR)/nano-grouped-index-chat $(BUILD_DIR)/nano-grouped-index-benchmark $(BUILD_DIR)/nano-grouped-index-boundary: $(subst checked-sparse.o,bitonic-sparse.o,$(NANO_GROUPED_OBJECTS))
 $(BUILD_DIR)/nano-grouped-head-lane $(BUILD_DIR)/nano-grouped-head-chat $(BUILD_DIR)/nano-grouped-head-benchmark $(BUILD_DIR)/nano-grouped-head-boundary: $(subst checked-sparse.o,head-sparse.o,$(NANO_GROUPED_OBJECTS))
 $(BUILD_DIR)/nano-grouped-index-boundary $(BUILD_DIR)/nano-grouped-head-boundary: test/nano_boundary.c src/cpu/nemochonk/round.h src/cpu/nemochonk/sparse.h $(NANO_DEVICE_LANE) $(NANO_SPARSE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
@@ -1499,7 +1500,7 @@ $(BUILD_DIR)/nano-grouped-index-boundary $(BUILD_DIR)/nano-grouped-head-boundary
 NANO_RESIDENCY = $(if $(filter nano-resident-%,$(@F)),-DIFN_NANO_RESIDENT_OUTPUT)
 $(BUILD_DIR)/nano-subgroup-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_SUBGROUP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_SUBGROUP_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_SUBGROUP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
-$(BUILD_DIR)/nano-grouped-joint-lane $(BUILD_DIR)/nano-grouped-vector8-lane $(BUILD_DIR)/nano-grouped-rms-lane $(BUILD_DIR)/nano-grouped-vector-lane $(BUILD_DIR)/nano-grouped-index-lane $(BUILD_DIR)/nano-grouped-head-lane $(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-octet-aligned-lane $(BUILD_DIR)/nano-octet-lane $(BUILD_DIR)/nano-parallel-lane $(BUILD_DIR)/nano-bf16-lane $(BUILD_DIR)/nano-mx8-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+$(BUILD_DIR)/nano-grouped-a8-lane $(BUILD_DIR)/nano-grouped-joint-a8-lane $(BUILD_DIR)/nano-grouped-joint-lane $(BUILD_DIR)/nano-grouped-vector8-lane $(BUILD_DIR)/nano-grouped-rms-lane $(BUILD_DIR)/nano-grouped-vector-lane $(BUILD_DIR)/nano-grouped-index-lane $(BUILD_DIR)/nano-grouped-head-lane $(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-octet-aligned-lane $(BUILD_DIR)/nano-octet-lane $(BUILD_DIR)/nano-parallel-lane $(BUILD_DIR)/nano-bf16-lane $(BUILD_DIR)/nano-mx8-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-warp-lane $(BUILD_DIR)/nano-bank-lane $(BUILD_DIR)/nano-feed-lane $(BUILD_DIR)/nano-rbank-lane $(BUILD_DIR)/nano-full-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WARP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(NANO_WARP_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(filter $(NANO_CONSTANTS),$^) $(NANO_WARP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@

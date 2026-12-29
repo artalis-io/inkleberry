@@ -2,7 +2,10 @@
 #include "route_step.h"
 #include "engine/ordered/checked.h"
 #include "engine/ordered/experts.h"
-#ifdef IFN_EXPERT_A8_CONTROL
+#if defined(IFN_EXPERT_GROUP_A8_CONTROL) && !defined(IFN_MX4_GROUP_CONTROL)
+#error "Batched activation conversion needs grouped projections"
+#endif
+#if defined(IFN_EXPERT_A8_CONTROL) || defined(IFN_EXPERT_GROUP_A8_CONTROL)
 #include "engine/ordered/scaled.h"
 
 static int ifn_nano_expert_quantize(float *values, size_t count, uint8_t *scales, void *stream) {
@@ -139,6 +142,15 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         ifn_nano_expert_quantize(d->rounded_latent, 768, d->activation_scales, s))
         return IFN_GPU_ERROR;
     latent = d->rounded_latent;
+#elif defined(IFN_EXPERT_GROUP_A8_CONTROL)
+    /* Grouped W1 writes to grouped[], leaving the serial hidden row free.
+     * Preserve latent for observation. Resident weights keep their own scales. */
+    _Static_assert(sizeof d->hidden >= sizeof d->latent && sizeof d->scales >= 10 * 4096 / 32,
+                   "insufficient grouped activation storage");
+    if (b->copy(b->context, d->hidden, latent, sizeof d->latent, IFN_COPY_D2D, s) ||
+        ifn_nano_expert_quantize(d->hidden, 768, d->scales, s))
+        return IFN_GPU_ERROR;
+    latent = d->hidden;
 #endif
 #ifdef IFN_MX4_GROUP_CONTROL
     ifn_mxfp4_projection first[10], second[10];
@@ -150,11 +162,15 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         const ifn_nano_expert_weights *e = owner->experts + host->ids[j];
         float *mid = d->grouped + j * 4096;
         first[j] = (ifn_mxfp4_projection){e->w1, e->s1, latent, mid, sizeof e->w1, sizeof e->s1};
-        second[j] = (ifn_mxfp4_projection){e->w2, e->s2, mid, d->rows + j * 768, sizeof e->w2,
-                                           sizeof e->s2};
+        second[j] = (ifn_mxfp4_projection){e->w2,        e->s2,       mid, d->rows + j * 768,
+                                           sizeof e->w2, sizeof e->s2};
     }
     if (ifn_checked_mxfp4_group(first, 10, 768, 4096, s) ||
         ifn_checked_capped_square(d->grouped, 10 * 4096, 16, s) ||
+#ifdef IFN_EXPERT_GROUP_A8_CONTROL
+        /* Every 4096-element row begins on a fresh 32-value scale group. */
+        ifn_nano_expert_quantize(d->grouped, 10 * 4096, d->scales, s) ||
+#endif
         ifn_checked_mxfp4_group(second, 10, 4096, 768, s))
         return IFN_GPU_ERROR;
 #else
