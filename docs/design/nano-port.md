@@ -2045,3 +2045,20 @@ addition. Include an incomplete last group, short grids, scalar tails,
 and real LM head, GDP and gate weights. Any ordered trace difference
 disqualifies the trial as a transparent replacement. Keep it separate
 from ordered performance gates.
+
+### Grouped ordered expert trial
+
+Compare `nano-grouped-*` with the parallel router at ada1e6e. Its
+36,400 MXFP4 launches cost 1.367 s (30.8% of kernel time, at most
+1.45× kernel speedup from removing that cost). Independently adapt
+the slot grid in spark.cu kernels_mxfp4.cuh:791–870. One dimension
+selects a projection, the other selects rows. Keep the existing FP32
+column order, capped activation, BF16 observation and ordered sum.
+Avoid upstream atomics and device pointer-table ownership. Per routed
+block expect two projection launches and one activation instead of 30
+launches. Pass validated pointers by value. The resident image uses
+the existing upload scratch for ten temporary activation vectors.
+Keep the same device budget, transfer counters, ordered binary traces,
+digest and two-sided timing gates. The `--grouped` comparison expects
+the parallel router on both sides. Test swapped output ranges, partial
+grids, bad scale spans and invalid group counts before model runs.

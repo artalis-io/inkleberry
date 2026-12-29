@@ -140,6 +140,24 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         return IFN_GPU_ERROR;
     latent = d->rounded_latent;
 #endif
+#ifdef IFN_MX4_GROUP_CONTROL
+    ifn_mxfp4_projection first[10], second[10];
+    for (unsigned j = 0; j < 10; ++j) {
+        if (cancel && cancel(context))
+            return IFN_CANCELLED;
+        if (host->ids[j] >= 512)
+            return IFN_FORMAT;
+        const ifn_nano_expert_weights *e = owner->experts + host->ids[j];
+        float *mid = d->grouped + j * 4096;
+        first[j] = (ifn_mxfp4_projection){e->w1, e->s1, latent, mid, sizeof e->w1, sizeof e->s1};
+        second[j] = (ifn_mxfp4_projection){e->w2, e->s2, mid, d->rows + j * 768, sizeof e->w2,
+                                           sizeof e->s2};
+    }
+    if (ifn_checked_mxfp4_group(first, 10, 768, 4096, s) ||
+        ifn_checked_capped_square(d->grouped, 10 * 4096, 16, s) ||
+        ifn_checked_mxfp4_group(second, 10, 4096, 768, s))
+        return IFN_GPU_ERROR;
+#else
     for (unsigned j = 0; j < 10; j++) {
         if (cancel && cancel(context))
             return IFN_CANCELLED;
@@ -175,6 +193,7 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
         if (status)
             return status;
     }
+#endif
     if (ifn_checked_weighted_sum(d->rows, d->work.weights, d->sum, 768, 10, s))
         return IFN_GPU_ERROR;
     return IFN_OK;

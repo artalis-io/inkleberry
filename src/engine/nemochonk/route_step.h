@@ -25,7 +25,19 @@ typedef struct {
     float latent[768];
 #endif
     float hidden[4096], rows[10 * 768], sum[768];
+#ifdef IFN_MX4_GROUP_CONTROL
+#if !defined(IFN_NANO_RESIDENT_ROUTE) || defined(IFN_EXPERT_A8_CONTROL)
+#error "Grouped projections require resident weights and ordinary activations"
+#endif
+    /* Reuse the unused upload area in the resident image. */
+    union {
+        uint8_t weights[4096 * 768 / 2];
+        float grouped[10 * 4096];
+    };
+    uint8_t scales[4096 * 768 / 32];
+#else
     uint8_t weights[4096 * 768 / 2], scales[4096 * 768 / 32];
+#endif
 #ifdef IFN_EXPERT_A8_CONTROL
     float rounded_latent[768];
     uint8_t activation_scales[4096 / 32];
