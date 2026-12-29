@@ -3420,7 +3420,7 @@ reserved for the 103301 needed in the pinned output. Each 8192-row tile
 slices the index while keeping payload offsets relative to the full
 matrix. Keep all 32 cancellation checks and FP32 logits. The expected
 additional storage reduction is 376,438,784 bytes. The SM120a targets
-compiled. Model-backed results for this extension are pending.
+compiled and all 805,306,368 vocabulary words verified on upload.
 
 Use test/nano_performance.py --band_gdp TRIAL CONTROL for the first
 comparison or --band_head TRIAL CONTROL for the second. Both directories
@@ -3429,3 +3429,49 @@ from a distinct trailing control. The storage gate charges reserved
 capacity, including unused exceptions. Require the existing output,
 traffic, synchronization and timing checks plus full trace comparison
 separately. These private controls do not enable a production path.
+
+### Experimental ordinary decode baseline, 1f37f11
+
+Keep the signed -quad-pick-split-chunk-band-head build as the SM120a
+control for subsequent trials. Use the same pinned checkpoint, one
+300 W RTX PRO 6000 Blackwell Max-Q on core-1, CUDA 13.5.37, driver
+620.70.10, batch one and the 35-input, 31-output field request.
+One cold, six warm requests per arm, no speculation. Compare only
+ordinary decode intervals after the first token. Do not treat this
+short prompt as a prefill or long-context throughput measurement.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| GDP before | 89.080 | .0070 | 351.42 | 688.21 | 11.223/11.258/11.275 | 151.76/3.087 |
+| GDP and vocabulary | 91.120 | .0275 | 350.83 | 680.08 | 10.971/11.004/11.018 | 152.30/3.117 |
+| GDP after | 89.103 | .0108 | 351.33 | 688.05 | 11.220/11.257/11.267 | 152.76/3.127 |
+
+The allocation measured 55,694,440,452 bytes, down 1,225,113,600
+from the unpacked chunk control. Both timing and traffic comparisons
+passed with the same digest. The three vector traces matched all prior
+bytes, including 36 device selections checked against full logits.
+Executor cancellation, callback stop, repeat and release retry passed.
+The SSH connection dropped during the experiment. The saved logs,
+captures and Nsight export were complete. Offline checks on the host
+reproduced the comparison. Both GPUs were idle and service states
+unchanged on reconnect.
+
+Use test/nano_timeline.py --split with the saved warm profile. Each
+of 180 steps had 32 packed GDP and 32 packed vocabulary projections.
+At 3fbe8e7 replay the three captures with grid widths separated.
+
+| Capture | Mean ms | GDP inputs ms | Vocabulary ms |
+| --- | ---: | ---: | ---: |
+| 3389f52 | 11.653 | 2.297 | 1.067 |
+| 3de3975 | 11.247 | 1.875 | 1.067 |
+| 1f37f11 | 11.001 | 1.874 | .826 |
+
+The final profiled run measured 90.906 tok/s. GPU gaps totalled
+.437 ms, including .417 ms after the corresponding API returned.
+Removing all gaps alone would cap this workload near 94.7 tok/s.
+Host kernel launch calls occupied 2.558 ms overlapping device work.
+The indexed expert projections took .766 ms for W1 and .760 ms for W2.
+Counting 280 pairs of 768 × 4096 matrices at 17 bytes per 32 weights
+gives 935,854,080 logical bytes per step, about 613 GB/s. Actual DRAM
+traffic and achieved occupancy require hardware counters. The vector
+fifth-token discrepancy remains a release blocker.
