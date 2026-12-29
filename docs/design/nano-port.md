@@ -2543,3 +2543,50 @@ The gain was 3.38% over the control mean. Both GPUs returned to
 idle and service state was unchanged. This remains an opt-in trial
 with the same earlier joint numerical failures. No additional
 requantization, speculation or change to the ordered default.
+
+### GDP state tile and fixed-input BF16 adjudication
+
+At 551d426 compare `nano-grouped-joint-tile-{lane,benchmark}` with the
+staged RMS trial. The 64 threads transfer contiguous state half-rows,
+perform all three ordered corrections against a shared 64 × 129 float
+tile, and export only the final state. One padding element separates
+row owners across banks. The adapter still launches 24 blocks of 64.
+SM120a cuobjdump reported 255 registers/thread for both images, static
+shared bytes 3,348 → 36,372 and stack bytes 48 → 56. This tradeoff is
+device-specific. Removing the earlier 12.1% GDP kernel share entirely
+would give 1.14× kernel speed at fixed other costs in that profile.
+
+Guarded core-1 GPU 0 with the same pinned checkpoint, driver, toolkit
+and 35/31 ordinary workload. Both CPU replay jobs ran separately from
+the GPU process during these measurements. Every trace byte matched the
+combined control across the three fixtures. Field output and device
+allocation remained unchanged. One cold and six warm requests per run.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | ITL p50/p95/p99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Staged before | 61.844 | .0160 | 494.53 | 979.70 | 16.171/16.218/16.235 | 153.04/3.89 |
+| Tiled | 67.616 | .0143 | 446.28 | 889.98 | 14.785/14.839/14.863 | 153.94/3.86 |
+| Staged after | 61.786 | .0230 | 494.65 | 980.21 | 16.182/16.250/16.271 | 153.06/3.86 |
+
+The 9.38% decode gain cleared both controls. Both devices returned to
+idle with services unchanged. The joint numerical failures still apply.
+
+At 42e5003 run `test/nano_bf16_reduction.py ROOT ORDERED JOINT --projections`
+for each fixture, adding `--turns` for conversation. Replay GDP Q/K/V,
+GDP output and routed down/up on each captured input. Require exact
+native agreement before counting differences. On disagreements only,
+check each schedule against the scalar emulator and sum exact dyadic
+products in Decimal with the inexact trap enabled. Round that sum
+once to BF16, ties to even. No inference about common errors on rows
+where both agree is possible from this test.
+
+| Fixture | Native rows matched | Only serial correct | Only vector correct | Neither correct |
+| --- | ---: | ---: | ---: | ---: |
+| Five | 7,464,960 | 357 | 1,549 | 94 |
+| Literal | 7,464,960 | 331 | 1,449 | 70 |
+| Conversation | 38,817,792 | 1,804 | 7,876 | 408 |
+| Total | 53,747,712 | 2,492 | 10,874 | 572 |
+
+Vector reduction more frequently recovers the once-rounded value
+locally. That result cannot override changed full-model decisions.
+These captures lack separate GDP beta, decay and gate projections.
