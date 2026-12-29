@@ -13,23 +13,31 @@
 #endif
 
 namespace ifn_cuda {
-/* Ordered activation and cache conversion. One thread owns a group.
+/* Ordered activation and cache conversion. One thread or one full warp owns a group.
  * The default reserves zero for cleared groups. Full E8M0 instead
  * clamps the minimum scale to 2^-127. Code 255 and NaNs
  * propagate invalid input or reconstruction overflow to the consumer. */
 enum class ifn_scale_rule { ifn_clear_minimum, ifn_exact, ifn_fp32_log2 };
-template <ifn_scale_rule ifn_rule>
+template <ifn_scale_rule ifn_rule, unsigned ifn_lanes>
 static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
                                        uint8_t *scales, size_t groups) {
-    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    static_assert(ifn_lanes == 1 || ifn_lanes == 32);
+    const unsigned lane = threadIdx.x % ifn_lanes;
+    size_t i = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / ifn_lanes;
     if (i >= groups)
         return;
     float *group = values + i * width;
     float peak = floor_amax;
     bool valid = true;
-    for (unsigned j = 0; j < width; ++j) {
+    for (unsigned j = lane; j < width; j += ifn_lanes) {
         valid = valid && isfinite(group[j]);
         peak = fmaxf(peak, fabsf(group[j]));
+    }
+    if constexpr (ifn_lanes == 32) {
+        // The group bound above is uniform within every participating warp.
+        valid = __all_sync(0xffffffffu, valid);
+        for (int mask = 16; mask; mask >>= 1)
+            peak = fmaxf(peak, __shfl_xor_sync(0xffffffffu, peak, mask));
     }
     int e = 0;
     // 448 = 0.875 * 2^9. Avoid underflow when deciding the scale.
@@ -51,7 +59,7 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
         zero = false;
     }
     if (valid) {
-        for (unsigned j = 0; j < width; ++j) {
+        for (unsigned j = lane; j < width; j += ifn_lanes) {
             if (zero)
                 group[j] = 0;
             else {
@@ -61,10 +69,14 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
             }
         }
     }
+    // A single reconstruction overflow invalidates the entire group.
+    if constexpr (ifn_lanes == 32)
+        valid = __all_sync(0xffffffffu, valid);
     if (!valid)
-        for (unsigned j = 0; j < width; ++j)
+        for (unsigned j = lane; j < width; j += ifn_lanes)
             group[j] = __uint_as_float(0x7fc00000u);
-    scales[i] = valid ? (zero ? 0 : (uint8_t)(127 + e)) : 255;
+    if (!lane)
+        scales[i] = valid ? (zero ? 0 : (uint8_t)(127 + e)) : 255;
 }
 
 /* One E8M0 scale per 32 consecutive values. Code zero is 2^-127.
