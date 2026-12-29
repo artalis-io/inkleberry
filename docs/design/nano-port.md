@@ -2019,3 +2019,29 @@ sum or FMA needs separate numerical evidence given the earlier subgroup
 disagreements. These results establish agreement with the ordered control
 on these fixtures only. Independent numerical acceptance, GB10, long
 contexts and production qualification remain open.
+
+### BF16 vector reduction trial
+
+Use the parallel router image at ada1e6e as the control. BF16 occupied
+33.7% of the 65-step kernel trace. Even eliminating that entire cost
+would give at most 1.51× kernel speedup on this mix. The largest grid
+contribution was 363 ms in 2,080 launches of 2,304 blocks. The 6- and
+18-block grids together used another 197 ms.
+
+The separate `nano-octet-*` targets adapt spark.cu
+`gemv_bf16_ws_kernel` (kernels_fp8.cuh:1145–1211 and launch policy
+at 1644–1657). See UPSTREAM.json and cuda/spark_bf16.cuh for the pin
+and MIT notice. Load eight BF16 weights per lane and keep FP32 input
+values. Use ordinary loads and one vector, without upstream cache hints.
+The 32-lane FMA and XOR sum changes the accumulation sequence. Require
+aligned vector spans and whole octets or use the existing fallback.
+
+Before comparing teacher-forced traces, require bitwise agreement with
+the CPU decoder, strided FP32 FMA and halving reduction, both before
+and after BF16 rounding. For unrounded rows require the FP64 forward
+error bound used for the subgroup trial with depth
+8 × ceil(columns / 256) + 5 and a subnormal allowance per FMA and tree
+addition. Include an incomplete last group, short grids, scalar tails,
+and real LM head, GDP and gate weights. Any ordered trace difference
+disqualifies the trial as a transparent replacement. Keep it separate
+from ordered performance gates.

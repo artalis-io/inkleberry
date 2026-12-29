@@ -6,6 +6,9 @@
 #include "cuda/ordered_mx.hpp"
 extern "C" {
 #include "cpu/weights.h"
+#ifdef IFN_BF16_OCTET_CONTROL
+#include "cpu/nemochonk/round.h"
+#endif
 #include "cpu/mxfp4.h"
 #include "cpu/mxfp8_encode.h"
 #include "model/nemochonk/text.h"
@@ -224,6 +227,42 @@ static int ifn_subgroup_reference(const uint8_t *matrix, const uint8_t *scales, 
 }
 #endif
 
+#ifdef IFN_BF16_OCTET_CONTROL
+/* Replay by column using the scalar BF16 decoder. Bound unrounded dots
+ * against FP64 independently of both FP32 accumulation schedules. */
+static int ifn_octet_reference(const uint8_t *matrix, const float *x, size_t cols, size_t rows,
+                                float *expected) {
+    double depth = 8 * ((cols + 255) / 256) + 5;
+    double gamma = depth / (0x1p24 - depth);
+    double peak = 0, delta = 0;
+    for (size_t r = 0; r < rows; ++r) {
+        float partial[32] = {};
+        double ref = 0, norm = 0;
+        for (size_t j = 0; j < cols; ++j) {
+            float weight;
+            if (ifn_cpu_decode_bf16(matrix + 2 * (r * cols + j), &weight))
+                return 1;
+            float &lane = partial[j / 8 % 32];
+            lane = std::fma(weight, x[j], lane);
+            double term = (double)weight * x[j];
+            ref += term;
+            norm += std::abs(term);
+        }
+        for (unsigned half = 16; half; half >>= 1)
+            for (unsigned i = 0; i < half; ++i)
+                partial[i] += partial[i + half];
+        double error = std::abs(partial[0] - ref);
+        if (!std::isfinite(error) || error > gamma * norm + (cols + 31) * 0x1p-149)
+            return 1;
+        peak = std::fmax(peak, error);
+        delta = std::fmax(delta, std::abs((double)expected[r] - partial[0]));
+        expected[r] = partial[0];
+    }
+    std::printf("octet BF16 FP64 max %.9g ordered delta %.9g\n", peak, delta);
+    return 0;
+}
+#endif
+
 static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
                        const uint8_t *scales = nullptr, bool fp4 = false) {
     float x[4096], actual[257], expected[257];
@@ -274,6 +313,10 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
         for (size_t i = 0; i < rows; i++)
             if (ifn_cpu_bf16_dot(matrix + i * cols * 2, cols * 2, x, cols, expected + i))
                 return 1;
+#ifdef IFN_BF16_OCTET_CONTROL
+        if (cols % 8 == 0 && ifn_octet_reference(matrix, x, cols, rows, expected))
+            return 1;
+#endif
     }
     ifn_device_backend b = ifn_cuda_device_backend();
     ifn_device_scope scope = {-1, nullptr};
@@ -362,6 +405,19 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
     }
     if (stream && b.sync(b.context, stream))
         failed = 1;
+#ifdef IFN_BF16_OCTET_CONTROL
+    if (!failed && !scales) {
+        float rounded[257];
+        failed = ifn_cuda::ifn_ordered_linear(weights, bytes, static_cast<float *>(input), cols,
+                                               static_cast<float *>(output), rows, stream, true) ||
+                 b.copy(b.context, rounded, output, rows * sizeof(float), IFN_COPY_D2H, stream) ||
+                 b.sync(b.context, stream);
+        for (size_t i = 0; !failed && i < rows; ++i) {
+            float ref = ifn_nano_round(expected[i]);
+            failed = std::memcmp(&ref, &rounded[i], sizeof ref) != 0;
+        }
+    }
+#endif
     if (raw && b.release(b.context, raw))
         failed = 1;
     if (device_scales && b.release(b.context, device_scales))
@@ -390,6 +446,12 @@ static int ifn_compare(const unsigned char *matrix, size_t rows, size_t cols,
         return 0;
     }
 #endif
+#ifdef IFN_BF16_OCTET_CONTROL
+    if (!scales && cols % 8 == 0) {
+        std::printf("octet BF16 %zu x %zu bitwise pass\n", rows, cols);
+        return 0;
+    }
+#endif
     std::printf("ordered %s %zu x %zu bitwise pass\n", scales ? (fp4 ? "MXFP4" : "MXFP8") : "BF16",
                 rows, cols);
     return 0;
@@ -411,6 +473,10 @@ int main(int argc, char **argv) {
     }
     if (ifn_dynamic_check(nullptr, false) || ifn_compare(matrix, 257, 33))
         return 1;
+#ifdef IFN_BF16_OCTET_CONTROL
+    if (ifn_compare(matrix, 32, 264) || ifn_compare(matrix, 256, 8))
+        return 1;
+#endif
     uint8_t codes[256], powers[16];
     for (unsigned i = 0; i < 256; i++)
         codes[i] = (uint8_t)i;

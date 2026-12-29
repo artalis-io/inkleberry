@@ -3,6 +3,9 @@
 #ifndef IFN_CHECKED_ORDERED_BF16_HPP
 #define IFN_CHECKED_ORDERED_BF16_HPP
 #include "../../cuda/ordered_bf16.cuh"
+#ifdef IFN_BF16_OCTET_CONTROL
+#include "../../cuda/spark_bf16.cuh"
+#endif
 #include <limits.h>
 
 namespace ifn_cuda {
@@ -17,6 +20,17 @@ static inline cudaError_t ifn_ordered_linear(const void *weights, size_t bytes, 
         reinterpret_cast<uintptr_t>(input) % alignof(float) ||
         reinterpret_cast<uintptr_t>(out) % alignof(float))
         return cudaErrorInvalidValue;
+#ifdef IFN_BF16_OCTET_CONTROL
+    if (cols % 8 == 0 && reinterpret_cast<uintptr_t>(weights) % alignof(uint4) == 0 &&
+        reinterpret_cast<uintptr_t>(input) % alignof(float4) == 0) {
+        unsigned block = rows <= 256 ? 32 : 128;
+        unsigned grid = (unsigned)((rows + block / 32 - 1) / (block / 32));
+        ifn_spark_bf16_gemv<<<grid, block, 0, static_cast<cudaStream_t>(stream)>>>(
+            static_cast<const uint4 *>(weights), reinterpret_cast<const float4 *>(input), out, rows,
+            cols, round_output);
+        return cudaGetLastError();
+    }
+#endif
     constexpr unsigned threads = 128;
 #ifdef IFN_BF16_WARP_CONTROL
     if (cols % 32 == 0) {
