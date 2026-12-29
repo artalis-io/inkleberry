@@ -2279,3 +2279,46 @@ for 4096 columns. Require CPU arithmetic replay, FP64 bounds, rejected
 unaligned descriptors and byte agreement with the prior subgroup
 diagnostic on the same tokens. Compare separately to ordered traces.
 A field digest match alone cannot qualify this arithmetic change.
+
+At 81dba4c the grouped vector trial on the same core-1 device passed
+both projection widths against CPU subgroup replay. Peak unrounded
+FP64 errors on 257 checkpoint rows were 8.234e-8 (W1) and 1.529e-7
+(W2), rounded up. Both descriptor alignment faults were rejected. The
+five-position trace matched the earlier subgroup SHA-256
+`b7b33dfb55741483caaea754604c7cdc8c2f812ed8e789b9bfb9142ebe894564`.
+Against ordered the first difference was an individual expert output
+at (0, 5). Membership differed in 61/140 groups and the last prediction
+was 1096 instead of 3980. Within-profile cancellation, retry, capacity,
+reset and prefill/decode passed. Workspace increased 32 bytes for
+alignment. Warm field median 18.383 tok/s (SD 0.0118), TTFT 1.584 s,
+total 3.216 s, intervals 54.36/56.08/56.22 ms. Same digest. This is
+diagnostic timing only, with no speed or fidelity promotion.
+
+The same five inputs were also compared to the independently captured
+[mixed Mistral and NeMo operators](nano-precision.md#joint-native-diagnostic-against-the-mixed-reference)
+using nano_nemo_compare.py with router detail. Verified reference
+logits SHA-256 c010954441e790f4b73a45c1bcfc0e3dea94dd6fd3e057d12d7cac82cf2bacee.
+KL direction is native to mixed. The mixed fifth prediction was 1050.
+All strict comparisons failed. This capture uses selected reference
+operators and does not establish official full-model parity.
+
+| Image | Greedy /5 | Top-ten overlap /50 | Changed groups /140 | Changed slots /1400 | Mean KL | Fifth KL |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordered grouped | 2 | 41 | 88 | 712 | .210773 | .185627 |
+| Aligned BF16 | 3 | 40 | 92 | 691 | .168686 | .121739 |
+| Grouped vector MXFP4 | 2 | 41 | 89 | 739 | .205988 | .192557 |
+
+### Connected ordered sparse and RMS controls
+
+At f041755 the grouped-head boundary target passed the same 2,050
+positions as ff07ccd. All 32 cache comparisons, 65,528 ordered ranks
+and 131,072 rounded outputs agreed. Greedy IDs at lengths 2047–2050
+were 1095, 12343, 20021, 1095. Peak unrounded absolute error was
+2.38419e-7. The context limit and reset checks passed.
+
+At eaebc11 the grouped-rms lane uses a warp for contiguous loads and
+squares. The original FP32 sum order and scalar tail precede the same
+inverse and BF16 rounding. Against the head control, require identical
+traces, field digest, storage and transfer counts and both timing gates
+via nano_performance.py --rms. Keep the aligned BF16 and subgroup
+arithmetic changes out of this comparison.
