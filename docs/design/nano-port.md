@@ -3293,3 +3293,48 @@ accounts for the observed gain within profiling variation. Both devices
 returned to idle with service states unchanged. The fifth prediction
 remains 1682 on this vector profile. The ordered retrieval results
 above cannot be transferred to it.
+
+### Exact full-width RMS on core-1
+
+At 9e07136 compare nano-norm-quad / nano-norm-chunk / nano-norm-quad
+under the same guard as split selection. In seven batches of 512, median
+3072-wide times were 11.840 / 9.713 / 11.834 µs. At 768 the trial
+regressed from 4.025 to 4.196 µs. Restrict the trial to 3072 at
+3389f52. Build nano-rms-chunks for the direct FP32 check and append
+-chunk to -quad-pick-split before -lane, -benchmark and -executor for
+the integrated trial. All are private SM120a qualification targets.
+
+Each thread predicts the exponent for one contiguous group of 32
+squares using a parallel prefix. For each of the two starting parities
+it adds the squares in order from the predicted power of two or its
+successor. Within a normal exponent range, translating a partial sum by
+an even number of ULPs preserves nearest-even rounding. Nonnegative
+squares make the running sum monotone. Accept an increment only if both
+simulations, the actual starting sum and its translated endpoint stay
+in the predicted range. Otherwise replay that group from the actual
+sum. A wrong prediction can cost time but cannot authorize a different
+addition order. Reciprocal, writeback and LayerNorm are unchanged.
+
+All 2368 direct FP32 sums matched serial CPU arithmetic (NaN by class),
+including halfway cases, underflow and overflow. The normal grid passed
+including in-place rows. At 3389f52 the 3072-wide medians were
+11.837 / 10.016 / 11.835 µs. All three native captures matched the
+joint vector bytes, including 36 device selections checked against
+full scans. The executor passed cancellation, callback stop, repeat
+and release retry. Same guarded 300 W Max-Q, 35/31 ordinary field
+request, one cold and six warm samples per arm.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Split before | 84.499 | .0084 | 372.78 | 727.80 | 11.833/11.866/11.887 | 151.72/3.04 |
+| Chunk | 85.960 | .0108 | 365.75 | 714.75 | 11.629/11.666/11.674 | 152.01/3.03 |
+| Split after | 84.479 | .0052 | 372.80 | 727.93 | 11.836/11.866/11.875 | 153.28/3.04 |
+
+Both timing comparisons passed. Device allocation stayed at
+56,919,554,052 bytes. Transfer and synchronization counts matched
+the archived split control in both phases. The warm Nsight Systems
+repeat with --split covered 180 steps at 85.814 tok/s. Mean step
+time fell from 11.845 to 11.653 ms and the 129 RMS calls fell from
+1.846 to 1.649 ms combined. The fifth vector prediction still differs
+from the independent profiles. Both cards returned to idle and service
+states were unchanged. No default, speculative or serving path changed.
