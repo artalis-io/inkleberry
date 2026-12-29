@@ -379,6 +379,7 @@
     "test/nano_callback.h",
     "test/nano_profile_delta.py",
     "test/nano_bf16_reduction.py",
+    "test/nano_mx8_reduction.py",
     "test/nano_nemo_gdp.py",
     "test/nano_nemo_replay.py",
     "test/nano_gdp_origin.py",

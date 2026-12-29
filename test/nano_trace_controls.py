@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from nano_mx8_reduction import projection as mx8_projection, reductions as mx8_reductions
 from nano_bf16_reduction import evaluate, isolate, replay_head, replay_projection
 from nano_connected import norm, pairwise_norm, weight_route
 from nano_gate_intervention import first_gate
@@ -466,6 +467,30 @@ class CaptureControls(unittest.TestCase):
         x[1] = 0.1
         with self.assertRaises(ValueError):
             evaluate(w, x)
+
+    def test_mx8_projection(self):
+        # Lane 0 and 16 merge before lane 1 cancels the leading term.
+        # A partial second tile contributes another group to lane zero.
+        w = np.zeros((2, 33*32))
+        w[0, [0, 32, 16*32]] = [2**25, -2**25, 1]
+        w[1, [0, 32*32]] = [1, 3]
+        scales = np.ones((2, 33))
+        scales[0, :2] = 2**25
+        x = np.ones(w.shape[1])
+        a, b = mx8_reductions(w, scales, x)
+        np.testing.assert_array_equal(a, [1, 4])
+        np.testing.assert_array_equal(b, [0, 4])
+        def read(name, rows):
+            return (scales if name.endswith('.qscale_weight') else w)[rows]
+        stats = mx8_projection(read, 'w', x, a, lambda y: y, False)
+        self.assertEqual(stats['observed'], 1)
+        with self.assertRaises(AssertionError):
+            mx8_projection(read, 'w', x, a, lambda y: y, True)
+        with self.assertRaises(ValueError):
+            mx8_reductions(w, scales[:, :-1], x)
+        scales[1, -1] = 3
+        with self.assertRaises(ValueError):
+            mx8_reductions(w, scales, x)
 
     def test_projection_rounding(self):
         # The partial half-ulp increments disappear individually after 1.
