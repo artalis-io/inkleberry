@@ -109,20 +109,33 @@ static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nan
         status = ifn_nano_device_shortcut(h, owner, b, d, host, cancel, context);
     if (!status)
         status = ifn_nano_device_read(h, &b->feed, feed, &d->mixed, d->feed);
+#ifdef IFN_MX8_WRITE_CONTROL
+    ifn_nano_feed_down down = {0};
+    if (!status)
+        status = ifn_nano_feed_up(h, b, d->feed, &d->dense, &d->scaled, &host->feed, &down);
+#else
     if (!status)
 #ifdef IFN_NANO_RESIDENT_FEED
         status = ifn_nano_device_feed_pair(h, b, d->feed, &d->dense, &d->scaled, &host->feed);
 #else
         status = ifn_nano_device_dense(h, b, d->feed, &d->dense, &d->scaled, &host->invalid);
 #endif
+#endif
 #ifdef IFN_ROUTE_FORK_CONTROL
     /* Shared feed and routing consume different rows. Only the writer needs both. */
     if (!status && moe && ifn_ordered_branch_join(&host->route_branch, &h->memory, h->stream))
         return IFN_GPU_ERROR;
 #endif
+#ifdef IFN_MX8_WRITE_CONTROL
+    if (!status)
+        status = ifn_nano_feed_write(h, &down, &d->dense, &d->scaled, d->mixed.data,
+                                     moe ? d->routed : NULL,
+                                     ifn_nano_constants_at(d)->feed_factors[b->layer], d->rows.data);
+#else
     if (!status)
         status = ifn_nano_device_write(h, &b->feed, feed, &d->mixed, d->dense.shared,
                                        moe ? d->routed : NULL, &d->rows);
+#endif
     return status;
 }
 

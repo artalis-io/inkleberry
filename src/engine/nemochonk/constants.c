@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "forward.h"
+#include "engine/ordered/scaled.h"
 
 /* This translation unit belongs only to fully resident images. All
  * destinations are unpublished device spans until preparation succeeds. */
@@ -81,6 +82,12 @@ ifn_status ifn_nano_prepare_constants(ifn_nano_device_history *h, const ifn_nano
         status = ifn_nano_prepare_connection(h, &b->attention, &d->attention[layer], true);
         if (!status && b->ffn)
             status = ifn_nano_prepare_connection(h, &b->feed, &d->feed[layer], true);
+#ifdef IFN_MX8_WRITE_CONTROL
+        if (!status && b->ffn &&
+            ifn_checked_write_factors(d->feed[layer].write, d->feed[layer].retention,
+                                      d->feed_factors[layer], h->stream))
+            status = IFN_GPU_ERROR;
+#endif
         if (!status && b->ffn == 'E')
             status =
                 ifn_nano_prepare_connection(h, &b->router.shortcut, &d->shortcut[layer], false);

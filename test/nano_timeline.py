@@ -60,7 +60,9 @@ def fork_step(begin, end, rows, layers=28, exposure=None):
             if writes:
                 raise ValueError('unfinished branch')
             ready, writes = finish, 2
-        elif writes and name == 'ifn_write_rows':
+        elif writes and name in ('ifn_write_rows', 'ifn_mxfp8_write/384'):
+            if writes == 2 and name != 'ifn_write_rows':
+                raise ValueError('fused feed before mixer write')
             writes -= 1
             if not writes:
                 windows.append((ready, start))
@@ -137,7 +139,7 @@ def activities(db, first, last, fork=False):
                 if label == 'ifn_mix_rms_pair' and size != 2:
                     raise ValueError('expected two independent read blocks')
                 if label in ('ifn_spark_bf16_gemv', 'ifn_band_gemv', 'ifn_mx4_vector_rows',
-                             'ifn_mxfp8_project_rows'):
+                             'ifn_mxfp8_project_rows', 'ifn_mxfp8_write'):
                     label += f'/{size}'
             elif table == 'MEMCPY':
                 label = {2: 'd2h', 8: 'd2d'}[label] + f'/{size}'
@@ -198,12 +200,18 @@ def expert_counts(calls, pair, four=False):
     return actual == {f'ifn_mx4_vector_rows/{grid}': 28 for grid in grids}
 
 
-def projection_counts(calls, rows):
+def projection_counts(calls, rows, write=False):
+    fused = {k: v for k, v in calls.items() if k.startswith('ifn_mxfp8_write')}
+    if write:
+        if rows != 2 or fused != {'ifn_mxfp8_write/384': 32} or calls.get('ifn_write_rows') != 40:
+            return False
+    elif fused:
+        return False
     actual = {k: v for k, v in calls.items() if k.startswith('ifn_mxfp8_project_rows')}
     if not rows:
         return not actual
     # The 3072-output grid includes 36 ordinary and four wider inputs.
-    widths = {64: 16, 128: 8, 768: 40, 1024: 36, 3072: 4}
+    widths = {64: 16, 128: 8, 768: 8 if write else 40, 1024: 36, 3072: 4}
     expected = {f'ifn_mxfp8_project_rows/{grid // rows}': n for grid, n in widths.items()}
     return (actual == expected and not calls.get('ifn_spark_mxfp8_gemv')
             and calls.get('ifn_scaled_round') == 8)
@@ -221,7 +229,9 @@ def mix_counts(calls, fused, dual=False):
 
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
-            observe=None, dual=False, fork=False):
+            observe=None, dual=False, fork=False, write=False):
+    if write and not (fork and dual and mix):
+        raise ValueError('unexpected fused feed profile')
     pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
@@ -256,7 +266,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             continue
         elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure) if fork
                                 else step(begin, end, window))
-        if (not expert_counts(calls, pair, four) or not projection_counts(calls, project)
+        if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write)
                 or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
                 or (counts is not None and counts != calls)):
@@ -296,6 +306,17 @@ def check():
         raise AssertionError('simultaneous launches')
     if times['both'] != 7 or times['primary_only'] != 3 or times['route_only'] != 11:
         raise AssertionError('overlap double counted')
+    joined = sorted(side + main[:2] + [(20, 21, 'ifn_mxfp8_write/384', 2, 3, 0)])
+    if fork_step(0, 21, joined, 1)[0] != times:
+        raise AssertionError('fused writer join changed attribution')
+    schedule = Counter({'ifn_mxfp8_write/384': 32, 'ifn_write_rows': 40, 'ifn_scaled_round': 8})
+    for grid, n in [(32, 16), (64, 8), (384, 8), (512, 36), (1536, 4)]:
+        schedule[f'ifn_mxfp8_project_rows/{grid}'] = n
+    if not projection_counts(schedule, 2, True) or projection_counts(schedule, 2):
+        raise AssertionError('wrong projection profile')
+    for k in schedule:
+        if projection_counts(schedule + Counter({k: 1}), 2, True):
+            raise AssertionError('extra feed launch')
     for bad in (side[:-1], [(1, 3, ROUTE[0], 0, 1, 1)] + side[1:],
                 side[:-1] + [(18, 21, ROUTE[-1], 0, 1, 1)],
                 [side[0], (3, 5, ROUTE[1], 1, 2, 1)] + side[2:]):
@@ -399,6 +420,7 @@ if __name__ == '__main__':
     parser.add_argument('--project', type=int, choices=(1, 2), default=0,
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
+    parser.add_argument('--write', action='store_true', help='require 32 fused feed writers')
     parser.add_argument('--fork', action='store_true', help='validate concurrent expert routing')
     parser.add_argument('--dual', action='store_true', help='require paired pre-mixer reads')
     parser.add_argument('--mix', action='store_true', help='require combined residual mix and RMS')
@@ -412,6 +434,6 @@ if __name__ == '__main__':
         with sqlite3.connect(uri, uri=True) as db:
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
-                                     fork=args.fork), indent=2))
+                                     fork=args.fork, write=args.write), indent=2))
     else:
         parser.error('expected --check or a trace directory')

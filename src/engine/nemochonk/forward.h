@@ -113,6 +113,9 @@ typedef struct {
     ifn_gdp_coefficients coefficients[32];
     ifn_nano_attention_source sparse[8];
     ifn_nano_residual_scratch attention[72], feed[72], shortcut[72], readout;
+#ifdef IFN_MX8_WRITE_CONTROL
+    float feed_factors[72][6];
+#endif
 } ifn_nano_constants;
 
 #ifdef IFN_NANO_VECTOR_TRIAL

@@ -141,9 +141,18 @@ ifn_status ifn_nano_prepare_feed(ifn_nano_device_history *h, const ifn_nano_text
     return bytes ? IFN_FORMAT : IFN_OK;
 }
 
+#ifdef IFN_MX8_WRITE_CONTROL
+ifn_status ifn_nano_feed_up(ifn_nano_device_history *h, const ifn_nano_block *b,
+                            const float *input, ifn_nano_dense_scratch *d,
+                            ifn_nano_scaled_scratch *w, const ifn_nano_feed_bank *bank,
+                            ifn_nano_feed_down *result) {
+    if (!result)
+        return IFN_INVALID_ARGUMENT;
+#else
 ifn_status ifn_nano_device_feed_pair(ifn_nano_device_history *h, const ifn_nano_block *b,
                                      const float *input, ifn_nano_dense_scratch *d,
                                      ifn_nano_scaled_scratch *w, const ifn_nano_feed_bank *bank) {
+#endif
     if (!h || !h->ready || !b || !input || !d || !w || !bank || !h->memory.copy ||
         (b->ffn != '-' && b->ffn != 'E') || b->layer >= sizeof bank->pair / sizeof *bank->pair ||
         !bank->pair[b->layer])
@@ -157,8 +166,33 @@ ifn_status ifn_nano_device_feed_pair(ifn_nano_device_history *h, const ifn_nano_
         status = ifn_nano_activate_feed(h, d, width, w);
     if (status)
         return status;
+#ifdef IFN_MX8_WRITE_CONTROL
+    *result = (ifn_nano_feed_down){down, width};
+    return IFN_OK;
+}
+
+ifn_status ifn_nano_feed_write(ifn_nano_device_history *h, const ifn_nano_feed_down *down,
+                               ifn_nano_dense_scratch *d, ifn_nano_scaled_scratch *w,
+                               const float *rows, const float *extra, const float *factors,
+                               float *out) {
+    if (!h || !h->ready || !h->memory.copy || !down || !down->weights || !d || !w || !rows ||
+        !factors || !out || (down->width != 4096 && down->width != 12288))
+        return IFN_INVALID_ARGUMENT;
+    size_t count = 3072 * down->width;
+    if (h->memory.copy(h->memory.context, w->input, d->hidden, down->width * sizeof(float),
+                       IFN_COPY_D2D, h->stream) ||
+        ifn_checked_mxfp8_write(down->weights, count, down->weights + count, count / 32, w->input,
+                                down->width, w->activation_scales, d->shared, 3072, rows, extra,
+                                factors, out, h->stream)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+    return IFN_OK;
+}
+#else
     return ifn_nano_project_scaled(h, down, down + count, d->hidden, width, d->shared, 3072, w);
 }
+#endif
 #else
 ifn_status ifn_nano_device_dense(ifn_nano_device_history *h, const ifn_nano_block *b,
                                  const float *input, ifn_nano_dense_scratch *d,

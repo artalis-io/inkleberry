@@ -53,9 +53,23 @@ typedef struct {
 ifn_status ifn_nano_prepare_feed(ifn_nano_device_history *, const ifn_nano_text *,
                                  ifn_nano_scaled_scratch *, uint8_t *, size_t, ifn_nano_feed_bank *,
                                  unsigned *);
+#ifdef IFN_MX8_WRITE_CONTROL
+/* Borrow the prepared down projection until the joined residual write. */
+typedef struct {
+    const uint8_t *weights;
+    unsigned width;
+} ifn_nano_feed_down;
+ifn_status ifn_nano_feed_up(ifn_nano_device_history *, const ifn_nano_block *, const float *,
+                            ifn_nano_dense_scratch *, ifn_nano_scaled_scratch *,
+                            const ifn_nano_feed_bank *, ifn_nano_feed_down *);
+ifn_status ifn_nano_feed_write(ifn_nano_device_history *, const ifn_nano_feed_down *,
+                               ifn_nano_dense_scratch *, ifn_nano_scaled_scratch *, const float *,
+                               const float *, const float *, float *);
+#else
 ifn_status ifn_nano_device_feed_pair(ifn_nano_device_history *, const ifn_nano_block *,
                                      const float *, ifn_nano_dense_scratch *,
                                      ifn_nano_scaled_scratch *, const ifn_nano_feed_bank *);
+#endif
 #else
 ifn_status ifn_nano_device_dense(ifn_nano_device_history *, const ifn_nano_block *,
                                  const float *input, ifn_nano_dense_scratch *,
