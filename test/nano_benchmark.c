@@ -45,6 +45,18 @@ static int ifn_release(void *ctx, void *p) {
     return m->base.release(m->base.context, p);
 }
 
+#ifdef IFN_ROUTE_FORK_CONTROL
+static int ifn_meter_create(void *ctx, void **s) {
+    ifn_meter *m = ctx;
+    return m->base.stream_create(m->base.context, s);
+}
+
+static int ifn_meter_destroy(void *ctx, void *s) {
+    ifn_meter *m = ctx;
+    return m->base.stream_destroy(m->base.context, s);
+}
+#endif
+
 static int ifn_sync(void *ctx, void *s) {
     ifn_meter *m = ctx;
     m->counts.syncs++;
@@ -216,6 +228,10 @@ int main(int argc, char **argv) {
                  api->defaults(IFN_DEFAULT_SESSION, &cfg, NULL);
     if (!failed) {
         binding.backend = traffic ? (ifn_device_backend){.context = &meter,
+#ifdef IFN_ROUTE_FORK_CONTROL
+                                                         .stream_create = ifn_meter_create,
+                                                         .stream_destroy = ifn_meter_destroy,
+#endif
                                                          .available = ifn_available,
                                                          .allocate = ifn_allocate,
                                                          .release = ifn_release,

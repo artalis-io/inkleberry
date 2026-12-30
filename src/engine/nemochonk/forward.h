@@ -4,6 +4,13 @@
 #if defined(IFN_MX8_VECTOR_CONTROL) && !defined(__cplusplus)
 #include <stdalign.h>
 #endif
+#ifdef IFN_ROUTE_FORK_CONTROL
+#include "engine/ordered/branch.h"
+#if !defined(IFN_MIX_PAIR_CONTROL) || !defined(IFN_MX4_INDEXED_CONTROL) ||                         \
+    !defined(IFN_SPARSE_STATUS_CONTROL)
+#error "Concurrent routing requires paired reads, resident indexed experts and atomic device status"
+#endif
+#endif
 #include "attention_step.h"
 #include "gdp_step.h"
 #include "residual_step.h"
@@ -167,6 +174,9 @@ typedef struct {
 #ifdef IFN_NANO_RESIDENT_ROUTE
     ifn_nano_route_bank routes;
 #endif
+#endif
+#ifdef IFN_ROUTE_FORK_CONTROL
+    ifn_ordered_branch route_branch;
 #endif
     ifn_nano_attention_status attention;
     ifn_route_work route;

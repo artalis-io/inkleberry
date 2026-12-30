@@ -38,7 +38,63 @@ def step(begin, end, rows):
     return elapsed, calls, host
 
 
-def activities(db, first, last):
+ROUTE = ('ifn_spark_bf16_gemv/128', 'ifn_parallel_topk', 'ifn_spark_bf16_gemv/192',
+         'ifn_mx4_vector_rows/64', 'ifn_capped_square', 'ifn_mx4_vector_rows/48',
+         'ifn_ordered_weighted_sum', 'ifn_rms_row', 'ifn_spark_bf16_gemv/768')
+
+
+def fork_step(begin, end, rows, layers=28):
+    """Check the two streams independently and count intersecting GPU time once."""
+    primary, = {r[-1] for r in rows if r[2] == 'ifn_mix_rms_pair'}
+    streams = {r[-1] for r in rows}
+    route, = streams - {primary}
+    main = [r for r in rows if r[-1] == primary]
+    side = [r for r in rows if r[-1] == route]
+    if tuple(r[2] for r in side) != ROUTE * layers:
+        raise ValueError('unexpected routed stream')
+    # The first writer publishes mixer output. The second consumes routed output.
+    windows = []
+    writes = 0
+    for start, finish, name, *_ in main:
+        if name == 'ifn_mix_rms_pair':
+            if writes:
+                raise ValueError('unfinished branch')
+            ready, writes = finish, 2
+        elif writes and name == 'ifn_write_rows':
+            writes -= 1
+            if not writes:
+                windows.append((ready, start))
+    if writes or len(windows) != layers:
+        raise ValueError('missing writer or paired read')
+    for i, (ready, consume) in enumerate(windows):
+        if side[i*len(ROUTE)][0] < ready or side[(i+1)*len(ROUTE)-1][1] > consume:
+            raise ValueError('routed work outside dependency window')
+
+    busy = Counter()
+    last = {primary: begin, route: begin}
+    calls, host = Counter(), Counter()
+    previous = begin
+    for start, finish, name, submitted, returned, stream in rows:
+        if start < last[stream] or finish <= start or finish > end:
+            raise ValueError('invalid per-stream span')
+        gaps = split_gap(min(start, previous), start, submitted, returned)
+        for key, dt in zip(('before_api', 'during_api', 'after_api'), gaps):
+            busy[key] += dt
+        if name.startswith('ifn_'):
+            host['launch_api'] += returned - submitted
+        calls[name] += 1
+        busy['primary_only' if stream == primary else 'route_only'] += finish-start
+        busy['both'] += max(0, min(previous, finish)-start)
+        previous = max(previous, finish)
+        last[stream] = finish
+    for k in ('primary_only', 'route_only'):
+        busy[k] -= busy['both']
+    if last[primary] != end or sum(busy.values()) != end-begin or min(busy.values()) < 0:
+        raise ValueError('incomplete concurrent step')
+    return busy, calls, host
+
+
+def activities(db, first, last, fork=False):
     api = {}
     for key, start, end in db.execute(
             'SELECT correlationId,start,end FROM CUPTI_ACTIVITY_KIND_RUNTIME '
@@ -66,9 +122,9 @@ def activities(db, first, last):
                     label += f'/{size}'
             elif table == 'MEMCPY':
                 label = {2: 'd2h', 8: 'd2d'}[label] + f'/{size}'
-            rows.append((start, end, label, *api[key]))
-    if len(streams) != 1:
-        raise ValueError('expected one GPU stream')
+            rows.append((start, end, label, *api[key]) + ((stream,) if fork else ()))
+    if len(streams) != 1 + fork or len({c for c, _ in streams}) != 1:
+        raise ValueError('unexpected GPU streams')
     return sorted(rows)
 
 
@@ -146,7 +202,7 @@ def mix_counts(calls, fused, dual=False):
 
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
-            observe=None, dual=False):
+            observe=None, dual=False, fork=False):
     pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
@@ -164,7 +220,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             'ORDER BY end')]
     if len(marks) != 7 * 31:
         raise ValueError('expected one cold and six warm requests')
-    rows = iter(activities(db, marks[31], marks[-1]))
+    rows = iter(activities(db, marks[31], marks[-1], fork))
     current = next(rows, None)
     total, api = Counter(), Counter()
     spans = []
@@ -178,7 +234,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             current = next(rows, None)
         if (i+1) % 31 == 0:
             continue
-        elapsed, calls, host = step(begin, end, window)
+        elapsed, calls, host = (fork_step if fork else step)(begin, end, window)
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project)
                 or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
@@ -198,6 +254,21 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
 
 
 def check():
+    main = [(0, 2, 'ifn_mix_rms_pair', 0, 1, 0), (3, 10, 'ifn_write_rows', 1, 2, 0),
+            (20, 21, 'ifn_write_rows', 2, 3, 0)]
+    side = [(2+i*2, 4+i*2, k, 1, 2, 1) for i, k in enumerate(ROUTE)]
+    times, _, _ = fork_step(0, 21, sorted(main+side), 1)
+    if times['both'] != 7 or times['primary_only'] != 3 or times['route_only'] != 11:
+        raise AssertionError('overlap double counted')
+    for bad in (side[:-1], [(1, 3, ROUTE[0], 0, 1, 1)] + side[1:],
+                side[:-1] + [(18, 21, ROUTE[-1], 0, 1, 1)],
+                [side[0], (3, 5, ROUTE[1], 1, 2, 1)] + side[2:]):
+        try:
+            fork_step(0, 21, sorted(main+bad), 1)
+        except ValueError:
+            continue
+        raise AssertionError('invalid branch accepted')
+
     paired = Counter(ifn_mix_rms_pair=28, ifn_mix_rms=45, ifn_rms_row=28)
     if not mix_counts(paired, True, True) or mix_counts(paired, True):
         raise AssertionError('paired residual schedule')
@@ -292,6 +363,7 @@ if __name__ == '__main__':
     parser.add_argument('--project', type=int, choices=(1, 2), default=0,
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
+    parser.add_argument('--fork', action='store_true', help='validate concurrent expert routing')
     parser.add_argument('--dual', action='store_true', help='require paired pre-mixer reads')
     parser.add_argument('--mix', action='store_true', help='require combined residual mix and RMS')
     parser.add_argument('--check', action='store_true')
@@ -303,6 +375,7 @@ if __name__ == '__main__':
         uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
-                                     args.pair, args.four, args.project, args.mix, args.short, dual=args.dual), indent=2))
+                                     args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
+                                     fork=args.fork), indent=2))
     else:
         parser.error('expected --check or a trace directory')

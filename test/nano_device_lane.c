@@ -210,6 +210,22 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
     if (count > sizeof expected / sizeof *expected)
         return 1;
 #endif
+#ifdef IFN_ROUTE_FORK_CONTROL
+    /* Step entry, each block through the first MoE, route entry, then
+     * the first cancellation check after gate and latent submission. */
+    unsigned first = 0;
+    while (first < 40 && l->text->blocks[first].ffn != 'E')
+        ++first;
+    ifn_poll_count partial = {0, first + 4};
+    unsigned finished = 0;
+    if (first == 40 ||
+        ifn_nano_device_step(l, tokens[0], NULL, 0, ifn_cancel_at_poll, &partial,
+                             ifn_track_progress, &finished) != IFN_CANCELLED ||
+        finished != first || partial.calls != partial.stop || l->history.position ||
+        l->history.staged_rows || !l->history.ready)
+        return 1;
+    puts("cancelled partial shortcut before join");
+#endif
     unsigned calls = 0;
     ifn_nano_device_observer replay = NULL;
     void *opaque = NULL;

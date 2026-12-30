@@ -38,7 +38,11 @@ static ifn_status ifn_nano_device_shortcut(ifn_nano_device_history *h,
     if (!r->norm || !r->up)
         return IFN_INVALID_ARGUMENT;
     const ifn_device_backend *mem = &h->memory;
+#ifdef IFN_ROUTE_FORK_CONTROL
+    void *s = host->route_branch.stream;
+#else
     void *s = h->stream;
+#endif
 #ifdef IFN_NANO_RESIDENT_ROUTE
     (void)owner;
     if (b->layer >= sizeof host->routes.block / sizeof *host->routes.block ||
@@ -111,6 +115,11 @@ static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nan
 #else
         status = ifn_nano_device_dense(h, b, d->feed, &d->dense, &d->scaled, &host->invalid);
 #endif
+#ifdef IFN_ROUTE_FORK_CONTROL
+    /* Shared feed and routing consume different rows. Only the writer needs both. */
+    if (!status && moe && ifn_ordered_branch_join(&host->route_branch, &h->memory, h->stream))
+        return IFN_GPU_ERROR;
+#endif
     if (!status)
         status = ifn_nano_device_write(h, &b->feed, feed, &d->mixed, d->dense.shared,
                                        moe ? d->routed : NULL, &d->rows);
@@ -154,6 +163,12 @@ ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_chec
         status = ifn_nano_device_read(h, &b->attention, attention, &d->rows, d->input);
     if (status)
         return status;
+#ifdef IFN_ROUTE_FORK_CONTROL
+    /* Queue the dependency before the mixer. Keep the existing host-side
+     * submission and cancellation order. Only the atomic failure flag is shared. */
+    if (b->ffn == 'E' && ifn_ordered_branch_fork(&host->route_branch, &h->memory, h->stream))
+        return IFN_GPU_ERROR;
+#endif
     const float *update;
     if (b->mixer == 'M' && mixer < 32) {
         status = ifn_nano_device_recur(h, &b->gdp, mixer, d);

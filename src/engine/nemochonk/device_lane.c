@@ -164,6 +164,10 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
     status = ifn_nano_history_prepare(&lane->history, capacity, plan.bytes, b, stream, fill);
     if (status)
         return status;
+#ifdef IFN_ROUTE_FORK_CONTROL
+    if (ifn_ordered_branch_open(&lane->status.route_branch, b))
+        return IFN_GPU_ERROR;
+#endif
     void *base = NULL;
     int code = b->allocate(b->context, &base, ifn_nano_work_bytes());
     lane->work = base;
@@ -236,6 +240,10 @@ ifn_status ifn_nano_device_close(ifn_nano_device_lane *lane) {
         return IFN_INVALID_ARGUMENT;
     lane->text = NULL;
     ifn_nano_device_history *h = &lane->history;
+#ifdef IFN_ROUTE_FORK_CONTROL
+    if (ifn_ordered_branch_close(&lane->status.route_branch, &h->memory, h->stream))
+        return IFN_GPU_ERROR;
+#endif
     if (lane->work) {
         const ifn_device_backend *b = &h->memory;
         if (b->sync(b->context, h->stream) || b->release(b->context, lane->work))
@@ -391,7 +399,13 @@ static ifn_status ifn_nano_step_impl(ifn_nano_device_lane *l, uint32_t token, fl
         return status;
     }
     h->staged_rows = 0;
-    if (h->memory.sync(h->memory.context, h->stream) || status == IFN_GPU_ERROR) {
+#ifdef IFN_ROUTE_FORK_CONTROL
+    /* Cancellation can interrupt submission before the join is queued. */
+    int failed = ifn_ordered_branch_drain(&l->status.route_branch, &h->memory, h->stream);
+#else
+    int failed = h->memory.sync(h->memory.context, h->stream);
+#endif
+    if (failed || status == IFN_GPU_ERROR) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }
