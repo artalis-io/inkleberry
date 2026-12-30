@@ -314,6 +314,7 @@
     "test/nano_sparse_cuda.cu",
     "test/nano_sparse_grid.cu",
     "test/nano_norm_grid.c",
+    "test/nano_mix_rms.c",
     "test/nano_mx8_rows.cu",
     "test/nano_rms_chunks.cu",
     "test/nano_argmax.c",

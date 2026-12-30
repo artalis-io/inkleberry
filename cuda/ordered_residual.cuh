@@ -316,6 +316,35 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
         out[i] = ifn_row_round(x[i] * inv * ifn_row_weight(gain[i]));
 }
 
+#ifdef IFN_MIX_RMS_CONTROL
+// Stage the BF16-rounded mixture locally. Each thread consumes its own
+// entries before the first block barrier in the ordered sum.
+static __global__ void ifn_mix_rms(const float *rows, const uint16_t *logits,
+                                    const uint16_t *gain, float epsilon, float *out) {
+    constexpr unsigned width = 3072;
+    __shared__ float mixed[width], inv;
+    float factor[3];
+#pragma unroll
+    for (unsigned j = 0; j < 3; ++j)
+        factor[j] = ifn_row_round(ifn_row_sigmoid(ifn_row_weight(logits[j])));
+#pragma unroll 4
+    for (unsigned i = threadIdx.x; i < width; i += 128) {
+        float value = 0;
+#pragma unroll
+        for (unsigned j = 0; j < 3; ++j)
+            value = __fmaf_rn(factor[j], rows[j * width + i], value);
+        mixed[i] = ifn_row_round(value);
+    }
+    float sum = ifn_rms_chunks(mixed, width);
+    if (!threadIdx.x)
+        inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
+                            : __uint_as_float(0x7fc00000u);
+    __syncthreads();
+    for (unsigned i = threadIdx.x; i < width; i += 128)
+        out[i] = ifn_row_round(mixed[i] * inv * ifn_row_weight(gain[i]));
+}
+#endif
+
 static __global__ void ifn_normalize_row(const float *x, const uint16_t *gain, const uint16_t *bias,
                                          unsigned width, float epsilon, float *out) {
 #ifdef IFN_RESIDUAL_WIDE_CONTROL

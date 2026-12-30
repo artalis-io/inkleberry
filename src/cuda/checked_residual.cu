@@ -27,6 +27,17 @@ extern "C" int ifn_checked_stream_mix(const float *rows, const uint16_t *logits,
     return cudaGetLastError();
 }
 
+#ifdef IFN_MIX_RMS_CONTROL
+extern "C" int ifn_checked_mix_rms(const float *rows, const uint16_t *logits, const uint16_t *gain,
+                                     unsigned width, unsigned n, float epsilon, float *out, void *s) {
+    if (!rows || !logits || !gain || !out || rows == out || !s || width != 3072 || n != 3 ||
+        !(epsilon > 0 && epsilon <= FLT_MAX))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_mix_rms<<<1, 128, 0, static_cast<cudaStream_t>(s)>>>(rows, logits, gain, epsilon, out);
+    return cudaGetLastError();
+}
+#endif
+
 extern "C" int ifn_checked_rms(const float *x, const uint16_t *gain, unsigned width, float epsilon,
                                float *out, void *s) {
     if (!x || !gain || !out || !(epsilon > 0 && epsilon <= FLT_MAX) || !ifn_row_extent(width, 1, s))

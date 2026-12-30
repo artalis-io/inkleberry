@@ -1,0 +1,78 @@
+/* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
+/* Private regression and timing fixture for the fused residual read. */
+#include "engine/device_cuda.h"
+#include "engine/ordered/residual.h"
+#include "platform/host_clock.h"
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    float rows[3 * 3072], actual[3072], expected[3072];
+    uint16_t gain[3072], logits[3];
+} ifn_mix_case;
+
+static int ifn_read(ifn_mix_case *d, void *s, int fused) {
+    if (fused)
+        return ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3072, 3, 1e-5f, d->actual, s);
+    return ifn_checked_stream_mix(d->rows, d->logits, 3072, 3, d->expected, s) ||
+           ifn_checked_rms(d->expected, d->gain, 3072, 1e-5f, d->expected, s);
+}
+
+static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, void *s) {
+    if (!ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3071, 3, 1e-5f, d->actual, s) ||
+        !ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3072, 2, 1e-5f, d->actual, s) ||
+        !ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3072, 3, 0, d->actual, s) ||
+        !ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3072, 3, 1e-5f, d->rows, s))
+        return 1;
+    unsigned state = 17;
+    for (unsigned t = 0; t < 64; ++t) {
+        h->logits[0] = (uint16_t)(0xbf00 + t);
+        h->logits[1] = 0;
+        h->logits[2] = t == 1 ? 0x4300 : 0x3f82;
+        for (unsigned i = 0; i < 3072; ++i) {
+            h->gain[i] = (uint16_t)(0x3f40 + i % 128);
+            for (unsigned j = 0; j < 3; ++j) {
+                state = state * 1664525u + 1013904223u;
+                h->rows[3072 * j + i] = t ? (float)((int)(state >> 16) - 32768) / 8192.0f : 0;
+            }
+        }
+        if (b->copy(b->context, d, h, sizeof *d, IFN_COPY_H2D, s) || ifn_read(d, s, 0) ||
+            ifn_read(d, s, 1) || b->copy(b->context, h, d, sizeof *h, IFN_COPY_D2H, s) ||
+            b->sync(b->context, s) || memcmp(h->actual, h->expected, sizeof h->actual))
+            return 1;
+    }
+    puts("64 mixtures matched");
+    for (unsigned arm = 0; arm < 3; ++arm)
+        for (unsigned rep = 0; rep < 8; ++rep) {
+            uint64_t start = ifn_host_now_ns();
+            for (unsigned j = 0; j < 512; ++j)
+                if (ifn_read(d, s, arm == 1))
+                    return 1;
+            if (b->sync(b->context, s))
+                return 1;
+            uint64_t end = ifn_host_now_ns();
+            if (!start || end <= start)
+                return 1;
+            if (rep)
+                printf("arm %u us %.4f\n", arm, (double)(end - start) / 512000.0);
+        }
+    return 0;
+}
+
+int main(void) {
+    ifn_device_backend b = ifn_cuda_device_backend();
+    ifn_device_scope scope = {-1, NULL};
+    ifn_mix_case h = {0};
+    void *s = NULL, *d = NULL;
+    int failed = b.enter(b.context, 0, &scope) || b.stream_create(b.context, &s) ||
+                 b.allocate(b.context, &d, sizeof h) || ifn_probe(&b, d, &h, s);
+    if (s && b.sync(b.context, s))
+        failed = 1;
+    if (d && b.release(b.context, d))
+        failed = 1;
+    if (s && b.stream_destroy(b.context, s))
+        failed = 1;
+    if (scope.device >= 0 && b.leave(b.context, &scope))
+        failed = 1;
+    return failed;
+}
