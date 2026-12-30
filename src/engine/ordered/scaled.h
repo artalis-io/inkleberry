@@ -23,6 +23,16 @@ int ifn_checked_mxfp8_linear(const uint8_t *packed, size_t count, const uint8_t 
 int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t *scales,
                               size_t groups, float *rounded_input, size_t cols,
                               uint8_t *activation_scales, float *output, size_t rows, void *);
+#ifdef IFN_MX8_WRITE_CONTROL
+/* Borrow disjoint device spans through stream synchronization. Convert
+ * three BF16 write/retention pairs to six interleaved FP32 factors once.
+ * Preserve the rounded projection and write three rows. Extra is optional. */
+int ifn_checked_write_factors(const uint16_t *write, const uint16_t *keep, float *factors, void *);
+int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *scales,
+                           size_t groups, float *input, size_t cols, uint8_t *activation_scales,
+                           float *projection, size_t width, const float *rows, const float *extra,
+                           const float *factors, float *out, void *);
+#endif
 int ifn_checked_fp8_groups(float *x, size_t count, unsigned width, float floor_amax,
                            uint8_t *scales, size_t groups, void *);
 /* Groups of 32 with full E8M0 scale range. Code zero denotes 2^-127.

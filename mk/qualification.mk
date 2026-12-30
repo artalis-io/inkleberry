@@ -1540,7 +1540,7 @@ $(BUILD_DIR)/chunk-residual.o $(BUILD_DIR)/quad-residual.o $(BUILD_DIR)/stage-re
 
 $(BUILD_DIR)/nano-mx8-write.o: test/nano_mx8_rows.cu cuda/mxfp8_project.cuh cuda/spark_mxfp8.cuh cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/ordered/residual.h src/engine/ordered/scaled.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX8_WRITE_CONTROL -Iinclude -c $< -o $@
-$(BUILD_DIR)/nano-mx8-write: $(BUILD_DIR)/nano-mx8-write.o $(BUILD_DIR)/pair-scaled.o $(BUILD_DIR)/half-residual.o $(GPU_STATIC) $(HOST_STATIC)
+$(BUILD_DIR)/nano-mx8-write: $(BUILD_DIR)/nano-mx8-write.o $(BUILD_DIR)/write-scaled.o $(BUILD_DIR)/half-residual.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-mx8-rows.o: test/nano_mx8_rows.cu src/engine/ordered/scaled.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
@@ -1549,8 +1549,9 @@ $(BUILD_DIR)/nano-mx8-fused: $(BUILD_DIR)/fused-scaled.o
 $(BUILD_DIR)/nano-mx8-pair: $(BUILD_DIR)/pair-scaled.o
 $(BUILD_DIR)/nano-mx8-base $(BUILD_DIR)/nano-mx8-fused $(BUILD_DIR)/nano-mx8-pair: $(BUILD_DIR)/nano-mx8-rows.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
-$(BUILD_DIR)/fused-scaled.o $(BUILD_DIR)/pair-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh
-	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL $(if $(filter pair-scaled.o,$(@F)),-DIFN_MX8_PAIR_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/write-scaled.o: cuda/ordered_residual.cuh
+$(BUILD_DIR)/fused-scaled.o $(BUILD_DIR)/pair-scaled.o $(BUILD_DIR)/write-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL $(if $(filter pair-scaled.o write-scaled.o,$(@F)),-DIFN_MX8_PAIR_CONTROL) $(if $(filter write-scaled.o,$(@F)),-DIFN_MX8_WRITE_CONTROL) -Iinclude -c $< -o $@
 $(BUILD_DIR)/dynamic-scaled.o $(BUILD_DIR)/vector-scaled.o: cuda/spark_mxfp8.cuh
 $(BUILD_DIR)/ordered-dynamic-scaled.o $(BUILD_DIR)/dynamic-scaled.o $(BUILD_DIR)/vector-scaled.o $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/wide-scaled.o $(BUILD_DIR)/checked-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp $(BUILD_DIR)/config cuda/ordered_math.cuh
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-scaled.o,$(@F)),-DIFN_SCALED_WIDE_CONTROL) $(if $(filter warp-scaled.o ordered-dynamic-scaled.o,$(@F)),-DIFN_MX8_WARP_CONTROL) $(if $(filter vector-scaled.o dynamic-scaled.o,$(@F)),-DIFN_MX8_VECTOR_CONTROL) $(if $(filter dynamic-scaled.o ordered-dynamic-scaled.o,$(@F)),-DIFN_DYNAMIC_WARP_CONTROL) -Iinclude -c $< -o $@

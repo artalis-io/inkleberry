@@ -132,3 +132,73 @@ extern "C" int ifn_checked_curve_square(float *x, unsigned width, const float *c
         x, width, curve);
     return cudaGetLastError();
 }
+
+#ifdef IFN_MX8_WRITE_CONTROL
+#include "../../cuda/ordered_residual.cuh"
+namespace ifn_cuda {
+static __global__ void ifn_write_factors(const uint16_t *write, const uint16_t *keep, float *f) {
+    unsigned i = threadIdx.x;
+    if (i < 3) {
+        f[2*i] = 2 * ifn_row_sigmoid(ifn_row_weight(write[i]));
+        f[2*i+1] = __fmaf_rn(-0.1f, ifn_row_sigmoid(-ifn_row_weight(keep[i])), 1.0f);
+    }
+}
+
+// Each warp keeps the rounded projection observable. Six lanes apply
+// three residual gains to its two columns, using lane zero's exact bits.
+static __global__ void ifn_mxfp8_write(const uint4 *weights, const uint8_t *scales,
+                                          const float4 *input, size_t groups, float *projection,
+                                          const float *rows, const float *extra,
+                                          const float *factors, float *out) {
+    unsigned lane = threadIdx.x % 32, first = (blockIdx.x * blockDim.x + threadIdx.x) / 32 * 2;
+    float acc[2] = {};
+    ifn_mxfp8_dot<2>(weights, scales, input, first, groups, acc);
+    float a = __shfl_sync(0xffffffffu, acc[0], 0);
+    float b = __shfl_sync(0xffffffffu, acc[1], 0);
+    unsigned i = first + lane % 2, j = lane / 2;
+    float value = lane % 2 ? b : a;
+    if (lane < 2)
+        projection[i] = value;
+    if (j < 3) {
+        float update = value + (extra ? extra[i] : 0);
+        unsigned k = j * 3072 + i;
+        out[k] = ifn_row_round(__fmaf_rn(factors[2*j], update, rows[k] * factors[2*j+1]));
+    }
+}
+
+} // namespace ifn_cuda
+
+extern "C" int ifn_checked_write_factors(const uint16_t *write, const uint16_t *keep,
+                                         float *factors, void *stream) {
+    if (!write || !keep || !factors || !stream ||
+        reinterpret_cast<uintptr_t>(write) % 2 || reinterpret_cast<uintptr_t>(keep) % 2 ||
+        reinterpret_cast<uintptr_t>(factors) % alignof(float))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_write_factors<<<1, 32, 0, static_cast<cudaStream_t>(stream)>>>(write, keep, factors);
+    return cudaGetLastError();
+}
+
+extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *scales,
+                                       size_t groups, float *input, size_t cols, uint8_t *powers,
+                                       float *projection, size_t width, const float *rows,
+                                       const float *extra, const float *factors, float *out,
+                                       void *stream) {
+    if (!packed || !scales || !input || !powers || !projection || !rows || !factors || !out ||
+        !stream || width != 3072 || !cols || cols > INT_MAX || cols % 32 ||
+        cols > SIZE_MAX / width || count != width * cols || groups != count / 32 ||
+        reinterpret_cast<uintptr_t>(packed) % alignof(uint4) ||
+        reinterpret_cast<uintptr_t>(input) % alignof(float4) ||
+        (reinterpret_cast<uintptr_t>(projection) | reinterpret_cast<uintptr_t>(rows) |
+         reinterpret_cast<uintptr_t>(extra) | reinterpret_cast<uintptr_t>(factors) |
+         reinterpret_cast<uintptr_t>(out)) % alignof(float) ||
+        input == projection || projection == out || rows == out)
+        return cudaErrorInvalidValue;
+    auto status = ifn_checked_fp8_groups(input, cols, 32, 0, powers, cols / 32, stream);
+    if (status)
+        return status;
+    ifn_cuda::ifn_mxfp8_write<<<384, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+        reinterpret_cast<const uint4 *>(packed), scales, reinterpret_cast<const float4 *>(input),
+        cols / 32, projection, rows, extra, factors, out);
+    return cudaGetLastError();
+}
+#endif
