@@ -116,6 +116,9 @@ typedef struct {
 #ifdef IFN_MX8_WRITE_CONTROL
     float feed_factors[72][6];
 #endif
+#ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
+    float sparse_factors[8][6];
+#endif
 } ifn_nano_constants;
 
 #ifdef IFN_NANO_VECTOR_TRIAL

@@ -88,6 +88,12 @@ ifn_status ifn_nano_prepare_constants(ifn_nano_device_history *h, const ifn_nano
                                       d->feed_factors[layer], h->stream))
             status = IFN_GPU_ERROR;
 #endif
+#ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
+        if (!status && b->mixer == '*' && s < 8 &&
+            ifn_checked_write_factors(d->attention[layer].write, d->attention[layer].retention,
+                                      d->sparse_factors[s], h->stream))
+            status = IFN_GPU_ERROR;
+#endif
         if (!status && b->ffn == 'E')
             status =
                 ifn_nano_prepare_connection(h, &b->router.shortcut, &d->shortcut[layer], false);

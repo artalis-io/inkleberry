@@ -21,6 +21,9 @@ static int ifn_nano_index_norm(ifn_nano_device_history *h, ifn_nano_attention_sc
 ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
                                      const ifn_nano_attention_source *a, const float *input,
                                      ifn_nano_attention_scratch *w, ifn_nano_scaled_scratch *scaled,
+#ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
+                                     const float *rows, const float *factors, float *mixed,
+#endif
                                      ifn_nano_attention_status *result) {
     if (!h || !h->ready || !h->memory.copy || !h->memory.sync || mixer >= 8 || !a || !input || !w ||
         !scaled || !result)
@@ -115,7 +118,11 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
         h->ready = false;
         return IFN_GPU_ERROR;
     }
-#ifdef IFN_NANO_ALL_WEIGHTS
+#ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
+    const ifn_nano_output_matrix down = {a->o, 4096};
+    return ifn_nano_project_write(h, &down, w->attended, w->output, scaled, rows, NULL, factors,
+                                  mixed);
+#elif defined(IFN_NANO_ALL_WEIGHTS)
     return ifn_nano_apply_scaled(h, a->o, sizeof a->o, w->attended, 4096, w->output, 3072, scaled);
 #else
     return ifn_nano_device_scaled(h, &a->o, w->attended, 4096, w->output, 3072, scaled, invalid);

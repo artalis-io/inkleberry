@@ -43,5 +43,8 @@ typedef ifn_nano_attention ifn_nano_attention_source;
 ifn_status ifn_nano_device_attention(ifn_nano_device_history *, size_t mixer,
                                      const ifn_nano_attention_source *, const float *input,
                                      ifn_nano_attention_scratch *, ifn_nano_scaled_scratch *,
+#ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
+                                     const float *rows, const float *factors, float *mixed,
+#endif
                                      ifn_nano_attention_status *result);
 #endif

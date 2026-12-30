@@ -58,13 +58,14 @@ ifn_status ifn_nano_prepare_feed(ifn_nano_device_history *, const ifn_nano_text 
 typedef struct {
     const uint8_t *weights;
     unsigned width;
-} ifn_nano_feed_down;
+} ifn_nano_output_matrix;
+
 ifn_status ifn_nano_feed_up(ifn_nano_device_history *, const ifn_nano_block *, const float *,
                             ifn_nano_dense_scratch *, ifn_nano_scaled_scratch *,
-                            const ifn_nano_feed_bank *, ifn_nano_feed_down *);
-ifn_status ifn_nano_feed_write(ifn_nano_device_history *, const ifn_nano_feed_down *,
-                               ifn_nano_dense_scratch *, ifn_nano_scaled_scratch *, const float *,
-                               const float *, const float *, float *);
+                            const ifn_nano_feed_bank *, ifn_nano_output_matrix *);
+ifn_status ifn_nano_project_write(ifn_nano_device_history *, const ifn_nano_output_matrix *,
+                                  const float *, float *, ifn_nano_scaled_scratch *, const float *,
+                                  const float *, const float *, float *);
 #else
 ifn_status ifn_nano_device_feed_pair(ifn_nano_device_history *, const ifn_nano_block *,
                                      const float *, ifn_nano_dense_scratch *,
