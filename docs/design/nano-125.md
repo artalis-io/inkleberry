@@ -1,6 +1,8 @@
 # Nano-125 ordinary decode audit
 
-30 December 2026. **[126.88 ordinary tok/s](#nano-125-checkpoint) on one SM120a RTX.**
+30 December 2026. The [frozen Nano-125 checkpoint](#nano-125-checkpoint)
+achieved 126.88 ordinary tok/s. The [40-write trial](#mxfp8-attention-writes)
+reached **130.28 ordinary tok/s** on one SM120a RTX.
 The fixed baseline below predates both architectural experiments.
 [Paired reads](#paired-pre-mixer-reads-on-sm120a) reached 108.01 tok/s.
 [Concurrent routing](#two-stream-route-experiment-on-sm120a) reached
@@ -484,3 +486,100 @@ sensitivity calculations at fixed overlap, not predictions.
 
 Retain surrounding controls, exact traces, cancellation and retrieval
 for each experiment. No production promotion or MTP on this evidence.
+
+### MXFP8 feed and residual writes
+
+Signed e858d39 is the optional `write-` suffix after Nano-125.
+All 40 grid-384 projections per token in the baseline were followed
+by a residual write. In 5,040 routed instances the side stream always
+finished before the corresponding feed down projection began. Keep
+the explicit event join. Move it before that projection so the fused
+writer cannot race routed output. The fork, feed up projection and
+activation remain independent. Prepare three FP32 gain/retention pairs
+on device per feed using the existing ordered sigmoid. Charge 72 slots
+of six FP32 values (1,728 bytes) in the session constants.
+
+The operator keeps the attributed spark.cu dot reduction, broadcasts
+lane zero's BF16-rounded projection and preserves the visible intermediate
+for comparison. Six lanes apply two columns across three residual rows.
+The routed add still precedes multiplication by the write gain. The
+retained stream is rounded at the original final BF16 boundary.
+No approximate reduction, speculation or default path change.
+
+The signed 60b6a6f checked adapter matched 12 projection shapes and 40
+synthetic projections with three output rows each. With all inputs
+ready, the fused operator took 634.07 and 634.20 µs per 40 calls
+against 844.61–846.08 µs for surrounding separate controls. These
+optimistic operator timings include eight attention shapes which the
+first integrated trial leaves separate.
+
+| Same field workload | 907a33b before | e858d39 | 907a33b after |
+| --- | ---: | ---: | ---: |
+| Warm decode tok/s | 126.869 | 129.660 | 126.843 |
+| TTFT ms | 243.122 | 237.145 | 243.073 |
+| Total ms | 479.565 | 468.551 | 479.610 |
+| Inter-token p50 ms | 7.879 | 7.712 | 7.881 |
+| Inter-token p95 ms | 7.912 | 7.743 | 7.920 |
+| Inter-token p99 ms | 7.922 | 7.756 | 7.930 |
+
+Candidate SD .021 tok/s. The device plan used 55,639,129,796 bytes.
+Transfers and synchronization counts matched exactly in both phases.
+The timing gate, all 36 trace positions, partial branch cancellation,
+repeat, release retry and typed 4096/8064 retrieval through EOS passed.
+Both devices returned idle and the service states were unchanged.
+This saved about 170 µs of the proposed 300–450 µs per step.
+Keep 907a33b frozen.
+
+For every Nano-150 trial report per-operation exposure alongside
+unprofiled controls. Add `--write` to the timeline command for e858d39.
+It checks 32 fused writes, eight separate grid-384 projections,
+40 standalone residual writes and all routed join windows. Across
+180 profiled intervals the mean dropped from 7.91312 to 7.74538 ms.
+Exposed grid-384 plus residual writes fell from .85112 to .70528 ms
+(.48565 fused, .09824 attention projection, .12139 separate writes).
+The main-only, concurrent, route-only and idle intervals were 5.50461,
+1.79739, .17063 and .27276 ms respectively. The eight remaining
+attention writes contributed .04019 ms alone.
+
+See [the numerical contracts](nano-precision.md#numerical-contracts-for-nano-150)
+for exact arithmetic and fifth-token evidence. Neither timing nor
+trace equivalence changes the independent acceptance result.
+
+### MXFP8 attention writes
+
+Signed 23eba10 adds the optional `all-` suffix to the feed writer
+diagnostic. It uses the same checked operator on the eight already
+rounded attention outputs and keeps the separate projection visible
+for tracing. Attention writes publish mixed rows on the main stream.
+The routed join remains at the feed projection. Eight extra sets of
+six FP32 factors add 192 bytes to the device plan, now 55,639,129,988.
+The first trace session lost its SSH connection during the turns
+capture. The child finished and released the reservation. After
+rechecking service state, locks and the idle device, all three trace
+files matched before the full timing sequence began.
+
+On the same SM120a field workload, warm ordinary decode was
+129.648 / **130.278** / 129.681 tok/s against e858d39 controls.
+Candidate SD .0232 tok/s. TTFT 235.810 ms, total 466.136 ms,
+inter-token p50/p95/p99 7.675/7.708/7.713 ms. Transfer and lifecycle
+gates passed. Use both `--write` and `--attention-write` with the
+concurrent timeline command. All 180 steps had 40 fused projections
+and 32 separate residual writes. Exposed fused projections took
+.58566 ms and residual writes .08119 ms. Combined exposed time
+decreased .03843 ms. Main only 5.46222 ms, both 1.80081 ms, route
+only .16922 ms, idle .27104 ms, total 7.70329 ms. The profile saved
+.04209 ms versus .03635 ms unprofiled using the midpoint of the
+surrounding controls.
+
+The measured ordinary latency of 7.67588 ms leaves 1.00922 ms to
+reach 150 tok/s. Remaining paired and single mixed reads ran alone
+for .35362 and .35257 ms. The grid-512 MXFP8 group ran alone for
+.35265 ms and overlapped .07247 ms. Inspect the eight sparse
+Q/K/V and index projections for shared input staging and independent
+work before adding a stream. The device counter limitation still
+applies.
+
+The 40-write build passed the same 4096/8064 retrieval checks with
+17/18 generated tokens through EOS. Fifth ID 1682 remains unchanged.
+Retain as an opt-in vector experiment. Keep the 32-write arm available
+for attribution and the 907a33b snapshot as the frozen control.
