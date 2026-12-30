@@ -584,7 +584,7 @@ The 40-write build passed the same 4096/8064 retrieval checks with
 Retain as an opt-in vector experiment. Keep the 32-write arm available
 for attribution and the 907a33b snapshot as the frozen control.
 
-### Joined sparse projections · experiment pending
+### Joined sparse projections · 132.06 tok/s
 
 On the 40-write control, the two extra 12,288-byte copies per sparse
 layer account for 11.55 µs per token and the two extra dynamic FP8
@@ -611,8 +611,59 @@ comparisons. Expect 16 fewer D2D copies and 196,608 fewer bytes per
 step. Add `--qkv` to the 40-write timeline analysis. Require eight
 grid-576 calls and reject residual grid-32 projections. Compare total,
 exposed and overlapping time, reset, cancellation and both retrieval
-lengths before retaining a winner. No measured speed or equivalence
-claim for this build yet.
+lengths before retaining a winner.
+
+The 1f54c64 experiment built at signed 637c535 passed on the same
+SM120a host. The benchmark SHA-256 was
+`88433b6f8c6efaea2617ebe22be5c75c4927b0d7b54fc2ec8cd3afbf3f50be77`.
+Warm ordinary decode was 130.318 / **132.059** / 130.366 tok/s
+between 23eba10 controls. Candidate SD .0373 tok/s, TTFT 232.246 ms,
+total 459.410 ms, inter-token p50/p95/p99 7.570/7.603/7.610 ms.
+Load and preparation took 152.129 and 3.191 s. The field allocation
+remained 55,639,129,988 bytes. Both traffic phases matched the
+specified copy and byte reductions. All 36 forced positions matched
+the vector control byte for byte. Cancellation and executor checks
+passed. Typed retrieval at 4096 and 8064 returned the expected answers
+through EOS in 17 and 18 tokens. Retain the opt-in control. Fifth
+prediction 1682 and the independent acceptance failure remain.
+
+The 180-step timeline averaged 7.59912 ms (5.37200 main only, 1.79987
+both, .16988 route only and .25738 idle). The .10417 ms reduction
+against the previous capture agrees with .09976 ms unprofiled versus
+the midpoint of surrounding controls. Exposed grid-512, grid-32 and
+joined projection calls together fell from .44188 to .37849 ms.
+Exposed dynamic FP8 and 12,288-byte copies fell from .15388 to .12445 ms.
+These groups include untouched calls. The result is consistent with
+less staging and more efficient projection scheduling. Physical DRAM
+traffic cannot be inferred from copy counters.
+
+### Parallel index heads
+
+The 637c535 timeline attributed .15738 ms alone to index scoring.
+The isolated 0ff4f29 trial assigns one block per causal position and
+one warp per head, producing independent FP32 products. Lane zero
+sums in column order. Head order, nonfinite flags, exhaustive bitonic
+selection and tie policy remain unchanged. No persistent allocation.
+
+Compare `nano-head-grid`, `nano-index-warp-grid`, `nano-head-grid`
+under the same guard. At all 11 lengths from 1 to 8192, ranks matched
+the CPU reference, peak-error reports and FP32 output hashes agreed
+between binaries. The four-head cancellation/tie fixture and nonfinite
+control passed. Five synchronized calls per median, µs for the entire
+sparse operation.
+
+| Visible | Before | Trial | After |
+| ---: | ---: | ---: | ---: |
+| 32 | 38.559 | 23.586 | 38.779 |
+| 65 | 47.663 | 29.014 | 47.693 |
+| 2047 | 604.294 | 576.030 | 607.078 |
+| 2048 | 601.169 | 580.627 | 603.652 |
+| 2049 | 669.452 | 644.484 | 670.885 |
+| 8192 | 1224.802 | 1198.851 | 1227.125 |
+
+Use the `qkv-index-` suffix and add `--warp-index` to the joined
+timeline check for the 8a6e40a connected trial. Require exactly eight
+parallel score launches and zero serial score launches per step.
 
 ### Multi-row execution design · no enabled path
 
