@@ -3940,7 +3940,7 @@ At a2df483 nano-mix-rms compares two separate operations with one
 memory and reuses the ordered sum. All 64 synthetic mixtures
 matched in each run, including zero and saturated gate cases.
 Seven warm batches of 512 gave 11.5206 / 10.9896 / 11.5186 and
-11.5170 / 10.9886 / 11.5161 µs. Full decoder results pending.
+11.5170 / 10.9886 / 11.5161 µs. See the residual fusion results below.
 
 ### Remaining BF16 storage feasibility
 
@@ -3968,7 +3968,7 @@ Estimated saving 147.76 MiB (23.45%). The 132 BF16 launches cost
 follows from the storage scan. Start with the GDP output and compare
 against the exact uncompressed kernel before changing storage policy.
 
-### GDP output packing probe (pending native qualification)
+### GDP output packing probe
 
 On the paired MXFP8 trace, distinguish the two 768-block BF16
 launches by their preceding kernel. Over 180 warm steps the 32
@@ -3992,5 +3992,86 @@ A local C++20 UBSan host simulation of the device arithmetic passed
 one matrix of each shape, including comparison of each lane with
 a direct traversal of the original BF16 data before shuffle. A
 deliberate five-group stride instead of six failed at row one.
-The host simulation substitutes CUDA intrinsics. CUDA compilation,
-device checks, timing and integration remain pending.
+The host simulation substitutes CUDA intrinsics. See the native
+checks below.
+
+### Residual fusion and GDP output controls on SM120a
+
+The signed db1eebc -project-mix diagnostic combines the mixture and
+ordered RMS for 101 reads per step. The 28 other RMS calls stay separate.
+Use the same Nano-100 checkpoint, RTX device and field request protocol
+as above. Compare with the paired 14fc537 -project binary on each side.
+
+| Warm median | Before | Fused | After |
+| --- | ---: | ---: | ---: |
+| Decode tok/s | 102.080 | 102.600 | 102.021 |
+| TTFT ms | 309.64 | 307.92 | 309.71 |
+| Total ms | 603.56 | 600.35 | 603.79 |
+
+Fused inter-token p50/p95/p99 were 9.744/9.783/9.792 ms. Allocation
+stayed at 55,694,440,452 bytes. The field digest, transfer counts,
+executor checks and all three traces (36 positions) passed. Exact
+retrieval through EOS passed at 4096 and 8064 prompt tokens with
+17 and 18 generated IDs. Fifth ID remains 1682. This tests preservation
+of the vector diagnostic only.
+
+Over 180 warm steps, nano_timeline.py --split --four --project 2 --mix
+measured 9.76719 ms per step against 9.81718 in the earlier paired
+profile. Mixture and RMS time fell from 1.82238 to 1.80669 ms including
+the remaining standalone RMS. Only 15.69 µs of the 49.99 µs difference
+is directly attributable to those kernel times. Keep the target opt-in.
+
+At 7719fee each of two guarded runs matched all 32 short matrices,
+including pre-rounding sums. Seven warm medians per arm in µs per
+projection gave 7.5989 / 6.3218 / 7.5982 and 7.5992 / 6.3198 / 7.5993.
+The four wide controls matched in both runs and measured
+71.2004 / 57.7155 / 71.2025 and 71.2123 / 57.7402 / 71.1989.
+
+At 4444707 the -mix-short diagnostic reserves 2048 raw exceptions per
+GDP output matrix. Admission must fail on overflow. Require exactly
+64,749,568 fewer device bytes than db1eebc across 32 layers and the
+same transfers, outputs and lifecycle checks. Add --short to the
+timeline command to require 32 packed and 28 remaining raw projections
+with grid width 768 per step. Compare with db1eebc on both sides.
+
+The first 4444707 run stopped before writing a single trace row.
+A CPU rescan confirmed 19,923 exceptions in total, but layer 70
+alone requires 4,244. The second largest needs 789. The initial
+budget was insufficient. Keep the overflow rejection and increase
+the per-matrix allowance to 4,352. The new expected device saving
+is 55,312,384 bytes including spare capacity. The last synthetic
+matrix now exercises 4,244 exceptions and the exact-capacity and
+short-capacity checks. Keep the original 7719fee timing separate.
+
+### Packed GDP output results on SM120a
+
+Signed d8b375c passed the revised 32-matrix fixture including the
+outlier (9,437,184 raw bytes, 7,694,848 packed). Under the same
+field protocol, compare the -mix-short candidate to the signed
+db1eebc -mix benchmark on both sides.
+
+| Warm median | Before | Packed | After |
+| --- | ---: | ---: | ---: |
+| Decode tok/s | 102.596 | 102.867 | 102.606 |
+| Decode SD | .038 | .032 | .035 |
+| TTFT ms | 307.86 | 307.06 | 307.89 |
+| Total ms | 600.28 | 598.71 | 600.28 |
+
+Candidate load and preparation took 154.28 and 3.11 seconds.
+Inter-token p50/p95/p99 were 9.717/9.760/9.768 ms. The device
+allocation was 55,639,128,068 bytes, exactly 55,312,384 fewer.
+The field digest, both traffic phases and timing gate passed.
+Executor cancellation, callback stop, repeat and release retry passed.
+All 36 vector trace positions matched byte for byte. Typed retrieval
+matched through EOS at 4096 and 8064 prompt tokens (17 and 18 IDs).
+The fifth ID remains 1682. Independent numerical acceptance is open.
+
+Over 180 warm steps the combined grid-768 projections fell from
+.35253 to .31844 ms (.19974 packed and .11870 raw). Mean step time
+fell from 9.76719 to 9.75222 ms. The rest of the profile cost about
+19 µs more. No physical DRAM counters were collected. The 1.79733 ms
+GDP inputs, 1.65062 ms fused reads and .82601 ms vocabulary projection
+remain the largest individual kernel groups. Removing even the whole
+fused read cost would leave 8.10160 ms at fixed other durations.
+Reaching 125 tok/s requires improvements across multiple groups.
+Both trials remain qualification-only. No graph replay or speculation.
