@@ -6,10 +6,13 @@ from pathlib import Path
 import numpy as np
 
 from nano_bf16_reduction import evaluate, nearest_bf16
-from nano_connected import History, ordered, reader, receive
+from nano_connected import History, dynamic, ordered, reader, receive
+from nano_logits import describe
+from nano_mx_reduction import grouped
+from nano_state_rounding import dec
 from nano_ordered import device_profile
 from nano_profile_delta import capture, vector_gate
-from nano_real import bf
+from nano_real import bf, fp8
 
 
 def advance(weight, history, projections, reduction):
@@ -44,6 +47,48 @@ def adjudicate(w, x, left, right):
     serial, tree, exact = evaluate(w, x)
     np.testing.assert_array_equal([nearest_bf16(serial), nearest_bf16(tree)], [left, right])
     return dict(serial=str(serial), tree=str(tree), exact=str(exact), once=nearest_bf16(exact))
+
+
+def shared_projection(read, left, right):
+    """Compare serial and warp MXFP8 with the exact sum of decoded products."""
+    np.testing.assert_array_equal(left['activation'], right['activation'])
+    row, = np.flatnonzero(left['shared'] != right['shared'])
+    key = 'layers.1.ffn.ffn.w2.'
+    w = read(key+'weight', int(row))
+    scales = read(key+'qscale_weight', int(row)).reshape(1, -1)
+    values = fp8(w.reshape(-1, 32), scales.reshape(-1, 1)).reshape(1, -1)
+    x = dynamic(left['activation'].astype(np.float64))
+    serial, tree = grouped(values, scales, x, x, 32, raw_output=True)
+    # These decoded E4M3 values fit BF16 exactly. Use only the exact
+    # product sum of evaluate, which explicitly checks that prerequisite.
+    _, _, exact = evaluate(values[0], x)
+    np.testing.assert_array_equal([nearest_bf16(dec(s[0])) for s in (serial, tree)],
+                                  [r['shared'][row] for r in (left, right)])
+    print('shared row', int(row), 'serial', dec(serial[0]), 'tree', dec(tree[0]),
+          'exact', exact, 'once', nearest_bf16(exact))
+
+
+def compare_cross(directory, ordered_path):
+    """Check all four captures against the two expected first-block changes."""
+    base, digest = capture(directory/'vector.bin')
+    donor, _ = capture(ordered_path)
+    print('vector', digest)
+    for arm, indices in [('gate', [2044]), ('shared', [6724]), ('both', [2044, 6724])]:
+        trial, digest = capture(directory/(arm+'.bin'))
+        for key, original in base[0, 0].items():
+            expected = original.copy()
+            if key == 'streams':
+                if np.any(expected[indices] == donor[0, 0][key][indices]):
+                    raise ValueError('unchanged intervention')
+                expected[indices] = donor[0, 0][key][indices]
+            np.testing.assert_array_equal(trial[0, 0][key], expected)
+        changes = [k for k, v in base.items() if 'ids' in v and set(v['ids']) != set(trial[k]['ids'])]
+        print(arm, digest, 'changed memberships', len(changes), 'first', changes[:1])
+        for pos in range(5):
+            x, y = [t[pos, 'final']['logits'].astype(np.float64) for t in (base, trial)]
+            print(pos, 'changed logits', np.count_nonzero(x != y))
+        print('fifth', describe(x, y))
+        print([(int(i), float(y[i])) for i in np.argsort(-y, kind='stable')[:10]])
 
 
 def residual_cross(read, streams, receiver, donor, gate):
@@ -110,6 +155,7 @@ def investigate(read, ordered_trace, vector_trace):
                                      p[0][field][i], p[1][field][i])
                 print('w'+field, i, 'head', i//(192 if field == 'v' else 64),
                       'channel', i % 64, verdict)
+            shared_projection(read, left, right)
         native, changed = [], []
         for j, (dot, trace) in enumerate(zip(schedules, (left, right))):
             a = advance(weight, banks[j][0], p[j], dot)
@@ -182,11 +228,14 @@ def check():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--cross', type=Path, help='GPU intervention directory')
     parser.add_argument('paths', nargs='*', type=Path)
     args = parser.parse_args()
-    if args.check and not args.paths:
+    if args.cross and len(args.paths) == 1 and not args.check:
+        compare_cross(args.cross, args.paths[0])
+    elif args.check and not args.paths and not args.cross:
         check()
-    elif not args.check and len(args.paths) == 3:
+    elif not args.cross and not args.check and len(args.paths) == 3:
         root, ordered_path, vector_path = args.paths
         base, a = capture(ordered_path)
         donor, b = capture(vector_path)
