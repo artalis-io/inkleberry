@@ -71,7 +71,8 @@
       "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
     },
     "adapted": {
-      "cuda/spark_mxfp8.cuh": "da84735ee3338dbdef7a1d192adc9b57696ef4bc1c494021afa4ee4eede80164"
+      "cuda/spark_mxfp8.cuh": "da84735ee3338dbdef7a1d192adc9b57696ef4bc1c494021afa4ee4eede80164",
+      "cuda/mxfp8_project.cuh": "47d9adfe4f8d5288180e7f64df87a3c43aa9b0d16fe5690a23dccf3a8df54cbd"
     }
   }
 }
