@@ -984,3 +984,20 @@ only, 189 route only, 1750 concurrent, 211 idle, independently rounded).
 All 120 conversions and 24 sparse-cache copies remained. All 36 forced
 positions, lifecycle including cancellation and retry, and exact 4096
 and 8064 retrieval passed. Retain the experimental trial.
+
+## A2a-2 · normal power-of-two scaling
+
+Signed `05ca6f2` against `0912f73`. Explicit FP32 RN multiplication
+for normal powers (shifts −126 through 127), otherwise ldexpf. The
+non-FTZ GPU probe compared shifts −150…150 across all 255 finite FP32
+exponent fields, seven mantissas and both signs. All 1,074,570 cases
+matched ldexpf bitwise. Both group widths matched the ldexpf conversion
+on 1027 groups each.
+
+Before/trial/after 145.033/145.084/145.055 ordinary tok/s. Warm sample
+standard deviations 0.026/0.020/0.035 tok/s. The trial clears the gate
+but the margin is comparable to run variation. Exposed conversion fell
+114.42 → 110.71 µs, while mean profiled latency fell 6912 → 6910 µs.
+Unchanged allocation and traffic. All 36 forced positions, cancellation,
+callback stop, repeat, release retry and 4096/8064 retrieval passed.
+Use as an isolated experimental control without claiming a durable gain.
