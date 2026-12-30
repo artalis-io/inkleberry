@@ -3,6 +3,12 @@
 #include "../engine/ordered/scaled.h"
 #include "../../cuda/ordered_scaled.cuh"
 #include "ordered_mx.hpp"
+#ifdef IFN_MX8_PROJECT_CONTROL
+#ifndef IFN_MX8_VECTOR_CONTROL
+#error "Fused writeback requires vector alignment checks"
+#endif
+#include "../../cuda/mxfp8_project.cuh"
+#endif
 
 extern "C" int ifn_checked_pack_mxfp8(const uint16_t *src, size_t count, const float *divisors,
                                       size_t groups, uint8_t *packed, uint8_t *scales,
@@ -62,12 +68,26 @@ extern "C" int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, co
         ifn_cuda::ifn_ordered_dynamic_fp8(input, cols, 32, 0, activation_scales, cols / 32, stream);
     if (status != cudaSuccess)
         return status;
+#ifdef IFN_MX8_PROJECT_CONTROL
+    auto s = static_cast<cudaStream_t>(stream);
+    const auto *weights = reinterpret_cast<const uint4 *>(packed);
+    const auto *x = reinterpret_cast<const float4 *>(input);
+#ifdef IFN_MX8_PAIR_CONTROL
+    if (rows % 2 == 0)
+        ifn_cuda::ifn_mxfp8_project_rows<2><<<(unsigned)((rows + 7) / 8), 128, 0, s>>>(
+            weights, scales, x, output, rows, cols / 32);
+    else
+#endif
+        ifn_cuda::ifn_mxfp8_project_rows<1><<<(unsigned)((rows + 3) / 4), 128, 0, s>>>(
+            weights, scales, x, output, rows, cols / 32);
+#else
     status = ifn_cuda::ifn_ordered_mx_linear(ifn_cuda::ifn_mx_kind::ifn_e4m3fn, packed, count,
                                              scales, groups, input, cols, output, rows, stream);
     if (status != cudaSuccess)
         return status;
     ifn_cuda::ifn_scaled_round<<<(unsigned)((rows + 127) / 128), 128, 0,
                                  static_cast<cudaStream_t>(stream)>>>(output, (unsigned)rows);
+#endif
     return cudaGetLastError();
 }
 
