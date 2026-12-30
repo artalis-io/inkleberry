@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from nano_mx_accuracy import exact_rows, boundary, summarize as mx_summary
+from nano_projection_origin import check as origin_check
 from nano_mx_reduction import experts as mx4_experts
 from nano_mx_reduction import projection as mx8_projection, reductions as mx8_reductions
 from nano_head_precision import rounded_head
@@ -41,6 +43,36 @@ from nano_route_rounding import reference as weighted_reference, verified_origin
 
 
 class CaptureControls(unittest.TestCase):
+    def test_gdp_cross(self):
+        origin_check()
+
+    def test_exact_mx_bins(self):
+        # Exhaust the admitted width at both exponent extremes and cancel
+        # across bins. Compare with decimal arithmetic in the opposite order.
+        rng = np.random.default_rng(907)
+        x = np.ones(12288)
+        w = np.ldexp(rng.integers(-127, 128, (4, len(x))).astype(float),
+                     rng.integers(-149, 120, (4, len(x))))
+        w[0] = np.finfo(np.float32).max
+        w[1] = -2.**-149
+        w[2, ::2] = -w[2, 1::2]
+        with localcontext() as ctx:
+            ctx.prec = 400
+            reference = [sum(map(Decimal.from_float, row[::-1])) for row in w]
+        self.assertEqual(list(exact_rows(w, x)), reference)
+        with self.assertRaises(ValueError):
+            list(exact_rows(w, x[:-1]))
+        with self.assertRaises(ValueError):
+            list(exact_rows(np.array([[2.**-149]]), np.array([0.5])))
+
+    def test_mx_midpoint_double_rounding(self):
+        # Binary64 and FP32 both lose the tiny positive offset.
+        values = list(exact_rows(np.array([[1., 2.**-8, 2.**-100]]), np.ones(3)))
+        self.assertGreater(boundary(values[0]), 0)
+        result = mx_summary(values, np.array([[1.], [1.0078125]]))
+        self.assertEqual((result['ties'], result['near_crossed']), (0, 1))
+        self.assertEqual((result['ordered']['misses'], result['vector']['misses']), (1, 0))
+
     def test_residual_writer_rounding(self):
         def read(key):
             self.assertIn(key, ('attention_connection.writer.write_logit',
