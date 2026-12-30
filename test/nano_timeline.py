@@ -139,7 +139,8 @@ def mix_counts(calls, fused):
             and not calls.get('ifn_mix_rows'))
 
 
-def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False):
+def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
+            observe=None):
     pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
@@ -177,6 +178,8 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
+        if observe is not None:
+            observe(window)
         counts = calls
         total.update(elapsed)
         api.update(host)

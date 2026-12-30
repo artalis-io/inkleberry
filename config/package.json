@@ -283,6 +283,7 @@
     "test/nano_benchmark.c",
     "test/nano_quality.py",
     "test/nano_performance.py",
+    "test/nano_decode_budget.py",
     "test/nano_timeline.py",
     "test/nano_chat_request.c",
     "test/nano_model.c",
