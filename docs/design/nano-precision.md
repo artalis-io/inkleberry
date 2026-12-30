@@ -3434,3 +3434,39 @@ positions 5 and 12. On the latter two, mixed agreed with ordered
 Keep discrete and distributional results separate. High local arithmetic
 accuracy does not resolve any failed connected comparison. Three short
 inputs cannot establish model-level acceptance.
+
+### Paired synthetic panel · 83ca170
+
+Guarded SM120a, one prepared session per profile. Use the ordered
+`nano-full-tasks-chat` and 40-write vector `tasks-chat` targets above.
+Both completed all 504 requests. The offline paired replay reproduced
+the report byte for byte. Panel SHA-256
+`7ae02ce10fda2ed8c413ea818859ac3a3d9f0bc1b01f015814d6ddbdcfa25be5`.
+Ordered record SHA-256
+`f633fbd420513ad601c22bb5ebd644e99ba9fae66ff4e1ec77b7db38de49e8b5`.
+Vector record SHA-256
+`ecbbb5a48a04cae18f4f33cf3dbc48746f3c3570916f72cc2dce2a862939d16a`.
+
+| Exact answers | Vector pass | Vector miss |
+| --- | ---: | ---: |
+| Ordered pass | 496 | 4 |
+| Ordered miss | 3 | 1 |
+
+Ordered 500/504, vector 499/504. All 432 cases outside month names
+matched their references on both profiles. The seven discordant records
+were all unique failures. Preserve case and count incompletes as misses.
+
+| Failed profile | Capitalization only | Incomplete |
+| --- | --- | --- |
+| Both | 00 Enero | None |
+| Ordered only | 45 Agosto | 57 ottobre, 63 novembre |
+| Vector only | 04 Styczeń | 28 maj, 41 július, 64 listopad |
+
+IDs have the `multilingual-` prefix. Capitalized answers named the
+expected month. Incomplete entries name the **expected** answer.
+The harness stores a sentinel for output limit or empty EOS, so it
+cannot establish the meaning of any partial generation. Neither profile
+produced a completed wrong month. Seven discordant template cases
+do not establish superiority or noninferiority. The connected comparison
+still fails. This measures the selected profiles, not an independent
+full official capture or a fresh panel run of the indexed build.

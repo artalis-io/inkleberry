@@ -841,3 +841,35 @@ subset includes a common BOS and gives 25.60%. These correlated
 short prompts cannot predict a serving distribution. Non-routed matrices account
 for 5,879,405,056 logical bytes per step and are shared unconditionally
 at matching layers. Start with dense/shared W2 (519,045,120 bytes).
+
+### Independent-input MXFP8 operator trial · rejected
+
+Signed 6991ced, guarded SM120a `nano-mx8-inputs` binary SHA-256
+`62a839d678da354faa23113746f644321624e8f945cc0bf5a0abe75a345a83f3`.
+The MIT adaptation in `cuda/mxfp8_project.cuh` assigns one output
+channel and two inputs per warp. It shares weight decoding across two
+separate FP32 accumulators with the original BF16 writeback. The
+existing single-input arm uses two output channels per warp. Keep both
+activation conversions. The synthetic inputs include different scales
+and a zero group. All 32 W2 matrices matched bitwise on both 3071 and
+3072 output rows, including converted inputs, powers and output tails.
+The same-power-buffer negative control was rejected.
+
+Each median covers seven synchronized samples after warmup, each sample
+32 sweeps of the 28 shared and four dense W2 projections. Units are
+µs per sweep for **both** inputs. No request scheduling or residual
+fusion is included. Each trial ran in a freshly guarded process.
+
+| Trial | Separate | Joined | Separate |
+| --- | ---: | ---: | ---: |
+| 1 | 920.333 | 940.024 | 919.576 |
+| 2 | 920.409 | 939.555 | 919.242 |
+| 3 | 920.278 | 939.947 | 919.467 |
+
+The trial was 2.1–2.2% slower. Close succession of the two baseline
+matrix reads allows cache reuse. The new mapping also loses activation
+reuse across output channels. Neither mechanism is isolated by this
+timing. Do not equate fewer logical loads with measured DRAM savings.
+Keep the trial diagnostic only. No batching, GDP rollback or MTP is
+enabled. At teardown both RTX devices returned to 2/26 MiB and the
+inference and metrics services retained their initial states.
