@@ -242,7 +242,10 @@ def mix_counts(calls, fused, dual=False):
 
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
-            observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False):
+            observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
+            warp_index=False):
+    if warp_index and not qkv:
+        raise ValueError("unexpected index trial")
     if write and not (fork and dual and mix):
         raise ValueError('unexpected fused feed profile')
     pick = pick or split
@@ -279,6 +282,9 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             continue
         elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure, attention_write=attention_write) if fork
                                 else step(begin, end, window))
+        if qkv and (calls['ifn_index_warp_scores'], calls['ifn_index_scores']) != (
+                (8, 0) if warp_index else (0, 8)):
+            raise ValueError('unexpected index scoring schedule')
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write, qkv)
                 or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
@@ -447,6 +453,7 @@ if __name__ == '__main__':
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
     parser.add_argument('--attention-write', action='store_true', help='also fuse all eight attention writes')
+    parser.add_argument('--warp-index', action='store_true', help='require parallel index heads')
     parser.add_argument('--qkv', action='store_true', help='require eight joined QKV grids')
     parser.add_argument('--write', action='store_true', help='require 32 fused feed writers')
     parser.add_argument('--fork', action='store_true', help='validate concurrent expert routing')
@@ -462,6 +469,7 @@ if __name__ == '__main__':
         with sqlite3.connect(uri, uri=True) as db:
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
-                                     fork=args.fork, write=args.write, attention_write=args.attention_write, qkv=args.qkv), indent=2))
+                                     fork=args.fork, write=args.write, attention_write=args.attention_write,
+                                     qkv=args.qkv, warp_index=args.warp_index), indent=2))
     else:
         parser.error('expected --check or a trace directory')
