@@ -1443,6 +1443,13 @@ nano-sparse-cuda-check: $(BUILD_DIR)/nano-sparse-cuda $(BUILD_DIR)/nano-real$(EX
 	$(PYTHON) -B test/nano_sparse_device.py $(BUILD_DIR)/nano-real$(EXE) "$(NANO_CHECKPOINT)" "$(CUDA_RUNTIME_PATH)" $<
 
 .PHONY: nano-history-check
+nano-check: nano-branch-check
+.PHONY: nano-branch-check
+nano-branch-check: $(BUILD_DIR)/nano-branch$(EXE)
+	$<
+$(BUILD_DIR)/nano-branch$(EXE): test/nano_branch.c src/engine/ordered/branch.c src/engine/ordered/branch.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< src/engine/ordered/branch.c,$(LDFLAGS) $(LDLIBS),$@)
+
 nano-check: nano-history-check
 nano-history-check: $(BUILD_DIR)/nano-history$(EXE)
 	$<
