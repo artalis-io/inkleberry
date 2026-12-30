@@ -931,3 +931,39 @@ overlapping and idle. Ordinary before/trial/after medians measured
 141.592/143.262/141.658 tok/s. All 36 forced positions, cancellation,
 repeat, callback stop, release retry, traffic and memory counters and
 exact 4096/8064 retrieval passed. Retain as experimental only.
+
+## A3 · rejected for short-context regression
+
+Signed diagnostic `47bc342` uses warp-coalesced products transposed
+through shared memory, ordered column sums, the same rank-ordered
+denominator and the existing double-precision exponential. The same
+block consumes the scores for the value product. The experimental
+`finite-softmax-` suffix remains separate from the retained A1c build.
+No cross-head reuse was added.
+
+On the same guarded RTX, run `nano-index-warp-grid`, then
+`nano-fused-head-grid`, then the first binary again. Each cell below
+is µs per sparse operation, the median of nine batches of 32 calls.
+These include selection and index work. All 17 lengths (1–8192)
+matched the control output hashes, CPU rank IDs and existing CPU
+error bound. Both long rows select 2048 keys.
+
+| Visible | Before | Trial | After | Change vs control midpoint |
+| ---: | ---: | ---: | ---: | ---: |
+| 35 | 22.657 | 26.717 | 22.654 | +17.9% |
+| 66 | 26.744 | 28.923 | 26.722 | +8.2% |
+| 4096 | 695.447 | 516.826 | 695.133 | −25.7% |
+| 8064 | 1196.732 | 1009.136 | 1195.929 | −15.6% |
+
+Separate `nano-clock-grid` measurements use 16 heads × five repeats
+per length and verify the instrumented outputs against the uninstrumented
+fusion. Median thread-zero elapsed clock cycles for the exponential
+phase were 1093/1230/20665/20665 in table order, or 2.83/2.93/2.73/2.72%
+of the instrumented fused head. This interval includes subtraction,
+`ifn_ordered_exp`, probability writes and the barrier. It cannot
+isolate the FP64 exponential alone or predict a decoder speedup.
+
+Stop at the short-context regression. No A3 full decoder timing, forced
+trace, lifecycle, timeline or retrieval claim. Keep `5f05241` for the
+next control. Independent acceptance remains blocked. No A2, Track B,
+speculation or serving change.
