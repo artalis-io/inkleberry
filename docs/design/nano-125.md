@@ -1,9 +1,10 @@
 # Nano-125 ordinary decode audit
 
-30 December 2026. **Prioritize the two independent pre-mixer reads.**
-On the frozen schedule, overlapping those reads perfectly would save
-446 µs/step. The separate routed and mixer branches have a larger but
-less certain opportunity. Neither saving has been measured in a new decoder.
+30 December 2026. **122.48 ordinary tok/s on one SM120a RTX.**
+The fixed baseline below predates both architectural experiments.
+[Paired reads](#paired-pre-mixer-reads-on-sm120a) reached 108.01 tok/s.
+[Concurrent routing](#two-stream-route-experiment-on-sm120a) reached
+122.48 tok/s. Both are opt-in vector diagnostics.
 
 **Physical DRAM bytes remain unavailable.** The guarded lab probe returned
 `ERR_NVGPUCTRPERM`. The timing, matrix census and counter capture range below
@@ -255,3 +256,133 @@ the logs private. Repeat in fresh directories. At ca137a1 or later run
 with the two whole-range integer totals. Report read and write separately
 and their sum divided by 30. Use the unprofiled throughput for comparisons.
 Do not infer individual kernel traffic from this range.
+
+## Paired pre-mixer reads on SM120a
+
+Signed f4a6a83 adds the `-short-dual-` diagnostic. Keep d8b375c
+unchanged on both sides. Each MoE block launches two CTAs against
+the same three immutable rows on the existing stream. Each CTA uses
+its own gate, gain, shared memory and destination. The feed read
+still consumes the post-mixer rows. Both results preserve the same
+ordered arithmetic, including rounding before normalization.
+This independently implements the dual-read scheduling idea in
+spark.cu model.cu 9004–9014. No upstream source was copied.
+
+The guarded `nano-mix-rms` fixture compared both outputs against
+separate mix and RMS calls across 64 inputs including zero and
+saturated logits. It rejected overlapping output spans and overlap
+with the input rows. The three teacher-forced captures matched the
+original vector traces byte for byte at all 36 positions. Typed
+retrieval passed through EOS at 4096 and 8064 prompt tokens with
+17 and 18 generated IDs. The independent fifth-position discrepancy
+persists. No provider defaults change.
+
+| Field metric | Before | Paired | After |
+| --- | ---: | ---: | ---: |
+| Warm decode tok/s | 102.818 | 108.009 | 102.770 |
+| Decode SD | .026 | .040 | .039 |
+| TTFT ms | 307.21 | 290.84 | 307.29 |
+| Total ms | 599.00 | 568.62 | 599.20 |
+
+Candidate inter-token p50/p95/p99 were 9.256/9.294/9.300 ms.
+Load and preparation took 151.71 and 3.19 s. The field digest,
+both timing comparisons, transfer counts, cancellation, callback
+stop, repeat and release retry passed. Unchanged device allocation
+was 55,639,128,068 bytes for this field workload.
+
+Add `--dual` to the baseline `nano_timeline.py --split --four --project 2
+--mix --short` analysis. The 180 warm steps each contain 28 paired
+and 45 single combined reads plus 28 standalone RMS calls.
+Device activities fell from 1121 to 1093. Paired and single
+combined reads cost .460595 and .742197 ms respectively. Combined
+read cost fell by 447.83 µs, close to the 446.48 µs scheduling estimate.
+Profiled step cost fell by 459.34 µs to 9.292883 ms. The unprofiled
+gain also includes variation outside the read kernels.
+
+## Two-stream route experiment on SM120a
+
+Signed 04e98bb adds private stream dependencies. Signed 791c1af
+selects `-short-dual-fork-` in the same qualification targets.
+Use f4a6a83 on either side. The idea follows the optional fork/join
+schedule in pinned spark.cu model.cu 9219–9232 and 9286–9304.
+The implementation is original and uses the existing device and
+completion backends and the existing stream-wait operation in the
+internal CUDA bridge. No shared backend structure or ABI changed.
+
+Each prepared lane owns one additional stream and two reusable events.
+Each of 28 paired reads records a dependency on the main stream.
+The side stream waits for that read, then takes the resident gate,
+latent projection, ten experts, weighted sum, normalization and up
+projection. The original host cancellation points stay in place.
+The main stream runs the mixer and shared branch. Before the final
+feed write consumes the routed result it waits on the completion
+event. Stream-local scratch is disjoint. Both branches can atomically
+set the invalid flag. Its initialization precedes the fork and its
+readback follows the join. Error exits drain both streams before
+reuse, including cancellation before the join. Close retains live
+handles for retry if a synchronization or release fails.
+
+Run `make nano-branch-check` for the CPU failure sweep (12 operations
+including partial creation, both edges, both drains and destruction).
+The guarded lane begins a cancellation after gate and latent submission,
+checks unpublished history and then retries. It also checks malformed
+routes, reset, prefill/decode, repeated execution and greedy selection.
+All three full captures again matched all 36 vector positions.
+Executor cancellation, callback stop, repeat and release retry passed.
+
+| Field metric | Before | Concurrent | After |
+| --- | ---: | ---: | ---: |
+| Warm decode tok/s | 108.028 | 122.482 | 108.072 |
+| Decode SD | .042 | .044 | .029 |
+| TTFT ms | 290.78 | 252.54 | 290.63 |
+| Total ms | 568.51 | 497.50 | 568.24 |
+
+The unprofiled gain is 13.36% against the average of surrounding
+controls, saving 1.09048 ms/token. Inter-token p50/p95/p99 were
+8.161/8.194/8.205 ms. Load and preparation took 152.52 and 3.17 s.
+The benchmark's owned device allocation remained 55,639,128,068 bytes.
+This counter excludes driver-internal stream and event resources.
+Both transfer phases matched, including 90 host sync calls over 30
+decode intervals. Device-side waits are additional dependencies.
+Both timing gates and the field digest passed.
+
+### Time attribution with concurrent work
+
+Use `test/nano_timeline.py --split --four --project 2 --mix --short
+--dual --fork warm`. The two-stream analysis requires 28 ordered
+nine-kernel route sequences per step. Each must fit between completion
+of its paired read and the second writer that consumes the result.
+Check each stream for illegal self-overlap. Durations for the following
+categories partition each interval. Counts for these time categories
+are zero in the JSON since a single activity can span categories.
+
+| Warm mean over 180 steps | ms/token |
+| --- | ---: |
+| Main stream alone | 5.944924 |
+| Both streams active | 1.789478 |
+| Routed stream alone | .157685 |
+| Gap before API entry | .007462 |
+| Gap during API | .014862 |
+| Gap after API return | .274983 |
+| **Total before rounding** | **8.189394** |
+
+Both profiles had 1093 device activities per step. Summing individual
+durations including overlap gives 8.92484 ms serial and 9.68156 ms
+concurrent. The difference of .75673 ms offsets part of the 1.78948 ms
+overlap. Gaps decreased by .07074 ms, giving 1.10349 ms net savings
+in the profiles. The largest duration increases were the grid-128
+raw BF16 group (+166 µs), packed GDP outputs (+112 µs) and row
+normalization (+94 µs). These changes identify candidates for
+contention analysis. They do not measure physical DRAM traffic.
+The actual intersection can exceed the old fixed-duration estimate
+because individual operations now take longer.
+
+The concurrent build also passed exact typed retrieval at 4096 and
+8064 input tokens through EOS (17 and 18 generated IDs). Both devices
+returned idle. Service states were unchanged. This establishes
+equivalence on the tested vector fixtures only. The fifth ID is
+still 1682. No independent numerical acceptance or deployment.
+The 8.16450 ms unprofiled interval leaves 164.50 µs to reach 125 tok/s.
+Next, remeasure the cost of ordered RMS on the exposed main-stream
+path before changing its algorithm. Keep the two-stream build as
+the matched control and retain the original arithmetic oracle.
