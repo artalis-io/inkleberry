@@ -4,6 +4,182 @@ This is qualification evidence for the private text lane. All arithmetic
 profiles remain experimental. The [original acceptance gates](nano-port.md#independent-five-position-logits)
 and the existing Inkling contracts are unchanged.
 
+## Numerical contracts for Nano-150
+
+Keep three verdicts per build. A pass in one column cannot promote
+another. The existing [acceptance gates](nano-port.md#independent-five-position-logits)
+remain binding. Do not select a profile based on the fifth greedy ID.
+
+| Contract | Test and failure condition | Current verdict |
+| --- | --- | --- |
+| Deterministic execution | Repeat the same image, forced IDs and state transitions. Reject changed checked logits or inconsistent reset, prefill, retry and incremental results. | Passed on the vector fixture and tested lifecycle transitions. |
+| Profile equivalence | Compare all captured fields with the frozen build of the declared profile, including ordered IDs, weights, states and full vocabulary. Reject any byte drift on vector controls. | Both fusion builds matched Nano-125 on 36 positions. Vector fails ordered equivalence. |
+| Mathematical accuracy | Evaluate fixed operands against independent arithmetic and compare connected execution with independent model evidence. Record discrete decisions even near ties. | Open. Both reductions miss some correctly rounded results. Both fail the mixed reference comparison. |
+
+The serial profile remains an executable reference for its own reduction
+order. It can expose changes in semantics or arithmetic. It has no
+general priority over a different FP32 reduction as an accuracy oracle.
+Exact final rounding is a diagnostic here. Requiring it for every
+production reduction would impose a new contract. Neither sample
+frequencies nor observed error maxima define tolerances.
+
+### First-block interventions on SM120a
+
+Signed 5c7d1f7 and 8b0c35c replayed both native five-position traces
+with NumPy on CPU. The six GDP projections used identical layer inputs
+for each position. The reconstruction matched recorded QKV, convolution,
+state, gated output and update on each path. The raw output gate, beta
+and decay are reconstructed, not separately recorded. Exact dot products
+at the first input exposed two different decisions.
+
+* WV row 1805 rounds to .109375 under the exact sum and vector tree.
+  Replacing just this value in either direction changed 128 state
+  elements through position five. No gated output or mixer update
+  changed in that window. Later effects are unknown.
+* Output gate 277 has exact dot −.0504150533088250. Ordered yields
+  −.0504153445363045 and vector −.0504150092601776. Rounding once
+  agrees with ordered at −.050537109375. Crossing this gate leaves
+  state intact, changes gated element 277 and update 2044, and
+  reproduces the other schedule's update. Only residual (0, 2044)
+  survives the two writes. The feed input and activation are identical.
+* Dense feed W2 row 580 has exact decoded dot
+  22.687498391722328960895538330078125, about .843 FP32 ULP below the
+  22.6875 BF16 midpoint. Ordered 22.6875057220458984375 rounds to
+  22.75. Vector 22.687496185302734375 rounds to 22.625, agreeing with
+  the exact dot rounded once. Only residual (2, 580) changes from
+  crossing the shared output. The two effects are disjoint and together
+  reproduce the donor residual in both directions.
+
+Signed a6b44f7 used the private step observer after block zero, input
+zero. An ordinary vector control matched SHA-256
+`b56b3322322de2295c9d97ebcf37d5901c9d572553d6450c36e90eb9a8e07e16`.
+The observer verified both source values before replacing the selected
+coordinates with the ordered values. History stayed on the vector
+schedule. The five input IDs remained fixed for all four passes.
+Every other captured field in the first block matched the control.
+
+| Substitution | Changed expert sets / 140 | Fifth ID | Margin | KL from vector | Common top ten |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gate residual only | 0 | 1682 | .455618 | 0 | 10 |
+| Shared residual only | 85 | 3704 | .313768 | .056359 | 8 |
+| Both | 85 | 3704 | .313768 | .056359 | 8 |
+
+Gate-only preserved all five logit rows. Shared-only changed all
+262144 logits at each position. Its first changed set was input zero,
+sublayer 30. Fifth maximum and mean absolute errors were 1.514838
+and .207422. Its fifth top ten were 3704 (8.851137), 1682 (8.537369),
+1050 (8.438231), 1266 (8.342827), 1049 (8.280949), 1332 (8.122887),
+1010 (7.921200), 2104 (7.891982), 1032 (7.765664), 1115 (7.764304).
+This establishes sensitivity to one first-block rounding choice.
+It does not reproduce ordered ID 3980 or prove that this row alone
+explains the disagreement between complete profiles.
+
+### Exact MXFP8 W2 census
+
+The preselected first, middle and last blocks (indices 0, 20, 39)
+cover dense, shared and dense W2. For each of five forced positions
+use both native activation sources, with each source fixed while
+switching reductions. Count all 3072 outputs per case. The 92,160
+observations include repeated inputs and are not independent samples.
+The native reduction reproduced the recorded BF16 output for every
+row on its own input. The test reuses the independent E4M3 decoder
+and dynamic activation reference. It judges accumulation on decoded
+operands, excluding original weight conversion error.
+
+Signed d40213b rejects nonfinite operands and products that cannot
+be represented exactly in FP32. Bin signed significands by exponent.
+At most 12288 terms of at most 24 significand bits each keep every
+bin below 2^38 in magnitude. Combine bins with Python
+integers in units of 2^-149. Round once using integer quotient and
+ties-to-even. The oracle uses neither tested reduction. Negative
+controls cover extreme cancellation, subnormals, midpoint ties,
+double rounding and inexact products.
+
+| Layer | Rows | Reduction disagreements | Ordered misses | Vector misses | Both miss |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 30720 | 4 | 4 | 0 | 0 |
+| 36 | 30720 | 6 | 2 | 4 | 0 |
+| 70 | 30720 | 2 | 3 | 1 | 1 |
+| Total | 92160 | 12 | 9 | 5 | 1 |
+
+Only two observations fell within one FP32 ULP of the nearest BF16
+midpoint, both at layer zero. Both crossed it. There were no exact
+ties. Both profiles missed on the same vector input at layer 70,
+zero-based position 2. On ordered inputs the miss counts were 4 and
+2 respectively. On vector inputs they were 5 and 3.
+
+| Error measure | Ordered | Vector |
+| --- | ---: | ---: |
+| Mean absolute before BF16 | 6.78944e-6 | 1.58423e-6 |
+| Maximum absolute before BF16 | .00202532 | .000316337 |
+| Maximum absolute after BF16 vs rounded oracle | .5 | .000488281 |
+| Maximum relative after BF16, nonzero oracle | .006803 | .005917 |
+
+Router replay reproduced logits, selected IDs in order and weights for
+both traces. On each profile's own shortcut, an FP64 dot and sigmoid
+with the same selection bias changed zero memberships out of 140.
+Across profiles 90 memberships differed. The first was (0, 14), with
+tenth-to-eleventh score gaps 4.8243e-5 ordered and 9.0748e-6 vector.
+Median gaps across all groups were .002046 and .002518. Minimum gaps
+were 1.4678e-5 and 9.0748e-6. Upstream input differences matter here.
+The separate 42-change ordered/wide study below uses a different pair.
+
+Rechecked the private [mixed reference](nano-port.md#projection-launch-controls)
+with logit SHA-256 `c010954441e790f4b73a45c1bcfc0e3dea94dd6fd3e057d12d7cac82cf2bacee`.
+It combines selected Mistral and NeMo operators. Full official
+packed execution remains unverified. KL is native to mixed.
+
+| Native | Greedy agreement | Top-ten overlap | Changed sets | Mean KL | Fifth KL | Fifth ID and margin |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Ordered | 2/5 | 41/50 | 88/140 | .210773 | .185627 | 3980, .011566 |
+| Vector | 2/5 | 39/50 | 96/140 | .355427 | .263931 | 1682, .455618 |
+
+Mixed chose 1050 with margin .119318. A close ordered decision
+coexists with a wider vector margin. Lower local W2 error did not
+produce better agreement with this mixed execution. Both strict
+comparisons failed.
+
+Reproduce with private inputs and an empty output directory. Use
+the same idle-device guard and exclusive reservation as Nano-125.
+The cross-lane target uses the Nano-125 prefix ending in
+`dual-fork-half-cross-lane`. No substitutions enter the timing binary.
+
+```sh
+python3 -B test/nano_trace_controls.py
+python3 -B test/nano_projection_origin.py "$ROOT" "$ORDERED" "$VECTOR"
+python3 -B test/nano_mx_accuracy.py "$ROOT" "$ORDERED" "$VECTOR"
+python3 -B tools/run_cuda_smoke.py "$CUDA_RUNTIME" "$CROSS_LANE" "$ROOT" \
+    "$OUT/vector.bin" --five "$OUT/gate.bin" "$OUT/shared.bin" "$OUT/both.bin"
+cmp "$VECTOR" "$OUT/vector.bin"
+python3 -B test/nano_projection_origin.py --cross "$OUT" "$ORDERED"
+python3 -B test/nano_nemo_compare.py "$VECTOR" "$MIXED" --router-detail
+python3 -B test/nano_nemo_compare.py "$ORDERED" "$MIXED" --router-detail
+```
+
+### Matched task smoke
+
+On core-1 SM120a, CUDA 13.5, the d40213b build of nano-full-lane
+reproduced the five-position ordered capture byte for byte
+(SHA-256 `d3cc975601bfa595653bde991f84dec1990639ca1852de8ee8cd975b763a5eaf`).
+Then run the [predeclared typed exact-answer test](nano-port.md#repeated-exact-answers)
+using nano-full-chat from that build and the three hashed vector chat
+binaries. Each build served seven different prompts and a repeat in
+one isolated low-effort greedy session. The EOS and repeat checks,
+visible UTF-8 bytes and request accounting passed on all 32 requests.
+
+| Build | Requests passed | Generated tokens including EOS, in fixture order |
+| --- | ---: | --- |
+| d40213b ordered resident | 8/8 | 31, 21, 51, 30, 24, 19, 31, 31 |
+| 907a33b frozen vector | 8/8 | 31, 21, 49, 30, 24, 19, 31, 31 |
+| e858d39 feed fusion | 8/8 | 31, 21, 49, 30, 24, 19, 31, 31 |
+| 23eba10 all writes | 8/8 | 31, 21, 49, 30, 24, 19, 31, 31 |
+
+The Python slice returned `tra` in every case. The scoring logs for
+all three vector images were byte-identical. These tasks cannot
+establish equality of hidden sequences or estimate a population
+quality difference. A held-out workload and a full independent
+model reference remain open. No promotion or deployment.
+
 ## Independent source review
 
 * [Mistral vLLM fork](https://github.com/mistral/Mistral5-NemoChonk-Preview/tree/16916ca8d880553d3fa46e40715654c1b6d2f2c3/vllm/models/mistral/mistral_large5/nvidia),

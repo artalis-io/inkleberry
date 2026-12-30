@@ -1,7 +1,9 @@
 # Nano integration record
 
-See the [Nano-125 performance audit](nano-125.md) for the packed-output timeline,
-conditional ceilings and physical counter handoff.
+See the [performance audit](nano-125.md) for frozen Nano-125,
+the Nano-150 fusion trials, overlap and the physical counter handoff.
+The [three numerical contracts](nano-precision.md#numerical-contracts-for-nano-150)
+separate repeatability, profile equivalence and exact arithmetic evidence.
 
 See the [precision investigation](nano-precision.md) for all 42 expert
 membership changes, the fifth-position logits, the independent NeMo
