@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "forward.h"
+#include "engine/ordered/residual.h"
 #include "engine/ordered/scaled.h"
 
 /* This translation unit belongs only to fully resident images. All
@@ -14,6 +15,10 @@ static ifn_status ifn_nano_prepare_connection(ifn_nano_device_history *h,
     if (b->copy(b->context, dst->row, c->norm, sizeof dst->row, IFN_COPY_H2D, s) ||
         b->copy(b->context, dst->read, c->read, sizeof dst->read, IFN_COPY_H2D, s))
         return IFN_GPU_ERROR;
+#ifdef IFN_PREPARED_READ_CONTROL
+    if (ifn_checked_prepare_read(dst->read, sizeof dst->read / sizeof *dst->read, s))
+        return IFN_GPU_ERROR;
+#endif
     if (writer &&
         (b->copy(b->context, dst->write, c->write, sizeof dst->write, IFN_COPY_H2D, s) ||
          b->copy(b->context, dst->retention, c->retention, sizeof dst->retention, IFN_COPY_H2D, s)))

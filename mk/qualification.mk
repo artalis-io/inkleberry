@@ -1518,6 +1518,10 @@ $(BUILD_DIR)/mix-residual.o: src/cuda/checked_residual.cu src/engine/ordered/res
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-mix-rms: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/mix-residual.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/read-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_MIX_RMS_CONTROL -DIFN_PREPARED_READ_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mix-read: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/read-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL -DIFN_PREPARED_READ_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/half-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-mix-half: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/half-residual.o $(GPU_STATIC) $(HOST_STATIC)
@@ -1601,7 +1605,8 @@ NANO_OCTET_OBJECTS = $(subst warp-gdp.o,octet-gdp.o,$(subst parallel-experts.o,o
 NANO_GROUPED_OBJECTS = $(subst parallel-experts.o,grouped-experts.o,$(NANO_PARALLEL_OBJECTS))
 NANO_JOINT_FLAGS = -DIFN_NANO_VECTOR_TRIAL -DIFN_MX4_VECTOR_BATCH -DIFN_MX8_VECTOR_CONTROL \
     -DIFN_BF16_OCTET_CONTROL -DIFN_RMS_WARP_CONTROL -DIFN_INDEX_BITONIC_CONTROL -DIFN_SPARSE_HEAD_CONTROL
-NANO_VECTOR_FLAGS = $(if $(filter $(NANO_QKV_TRIAL)%,$@),-DIFN_MX8_TRIPLET_CONTROL) \
+NANO_VECTOR_FLAGS = $(if $(filter $(NANO_READ_TRIAL)%,$@),-DIFN_PREPARED_READ_CONTROL) \
+    $(if $(filter $(NANO_QKV_TRIAL)%,$@),-DIFN_MX8_TRIPLET_CONTROL) \
     $(if $(filter $(NANO_ALL_WRITE_TRIAL)%,$@),-DIFN_MX8_ATTENTION_WRITE_CONTROL) \
     $(if $(filter $(NANO_CROSS_LANE),$@),-DIFN_TEST_RESIDUAL_CROSS) \
     $(if $(filter $(NANO_WRITE_TRIAL)%,$@),-DIFN_MX8_WRITE_CONTROL) \
@@ -1679,8 +1684,11 @@ NANO_QKV_TRIAL = $(NANO_ALL_WRITE_TRIAL)qkv-
 NANO_QKV_OBJECTS = $(NANO_FORK_OBJECTS) $(subst pair-scaled.o,triplet-scaled.o,$(subst mix-residual.o,half-residual.o,$(NANO_SHORT_OBJECTS)))
 $(addprefix $(NANO_QKV_TRIAL),chat lane benchmark executor): $(NANO_QKV_OBJECTS)
 NANO_INDEX_WARP_TRIAL = $(NANO_QKV_TRIAL)index-
-$(addprefix $(NANO_INDEX_WARP_TRIAL),chat lane benchmark executor): $(subst head-sparse.o,index-warp-sparse.o,$(NANO_QKV_OBJECTS))
-NANO_PACKED_TRIALS = $(NANO_INDEX_WARP_TRIAL) $(NANO_QKV_TRIAL) $(NANO_ALL_WRITE_TRIAL) $(NANO_WRITE_TRIAL) $(NANO_HALF_TRIAL) $(NANO_FORK_TRIAL) $(NANO_DUAL_TRIAL) $(NANO_SHORT_TRIAL) $(NANO_MIX_TRIAL) $(NANO_PROJECT_TRIAL) $(NANO_FUSED_TRIAL) $(NANO_SEED_TRIAL) $(NANO_SHAPE_TRIAL) $(NANO_FOUR_TRIAL) $(NANO_BAND_LOOP_TRIAL) $(NANO_SPAN_TRIAL)
+NANO_INDEX_OBJECTS = $(subst head-sparse.o,index-warp-sparse.o,$(NANO_QKV_OBJECTS))
+$(addprefix $(NANO_INDEX_WARP_TRIAL),chat lane benchmark executor): $(NANO_INDEX_OBJECTS)
+NANO_READ_TRIAL = $(NANO_INDEX_WARP_TRIAL)read-
+$(addprefix $(NANO_READ_TRIAL),chat lane benchmark executor): $(subst half-residual.o,read-residual.o,$(NANO_INDEX_OBJECTS))
+NANO_PACKED_TRIALS = $(NANO_READ_TRIAL) $(NANO_INDEX_WARP_TRIAL) $(NANO_QKV_TRIAL) $(NANO_ALL_WRITE_TRIAL) $(NANO_WRITE_TRIAL) $(NANO_HALF_TRIAL) $(NANO_FORK_TRIAL) $(NANO_DUAL_TRIAL) $(NANO_SHORT_TRIAL) $(NANO_MIX_TRIAL) $(NANO_PROJECT_TRIAL) $(NANO_FUSED_TRIAL) $(NANO_SEED_TRIAL) $(NANO_SHAPE_TRIAL) $(NANO_FOUR_TRIAL) $(NANO_BAND_LOOP_TRIAL) $(NANO_SPAN_TRIAL)
 $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-executor: $(subst joint-experts.o,pair-experts.o,$(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o
 $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-executor: $(subst joint-experts.o,unrolled-experts.o,$(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o
 $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-executor: $(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS)) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o

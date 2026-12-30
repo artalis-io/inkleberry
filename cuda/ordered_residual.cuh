@@ -339,6 +339,17 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
         out[i] = ifn_row_round(x[i] * inv * ifn_row_weight(gain[i]));
 }
 
+#ifdef IFN_PREPARED_READ_CONTROL
+// Called once on a freshly uploaded, unpublished three-stream read vector.
+static __global__ void ifn_prepare_read(uint16_t *read) {
+    unsigned i = threadIdx.x;
+    if (i < 3) {
+        float value = ifn_row_round(ifn_row_sigmoid(ifn_row_weight(read[i])));
+        read[i] = (uint16_t)(__float_as_uint(value) >> 16);
+    }
+}
+#endif
+
 #ifdef IFN_MIX_RMS_CONTROL
 // Stage the BF16-rounded mixture locally. Each thread consumes its own
 // entries before the first block barrier in the ordered sum.
@@ -349,7 +360,11 @@ static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const
     float factor[3];
 #pragma unroll
     for (unsigned j = 0; j < 3; ++j)
+#ifdef IFN_PREPARED_READ_CONTROL
+        factor[j] = ifn_row_weight(logits[j]);
+#else
         factor[j] = ifn_row_round(ifn_row_sigmoid(ifn_row_weight(logits[j])));
+#endif
 #pragma unroll 4
     for (unsigned i = threadIdx.x; i < width; i += ifn_mix_threads) {
         float value = 0;

@@ -11,18 +11,31 @@ typedef struct {
     uint16_t gain[3072], logits[3];
     float paired[3072], other[3072], reference[3072];
     uint16_t second[3072], gates[3];
+#ifdef IFN_PREPARED_READ_CONTROL
+    uint16_t prepared[3], other_prepared[3];
+#endif
 } ifn_mix_case;
 
 static int ifn_read(ifn_mix_case *d, void *s, int fused) {
+#ifdef IFN_PREPARED_READ_CONTROL
+    if (fused)
+        return ifn_checked_mix_rms(d->rows, d->prepared, d->gain, 3072, 3, 1e-5f, d->actual, s);
+#else
     if (fused)
         return ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3072, 3, 1e-5f, d->actual, s);
+#endif
     return ifn_checked_stream_mix(d->rows, d->logits, 3072, 3, d->expected, s) ||
            ifn_checked_rms(d->expected, d->gain, 3072, 1e-5f, d->expected, s);
 }
 
 static int ifn_pair(ifn_mix_case *d, void *s, float *second) {
+#ifdef IFN_PREPARED_READ_CONTROL
+    return ifn_checked_mix_rms_pair(d->rows, d->prepared, d->gain, d->paired, d->other_prepared,
+                                    d->second, second, 3072, 3, 1e-5f, s);
+#else
     return ifn_checked_mix_rms_pair(d->rows, d->logits, d->gain, d->paired, d->gates, d->second,
                                     second, 3072, 3, 1e-5f, s);
+#endif
 }
 
 static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, void *s) {
@@ -34,6 +47,12 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
     if (!ifn_pair(d, s, d->paired + 1) || !ifn_pair(d, s, d->rows + 3072) ||
         !ifn_pair(d, s, NULL) || !ifn_pair(d, NULL, d->other))
         return 1;
+#ifdef IFN_PREPARED_READ_CONTROL
+    if (!ifn_checked_prepare_read(NULL, 3, s) || !ifn_checked_prepare_read(d->prepared, 2, s) ||
+        !ifn_checked_prepare_read(d->prepared, 3, NULL) ||
+        !ifn_checked_prepare_read((uint16_t *)((uint8_t *)d->prepared + 1), 3, s))
+        return 1;
+#endif
     unsigned state = 17;
     for (unsigned t = 0; t < 64; ++t) {
         h->logits[0] = (uint16_t)(0xbf00 + t);
@@ -52,7 +71,16 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
                 h->rows[3072 * j + i] = t ? (float)((int)(state >> 16) - 32768) / 8192.0f : 0;
             }
         }
-        if (b->copy(b->context, d, h, sizeof *d, IFN_COPY_H2D, s) || ifn_read(d, s, 0) ||
+#ifdef IFN_PREPARED_READ_CONTROL
+        memcpy(h->prepared, h->logits, sizeof h->logits);
+        memcpy(h->other_prepared, h->gates, sizeof h->gates);
+#endif
+        if (b->copy(b->context, d, h, sizeof *d, IFN_COPY_H2D, s) ||
+#ifdef IFN_PREPARED_READ_CONTROL
+            ifn_checked_prepare_read(d->prepared, 3, s) ||
+            ifn_checked_prepare_read(d->other_prepared, 3, s) ||
+#endif
+            ifn_read(d, s, 0) ||
             ifn_read(d, s, 1) ||
             ifn_checked_stream_mix(d->rows, d->gates, 3072, 3, d->reference, s) ||
             ifn_checked_rms(d->reference, d->second, 3072, 1e-5f, d->reference, s) ||

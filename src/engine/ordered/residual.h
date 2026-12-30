@@ -15,6 +15,11 @@ int ifn_checked_stream_mix(const float *rows, const uint16_t *logits, unsigned w
                            unsigned streams, float *out, void *);
 #ifdef IFN_MIX_RMS_CONTROL
 /* Three disjoint 3072-wide input rows. Keep the rounded mix internal. */
+#ifdef IFN_PREPARED_READ_CONTROL
+/* Replace three resident BF16 logits with BF16 sigmoid factors exactly once.
+ * Only mix_rms and mix_rms_pair consume prepared factors in this trial. */
+int ifn_checked_prepare_read(uint16_t *read, unsigned count, void *stream);
+#endif
 int ifn_checked_mix_rms(const float *rows, const uint16_t *logits, const uint16_t *gain,
                         unsigned width, unsigned streams, float epsilon, float *out, void *);
 /* Two disjoint outputs from the same three rows, with independent gates and gains. */

@@ -27,6 +27,15 @@ extern "C" int ifn_checked_stream_mix(const float *rows, const uint16_t *logits,
     return cudaGetLastError();
 }
 
+#ifdef IFN_PREPARED_READ_CONTROL
+extern "C" int ifn_checked_prepare_read(uint16_t *read, unsigned count, void *stream) {
+    if (!read || count != 3 || !stream || reinterpret_cast<uintptr_t>(read) % alignof(uint16_t))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_prepare_read<<<1, 32, 0, static_cast<cudaStream_t>(stream)>>>(read);
+    return cudaGetLastError();
+}
+#endif
+
 #ifdef IFN_MIX_RMS_CONTROL
 extern "C" int ifn_checked_mix_rms(const float *rows, const uint16_t *logits, const uint16_t *gain,
                                      unsigned width, unsigned n, float epsilon, float *out, void *s) {
