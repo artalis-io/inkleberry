@@ -11,10 +11,10 @@
 #error "Band storage requires the joined resident BF16 image"
 #endif
 /* Every input group needs 96 words and a raw exception adds 32.
- * The pinned matrices require at most 6694 exceptions in a layer. */
+ * Pinned maxima per layer are 6694 for inputs and 4244 for outputs. */
 enum {
     IFN_NANO_OUT_GROUPS = 3072 * (1536 / 256),
-    IFN_NANO_OUT_WORDS = 96 * IFN_NANO_OUT_GROUPS + 32 * 2048,
+    IFN_NANO_OUT_WORDS = 96 * IFN_NANO_OUT_GROUPS + 32 * 4352,
     IFN_NANO_GDP_GROUPS = 18528 * (3072 / 256),
     IFN_NANO_GDP_WORDS = 96 * IFN_NANO_GDP_GROUPS + 32 * 8192
 };

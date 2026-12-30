@@ -126,7 +126,23 @@ static int ifn_trial(ifn_device_backend &b, ifn_device_rows *d, cudaStream_t s,
             if (j % (ifn_raw_interval * 256) == 0)
                 h.raw[j] = ((j / (ifn_raw_interval * 256)) & 1) ? 0x8000 : 0x3f80;
         }
+#ifdef IFN_BAND_1536_CONTROL
+        // Model the outlier layer. Keep the 615 regularly spaced exceptions
+        // and force exactly 3629 additional groups outside the exponent band.
+        if (i == ifn_matrices - 1) {
+            unsigned extra = 3629;
+            for (unsigned g = 0; g < ifn_groups && extra; ++g)
+                if (g % ifn_raw_interval) {
+                    h.raw[g * 256] = 0x3f80;
+                    --extra;
+                }
+        }
+#endif
         unsigned words = ifn_pack(h.raw, h.packed);
+#ifdef IFN_BAND_1536_CONTROL
+        if (words != 96 * ifn_groups + 32 * (i == ifn_matrices - 1 ? 4244 : 615))
+            return 1;
+#endif
         auto &f = d->f[i];
         auto append = [&](unsigned first, unsigned groups, unsigned capacity) {
             return ifn_checked_band_append(f.raw + first * 256, groups, first, f.packed.index,
