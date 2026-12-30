@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exact decoded-product census on fixed W2 inputs. No acceptance threshold."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, Inexact, localcontext
 import json
 from pathlib import Path
 
 import numpy as np
 
-from nano_connected import dynamic, reader
+from nano_connected import dynamic, reader, receive
 from nano_mx_reduction import grouped
 from nano_profile_delta import capture, route
-from nano_real import bf, fp8
+from nano_real import LITERAL_TOKENS, TURN_TOKENS, bf, fp8
 from nano_state_rounding import dec, nearest_bf16
 
 
@@ -112,6 +113,97 @@ def margins(read, traces):
                    fixed=[set(r['ids']) != set(r['ids64']) for r in (a, b)])
 
 
+def samples(read, paths):
+    # Include every saved position. Verify each fixture against the embedding
+    # read, since five and literal have the same number of trace records.
+    fixtures = [('five', (1, 42, 17, 42, 2047)), ('literal', LITERAL_TOKENS),
+                ('turns', TURN_TOKENS)]
+    result = []
+    for i, (name, tokens) in enumerate(fixtures):
+        pair = [capture(path, positions=len(tokens)) for path in paths[2*i:2*i+2]]
+        for pos, token in enumerate(tokens):
+            streams = np.tile(read('tok_embeddings.weight', token), (3, 1))
+            x = receive(lambda k: read('layers.0.'+k), 'attention', streams)
+            for trace, _ in pair:
+                np.testing.assert_array_equal(x, trace[pos, 0]['input'])
+        for pos in range(len(tokens)):
+            for source, (trace, digest) in enumerate(pair):
+                result.append((name, pos, source, trace, digest))
+    return result
+
+
+def all_inputs(read, layer, cases):
+    # Identical decoded activations on this same matrix have identical
+    # mathematical dots. Keep every native check and flag repeat observations.
+    unique = {}
+    observations = []
+    for name, pos, source, trace, digest in cases:
+        block = trace[pos, layer]
+        x = dynamic(block['activation'].astype(np.float64))
+        identity = (x+0.).tobytes()
+        label = (name, pos, ('ordered', 'vector')[source])
+        if identity not in unique:
+            unique[identity] = (label, x, np.empty((2, 3072)), [])
+        observations.append((label, digest, source, block['shared'], identity))
+    key = (f'layers.{layer}.shared_experts.' if 'latent' in cases[0][3][0, layer] else
+           f'layers.{layer+1}.ffn.ffn.')+'w2.'
+    # Share checkpoint reads and E4M3 decoding across all positions.
+    for start in range(0, 3072, 64):
+        rows = slice(start, start+64)
+        w, s = read(key+'weight', rows), read(key+'qscale_weight', rows)
+        values = fp8(w.reshape(-1, 32), s.reshape(-1, 1)).reshape(w.shape)
+        for _, x, raw, exact in unique.values():
+            raw[:, rows] = grouped(values, s, x, x, 32, raw_output=True)
+            exact.extend(exact_rows(values, x))
+    reports = {key: summarize(exact, raw) for key, (_, _, raw, exact) in unique.items()}
+    for label, digest, source, shared, identity in observations:
+        first, _, raw, _ = unique[identity]
+        np.testing.assert_array_equal(bf(raw[source]), shared)
+        yield dict(layer=layer, fixture=label[0], pos=label[1], source=label[2],
+                   trace_sha256=digest, duplicate_of=None if label == first else first,
+                   **reports[identity])
+
+
+def all_feeds(read, cases):
+    layers = [layer for (pos, layer), block in cases[0][3].items()
+              if pos == 0 and 'activation' in block]
+    if len(layers) != 32:
+        raise ValueError('expected 32 feed projections')
+
+    def visit(layer):
+        return list(all_inputs(read, layer, cases))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for batch in pool.map(visit, layers):
+            yield from batch
+
+
+def check_inputs():
+    def read(key, rows):
+        if key == 'layers.1.ffn.ffn.w2.weight':
+            return np.ones((64, 32))
+        if key == 'layers.1.ffn.ffn.w2.qscale_weight':
+            return np.ones((64, 1))
+        raise AssertionError(key)
+
+    # Repeated input from another source must still validate its own output.
+    def trace(x):
+        return {(0, 0): dict(activation=np.full(32, x), shared=np.full(3072, 32*x))}
+
+    duplicate = trace(1)
+    cases = [('five', 0, 0, trace(1), ''), ('turns', 0, 1, duplicate, ''),
+             ('literal', 0, 0, trace(2), '')]
+    reports = list(all_inputs(read, 0, cases))
+    if [r['duplicate_of'] for r in reports] != [None, ('five', 0, 'ordered'), None]:
+        raise AssertionError('duplicate classification')
+    duplicate[0, 0]['shared'][0] = 0
+    try:
+        list(all_inputs(read, 0, cases))
+    except AssertionError:
+        return
+    raise AssertionError('corrupt duplicate accepted')
+
+
 def check():
     w = np.array([[2.**90, 2.**-149, -2.**90], [1., 2.**-8, 0.],
                   [-1., -3*2.**-8, 0.], [1., 2.**-8, 2.**-23]])
@@ -129,11 +221,20 @@ def check():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--check', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--check', action='store_true')
+    modes.add_argument('--all-feeds', action='store_true',
+                       help='ROOT followed by ORDERED VECTOR pairs for five, literal, turns')
     parser.add_argument('paths', nargs='*', type=Path)
     args = parser.parse_args()
     check()
-    if len(args.paths) == 3 and not args.check:
+    if args.all_feeds:
+        if len(args.paths) != 7:
+            parser.error('expected ROOT and three ORDERED VECTOR pairs for five, literal, turns')
+        read = reader(args.paths[0])
+        for result in all_feeds(read, samples(read, args.paths[1:])):
+            print(json.dumps(result, allow_nan=False), flush=True)
+    elif len(args.paths) == 3 and not args.check:
         root, left, right = args.paths
         traces = [capture(path)[0] for path in (left, right)]
         read = reader(root)
@@ -142,3 +243,5 @@ if __name__ == '__main__':
                 print(json.dumps(result, allow_nan=False), flush=True)
     elif args.paths or not args.check:
         parser.error('expected --check or ROOT ORDERED VECTOR')
+    else:
+        check_inputs()
