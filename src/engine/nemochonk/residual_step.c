@@ -35,8 +35,13 @@ ifn_status ifn_nano_device_read(ifn_nano_device_history *h, const ifn_nano_conne
         return IFN_GPU_ERROR;
     }
 #endif
-    if (ifn_checked_stream_mix(rows->data, w->read, 3072, 3, out, h->stream) ||
-        ifn_checked_rms(out, w->row, 3072, 1e-5f, out, h->stream)) {
+#ifdef IFN_MIX_RMS_CONTROL
+    int failed = ifn_checked_mix_rms(rows->data, w->read, w->row, 3072, 3, 1e-5f, out, h->stream);
+#else
+    int failed = ifn_checked_stream_mix(rows->data, w->read, 3072, 3, out, h->stream) ||
+                 ifn_checked_rms(out, w->row, 3072, 1e-5f, out, h->stream);
+#endif
+    if (failed) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }

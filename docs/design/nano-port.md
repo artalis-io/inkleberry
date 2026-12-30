@@ -3910,3 +3910,60 @@ and check every entry before reuse. Check checkpoint.sha256 from
 the external weights directory. Keep follow-on output separate.
 The manifest covers the actual benchmark binary
 `e4586bb60364912f879ac10f51457233c162808e71c51a7443bbfa4dc926dd6b`.
+
+### Toward 125 tok/s, P0 and P1
+
+At 14fc537 switch only the -fused suffix to -project and bracket
+with the actual Nano-100 benchmark binary. Keep four-row MXFP4.
+The two-row MXFP8 trial matched all 36 frozen trace positions,
+the executor lifecycle and all timing and traffic checks. Same
+device allocation and ordinary field methodology as Nano-100.
+Both typed retrieval prompts passed through EOS at 4096 and 8064
+prompt tokens with 17 and 18 generated tokens respectively.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Frozen before | 100.895 | .0434 | 313.63 | 610.99 | 9.909/9.940/9.954 | 153.04/3.118 |
+| Two-row MXFP8 | 102.108 | .0353 | 309.52 | 603.34 | 9.791/9.823/9.835 | 154.43/3.139 |
+| Frozen after | 100.891 | .0330 | 313.61 | 610.98 | 9.909/9.949/9.955 | 153.34/3.101 |
+
+Use --split --four --project 2 with the same timeline tool. Profiled
+decode reached 101.872 tok/s. All 180 steps had 1222 activities,
+including 104 projections and eight separate rounding calls.
+Mean step time fell from 9.92865 to 9.81718 ms. MXFP8 projections
+fell from 1.37414 to 1.26671 ms, accounting for .10743 ms of the
+.11147 ms reduction. Reaching 125 from the primary unprofiled
+measurement requires another 1.79 ms per step.
+
+At a2df483 nano-mix-rms compares two separate operations with one
+128-thread block that keeps the BF16-rounded mixture in shared
+memory and reuses the ordered sum. All 64 synthetic mixtures
+matched in each run, including zero and saturated gate cases.
+Seven warm batches of 512 gave 11.5206 / 10.9896 / 11.5186 and
+11.5170 / 10.9886 / 11.5161 µs. Full decoder results pending.
+
+### Remaining BF16 storage feasibility
+
+A CPU scan of the pinned four shards used the existing
+cuda/bf16_band_pack.cuh exception predicate over contiguous groups
+of 256 words. Count four index bytes per group, plus 384 payload
+bytes if every exponent is in [108, 124) and 512 otherwise.
+The table excludes any additional allocation alignment or workspace.
+It measures eligibility only. The existing checked packed GEMV has
+a fixed input width of 3072. Different widths require explicit
+extent checks, corresponding strides and operator qualification.
+
+| Matrix, output × input | Count | Raw groups / total | Original bytes | Packed bytes |
+| --- | ---: | ---: | ---: | ---: |
+| GDP output 3072 × 1536 | 32 | 19923 / 589824 | 301989888 | 231401856 |
+| Indexer coefficients 4 × 3072 | 8 | 51 / 384 | 196608 | 155520 |
+| Indexer key 128 × 3072 | 8 | 655 / 12288 | 6291456 | 4851584 |
+| Gate 512 × 3072 | 28 | 5441 / 172032 | 88080384 | 67444864 |
+| Latent down 768 × 3072 | 28 | 8861 / 258048 | 132120576 | 101256832 |
+| Latent up 3072 × 768 | 28 | 4933 / 258048 | 132120576 | 100754048 |
+| Total | 132 | | 660799488 | 505864704 |
+
+Estimated saving 147.76 MiB (23.45%). The 132 BF16 launches cost
+.68500 ms on the paired MXFP8 profile. No proportional timing claim
+follows from the storage scan. Start with the GDP output and compare
+against the exact uncompressed kernel before changing storage policy.

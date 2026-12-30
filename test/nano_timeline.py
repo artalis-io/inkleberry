@@ -127,7 +127,14 @@ def projection_counts(calls, rows):
             and calls.get('ifn_scaled_round') == 8)
 
 
-def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0):
+def mix_counts(calls, fused):
+    if not fused:
+        return not calls.get('ifn_mix_rms')
+    return (calls.get('ifn_mix_rms') == 101 and calls.get('ifn_rms_row') == 28
+            and not calls.get('ifn_mix_rows'))
+
+
+def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False):
     pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
@@ -161,7 +168,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             continue
         elapsed, calls, host = step(begin, end, window)
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project)
-                or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
+                or not mix_counts(calls, mix) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
@@ -177,6 +184,13 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
 
 
 def check():
+    mixed = Counter(ifn_mix_rms=101, ifn_rms_row=28)
+    if not mix_counts(mixed, True) or mix_counts(mixed, False):
+        raise AssertionError('fused residual schedule')
+    for key in ('ifn_mix_rows', 'ifn_mix_rms', 'ifn_rms_row'):
+        if mix_counts(mixed + Counter({key: 1}), True):
+            raise AssertionError('extra residual launch')
+
     for rows in (1, 2):
         schedule = Counter(ifn_scaled_round=8)
         for width, n in ((256, 16), (512, 8), (3072, 40), (4096, 36), (12288, 4)):
@@ -251,6 +265,7 @@ if __name__ == '__main__':
     rows.add_argument('--pair', action='store_true', help='require paired expert grids')
     parser.add_argument('--project', type=int, choices=(1, 2), default=0,
                         help='require fused MXFP8 projections with this many rows per warp')
+    parser.add_argument('--mix', action='store_true', help='require combined residual mix and RMS')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
@@ -260,6 +275,6 @@ if __name__ == '__main__':
         uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
-                                     args.pair, args.four, args.project), indent=2))
+                                     args.pair, args.four, args.project, args.mix), indent=2))
     else:
         parser.error('expected --check or a trace directory')
