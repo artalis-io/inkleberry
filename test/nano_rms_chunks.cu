@@ -7,7 +7,7 @@
 #include <memory>
 
 namespace ifn_cuda {
-constexpr unsigned ifn_count = 37 * 64;
+constexpr unsigned ifn_count = 37 * 96;
 struct ifn_rows {
     float x[ifn_count][3072], sum[ifn_count];
 };
@@ -18,12 +18,22 @@ static __host__ __device__ unsigned ifn_width(unsigned i) {
 
 static __global__ void ifn_sums(ifn_rows *data) {
     unsigned i = blockIdx.x;
-    float sum = ifn_rms_chunks(data->x[i], ifn_width(i));
+    float sum = ifn_rms_chunks<ifn_mix_group>(data->x[i], ifn_width(i));
     if (!threadIdx.x)
         data->sum[i] = sum;
 }
 
 static float ifn_value(unsigned trial, unsigned j, unsigned r) {
+    // Shift a power-of-two crossing across group and warp boundaries,
+    // with half-ULP additions on both sides of the crossing.
+    if (trial >= 64) {
+        const unsigned edge = (trial < 80 ? 64 : 512) + trial % 16;
+        if (!j || j == edge)
+            return 1;
+        if (j + 1 == edge)
+            return 0x1.4p-12f;
+        return 0x1p-12f;
+    }
     switch (trial) {
     case 0: return 0;
     case 1: return 0x1p-70f;
@@ -63,7 +73,7 @@ int main() {
                  b.copy(b.context, storage, h->x, sizeof h->x, IFN_COPY_H2D, s);
     if (!failed) {
         auto *d = static_cast<ifn_rows *>(storage);
-        ifn_sums<<<ifn_count, 128, 0, static_cast<cudaStream_t>(s)>>>(d);
+        ifn_sums<<<ifn_count, ifn_mix_threads, 0, static_cast<cudaStream_t>(s)>>>(d);
         failed = cudaGetLastError() != cudaSuccess ||
                  b.copy(b.context, h->sum, d->sum, sizeof h->sum, IFN_COPY_D2H, s);
     }

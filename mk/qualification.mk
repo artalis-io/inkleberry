@@ -1362,6 +1362,10 @@ $(BUILD_DIR)/nano-rms-seed.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh 
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-rms-seed: $(BUILD_DIR)/nano-rms-seed.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-rms-half.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-half: $(BUILD_DIR)/nano-rms-half.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-rms-chunks.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-rms-chunks: $(BUILD_DIR)/nano-rms-chunks.o $(GPU_STATIC) $(HOST_STATIC)
@@ -1502,6 +1506,10 @@ $(BUILD_DIR)/nano-norm-span: $(BUILD_DIR)/span-residual.o
 $(BUILD_DIR)/mix-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-mix-rms: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/mix-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/half-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mix-half: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/half-residual.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/seed-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -Iinclude -c $< -o $@

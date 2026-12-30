@@ -64,11 +64,11 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
     }
     puts("64 paired reads matched");
     puts("64 mixtures matched");
-    for (unsigned arm = 0; arm < 3; ++arm)
+    for (unsigned arm = 0; arm < 4; ++arm)
         for (unsigned rep = 0; rep < 8; ++rep) {
             uint64_t start = ifn_host_now_ns();
             for (unsigned j = 0; j < 512; ++j)
-                if (ifn_read(d, s, arm == 1))
+                if (arm == 3 ? ifn_pair(d, s, d->other) : ifn_read(d, s, arm == 1))
                     return 1;
             if (b->sync(b->context, s))
                 return 1;

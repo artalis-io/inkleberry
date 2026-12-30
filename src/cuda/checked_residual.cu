@@ -33,7 +33,7 @@ extern "C" int ifn_checked_mix_rms(const float *rows, const uint16_t *logits, co
     if (!rows || !logits || !gain || !out || rows == out || !s || width != 3072 || n != 3 ||
         !(epsilon > 0 && epsilon <= FLT_MAX))
         return cudaErrorInvalidValue;
-    ifn_cuda::ifn_mix_rms<<<1, 128, 0, static_cast<cudaStream_t>(s)>>>(rows, logits, gain, epsilon, out);
+    ifn_cuda::ifn_mix_rms<<<1, ifn_cuda::ifn_mix_threads, 0, static_cast<cudaStream_t>(s)>>>(rows, logits, gain, epsilon, out);
     return cudaGetLastError();
 }
 
@@ -50,7 +50,7 @@ extern "C" int ifn_checked_mix_rms_pair(const float *rows, const uint16_t *logit
     if (overlap(rows, n * width, out, width) || overlap(rows, n * width, other_out, width) ||
         overlap(out, width, other_out, width))
         return cudaErrorInvalidValue;
-    ifn_cuda::ifn_mix_rms_pair<<<2, 128, 0, static_cast<cudaStream_t>(s)>>>(
+    ifn_cuda::ifn_mix_rms_pair<<<2, ifn_cuda::ifn_mix_threads, 0, static_cast<cudaStream_t>(s)>>>(
         rows, logits, gain, out, other_logits, other_gain, other_out, epsilon);
     return cudaGetLastError();
 }

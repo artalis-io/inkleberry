@@ -121,23 +121,34 @@ static __device__ float ifn_row_fold(const float *x, unsigned width, float cente
 #ifndef IFN_NORM_QUAD_CONTROL
 #error "Chunked RMS requires the ordered quad fallback"
 #endif
-// One 128-thread block. A parallel prefix only predicts the exponent.
+// A parallel prefix only predicts the exponent. The smaller groups
+// shorten the serial replay when a partial sum crosses a power of two.
+#ifdef IFN_RMS_HALF_CONTROL
+constexpr unsigned ifn_mix_group = 16;
+#else
+constexpr unsigned ifn_mix_group = 32;
+#endif
+constexpr unsigned ifn_mix_threads = 4096 / ifn_mix_group;
+
 // Within one normal binade, translation by an even number of ULPs
 // preserves every ties-to-even addition. Tabulate both starting parities.
 // Squares are nonnegative, so checking the end also bounds all prefixes.
+template <unsigned ifn_group = 32>
 static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
-    __shared__ float squares[96][33], totals[4];
-    __shared__ uint4 table[96];
+    static_assert(ifn_group == 16 || ifn_group == 32);
+    constexpr unsigned max_groups = 3072 / ifn_group, threads = 4096 / ifn_group;
+    __shared__ float squares[max_groups][ifn_group + 1], totals[threads / 32];
+    __shared__ uint4 table[max_groups];
     const unsigned t = threadIdx.x, lane = t % 32, warp = t / 32;
-    const unsigned groups = width / 32, mask = 0x7f800000u;
-    for (unsigned i = t; i < width; i += 128)
-        squares[i / 32][i % 32] = __fmul_rn(x[i], x[i]);
+    const unsigned groups = width / ifn_group, mask = 0x7f800000u;
+    for (unsigned i = t; i < width; i += threads)
+        squares[i / ifn_group][i % ifn_group] = __fmul_rn(x[i], x[i]);
     __syncthreads();
 
     float prefix = 0;
     if (t < groups) {
 #pragma unroll
-        for (unsigned j = 0; j < 32; ++j)
+        for (unsigned j = 0; j < ifn_group; ++j)
             prefix += squares[t][j];
     }
     for (unsigned d = 1; d < 32; d *= 2) {
@@ -151,15 +162,15 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
 #ifdef IFN_RMS_SPAN_CONTROL
     unsigned active = __ballot_sync(0xffffffffu, t < groups);
 #ifdef IFN_RMS_SEED_CONTROL
-    // At most 96 groups. While the first three warps compose increments,
+    // While the other warps compose increments,
     // start the serial fold on the spare warp. Early groups change
     // exponent frequently and the initial zero always needs replay.
     __shared__ float seed;
-    if (t == 96 && groups >= 4) {
+    if (t == max_groups && groups >= 4) {
         float sum = 0;
 #pragma unroll
-        for (unsigned j = 0; j < 128; ++j)
-            sum = __fadd_rn(sum, squares[j / 32][j % 32]);
+        for (unsigned j = 0; j < 4 * ifn_group; ++j)
+            sum = __fadd_rn(sum, squares[j / ifn_group][j % ifn_group]);
         seed = sum;
     }
 #endif
@@ -170,7 +181,7 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
         unsigned base = __float_as_uint(prefix) & mask;
         float even = __uint_as_float(base), odd = __uint_as_float(base + 1);
 #pragma unroll
-        for (unsigned j = 0; j < 32; ++j) {
+        for (unsigned j = 0; j < ifn_group; ++j) {
             even = __fadd_rn(even, squares[t][j]);
             odd = __fadd_rn(odd, squares[t][j]);
         }
@@ -184,7 +195,7 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
         uint4 step = make_uint4(valid ? base : 0xffffffffu, __float_as_uint(even) - base,
                                 __float_as_uint(odd) - (base + 1), 1);
 #pragma unroll
-        for (unsigned d = 1; d <= 4; d *= 2) {
+        for (unsigned d = 1; d < 256 / ifn_group; d *= 2) {
             unsigned exponent = __shfl_down_sync(active, step.x, d);
             unsigned y = __shfl_down_sync(active, step.y, d);
             unsigned z = __shfl_down_sync(active, step.z, d);
@@ -221,7 +232,7 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
             } else {
                 float sum = __uint_as_float(bits);
 #pragma unroll
-                for (unsigned j = 0; j < 32; ++j)
+                for (unsigned j = 0; j < ifn_group; ++j)
                     sum = __fadd_rn(sum, squares[i][j]);
                 bits = __float_as_uint(sum);
             }
@@ -328,19 +339,19 @@ static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const
     for (unsigned j = 0; j < 3; ++j)
         factor[j] = ifn_row_round(ifn_row_sigmoid(ifn_row_weight(logits[j])));
 #pragma unroll 4
-    for (unsigned i = threadIdx.x; i < width; i += 128) {
+    for (unsigned i = threadIdx.x; i < width; i += ifn_mix_threads) {
         float value = 0;
 #pragma unroll
         for (unsigned j = 0; j < 3; ++j)
             value = __fmaf_rn(factor[j], rows[j * width + i], value);
         mixed[i] = ifn_row_round(value);
     }
-    float sum = ifn_rms_chunks(mixed, width);
+    float sum = ifn_rms_chunks<ifn_mix_group>(mixed, width);
     if (!threadIdx.x)
         inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
                             : __uint_as_float(0x7fc00000u);
     __syncthreads();
-    for (unsigned i = threadIdx.x; i < width; i += 128)
+    for (unsigned i = threadIdx.x; i < width; i += ifn_mix_threads)
         out[i] = ifn_row_round(mixed[i] * inv * ifn_row_weight(gain[i]));
 }
 
