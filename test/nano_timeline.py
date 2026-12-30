@@ -59,7 +59,8 @@ def activities(db, first, last):
         for start, end, ctx, stream, key, label, size in db.execute(query, (first, last)):
             streams.add((ctx, stream))
             if table == 'KERNEL':
-                if label in ('ifn_spark_bf16_gemv', 'ifn_band_gemv', 'ifn_mx4_vector_rows'):
+                if label in ('ifn_spark_bf16_gemv', 'ifn_band_gemv', 'ifn_mx4_vector_rows',
+                             'ifn_mxfp8_project_rows'):
                     label += f'/{size}'
             elif table == 'MEMCPY':
                 label = {2: 'd2h', 8: 'd2d'}[label] + f'/{size}'
@@ -115,7 +116,18 @@ def expert_counts(calls, pair, four=False):
     return actual == {f'ifn_mx4_vector_rows/{grid}': 28 for grid in grids}
 
 
-def analyze(db, samples, pick=False, split=False, pair=False, four=False):
+def projection_counts(calls, rows):
+    actual = {k: v for k, v in calls.items() if k.startswith('ifn_mxfp8_project_rows')}
+    if not rows:
+        return not actual
+    # The 3072-output grid includes 36 ordinary and four wider inputs.
+    widths = {64: 16, 128: 8, 768: 40, 1024: 36, 3072: 4}
+    expected = {f'ifn_mxfp8_project_rows/{grid // rows}': n for grid, n in widths.items()}
+    return (actual == expected and not calls.get('ifn_spark_mxfp8_gemv')
+            and calls.get('ifn_scaled_round') == 8)
+
+
+def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0):
     pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
@@ -148,7 +160,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False):
         if (i+1) % 31 == 0:
             continue
         elapsed, calls, host = step(begin, end, window)
-        if (not expert_counts(calls, pair, four)
+        if (not expert_counts(calls, pair, four) or not projection_counts(calls, project)
                 or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls)
                 or (counts is not None and counts != calls)):
@@ -165,6 +177,16 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False):
 
 
 def check():
+    for rows in (1, 2):
+        schedule = Counter(ifn_scaled_round=8)
+        for width, n in ((256, 16), (512, 8), (3072, 40), (4096, 36), (12288, 4)):
+            schedule[f'ifn_mxfp8_project_rows/{width // (4 * rows)}'] = n
+        if not projection_counts(schedule, rows) or projection_counts(schedule, 3 - rows):
+            raise AssertionError('projection grids')
+        for extra in ('ifn_scaled_round', 'ifn_spark_mxfp8_gemv', 'ifn_mxfp8_project_rows/1'):
+            if projection_counts(schedule + Counter({extra: 1}), rows):
+                raise AssertionError('unexpected projection launch')
+
     profiles = {(False, False): (192, 256), (True, False): (96, 128), (False, True): (48, 64)}
     for profile, grids in profiles.items():
         schedule = {f'ifn_mx4_vector_rows/{grid}': 28 for grid in grids}
@@ -227,6 +249,8 @@ if __name__ == '__main__':
     rows = parser.add_mutually_exclusive_group()
     rows.add_argument('--four', action='store_true', help='require four-row expert grids')
     rows.add_argument('--pair', action='store_true', help='require paired expert grids')
+    parser.add_argument('--project', type=int, choices=(1, 2), default=0,
+                        help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
@@ -236,6 +260,6 @@ if __name__ == '__main__':
         uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
-                                     args.pair, args.four), indent=2))
+                                     args.pair, args.four, args.project), indent=2))
     else:
         parser.error('expected --check or a trace directory')
