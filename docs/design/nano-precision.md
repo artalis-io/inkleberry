@@ -3324,7 +3324,7 @@ This locates a sufficient native change, without establishing how the
 mixed kernel rounded internally. All 31 offline trace controls passed
 on Linux and macOS.
 
-## Expanded paired measurements · execution pending
+## Expanded paired measurements · feed census and task panel
 
 Run the independent CPU census against matching teacher-forced traces
 from the serial and 40-write profiles in this order.
@@ -3346,6 +3346,34 @@ use only records with null `duplicate_of`, count rows, sum misses,
 weight mean errors by rows and retain the largest maximum. Also report
 by layer and source. This covers one projection family on existing traces.
 It does not establish accuracy on unseen inputs or other operators.
+
+### Checkpoint arithmetic results
+
+Signed bbfc40a on core-1 with CUDA hidden, one BLAS thread and four
+CPU workers completed all 2,304 checks. Inputs were the ordered
+`m5-full` and vector `23eba10` join traces on checkpoint
+`001e8a39c5a0559a4da5683056bcc5547f0a2a18`. The private inventory
+and JSONL have SHA-256
+`d465d4d7a0d27dfa97f6b80fcc45867b878656661dc8cf86365229e683e96635`.
+Each observed native projection agreed with its own simulated
+reduction. Deduplication removed 85 repeated activation vectors on
+the same matrix. Rows from the same trace are correlated.
+
+| Inputs | Rows | Mean absolute error, ordered / vector | Max absolute error, ordered / vector | BF16 misses, ordered / vector |
+| --- | ---: | --- | --- | --- |
+| Distinct per matrix | 6,816,768 | 7.29224e-7 / 2.24861e-7 | .00493148 / .000439614 | 868 / 527 |
+| Ordered, repeats included | 3,538,944 | 7.74991e-7 / 2.35458e-7 | .00493148 / .000439614 | 454 / 285 |
+| Vector, repeats included | 3,538,944 | 7.79732e-7 / 2.35488e-7 | .00370898 / .000316337 | 452 / 256 |
+
+Accumulation errors precede BF16 conversion. Vector had lower mean
+error on each of the 32 matrices. Across distinct inputs, 983 rounded
+outputs differed. Both profiles missed the exact BF16 target on 228
+rows. Eleven exact sums were ties. Of 209 sums within one FP32 ULP
+of a BF16 boundary, 89 had differing stores. Maximum absolute stored
+errors were .5 and .25 respectively. Arithmetic alone cannot select
+the correct fifth token or establish the quality of changed routes.
+
+### Task protocol
 
 The `nano-full-tasks-chat` and 40-write `tasks-chat` test targets use the
 same low-effort typed requests with 128 output tokens and independent
