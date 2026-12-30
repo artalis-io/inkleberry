@@ -9,6 +9,9 @@
 
 #include "ordered_math.cuh"
 
+#if defined(IFN_FINITE_WRITE_CONTROL) && !defined(IFN_GDP_TILE_CONTROL)
+#error "Inline state validation requires tiled export"
+#endif
 namespace ifn_cuda {
 static __device__ float ifn_gdp_round(float x) {
     return __bfloat162float(__float2bfloat16_rn(x));
@@ -21,6 +24,9 @@ static __device__ float ifn_gdp_sigmoid(float x) {
 
 static __global__ void ifn_gdp_convolve(const ifn_gdp_coefficients *w, const ifn_gdp_input *x,
                                         const ifn_gdp_state *current, ifn_gdp_state *next,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                        unsigned *invalid,
+#endif
                                         ifn_gdp_result *result) {
     unsigned i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i >= 16896)
@@ -42,6 +48,11 @@ static __global__ void ifn_gdp_convolve(const ifn_gdp_coefficients *w, const ifn
     next->history[0][i] = current->history[1][i];
     next->history[1][i] = current->history[2][i];
     next->history[2][i] = x->projected[i];
+#ifdef IFN_FINITE_WRITE_CONTROL
+    if (!isfinite(current->history[1][i]) || !isfinite(current->history[2][i]) ||
+        !isfinite(x->projected[i]))
+        atomicOr(invalid, 1u);
+#endif
 }
 
 /* Diagnostic images widen local arithmetic. Only the carry control
@@ -120,6 +131,9 @@ template <bool Key> static __device__ void ifn_gdp_unit(const float *src, ifn_gd
 
 static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_gdp_input *x,
                                       const ifn_gdp_state *current, ifn_gdp_state *next,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                      unsigned *invalid,
+#endif
                                       ifn_gdp_result *result) {
     unsigned h = blockIdx.x, r = threadIdx.x;
     __shared__ ifn_gdp_acc q[128], k[3][128], beta[3], decay, u[64], inv;
@@ -175,11 +189,21 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
         ifn_gdp_round(ifn_gdp_dot(row, q) / sqrt(ifn_gdp_acc(128))) * (gate * ifn_gdp_gate(gate));
     __syncthreads();
 #ifdef IFN_GDP_TILE_CONTROL
+#ifdef IFN_FINITE_WRITE_CONTROL
+    bool bad = false;
+#endif
     // All three corrections are visible to both exporting warps.
     for (unsigned i = 0; i < 64; ++i) {
         next->state[h][i][r] = tile[i][r];
         next->state[h][i][64 + r] = tile[i][64 + r];
+#ifdef IFN_FINITE_WRITE_CONTROL
+        bad |= !isfinite(tile[i][r]) | !isfinite(tile[i][64 + r]);
+#endif
     }
+#ifdef IFN_FINITE_WRITE_CONTROL
+    if (bad)
+        atomicOr(invalid, 1u);
+#endif
 #endif
     if (r == 0) {
         ifn_gdp_acc sum = 0;

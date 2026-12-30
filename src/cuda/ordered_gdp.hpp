@@ -9,15 +9,31 @@ namespace ifn_cuda {
  * reset. Synchronize and verify finite results before committing next. */
 static inline cudaError_t ifn_ordered_gdp(const ifn_gdp_coefficients *w, const ifn_gdp_input *x,
                                           const ifn_gdp_state *current, ifn_gdp_state *next,
-                                          ifn_gdp_result *result, void *stream) {
+                                          ifn_gdp_result *result,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                          unsigned *invalid,
+#endif
+                                          void *stream) {
     if (!w || !x || !current || !next || !result || !stream || next == current)
         return cudaErrorInvalidValue;
+#ifdef IFN_FINITE_WRITE_CONTROL
+    if (!invalid || (uintptr_t)invalid % alignof(unsigned))
+        return cudaErrorInvalidValue;
+#endif
     auto s = static_cast<cudaStream_t>(stream);
-    ifn_gdp_convolve<<<132, 128, 0, s>>>(w, x, current, next, result);
+    ifn_gdp_convolve<<<132, 128, 0, s>>>(w, x, current, next,
+#ifdef IFN_FINITE_WRITE_CONTROL
+    invalid,
+#endif
+    result);
     cudaError_t status = cudaGetLastError();
     if (status != cudaSuccess)
         return status;
-    ifn_gdp_update<<<24, 64, 0, s>>>(w, x, current, next, result);
+    ifn_gdp_update<<<24, 64, 0, s>>>(w, x, current, next,
+#ifdef IFN_FINITE_WRITE_CONTROL
+    invalid,
+#endif
+    result);
     return cudaGetLastError();
 }
 } // namespace ifn_cuda

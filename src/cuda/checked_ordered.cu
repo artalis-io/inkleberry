@@ -11,8 +11,16 @@ extern "C" int ifn_checked_bf16_project(const void *weights, size_t bytes, const
 
 extern "C" int ifn_checked_gdp(const ifn_gdp_coefficients *weights, const ifn_gdp_input *x,
                                const ifn_gdp_state *current, ifn_gdp_state *next,
-                               ifn_gdp_result *result, void *stream) {
-    return (int)ifn_cuda::ifn_ordered_gdp(weights, x, current, next, result, stream);
+                               ifn_gdp_result *result,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                               unsigned *invalid,
+#endif
+                               void *stream) {
+    return (int)ifn_cuda::ifn_ordered_gdp(weights, x, current, next, result,
+#ifdef IFN_FINITE_WRITE_CONTROL
+    invalid,
+#endif
+    stream);
 }
 
 #ifdef IFN_GDP_CARRY_CONTROL

@@ -65,7 +65,11 @@ ifn_status ifn_nano_feed_up(ifn_nano_device_history *, const ifn_nano_block *, c
                             const ifn_nano_feed_bank *, ifn_nano_output_matrix *);
 ifn_status ifn_nano_project_write(ifn_nano_device_history *, const ifn_nano_output_matrix *,
                                   const float *, float *, ifn_nano_scaled_scratch *, const float *,
-                                  const float *, const float *, float *);
+                                  const float *, const float *,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                  unsigned *invalid,
+#endif
+                                  float *);
 #else
 ifn_status ifn_nano_device_feed_pair(ifn_nano_device_history *, const ifn_nano_block *,
                                      const float *, ifn_nano_dense_scratch *,

@@ -25,9 +25,15 @@ static ifn_status ifn_nano_device_recur(ifn_nano_device_history *h, const ifn_na
                                                   &d->coefficients);
 #endif
 #ifdef IFN_BAND_WRITE_CONTROL
-    ifn_nano_gdp_target target = {d->update, d->rows.data,
-                                  ifn_nano_constants_at(d)->gdp_factors[mixer],
-                                  b->ffn ? d->mixed.data : d->rows.data};
+    ifn_nano_gdp_target target = {
+        d->update,
+        d->rows.data,
+        ifn_nano_constants_at(d)->gdp_factors[mixer],
+        b->ffn ? d->mixed.data : d->rows.data,
+#ifdef IFN_FINITE_WRITE_CONTROL
+        &d->invalid,
+#endif
+    };
 #else
     ifn_nano_gdp_target target = d->update;
 #endif
@@ -150,9 +156,13 @@ static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nan
 #endif
 #ifdef IFN_MX8_WRITE_CONTROL
     if (!status)
-        status = ifn_nano_project_write(
-            h, &down, d->dense.hidden, d->dense.shared, &d->scaled, d->mixed.data,
-            moe ? d->routed : NULL, ifn_nano_constants_at(d)->feed_factors[b->layer], d->rows.data);
+        status = ifn_nano_project_write(h, &down, d->dense.hidden, d->dense.shared, &d->scaled,
+                                        d->mixed.data, moe ? d->routed : NULL,
+                                        ifn_nano_constants_at(d)->feed_factors[b->layer],
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                        &d->invalid,
+#endif
+                                        d->rows.data);
 #else
     if (!status)
         status = ifn_nano_device_write(h, &b->feed, feed, &d->mixed, d->dense.shared,
@@ -240,8 +250,10 @@ ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_chec
         return IFN_FORMAT;
     if (!status)
         status = ifn_nano_device_feed(h, owner, b, update, d, host, cancel, context);
+#ifndef IFN_FINITE_WRITE_CONTROL
     if (!status && ifn_checked_finite(d->rows.data, 3 * 3072, &d->invalid, h->stream))
         status = IFN_GPU_ERROR;
+#endif
     if (status == IFN_GPU_ERROR)
         h->ready = false;
     return status;

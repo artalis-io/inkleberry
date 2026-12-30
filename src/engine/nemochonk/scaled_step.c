@@ -173,6 +173,10 @@ ifn_status ifn_nano_device_feed_pair(ifn_nano_device_history *h, const ifn_nano_
 ifn_status ifn_nano_project_write(ifn_nano_device_history *h, const ifn_nano_output_matrix *down,
                                   const float *input, float *projection, ifn_nano_scaled_scratch *w,
                                   const float *rows, const float *extra, const float *factors,
+
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                  unsigned *invalid,
+#endif
                                   float *out) {
     if (!h || !h->ready || !h->memory.copy || !down || !down->weights || !input || !projection ||
         !w || !rows || !factors || !out || (down->width != 4096 && down->width != 12288))
@@ -182,7 +186,11 @@ ifn_status ifn_nano_project_write(ifn_nano_device_history *h, const ifn_nano_out
                        IFN_COPY_D2D, h->stream) ||
         ifn_checked_mxfp8_write(down->weights, count, down->weights + count, count / 32, w->input,
                                 down->width, w->activation_scales, projection, 3072, rows, extra,
-                                factors, out, h->stream)) {
+                                factors,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                invalid,
+#endif
+                                out, h->stream)) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }

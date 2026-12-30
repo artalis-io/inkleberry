@@ -236,6 +236,11 @@ def projection_counts(calls, rows, write=False, attention_write=False, qkv=False
             and calls.get('ifn_scaled_round') == 8)
 
 
+def finite_counts(calls, inline):
+    return (calls['ifn_mark_nonfinite'] == (0 if inline else 41)
+            and calls['ifn_gdp_convolve'] == calls['ifn_gdp_update'] == 32)
+
+
 def mix_counts(calls, fused, dual=False):
     if calls.get('ifn_mix_rms_pair', 0) != (28 if dual else 0):
         return False
@@ -249,7 +254,9 @@ def mix_counts(calls, fused, dual=False):
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
-            warp_index=False, band_write=False):
+            warp_index=False, band_write=False, inline=False):
+    if inline and not band_write:
+        raise ValueError('inline checks require GDP writes')
     if band_write and not (short and warp_index):
         raise ValueError('unexpected GDP write profile')
     if warp_index and not qkv:
@@ -290,6 +297,8 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             continue
         elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure, attention_write=attention_write, band_write=band_write) if fork
                                 else step(begin, end, window))
+        if band_write and not finite_counts(calls, inline):
+            raise ValueError('unexpected finite scan schedule')
         if qkv and (calls['ifn_index_warp_scores'], calls['ifn_index_scores']) != (
                 (8, 0) if warp_index else (0, 8)):
             raise ValueError('unexpected index scoring schedule')
@@ -357,6 +366,12 @@ def check():
     for bad in ('ifn_mxfp8_triplet/576', 'ifn_mxfp8_project_rows/32', 'ifn_mxfp8_triplet/512'):
         if projection_counts(schedule + Counter([bad]), 2, True, True, True):
             raise AssertionError('invalid triplet profile accepted')
+    scans = Counter(ifn_gdp_convolve=32, ifn_gdp_update=32)
+    if not finite_counts(scans, True) or finite_counts(scans, False):
+        raise AssertionError('missing legacy scans')
+    scans['ifn_mark_nonfinite'] = 41
+    if finite_counts(scans, True) or not finite_counts(scans, False):
+        raise AssertionError('standalone scans in fused profile')
     stored = schedule.copy()
     del stored['ifn_write_rows']
     stored['ifn_band_gemv/768'] = 32
@@ -468,6 +483,7 @@ if __name__ == '__main__':
     parser.add_argument('--project', type=int, choices=(1, 2), default=0,
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
+    parser.add_argument('--inline', action='store_true', help='require in-writer finite checks')
     parser.add_argument('--band-write', action='store_true', help='require all GDP writes fused')
     parser.add_argument('--attention-write', action='store_true', help='also fuse all eight attention writes')
     parser.add_argument('--warp-index', action='store_true', help='require parallel index heads')
@@ -487,6 +503,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline), indent=2))
     else:
         parser.error('expected --check or a trace directory')

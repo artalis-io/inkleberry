@@ -80,7 +80,15 @@ extern "C" int ifn_checked_band_project_1536(const unsigned *index, unsigned ent
 #ifdef IFN_BAND_WRITE_CONTROL
 extern "C" int ifn_checked_band_write(const unsigned *index, unsigned entries, const unsigned *words,
                            const float *input, float *update, const float *rows,
-                           const float *factors, float *dest, void *stream) {
+                           const float *factors, float *dest,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                           unsigned *invalid,
+#endif
+                           void *stream) {
+#ifdef IFN_FINITE_WRITE_CONTROL
+    if ((uintptr_t)invalid % alignof(unsigned))
+        return cudaErrorInvalidValue;
+#endif
     if (!index || !words || !input || !update || !rows || !factors || !dest || !stream ||
         entries != 3072 * 6 || (uintptr_t)input % alignof(float4) ||
         ((uintptr_t)index | (uintptr_t)words | (uintptr_t)update | (uintptr_t)rows |
@@ -96,7 +104,11 @@ extern "C" int ifn_checked_band_write(const unsigned *index, unsigned entries, c
         overlap(update, 3072, input, 1536) || overlap(dest, 9216, input, 1536))
         return cudaErrorInvalidValue;
     ifn_cuda::ifn_band_gemv<6, 6, true><<<768, 128, 0, static_cast<cudaStream_t>(stream)>>>(
-        index, words, reinterpret_cast<const float4 *>(input), update, true, rows, factors, dest);
+        index, words, reinterpret_cast<const float4 *>(input), update, true, rows, factors,
+#ifdef IFN_FINITE_WRITE_CONTROL
+        invalid,
+#endif
+        dest);
     return cudaGetLastError();
 }
 #endif

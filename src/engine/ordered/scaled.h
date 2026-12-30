@@ -15,7 +15,7 @@ int ifn_checked_pack_mxfp8(const uint16_t *src, size_t count, const float *divis
  * nonzero group requiring a subnormal scale and any nonfinite input
  * through the same invalid flag as the explicit-divisor packer. */
 int ifn_checked_calibrate_mxfp8(const uint16_t *src, size_t count, float *scratch, size_t groups,
-                               uint8_t *packed, uint8_t *scales, unsigned *invalid, void *);
+                                uint8_t *packed, uint8_t *scales, unsigned *invalid, void *);
 /* No activation conversion or output rounding. Check finite results. */
 int ifn_checked_mxfp8_linear(const uint8_t *packed, size_t count, const uint8_t *scales,
                              size_t groups, const float *input, size_t cols, float *output,
@@ -50,9 +50,13 @@ int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t
  * Preserve the rounded projection and write three rows. Extra is optional. */
 int ifn_checked_write_factors(const uint16_t *write, const uint16_t *keep, float *factors, void *);
 int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *scales,
-                           size_t groups, float *input, size_t cols, uint8_t *activation_scales,
-                           float *projection, size_t width, const float *rows, const float *extra,
-                           const float *factors, float *out, void *);
+                            size_t groups, float *input, size_t cols, uint8_t *activation_scales,
+                            float *projection, size_t width, const float *rows, const float *extra,
+                            const float *factors,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                            unsigned *invalid,
+#endif
+                            float *out, void *);
 #endif
 int ifn_checked_fp8_groups(float *x, size_t count, unsigned width, float floor_amax,
                            uint8_t *scales, size_t groups, void *);

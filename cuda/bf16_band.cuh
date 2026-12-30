@@ -25,6 +25,9 @@ static __device__ uint4 ifn_read_band(const unsigned *index, const unsigned *pay
 template <unsigned ifn_unroll, unsigned ifn_row_groups, bool ifn_write = false>
 static __global__ void ifn_band_gemv(const unsigned *index, const unsigned *payload, const float4 *input, float *out, bool round,
                                      const float *rows = nullptr, const float *factors = nullptr,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                     unsigned *invalid = nullptr,
+#endif
                                      float *dest = nullptr) {
     unsigned row = blockIdx.x * 4 + threadIdx.x / 32, lane = threadIdx.x % 32;
     float acc = 0;
@@ -54,6 +57,10 @@ static __global__ void ifn_band_gemv(const unsigned *index, const unsigned *payl
             unsigned k = lane * 3072 + row;
             float v = __fmaf_rn(factors[2*lane], y + 0.0f, rows[k] * factors[2*lane+1]);
             dest[k] = __bfloat162float(__float2bfloat16_rn(v));
+#ifdef IFN_FINITE_WRITE_CONTROL
+        if (invalid && !isfinite(dest[k]))
+            atomicOr(invalid, 1u);
+#endif
         }
     } else if (!lane)
         out[row] = round ? __bfloat162float(__float2bfloat16_rn(acc)) : acc;

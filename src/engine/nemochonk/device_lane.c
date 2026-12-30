@@ -357,6 +357,7 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
         return status;
     if (g != 32 || s != 8 || h->staged_rows != 255u)
         return IFN_FORMAT;
+#ifndef IFN_FINITE_WRITE_CONTROL
     const ifn_state_region *next = &h->plan.bank[1 - h->position % 2];
     const unsigned char *base = h->base;
 #ifdef IFN_GDP_CARRY_CONTROL
@@ -369,6 +370,7 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
     if (ifn_checked_finite((const float *)(base + next->offset),
                            (unsigned)(next->bytes / sizeof(float)), &d->invalid, h->stream))
         return IFN_GPU_ERROR;
+#endif
 #endif
     if (h->memory.copy(h->memory.context, &l->status.invalid, &d->invalid, sizeof d->invalid,
                        IFN_COPY_D2H, h->stream) ||

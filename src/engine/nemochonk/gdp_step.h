@@ -10,6 +10,9 @@ typedef struct {
     float *update;
     const float *rows, *factors;
     float *dest;
+#ifdef IFN_FINITE_WRITE_CONTROL
+    unsigned *invalid;
+#endif
 } ifn_nano_gdp_target;
 #else
 typedef float *ifn_nano_gdp_target;

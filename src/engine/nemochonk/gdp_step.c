@@ -61,7 +61,11 @@ static int ifn_nano_gdp_output(const ifn_nano_gdp_matrices *m, const float *inpu
                                ifn_nano_gdp_target output, void *s) {
 #ifdef IFN_BAND_WRITE_CONTROL
     return ifn_checked_band_write(m->out_index, IFN_NANO_OUT_GROUPS, m->out_words, input,
-                                  output.update, output.rows, output.factors, output.dest, s);
+                                  output.update, output.rows, output.factors, output.dest,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                  output.dest == output.rows ? output.invalid : NULL,
+#endif
+                                  s);
 #elif defined(IFN_BAND_1536_CONTROL)
     return ifn_checked_band_project_1536(m->out_index, IFN_NANO_OUT_GROUPS, m->out_words, input,
                                          output, 3072, s);
@@ -89,7 +93,12 @@ ifn_status ifn_nano_gdp_step(ifn_nano_device_history *h, size_t mixer,
     if (status)
         return status;
     void *s = h->stream;
-    if (ifn_nano_gdp_inputs(m, input, x, s) || ifn_checked_gdp(w, x, current, next, y, s) ||
+    if (ifn_nano_gdp_inputs(m, input, x, s) ||
+        ifn_checked_gdp(w, x, current, next, y,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                        output.invalid,
+#endif
+                        s) ||
         ifn_nano_gdp_output(m, y->output, output, s)) {
         h->ready = false;
         return IFN_GPU_ERROR;

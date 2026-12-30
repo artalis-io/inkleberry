@@ -149,7 +149,11 @@ static __global__ void ifn_write_factors(const uint16_t *write, const uint16_t *
 static __global__ void ifn_mxfp8_write(const uint4 *weights, const uint8_t *scales,
                                           const float4 *input, size_t groups, float *projection,
                                           const float *rows, const float *extra,
-                                          const float *factors, float *out) {
+                                          const float *factors,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                          unsigned *invalid,
+#endif
+                                          float *out) {
     unsigned lane = threadIdx.x % 32, first = (blockIdx.x * blockDim.x + threadIdx.x) / 32 * 2;
     float acc[2] = {};
     ifn_mxfp8_dot<2>(weights, scales, input, first, groups, acc);
@@ -163,6 +167,10 @@ static __global__ void ifn_mxfp8_write(const uint4 *weights, const uint8_t *scal
         float update = value + (extra ? extra[i] : 0);
         unsigned k = j * 3072 + i;
         out[k] = ifn_row_round(__fmaf_rn(factors[2*j], update, rows[k] * factors[2*j+1]));
+#ifdef IFN_FINITE_WRITE_CONTROL
+        if (invalid && !isfinite(out[k]))
+            atomicOr(invalid, 1u);
+#endif
     }
 }
 
@@ -181,8 +189,16 @@ extern "C" int ifn_checked_write_factors(const uint16_t *write, const uint16_t *
 extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *scales,
                                        size_t groups, float *input, size_t cols, uint8_t *powers,
                                        float *projection, size_t width, const float *rows,
-                                       const float *extra, const float *factors, float *out,
+                                       const float *extra, const float *factors,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                       unsigned *invalid,
+#endif
+                                       float *out,
                                        void *stream) {
+#ifdef IFN_FINITE_WRITE_CONTROL
+    if ((uintptr_t)invalid % alignof(unsigned))
+        return cudaErrorInvalidValue;
+#endif
     if (!packed || !scales || !input || !powers || !projection || !rows || !factors || !out ||
         !stream || width != 3072 || !cols || cols > INT_MAX || cols % 32 ||
         cols > SIZE_MAX / width || count != width * cols || groups != count / 32 ||
@@ -198,7 +214,11 @@ extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, cons
         return status;
     ifn_cuda::ifn_mxfp8_write<<<384, 128, 0, static_cast<cudaStream_t>(stream)>>>(
         reinterpret_cast<const uint4 *>(packed), scales, reinterpret_cast<const float4 *>(input),
-        cols / 32, projection, rows, extra, factors, out);
+        cols / 32, projection, rows, extra, factors,
+#ifdef IFN_FINITE_WRITE_CONTROL
+        invalid,
+#endif
+        out);
     return cudaGetLastError();
 }
 #endif

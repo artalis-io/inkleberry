@@ -137,6 +137,10 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
 #ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
     const ifn_nano_output_matrix down = {a->o, 4096};
     return ifn_nano_project_write(h, &down, w->attended, w->output, scaled, rows, NULL, factors,
+
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                  NULL,
+#endif
                                   mixed);
 #elif defined(IFN_NANO_ALL_WEIGHTS)
     return ifn_nano_apply_scaled(h, a->o, sizeof a->o, w->attended, 4096, w->output, 3072, scaled);

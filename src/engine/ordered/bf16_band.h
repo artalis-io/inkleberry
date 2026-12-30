@@ -23,7 +23,11 @@ int ifn_checked_band_project(const unsigned *index, unsigned entries, const unsi
  * Borrow disjoint spans through synchronization. Exact dest == rows is allowed. */
 int ifn_checked_band_write(const unsigned *index, unsigned entries, const unsigned *words,
                            const float *input, float *update, const float *rows,
-                           const float *factors, float *dest, void *stream);
+                           const float *factors, float *dest,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                           unsigned *invalid,
+#endif
+                           void *stream);
 #endif
 /* Verified 1536-column projection, six groups per row. Same BF16 rounding. */
 int ifn_checked_band_project_1536(const unsigned *index, unsigned entries, const unsigned *words,
