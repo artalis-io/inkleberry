@@ -43,7 +43,7 @@ ROUTE = ('ifn_spark_bf16_gemv/128', 'ifn_parallel_topk', 'ifn_spark_bf16_gemv/19
          'ifn_ordered_weighted_sum', 'ifn_rms_row', 'ifn_spark_bf16_gemv/768')
 
 
-def fork_step(begin, end, rows, layers=28):
+def fork_step(begin, end, rows, layers=28, exposure=None):
     """Check the two streams independently and count intersecting GPU time once."""
     primary, = {r[-1] for r in rows if r[2] == 'ifn_mix_rms_pair'}
     streams = {r[-1] for r in rows}
@@ -72,6 +72,8 @@ def fork_step(begin, end, rows, layers=28):
 
     busy = Counter()
     last = {primary: begin, route: begin}
+    active = {}
+    solo, shared = Counter(), Counter()
     calls, host = Counter(), Counter()
     previous = begin
     for start, finish, name, submitted, returned, stream in rows:
@@ -84,13 +86,30 @@ def fork_step(begin, end, rows, layers=28):
             host['launch_api'] += returned - submitted
         calls[name] += 1
         busy['primary_only' if stream == primary else 'route_only'] += finish-start
-        busy['both'] += max(0, min(previous, finish)-start)
+        # A sorted launch can intersect only the last activity on the
+        # opposite stream. Charge both participants, even for nested spans.
+        other = route if stream == primary else primary
+        key = ('main/' if stream == primary else 'route/') + name
+        active[stream] = key
+        overlap = max(0, min(last[other], finish)-start)
+        solo[key] += finish-start-overlap
+        if overlap:
+            solo[active[other]] -= overlap
+            shared[active[other]] += overlap
+            shared[key] += overlap
+        busy['both'] += overlap
         previous = max(previous, finish)
         last[stream] = finish
     for k in ('primary_only', 'route_only'):
         busy[k] -= busy['both']
     if last[primary] != end or sum(busy.values()) != end-begin or min(busy.values()) < 0:
         raise ValueError('incomplete concurrent step')
+    if (sum(shared.values()) != 2*busy['both'] or min(solo.values()) < 0
+            or sum(solo.values()) != busy['primary_only'] + busy['route_only']):
+        raise ValueError('inconsistent operation exposure')
+    if exposure is not None:
+        exposure[0].update(solo)
+        exposure[1].update(shared)
     return busy, calls, host
 
 
@@ -223,6 +242,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
     rows = iter(activities(db, marks[31], marks[-1], fork))
     current = next(rows, None)
     total, api = Counter(), Counter()
+    exposure = Counter(), Counter()
     spans = []
     counts = None
     for i in range(31, len(marks)-1):
@@ -234,7 +254,8 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             current = next(rows, None)
         if (i+1) % 31 == 0:
             continue
-        elapsed, calls, host = (fork_step if fork else step)(begin, end, window)
+        elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure) if fork
+                                else step(begin, end, window))
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project)
                 or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
@@ -247,17 +268,32 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
         api.update(host)
         spans.append(end-begin)
     scale = len(spans)*1e6
-    return dict(steps=len(spans), profiled_tps=timing['median']['decode_tps'],
+    result = dict(steps=len(spans), profiled_tps=timing['median']['decode_tps'],
                 mean_ms=sum(spans)/scale, median_ms=median(spans)/1e6,
                 overlapping_launch_ms=api['launch_api']/scale,
                 activities={k: [counts[k], v/scale] for k, v in total.most_common()})
+    if fork:
+        solo, shared = exposure
+        result['operations_ms'] = {
+            k: dict(alone=v/scale, concurrent=shared[k]/scale) for k, v in solo.most_common()}
+    return result
 
 
 def check():
     main = [(0, 2, 'ifn_mix_rms_pair', 0, 1, 0), (3, 10, 'ifn_write_rows', 1, 2, 0),
             (20, 21, 'ifn_write_rows', 2, 3, 0)]
     side = [(2+i*2, 4+i*2, k, 1, 2, 1) for i, k in enumerate(ROUTE)]
-    times, _, _ = fork_step(0, 21, sorted(main+side), 1)
+    solo, shared = Counter(), Counter()
+    times, _, _ = fork_step(0, 21, sorted(main+side), 1, (solo, shared))
+    if (solo['main/ifn_write_rows'] != 1 or shared['main/ifn_write_rows'] != 7
+            or solo['main/ifn_mix_rms_pair'] != 2 or sum(shared.values()) != 14):
+        raise AssertionError('nested overlap attribution')
+    # Identically named operations on different streams must remain distinct.
+    twin = [(2, 4, ROUTE[0], 1, 2, 0), main[0], main[-1], (4, 5, 'ifn_write_rows', 1, 2, 0)]
+    solo, shared = Counter(), Counter()
+    fork_step(0, 21, sorted(twin+side), 1, (solo, shared))
+    if shared['main/'+ROUTE[0]] != 2 or shared['route/'+ROUTE[0]] < 2:
+        raise AssertionError('simultaneous launches')
     if times['both'] != 7 or times['primary_only'] != 3 or times['route_only'] != 11:
         raise AssertionError('overlap double counted')
     for bad in (side[:-1], [(1, 3, ROUTE[0], 0, 1, 1)] + side[1:],
