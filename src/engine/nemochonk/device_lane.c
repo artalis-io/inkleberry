@@ -46,16 +46,15 @@ static ifn_status ifn_nano_pack_rows(ifn_nano_device_lane *lane, const uint8_t *
 #ifdef IFN_BAND_GDP_CONTROL
 #include "engine/ordered/bf16_band.h"
 
-static ifn_status ifn_nano_append_rows(ifn_nano_device_lane *lane, const uint8_t *src,
-                                       unsigned rows, unsigned first, unsigned *index,
-                                       unsigned entries, unsigned *words, unsigned capacity) {
+static ifn_status ifn_nano_append_groups(ifn_nano_device_lane *lane, const uint8_t *src,
+                                         unsigned groups, unsigned first, unsigned *index,
+                                         unsigned entries, unsigned *words, unsigned capacity) {
     ifn_nano_device_history *h = &lane->history;
     const ifn_device_backend *b = &h->memory;
     ifn_nano_scaled_scratch *w = &lane->work->scaled;
-    if (!src || !rows || rows > sizeof w->source / (3072 * sizeof(uint16_t)))
+    if (!src || !groups || groups > sizeof w->source / (256 * sizeof(uint16_t)))
         return IFN_FORMAT;
-    size_t bytes = (size_t)rows * 3072 * sizeof(uint16_t);
-    unsigned groups = rows * (3072 / 256);
+    size_t bytes = (size_t)groups * 256 * sizeof(uint16_t);
     if (first >= entries || groups > entries - first)
         return IFN_FORMAT;
     if (b->copy(b->context, w->source, src, bytes, IFN_COPY_H2D, h->stream) ||
@@ -70,9 +69,6 @@ static ifn_status ifn_nano_append_rows(ifn_nano_device_lane *lane, const uint8_t
 
 static ifn_status ifn_nano_pack_gdp(ifn_nano_device_lane *lane, const ifn_nano_gdp *g,
                                     ifn_nano_gdp_matrices *d) {
-    ifn_nano_device_history *h = &lane->history;
-    const ifn_device_backend *b = &h->memory;
-
     const struct {
         const uint8_t *source;
         unsigned rows;
@@ -82,17 +78,25 @@ static ifn_status ifn_nano_pack_gdp(ifn_nano_device_lane *lane, const ifn_nano_g
     unsigned first = 0;
     for (size_t i = 0; i < sizeof parts / sizeof *parts; ++i) {
         ifn_status status =
-            ifn_nano_append_rows(lane, parts[i].source, parts[i].rows, first, d->index,
-                                 IFN_NANO_GDP_GROUPS, d->words, IFN_NANO_GDP_WORDS);
+            ifn_nano_append_groups(lane, parts[i].source, parts[i].rows * 12, first, d->index,
+                                   IFN_NANO_GDP_GROUPS, d->words, IFN_NANO_GDP_WORDS);
         if (status)
             return status;
         first += parts[i].rows * (3072 / 256);
     }
     if (first != IFN_NANO_GDP_GROUPS || !g->out)
         return IFN_FORMAT;
+#ifdef IFN_BAND_1536_CONTROL
+    return ifn_nano_append_groups(lane, g->out, IFN_NANO_OUT_GROUPS, 0, d->out_index,
+                                  IFN_NANO_OUT_GROUPS, d->out_words, IFN_NANO_OUT_WORDS);
+#else
+    ifn_nano_device_history *h = &lane->history;
+    const ifn_device_backend *b = &h->memory;
+
     return b->copy(b->context, d->out, g->out, sizeof d->out, IFN_COPY_H2D, h->stream)
                ? IFN_GPU_ERROR
                : IFN_OK;
+#endif
 }
 #elif defined(IFN_MX8_GDP_CONTROL)
 #if !defined(IFN_NANO_RESIDENT_GDP) || !defined(IFN_NANO_VECTOR_TRIAL) ||                          \
@@ -167,9 +171,9 @@ ifn_status ifn_nano_device_prepare_sized(ifn_nano_device_lane *lane, const ifn_n
         return IFN_GPU_ERROR;
 #ifdef IFN_BAND_HEAD_CONTROL
     for (unsigned i = 0; i < 262144; i += 8192) {
-        status = ifn_nano_append_rows(lane, text->output + (size_t)i * 6144, 8192, i * 12,
-                                      lane->work->output_index, IFN_NANO_HEAD_GROUPS,
-                                      lane->work->output_words, IFN_NANO_HEAD_WORDS);
+        status = ifn_nano_append_groups(lane, text->output + (size_t)i * 6144, 8192 * 12, i * 12,
+                                        lane->work->output_index, IFN_NANO_HEAD_GROUPS,
+                                        lane->work->output_words, IFN_NANO_HEAD_WORDS);
         if (status)
             return status;
     }

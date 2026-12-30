@@ -1397,6 +1397,8 @@ $(BUILD_DIR)/unrolled-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_UNROLL_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/shape-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_SHAPE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/output-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_SHAPE_CONTROL -DIFN_BAND_1536_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-bf16-band-unrolled: $(BUILD_DIR)/nano-bf16-band.o $(BUILD_DIR)/unrolled-bf16-band.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $< $(BUILD_DIR)/unrolled-bf16-band.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 
@@ -1555,7 +1557,7 @@ NANO_OCTET_OBJECTS = $(subst warp-gdp.o,octet-gdp.o,$(subst parallel-experts.o,o
 NANO_GROUPED_OBJECTS = $(subst parallel-experts.o,grouped-experts.o,$(NANO_PARALLEL_OBJECTS))
 NANO_JOINT_FLAGS = -DIFN_NANO_VECTOR_TRIAL -DIFN_MX4_VECTOR_BATCH -DIFN_MX8_VECTOR_CONTROL \
     -DIFN_BF16_OCTET_CONTROL -DIFN_RMS_WARP_CONTROL -DIFN_INDEX_BITONIC_CONTROL -DIFN_SPARSE_HEAD_CONTROL
-NANO_VECTOR_FLAGS = $(if $(filter $(NANO_MIX_TRIAL)%,$@),-DIFN_MIX_RMS_CONTROL) $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-%,$(@F)),-DIFN_BAND_HEAD_CONTROL) \
+NANO_VECTOR_FLAGS = $(if $(filter $(NANO_SHORT_TRIAL)%,$@),-DIFN_BAND_1536_CONTROL) $(if $(filter $(NANO_MIX_TRIAL)%,$@),-DIFN_MIX_RMS_CONTROL) $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-%,$(@F)),-DIFN_BAND_HEAD_CONTROL) \
     $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-%,$(@F)),-DIFN_BAND_GDP_CONTROL) \
     $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-split-%,$(@F)),-DIFN_SPLIT_PICK_CONTROL) \
     $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-gdp8-%,$(@F)),-DIFN_MX8_GDP_CONTROL) \
@@ -1604,7 +1606,9 @@ $(addprefix $(NANO_FUSED_TRIAL),chat lane benchmark executor): $(subst dynamic-s
 $(addprefix $(NANO_PROJECT_TRIAL),chat lane benchmark executor): $(subst dynamic-scaled.o,pair-scaled.o,$(NANO_SEED_OBJECTS))
 NANO_MIX_TRIAL = $(NANO_PROJECT_TRIAL)mix-
 $(addprefix $(NANO_MIX_TRIAL),chat lane benchmark executor): $(subst seed-residual.o,mix-residual.o,$(subst dynamic-scaled.o,pair-scaled.o,$(NANO_SEED_OBJECTS)))
-NANO_PACKED_TRIALS = $(NANO_MIX_TRIAL) $(NANO_PROJECT_TRIAL) $(NANO_FUSED_TRIAL) $(NANO_SEED_TRIAL) $(NANO_SHAPE_TRIAL) $(NANO_FOUR_TRIAL) $(NANO_BAND_LOOP_TRIAL) $(NANO_SPAN_TRIAL)
+NANO_SHORT_TRIAL = $(NANO_MIX_TRIAL)short-
+$(addprefix $(NANO_SHORT_TRIAL),chat lane benchmark executor): $(subst shape-bf16-band.o,output-bf16-band.o,$(subst seed-residual.o,mix-residual.o,$(subst dynamic-scaled.o,pair-scaled.o,$(NANO_SEED_OBJECTS))))
+NANO_PACKED_TRIALS = $(NANO_SHORT_TRIAL) $(NANO_MIX_TRIAL) $(NANO_PROJECT_TRIAL) $(NANO_FUSED_TRIAL) $(NANO_SEED_TRIAL) $(NANO_SHAPE_TRIAL) $(NANO_FOUR_TRIAL) $(NANO_BAND_LOOP_TRIAL) $(NANO_SPAN_TRIAL)
 $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-executor: $(subst joint-experts.o,pair-experts.o,$(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o
 $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-executor: $(subst joint-experts.o,unrolled-experts.o,$(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o
 $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-executor: $(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS)) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o

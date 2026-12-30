@@ -57,6 +57,16 @@ static int ifn_nano_gdp_inputs(const ifn_nano_gdp_matrices *m, const float *inpu
 #endif
 }
 
+static int ifn_nano_gdp_output(const ifn_nano_gdp_matrices *m, const float *input, float *output,
+                               void *s) {
+#ifdef IFN_BAND_1536_CONTROL
+    return ifn_checked_band_project_1536(m->out_index, IFN_NANO_OUT_GROUPS, m->out_words, input,
+                                         output, 3072, s);
+#else
+    return ifn_checked_bf16_project(m->out, sizeof m->out, input, 1536, output, 3072, s);
+#endif
+}
+
 ifn_status ifn_nano_gdp_step(ifn_nano_device_history *h, size_t mixer,
                              const ifn_nano_gdp_matrices *m, const ifn_gdp_coefficients *w,
                              const float *input, ifn_gdp_input *x, ifn_gdp_result *y,
@@ -70,7 +80,7 @@ ifn_status ifn_nano_gdp_step(ifn_nano_device_history *h, size_t mixer,
         return status;
     void *s = h->stream;
     if (ifn_nano_gdp_inputs(m, input, x, s) || ifn_checked_gdp(w, x, current, next, y, s) ||
-        ifn_checked_bf16_project(m->out, sizeof m->out, y->output, 1536, output, 3072, s)) {
+        ifn_nano_gdp_output(m, y->output, output, s)) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }

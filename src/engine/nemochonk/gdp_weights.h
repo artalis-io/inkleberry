@@ -13,6 +13,8 @@
 /* Every input group needs 96 words and a raw exception adds 32.
  * The pinned matrices require at most 6694 exceptions in a layer. */
 enum {
+    IFN_NANO_OUT_GROUPS = 3072 * (1536 / 256),
+    IFN_NANO_OUT_WORDS = 96 * IFN_NANO_OUT_GROUPS + 32 * 2048,
     IFN_NANO_GDP_GROUPS = 18528 * (3072 / 256),
     IFN_NANO_GDP_WORDS = 96 * IFN_NANO_GDP_GROUPS + 32 * 8192
 };
@@ -32,7 +34,11 @@ typedef struct {
 #endif
     uint16_t decay[24][3072], beta[72][3072];
 #endif
+#ifdef IFN_BAND_1536_CONTROL
+    unsigned out_index[IFN_NANO_OUT_GROUPS], out_words[IFN_NANO_OUT_WORDS];
+#else
     uint16_t out[3072][1536];
+#endif
 } ifn_nano_gdp_matrices;
 
 #if !defined(IFN_MX8_GDP_CONTROL) && !defined(IFN_BAND_GDP_CONTROL)

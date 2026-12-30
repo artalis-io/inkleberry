@@ -95,9 +95,14 @@ def selection_counts(calls, pick, split):
             and calls['ifn_argmax_finish'] == int(split))
 
 
-def band_counts(calls):
+def band_counts(calls, short=False):
     """Distinguish packed GDP launches from tiled vocabulary launches."""
     packed = {key: n for key, n in calls.items() if key.startswith('ifn_band_gemv')}
+    if short:
+        if packed.pop('ifn_band_gemv/768', 0) != 32 or calls['ifn_spark_bf16_gemv/768'] != 28:
+            return False
+        if len(packed) != 2:
+            return False
     if not packed:
         return True
     if packed.get('ifn_band_gemv/4632') != 32 or calls['ifn_spark_bf16_gemv/4632']:
@@ -134,7 +139,7 @@ def mix_counts(calls, fused):
             and not calls.get('ifn_mix_rows'))
 
 
-def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False):
+def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False):
     pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
@@ -169,7 +174,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
         elapsed, calls, host = step(begin, end, window)
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project)
                 or not mix_counts(calls, mix) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
-                or not selection_counts(calls, pick, split) or not band_counts(calls)
+                or not selection_counts(calls, pick, split) or not band_counts(calls, short)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
         counts = calls
@@ -212,6 +217,12 @@ def check():
             raise AssertionError('unexpected expert launch accepted')
     gdp = Counter({'ifn_band_gemv/4632': 32, 'ifn_spark_bf16_gemv/2048': 32})
     both = Counter({'ifn_band_gemv/4632': 32, 'ifn_band_gemv/2048': 32})
+    short = both + Counter({'ifn_band_gemv/768': 32, 'ifn_spark_bf16_gemv/768': 28})
+    if not band_counts(short, True) or band_counts(short) or band_counts(both, True):
+        raise AssertionError('GDP output schedule')
+    for key in short:
+        if band_counts(short + Counter({key: 1}), True):
+            raise AssertionError('extra projection')
     for sample in (gdp, both):
         if not band_counts(sample):
             raise AssertionError('valid packed matrix schedule rejected')
@@ -265,6 +276,7 @@ if __name__ == '__main__':
     rows.add_argument('--pair', action='store_true', help='require paired expert grids')
     parser.add_argument('--project', type=int, choices=(1, 2), default=0,
                         help='require fused MXFP8 projections with this many rows per warp')
+    parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
     parser.add_argument('--mix', action='store_true', help='require combined residual mix and RMS')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
@@ -275,6 +287,6 @@ if __name__ == '__main__':
         uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
-                                     args.pair, args.four, args.project, args.mix), indent=2))
+                                     args.pair, args.four, args.project, args.mix, args.short), indent=2))
     else:
         parser.error('expected --check or a trace directory')
