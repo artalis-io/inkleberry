@@ -1,6 +1,6 @@
 # Nano-125 ordinary decode audit
 
-30 December 2026. **122.48 ordinary tok/s on one SM120a RTX.**
+30 December 2026. **[126.88 ordinary tok/s](#nano-125-checkpoint) on one SM120a RTX.**
 The fixed baseline below predates both architectural experiments.
 [Paired reads](#paired-pre-mixer-reads-on-sm120a) reached 108.01 tok/s.
 [Concurrent routing](#two-stream-route-experiment-on-sm120a) reached
@@ -383,6 +383,104 @@ returned idle. Service states were unchanged. This establishes
 equivalence on the tested vector fixtures only. The fifth ID is
 still 1682. No independent numerical acceptance or deployment.
 The 8.16450 ms unprofiled interval leaves 164.50 µs to reach 125 tok/s.
-Next, remeasure the cost of ordered RMS on the exposed main-stream
-path before changing its algorithm. Keep the two-stream build as
-the matched control and retain the original arithmetic oracle.
+
+## Nano-125 checkpoint
+
+Signed 907a33bfdf207be317d66e8b00a225ecc602a071 adds the
+`half-` suffix to the concurrent diagnostic targets. This halves the
+ordered replay group size. It does not convert values to FP16.
+Only mixed reads use 256 threads and 16 squares per group. The
+translation table still covers up to 256 squares per span. The spare
+warp seeds 64 squares. Both BF16 rounding points, FP32 addition order,
+exponent checks, serial fallback and standalone RMS remain intact.
+
+The cf2f2cc probes checked 3,552 pre-rounding sums against serial FP32
+(including NaN classification), 64 single and 64 paired mixtures.
+Seven warm batches of 512 calls per arm gave median single times of
+9.948 and 9.947 µs between 10.984–10.986 controls. Paired times were
+10.050 and 10.046 µs between 11.082–11.087 controls. The input
+distribution affects how often the sum crosses an exponent boundary.
+
+Same 300 W SM120a device, pinned weights and vector workload as above.
+One cold and six warm requests per arm, 35 prompt tokens, 31 generated
+including EOS, 30 ordinary intervals. No speculation or graph replay.
+
+| Median | 791c1af before | 907a33b | 791c1af after |
+| --- | ---: | ---: | ---: |
+| Warm decode tok/s | 122.440 | 126.880 | 122.491 |
+| TTFT ms | 252.64 | 243.04 | 252.57 |
+| Inter-token p50 ms | 8.165 | 7.879 | 8.161 |
+| Inter-token p95 ms | 8.196 | 7.913 | 8.195 |
+| Inter-token p99 ms | 8.206 | 7.924 | 8.202 |
+
+Warm candidate decode standard deviation was 0.030 tok/s. Median
+end-to-end time was 479.51 ms. All arms matched the output digest and
+55,639,128,068 allocated bytes. The transfer gate passed with zero
+decode H2D and eight D2H bytes per step. All 36 forced positions matched
+the saved vector traces byte for byte. Partial-branch cancellation,
+greedy selection, callback stop, repeat and release retry passed.
+Typed retrieval matched through EOS at 4096 and 8064 input tokens
+(17 and 18 output IDs). Both devices returned idle and services were
+unchanged. Fifth ID 1682 remains independently unresolved.
+
+Private read-only snapshot `nano-125-907a33b` contains the exact source
+archive, build log, environment, commands, candidate binaries, control
+benchmark, traffic, traces, timings, lifecycle, retrieval and profiler
+evidence. All 2,622 source files matched the extracted build input.
+All nine checkpoint files were rehashed against the frozen Nano-100
+identities. The snapshot contains hashes only for those external inputs.
+Signed 32-file manifest SHA-256
+`30f135bd7d8e872b760f3bb2d0a109b472f0ef6086e7278823575ab62e700c90`.
+
+Two a33e234 follow-ups remain operator probes only. Extending composition
+to 512 squares reduced single/paired medians from 9.89/9.99 to 9.64/9.83
+µs. Seeding 128 squares then gave 9.47/9.66 µs. Both passed the same
+grid and mixture checks twice bracketed by their respective controls.
+Neither is part of Nano-125.
+
+## Nano-150 concurrency audit
+
+Run `python3 -B test/nano_timeline.py --split --four --project 2 --mix --short --dual --fork warm`
+with c24e932 on each private capture. Both 180-step replays reproduced
+all previous aggregate fields exactly. The new operations_ms section
+charges simultaneous activity to each participant. Count the intersection
+once in elapsed time. Running alone does not establish how much work
+could be removed from the critical path.
+
+| Mean ms per step | 791c1af alone | 907a33b alone | 907a33b concurrent |
+| --- | ---: | ---: | ---: |
+| Packed GDP input grid 4632 | 1.54337 | 1.54837 | .29177 |
+| Vocabulary grid 2048 | .82578 | .82581 | 0 |
+| MXFP8 grid 384 | .56581 | .56474 | 0 |
+| MXFP8 grid 512 | .40611 | .35440 | .06920 |
+| Paired mixed RMS | .45984 | .35348 | 0 |
+| Single mixed RMS | .45406 | .35222 | .22128 |
+| Residual writes | .28720 | .28638 | .14444 |
+| GDP update | .21863 | .21728 | .33009 |
+
+The new 7.91312 ms profile splits into 5.65311 main only, 1.80570
+both, .16968 route only and .28464 idle. The .27627 ms reduction
+includes .20820 ms less uncovered mixed RMS and .05171 ms less
+uncovered grid-512 work. That grid actually ran about .010 ms
+longer in total. Overlap changed the apparent benefit.
+
+The unprofiled 7.88145 ms leaves 1.215 ms to reach 150 tok/s.
+At that rate the unchanged logical matrix payload alone implies
+1,022 GB/s. Physical traffic and contention remain unmeasured.
+Rank these isolated experiments against 907a33b. Savings below are
+sensitivity calculations at fixed overlap, not predictions.
+
+1. Audit grid-384 and grid-512 projection consumers for independent
+   work and redundant materialization. Hiding one third of their
+   combined solo time would save .306 ms. Preserve ordered output
+   and both branch lifetimes in src/engine/nemochonk/forward.c.
+2. Test residual write and subsequent read fusion only where the
+   intermediate has no other consumer. Removing 30% of exposed
+   writes and mixed reads would save .298 ms. Preserve BF16 boundaries.
+3. Measure packed input contention with authorized DRAM counters
+   before retuning the layout. A 20% reduction in exposed input
+   time would save .310 ms. Even hiding the entire remaining route
+   tail at fixed durations would save only .170 ms.
+
+Retain surrounding controls, exact traces, cancellation and retrieval
+for each experiment. No production promotion or MTP on this evidence.
