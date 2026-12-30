@@ -166,10 +166,16 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     // start the serial fold on the spare warp. Early groups change
     // exponent frequently and the initial zero always needs replay.
     __shared__ float seed;
-    if (t == max_groups && groups >= 4) {
+    constexpr unsigned seed_groups =
+#ifdef IFN_RMS_LONG_SEED_CONTROL
+        ifn_group == 16 ? 8 : 4;
+#else
+        4;
+#endif
+    if (t == max_groups && groups >= seed_groups) {
         float sum = 0;
 #pragma unroll
-        for (unsigned j = 0; j < 4 * ifn_group; ++j)
+        for (unsigned j = 0; j < seed_groups * ifn_group; ++j)
             sum = __fadd_rn(sum, squares[j / ifn_group][j % ifn_group]);
         seed = sum;
     }
@@ -194,8 +200,14 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
         // the final endpoint test cannot be fooled by integer wraparound.
         uint4 step = make_uint4(valid ? base : 0xffffffffu, __float_as_uint(even) - base,
                                 __float_as_uint(odd) - (base + 1), 1);
+        // A shuffle can compose at most one warp of adjacent groups.
+#ifdef IFN_RMS_FULL_WARP_CONTROL
+        constexpr unsigned span_limit = ifn_group == 16 ? 32 : 256 / ifn_group;
+#else
+        constexpr unsigned span_limit = 256 / ifn_group;
+#endif
 #pragma unroll
-        for (unsigned d = 1; d < 256 / ifn_group; d *= 2) {
+        for (unsigned d = 1; d < span_limit; d *= 2) {
             unsigned exponent = __shfl_down_sync(active, step.x, d);
             unsigned y = __shfl_down_sync(active, step.y, d);
             unsigned z = __shfl_down_sync(active, step.z, d);
@@ -216,8 +228,8 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     unsigned bits = 0;
     if (!t) {
 #ifdef IFN_RMS_SEED_CONTROL
-        bits = groups >= 4 ? __float_as_uint(seed) : 0;
-        unsigned first = groups >= 4 ? 4 : 0;
+        bits = groups >= seed_groups ? __float_as_uint(seed) : 0;
+        unsigned first = groups >= seed_groups ? seed_groups : 0;
 #else
         constexpr unsigned first = 0;
 #endif
