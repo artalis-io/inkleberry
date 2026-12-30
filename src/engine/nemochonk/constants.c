@@ -94,6 +94,12 @@ ifn_status ifn_nano_prepare_constants(ifn_nano_device_history *h, const ifn_nano
             status = IFN_GPU_ERROR;
 #endif
 #ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
+#ifdef IFN_PREPARED_READ_CONTROL
+        if (!status && b->mixer == 'M' && g < 32 &&
+            ifn_checked_write_factors(d->attention[layer].write, d->attention[layer].retention,
+                                      d->gdp_factors[g], h->stream))
+            status = IFN_GPU_ERROR;
+#endif
         if (!status && b->mixer == '*' && s < 8 &&
             ifn_checked_write_factors(d->attention[layer].write, d->attention[layer].retention,
                                       d->sparse_factors[s], h->stream))

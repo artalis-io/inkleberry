@@ -28,6 +28,20 @@ extern "C" int ifn_checked_stream_mix(const float *rows, const uint16_t *logits,
 }
 
 #ifdef IFN_PREPARED_READ_CONTROL
+extern "C" int ifn_checked_prepared_write(const float *rows, const float *update,
+                                           const float *factors, float *out, void *s) {
+    const auto overlaps = [out](const float *p, unsigned n) {
+        const uintptr_t x = (uintptr_t)p, y = (uintptr_t)out;
+        return x <= y ? y - x < n * sizeof(float) : x - y < 9216 * sizeof(float);
+    };
+    if (!rows || !update || !factors || !out || !s ||
+        (((uintptr_t)rows | (uintptr_t)update | (uintptr_t)factors | (uintptr_t)out) % alignof(float)) ||
+        (rows != out && overlaps(rows, 9216)) || overlaps(update, 3072) || overlaps(factors, 6))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_write_rows<<<24, 128, 0, static_cast<cudaStream_t>(s)>>>(rows, update, factors, out);
+    return cudaGetLastError();
+}
+
 extern "C" int ifn_checked_prepare_read(uint16_t *read, unsigned count, void *stream) {
     if (!read || count != 3 || !stream || reinterpret_cast<uintptr_t>(read) % alignof(uint16_t))
         return cudaErrorInvalidValue;

@@ -340,6 +340,17 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
 }
 
 #ifdef IFN_PREPARED_READ_CONTROL
+static __global__ void ifn_write_rows(const float *rows, const float *update,
+                                      const float *factors, float *out) {
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    float y = update[i] + 0.0f;
+#pragma unroll
+    for (unsigned j = 0; j < 3; ++j) {
+        unsigned k = j * 3072 + i;
+        out[k] = ifn_row_round(__fmaf_rn(factors[2*j], y, rows[k] * factors[2*j+1]));
+    }
+}
+
 // Called once on a freshly uploaded, unpublished three-stream read vector.
 static __global__ void ifn_prepare_read(uint16_t *read) {
     unsigned i = threadIdx.x;

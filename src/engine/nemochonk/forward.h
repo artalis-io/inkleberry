@@ -118,6 +118,9 @@ typedef struct {
 #endif
 #ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
     float sparse_factors[8][6];
+#ifdef IFN_PREPARED_READ_CONTROL
+    float gdp_factors[32][6];
+#endif
 #endif
 } ifn_nano_constants;
 

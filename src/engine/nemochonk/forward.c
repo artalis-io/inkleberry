@@ -93,6 +93,14 @@ static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nan
                                        const ifn_nano_block *b, const float *update,
                                        ifn_nano_device_work *d, ifn_nano_device_status *host,
                                        bool (*cancel)(void *), void *context) {
+#ifdef IFN_PREPARED_READ_CONTROL
+    /* Both mixers have already written their destination on the main stream. */
+    (void)update;
+    if (!b->ffn)
+        return IFN_OK;
+    ifn_nano_residual_scratch *feed = &ifn_nano_constants_at(d)->feed[b->layer];
+    ifn_status status = IFN_OK;
+#else
 #ifdef IFN_NANO_ALL_WEIGHTS
     ifn_nano_residual_scratch *attention = &ifn_nano_constants_at(d)->attention[b->layer];
     ifn_nano_residual_scratch *feed = &ifn_nano_constants_at(d)->feed[b->layer];
@@ -108,6 +116,7 @@ static ifn_status ifn_nano_device_feed(ifn_nano_device_history *h, const ifn_nan
 #endif
         status =
             ifn_nano_device_write(h, &b->attention, attention, &d->rows, update, NULL, &d->mixed);
+#endif
     /* Route from the pre-mixer streams. Only the shared branch reads mixed. */
     bool moe = b->ffn == 'E';
     if (!status && moe)
@@ -191,6 +200,12 @@ ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_chec
     if (b->mixer == 'M' && mixer < 32) {
         status = ifn_nano_device_recur(h, &b->gdp, mixer, d);
         update = d->update;
+#ifdef IFN_PREPARED_READ_CONTROL
+        if (!status && ifn_checked_prepared_write(d->rows.data, update,
+                                                  ifn_nano_constants_at(d)->gdp_factors[mixer],
+                                                  b->ffn ? d->mixed.data : d->rows.data, h->stream))
+            status = IFN_GPU_ERROR;
+#endif
     } else if (b->mixer == '*' && mixer < 8) {
 #ifdef IFN_NANO_ALL_WEIGHTS
         const ifn_nano_attention_source *sparse = &ifn_nano_constants_at(d)->sparse[mixer];

@@ -2,6 +2,9 @@
 /* Private regression and timing fixture for the fused residual read. */
 #include "engine/device_cuda.h"
 #include "engine/ordered/residual.h"
+#ifdef IFN_PREPARED_READ_CONTROL
+#include "engine/ordered/scaled.h"
+#endif
 #include "platform/host_clock.h"
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +15,7 @@ typedef struct {
     float paired[3072], other[3072], reference[3072];
     uint16_t second[3072], gates[3];
 #ifdef IFN_PREPARED_READ_CONTROL
+    float factors[6], written[9216], original[9216], inplace[9216];
     uint16_t prepared[3], other_prepared[3];
 #endif
 } ifn_mix_case;
@@ -48,6 +52,10 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
         !ifn_pair(d, s, NULL) || !ifn_pair(d, NULL, d->other))
         return 1;
 #ifdef IFN_PREPARED_READ_CONTROL
+    if (!ifn_checked_prepared_write(d->rows, d->actual, d->factors, d->rows + 1, s) ||
+        !ifn_checked_prepared_write(d->rows, d->actual, d->factors, d->actual, s) ||
+        !ifn_checked_prepared_write(d->rows, d->actual, NULL, d->rows, s))
+        return 1;
     if (!ifn_checked_prepare_read(NULL, 3, s) || !ifn_checked_prepare_read(d->prepared, 2, s) ||
         !ifn_checked_prepare_read(d->prepared, 3, NULL) ||
         !ifn_checked_prepare_read((uint16_t *)((uint8_t *)d->prepared + 1), 3, s))
@@ -72,6 +80,7 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
             }
         }
 #ifdef IFN_PREPARED_READ_CONTROL
+        memcpy(h->inplace, h->rows, sizeof h->rows);
         memcpy(h->prepared, h->logits, sizeof h->logits);
         memcpy(h->other_prepared, h->gates, sizeof h->gates);
 #endif
@@ -80,12 +89,23 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
             ifn_checked_prepare_read(d->prepared, 3, s) ||
             ifn_checked_prepare_read(d->other_prepared, 3, s) ||
 #endif
-            ifn_read(d, s, 0) ||
-            ifn_read(d, s, 1) ||
+            ifn_read(d, s, 0) || ifn_read(d, s, 1) ||
             ifn_checked_stream_mix(d->rows, d->gates, 3072, 3, d->reference, s) ||
             ifn_checked_rms(d->reference, d->second, 3072, 1e-5f, d->reference, s) ||
-            ifn_pair(d, s, d->other) || b->copy(b->context, h, d, sizeof *h, IFN_COPY_D2H, s) ||
-            b->sync(b->context, s) || memcmp(h->actual, h->expected, sizeof h->actual) ||
+            ifn_pair(d, s, d->other) ||
+#ifdef IFN_PREPARED_READ_CONTROL
+            ifn_checked_write_factors(d->logits, d->gates, d->factors, s) ||
+            ifn_checked_stream_write(d->rows, d->actual, NULL, d->logits, d->gates, 3072, 3,
+                                     d->original, s) ||
+            ifn_checked_prepared_write(d->rows, d->actual, d->factors, d->written, s) ||
+            ifn_checked_prepared_write(d->inplace, d->actual, d->factors, d->inplace, s) ||
+#endif
+            b->copy(b->context, h, d, sizeof *h, IFN_COPY_D2H, s) || b->sync(b->context, s) ||
+            memcmp(h->actual, h->expected, sizeof h->actual) ||
+#ifdef IFN_PREPARED_READ_CONTROL
+            memcmp(h->written, h->original, sizeof h->original) ||
+            memcmp(h->inplace, h->original, sizeof h->original) ||
+#endif
             memcmp(h->paired, h->expected, sizeof h->paired) ||
             memcmp(h->other, h->reference, sizeof h->other))
             return 1;

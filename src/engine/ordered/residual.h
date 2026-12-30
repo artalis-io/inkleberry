@@ -19,6 +19,10 @@ int ifn_checked_stream_mix(const float *rows, const uint16_t *logits, unsigned w
 /* Replace three resident BF16 logits with BF16 sigmoid factors exactly once.
  * Only mix_rms and mix_rms_pair consume prepared factors in this trial. */
 int ifn_checked_prepare_read(uint16_t *read, unsigned count, void *stream);
+/* Three 3072-wide rows, one update, three gain/retention pairs.
+ * Only exact rows == out aliasing is permitted for the destination. */
+int ifn_checked_prepared_write(const float *rows, const float *update, const float *factors,
+                               float *out, void *stream);
 #endif
 int ifn_checked_mix_rms(const float *rows, const uint16_t *logits, const uint16_t *gain,
                         unsigned width, unsigned streams, float epsilon, float *out, void *);
