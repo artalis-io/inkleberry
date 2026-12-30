@@ -85,6 +85,31 @@ static int ifn_trial(const ifn_device_backend &b, void *s, ifn_grid_rows *d, ifn
         std::printf("visible %u rank misses 0 max %.9g median_us %.3f output %s\n", n,
                     (double)peak, (double)times[2] / 1000, hex);
     }
+    // Each head must contribute independently. The final row loses its
+    // middle term under ordered FP32 and ties the zero row after ReLU.
+    std::fill_n(h.index, 6 * 128, 0.f);
+    std::fill_n(h.iq, 512, 0.f);
+    for (unsigned head = 0; head < 4; ++head) {
+        const unsigned j = 32 * head + 31;
+        h.index[head * 128 + j] = h.iq[head * 128 + j] = 1.f;
+        h.weights[head] = float(head + 1);
+    }
+    h.iq[32] = h.iq[33] = 1.f;
+    h.index[5 * 128 + 31] = 16777216.f;
+    h.index[5 * 128 + 32] = 1.f;
+    h.index[5 * 128 + 33] = -16777216.f;
+    const unsigned expected_ids[] = {3, 2, 1, 0, 4, 5};
+    auto probe = [&]() {
+        return b.copy(b.context, d, &h, sizeof h, IFN_COPY_H2D, s) || run(6) ||
+               b.copy(b.context, &h.work, &d->work, sizeof h.work, IFN_COPY_D2H, s) ||
+               b.sync(b.context, s);
+    };
+    if (probe() || h.work.invalid || std::memcmp(expected_ids, h.work.ids, sizeof expected_ids))
+        return 1;
+    h.iq[511] = -INFINITY;
+    if (probe() || !(h.work.invalid & 1u))
+        return 1;
+    h.work.invalid = 0;
     auto check = [&](unsigned count) {
         return ifn_checked_sparse_status(&d->work, d->scales, count, &d->invalid, s);
     };

@@ -37,6 +37,38 @@ static __device__ float ifn_sparse_dot(const float *a, const float *b, unsigned 
     return sum;
 }
 
+#ifdef IFN_INDEX_WARP_CONTROL
+// One block per position. Parallelize products and heads only. The first
+// lane of each warp adds in column order before the four-head reduction.
+static __global__ void ifn_index_warp_scores(const float *index, const float *iq,
+                                             const float *weights, ifn_sparse_work *work) {
+    const unsigned t = blockIdx.x, head = threadIdx.x / 32, lane = threadIdx.x % 32;
+    __shared__ float products[4][128], terms[4];
+#pragma unroll
+    for (unsigned j = lane; j < 128; j += 32)
+        products[head][j] = iq[head * 128 + j] * index[t * 128 + j];
+    __syncwarp();
+    if (!lane) {
+        float dot = 0;
+#pragma unroll
+        for (unsigned j = 0; j < 128; ++j)
+            dot += products[head][j];
+        if (!isfinite(dot))
+            atomicOr(&work->invalid, 1u);
+        terms[head] = weights[head] * fmaxf(dot, 0);
+    }
+    __syncthreads();
+    if (!threadIdx.x) {
+        float sum = 0;
+#pragma unroll
+        for (unsigned h = 0; h < 4; ++h)
+            sum += terms[h];
+        if (!isfinite(sum))
+            atomicOr(&work->invalid, 1u);
+        work->scores[t] = sum / sqrtf(512.0f);
+    }
+}
+#else
 static __global__ void ifn_index_scores(const float *index, const float *iq, const float *weights,
                                         unsigned visible, ifn_sparse_work *work) {
     unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
@@ -53,6 +85,7 @@ static __global__ void ifn_index_scores(const float *index, const float *iq, con
         atomicOr(&work->invalid, 1u);
     work->scores[t] = sum / sqrtf(512.0f);
 }
+#endif
 
 /* Equal scores retain the smaller causal position. No pruning. */
 static __global__ void ifn_index_select(unsigned visible, unsigned count, ifn_sparse_work *work) {

@@ -22,7 +22,11 @@ static inline cudaError_t ifn_ordered_sparse(unsigned visible, const float *inde
     cudaError_t status = cudaMemsetAsync(&work->invalid, 0, sizeof work->invalid, s);
     if (status != cudaSuccess)
         return status;
+#ifdef IFN_INDEX_WARP_CONTROL
+    ifn_index_warp_scores<<<visible, 128, 0, s>>>(index, iq, weights, work);
+#else
     ifn_index_scores<<<(visible + 127) / 128, 128, 0, s>>>(index, iq, weights, visible, work);
+#endif
     status = cudaGetLastError();
     if (status != cudaSuccess)
         return status;
