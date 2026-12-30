@@ -873,3 +873,24 @@ timing. Do not equate fewer logical loads with measured DRAM savings.
 Keep the trial diagnostic only. No batching, GDP rollback or MTP is
 enabled. At teardown both RTX devices returned to 2/26 MiB and the
 inference and metrics services retained their initial states.
+
+## A1a · resident residual factors
+
+Signed `a6e118a` includes the read preparation from `a6c7236`. Only the
+combined `index-read-` trial was measured. On upload the existing device
+sigmoid and BF16 round produce three read factors in the resident logit
+slots. Expansion to FP32 in the mixer is exact. The 32 GDP writers use
+six FP32 gain/retention factors each from the existing device preparation
+kernel (+768 bytes). No host transcendental or new rounding boundary.
+
+On the same SM120a field protocol, single and paired read medians in µs
+were 9.963/10.063 before, 6.816/6.822 prepared and 9.959/10.057 after.
+64 fixtures matched including both separate and in-place residual writes.
+Against `8a6e40a` the before/trial/after medians were 134.624/139.135/134.722
+ordinary tok/s and 228.74/220.51/228.71 ms to first token. The 180 warm
+Nsight steps averaged 7.207 ms. Exposed single/paired mixing and standalone
+writes fell from 353/354/81 to 273/265/29 µs. All 36 forced positions
+matched the vector traces bytewise. Cancellation before join, callback
+stop, repeat, release retry, traffic accounting and exact 4096/8064 retrieval
+passed. Retain as experimental control only. Independent acceptance remains
+blocked.
