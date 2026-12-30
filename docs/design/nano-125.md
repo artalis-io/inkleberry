@@ -967,3 +967,20 @@ Stop at the short-context regression. No A3 full decoder timing, forced
 trace, lifecycle, timeline or retrieval claim. Keep `5f05241` for the
 next control. Independent acceptance remains blocked. No A2, Track B,
 speculation or serving change.
+
+## A2a · out-of-place projection conversion
+
+Signed `0912f73` branches from the A1c execution profile (`5f05241`).
+The projection, triplet and residual write adapters read the source into
+the existing rounded scratch. Sparse-cache conversion stays in place.
+At widths 32 and 128, 1027 groups each matched the in-place conversion
+bitwise with sources intact. Overlaps were rejected.
+
+Same guarded single RTX field protocol. Ordinary before/trial/after
+143.211/144.946/143.260 tok/s, 213.36/210.43/213.33 ms to first token.
+Exactly 88 copies and 1,376,256 bytes removed per step in both phases,
+unchanged allocation. The 180 warm steps averaged 6912 µs (4761 main
+only, 189 route only, 1750 concurrent, 211 idle, independently rounded).
+All 120 conversions and 24 sparse-cache copies remained. All 36 forced
+positions, lifecycle including cancellation and retry, and exact 4096
+and 8064 retrieval passed. Retain the experimental trial.
