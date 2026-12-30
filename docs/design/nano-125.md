@@ -912,3 +912,22 @@ idle time changed from 4934/323/1691/259 to 4874/180/1780/247 µs.
 Only 29 µs had been exposed standalone writer time. Overlap changed
 across the schedule, so attributing all 126 µs to writer execution
 would overstate the direct effect. Retain the experimental trial.
+
+## A1c · validate final writes in place
+
+Signed `5f05241` adds `store-finite-` against `ce72d8b`. Only the
+final three residual rows per block contribute to the existing sticky
+flag. Intermediate mixer writes still feed the same downstream checks.
+Convolution checks both shifted history rows and the new projection.
+Tiled state export checks both 64-column halves. The pre-publication
+flag copy and decision are unchanged. All 21 GPU probes agreed with
+standalone scans and retained a pre-existing error bit. History was
+checked before state propagation.
+
+The 180 warm steps had zero standalone scans (previously 41), including
+removal of the one 31.65 MB next-bank read. Mean latency fell from
+7081 to 7006 µs with 4808/175/1780/243 µs main-only, route-only,
+overlapping and idle. Ordinary before/trial/after medians measured
+141.592/143.262/141.658 tok/s. All 36 forced positions, cancellation,
+repeat, callback stop, release retry, traffic and memory counters and
+exact 4096/8064 retrieval passed. Retain as experimental only.
