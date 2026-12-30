@@ -168,6 +168,9 @@ static ifn_chat_message ifn_turn(uint32_t role, const char *content) {
 
 typedef struct {
     uint64_t count, bytes, generated;
+#ifdef IFN_TEST_TASK_BATCH
+    char answer[32768];
+#endif
 } ifn_content_events;
 
 static uint32_t IFN_INFER_CALL ifn_content(void *context, const ifn_infer_event_v1 *event) {
@@ -175,9 +178,16 @@ static uint32_t IFN_INFER_CALL ifn_content(void *context, const ifn_infer_event_
     if (event->kind != IFN_EVENT_CONTENT || event->tokens || event->token_count ||
         event->sequence != e->count || !event->generated_tokens_so_far ||
         event->generated_tokens_so_far < e->generated || !event->text.data || !event->text.bytes ||
-        event->text.bytes > 4 ||
-        !ifn_visible(NULL, IFN_STREAM_CONTENT, event->text.data, (size_t)event->text.bytes))
+        event->text.bytes > 4)
         return IFN_CALLBACK_CANCEL;
+#ifdef IFN_TEST_TASK_BATCH
+    if (event->text.bytes > sizeof e->answer - e->bytes)
+        return IFN_CALLBACK_CANCEL;
+    memcpy(e->answer + e->bytes, event->text.data, (size_t)event->text.bytes);
+#else
+    if (!ifn_visible(NULL, IFN_STREAM_CONTENT, event->text.data, (size_t)event->text.bytes))
+        return IFN_CALLBACK_CANCEL;
+#endif
     e->count++;
     e->bytes += event->text.bytes;
     e->generated = event->generated_tokens_so_far;
@@ -244,10 +254,20 @@ static ifn_status ifn_typed_chat(const ifn_infer_api_v1 *api, ifn_infer_session 
         progress.prompt_tokens_processed != expected->token_count ||
         progress.generated_tokens != result.generated_tokens || progress.cancel_requested ||
         result.status || result.cancel_requested || result.input_tokens != expected->token_count ||
-        result.finish_reason != finish || result.utf8_replacements ||
-        (!cfg.stops.count && !events.count) || events.bytes != result.content_bytes ||
+        result.utf8_replacements || events.bytes != result.content_bytes ||
         result.reasoning_bytes || events.generated > result.generated_tokens ||
         result.generated_tokens > cfg.max_output_tokens)
+        return IFN_FORMAT;
+#ifdef IFN_TEST_TASK_BATCH
+    /* Keep capped answers in the denominator. Never publish partial text as a hit. */
+    if (!cfg.stops.count && ((result.finish_reason == IFN_FINISH_OUTPUT_LIMIT_V1 &&
+                              result.generated_tokens == cfg.max_output_tokens) ||
+                             (result.finish_reason == finish && !events.count)))
+        return puts("incomplete\nevents 0") < 0 || fflush(stdout) ? IFN_IO : IFN_OK;
+    if (events.bytes && !ifn_visible(NULL, IFN_STREAM_CONTENT, events.answer, (size_t)events.bytes))
+        return IFN_IO;
+#endif
+    if (result.finish_reason != finish || (!cfg.stops.count && !events.count))
         return IFN_FORMAT;
     if (printf("\nevents %llu\n", (unsigned long long)result.generated_tokens) < 0 ||
         fflush(stdout))
@@ -592,8 +612,13 @@ int main(int argc, char **argv) {
     bool require_eos = argc >= 4 && !strcmp(argv[3], "--until-eos");
     bool incremental = argc >= 4 && !strcmp(argv[3], "--stream");
     bool prompts = argc >= 4 && !strcmp(argv[3], "--prompt-ids");
-    const char *questions[16] = {argv[2]};
-    size_t lengths[16] = {0}, cases = 1;
+#ifdef IFN_TEST_TASK_BATCH
+    enum { IFN_CASES = 42 };
+#else
+    enum { IFN_CASES = 16 };
+#endif
+    const char *questions[IFN_CASES] = {argv[2]};
+    size_t lengths[IFN_CASES] = {0}, cases = 1;
     ifn_infer_bytes first_stop = {0};
     bool typed = argc >= 4 && !strcmp(argv[3], "--typed");
     require_eos = require_eos || incremental || typed || prompts;

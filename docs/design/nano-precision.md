@@ -3323,3 +3323,46 @@ block exactly. The mixed internal operands were not captured here.
 This locates a sufficient native change, without establishing how the
 mixed kernel rounded internally. All 31 offline trace controls passed
 on Linux and macOS.
+
+## Expanded paired measurements · execution pending
+
+Run the independent CPU census against matching teacher-forced traces
+from the serial and 40-write profiles in this order.
+
+```sh
+python3 -B test/nano_mx_accuracy.py --all-feeds "$ROOT" \
+    "$ORDERED/five.bin" "$VECTOR/five.bin" \
+    "$ORDERED/literal.bin" "$VECTOR/literal.bin" \
+    "$ORDERED/turns.bin" "$VECTOR/turns.bin"
+```
+
+Check every embedding-derived layer-zero input before comparing dots.
+For all 32 feed W2 matrices, evaluate both reductions on each source's
+decoded activation. Check the source profile against its recorded
+projection even when a previous input is repeated. Expect 2,304 records
+after inventory (36 positions × 2 sources × 32 matrices). The 7,077,888
+row observations include shared prefixes. For a distinct-input report
+use only records with null `duplicate_of`, count rows, sum misses,
+weight mean errors by rows and retain the largest maximum. Also report
+by layer and source. This covers one projection family on existing traces.
+It does not establish accuracy on unseen inputs or other operators.
+
+The `nano-full-tasks-chat` and 40-write `tasks-chat` test targets use the
+same low-effort typed requests with 128 output tokens and independent
+request state. Under the normal exclusive reservation and UUID guard,
+run the following for each binary, storing records privately.
+
+```sh
+python3 -B test/nano_tasks.py --run "$CUDA_RUNTIME" "$CHAT_BINARY" "$ROOT" > "$RECORDS"
+python3 -B test/nano_tasks.py --compare "$ORDERED_RECORDS" "$VECTOR_RECORDS"
+```
+
+The pinned panel has 12 batches of 42 requests. Local native prompt
+encoding produced 23,933 IDs in total, at most 2,009 per batch. Count
+capped or empty answers as misses. Reject malformed or missing records
+and provider failures. Compare paired outcomes against the same fixed
+answers, including exact JSON bytes. Each family has 72 synthetic
+questions generated from a few templates. Code output prediction,
+month names, short retrieval and tool serialization cannot establish
+open-ended coding, multilingual fluency, long-context performance or
+tool use. No panel result replaces independent logits or changes a gate.
