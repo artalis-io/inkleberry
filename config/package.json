@@ -98,6 +98,7 @@
     "apps/serve/serve_log.h",
     "docs/design/request-observability.md",
     "docs/design/mistral-nano.md",
+    "docs/design/nano-125.md",
     "docs/design/nano-port.md",
     "docs/design/nano-precision.md",
     "config/mistral-nano-pins.json",

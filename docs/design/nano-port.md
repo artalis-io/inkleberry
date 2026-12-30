@@ -1,5 +1,8 @@
 # Nano integration record
 
+See the [Nano-125 performance audit](nano-125.md) for the packed-output timeline,
+conditional ceilings and physical counter handoff.
+
 See the [precision investigation](nano-precision.md) for all 42 expert
 membership changes, the fifth-position logits, the independent NeMo
 comparison, gated RMS and query interventions, fixed-input router
@@ -3686,8 +3689,8 @@ every run. CUDA 13.5 cuobjdump reported 40 to 44 registers per thread,
 zero local, stack and shared bytes. Packed medians in µs (seven
 batches of 128) were 57.7281 / 55.3754 / 57.7085 and
 57.7214 / 55.3828 / 57.7154. Raw arms ranged from 71.18 to 71.22.
-The paired baseline reads 2,794,078,208 logical packed GDP bytes
-per step including the index, about 1,491 GB/s. This excludes cache
+The [later matrix census](nano-125.md#matrix-traffic-and-conditional-ceilings)
+corrects the GDP logical byte estimate for this profile. This excludes cache
 effects and does not measure physical DRAM throughput.
 
 For the integrated 5b7a2dd trial append -loop after -pair-span.
