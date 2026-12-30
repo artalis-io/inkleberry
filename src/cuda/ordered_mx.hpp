@@ -47,7 +47,12 @@ static inline cudaError_t ifn_ordered_dynamic_fp8(float *values, size_t count, u
 #endif
     constexpr unsigned per_block = 128 / lanes;
     unsigned blocks = (unsigned)((groups + per_block - 1) / per_block);
-    ifn_dynamic_fp8<ifn_rule, lanes><<<blocks, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+#ifdef IFN_FP8_POWER_CONTROL
+    constexpr bool fast = true;
+#else
+    constexpr bool fast = false;
+#endif
+    ifn_dynamic_fp8<ifn_rule, lanes, fast><<<blocks, 128, 0, static_cast<cudaStream_t>(stream)>>>(
         values, width, floor_amax, scales, groups
 #ifdef IFN_FP8_SOURCE_CONTROL
         , source ? source : values

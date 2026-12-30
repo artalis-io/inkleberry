@@ -13,7 +13,38 @@ struct ifn_fixture {
     uint8_t expected[ifn_groups], scales[ifn_groups];
 };
 
+#ifdef IFN_FP8_POWER_CONTROL
+// Compare all finite exponent fields and both signs, including input
+// subnormals, underflow ties, overflow and the fallback shifts.
+static __global__ void ifn_check_shifts(unsigned *failed) {
+    unsigned lane = threadIdx.x;
+    int shift = int(blockIdx.x) - 150;
+    if ((lane & 255) == 255)
+        return;
+    unsigned mantissas[] = {0, 1, 3, 0x3fffff, 0x400000, 0x400001, 0x7fffff};
+    for (unsigned m : mantissas) {
+        float v = __uint_as_float((lane << 23) | m);
+        if (__float_as_uint(ifn_cuda::ifn_scale_fp8<true>(v, shift)) !=
+            __float_as_uint(ldexpf(v, shift)))
+            atomicOr(failed, 1u);
+    }
+}
+#endif
+
 static int ifn_probe(ifn_device_backend &b, ifn_fixture *d, void *s) {
+#ifdef IFN_FP8_POWER_CONTROL
+    auto stream = static_cast<cudaStream_t>(s);
+    unsigned failed = 0;
+    auto flag = reinterpret_cast<unsigned *>(d->result);
+    if (b.copy(b.context, flag, &failed, sizeof failed, IFN_COPY_H2D, s))
+        return 1;
+    ifn_check_shifts<<<301, 512, 0, stream>>>(flag);
+    if (cudaGetLastError() != cudaSuccess ||
+        b.copy(b.context, &failed, flag, sizeof failed, IFN_COPY_D2H, s) ||
+        b.sync(b.context, s) || failed)
+        return 1;
+    std::puts("scale shifts -150 through 150 matched ldexpf");
+#endif
     auto h = std::make_unique<ifn_fixture>();
     auto data = std::make_unique<ifn_fixture>();
     for (unsigned width : {32u, 128u}) {
@@ -37,9 +68,13 @@ static int ifn_probe(ifn_device_backend &b, ifn_fixture *d, void *s) {
             }
         }
         std::memcpy(h->control, h->source, n * sizeof(float));
-        if (b.copy(b.context, d, h.get(), sizeof *d, IFN_COPY_H2D, s) ||
-            ifn_cuda::ifn_ordered_dynamic_fp8(d->control, n, width, 0, d->expected, ifn_groups, s) ||
-            convert(d->source) || b.copy(b.context, data.get(), d, sizeof *d, IFN_COPY_D2H, s) ||
+        if (b.copy(b.context, d, h.get(), sizeof *d, IFN_COPY_H2D, s))
+            return 1;
+        // Hold the reference to ldexpf even in the power trial.
+        ifn_cuda::ifn_dynamic_fp8<ifn_cuda::ifn_scale_rule::ifn_clear_minimum, 32, false>
+            <<<(ifn_groups + 3) / 4, 128, 0, static_cast<cudaStream_t>(s)>>>(
+                d->control, width, 0, d->expected, ifn_groups, d->control);
+        if (cudaGetLastError() != cudaSuccess || convert(d->source) || b.copy(b.context, data.get(), d, sizeof *d, IFN_COPY_D2H, s) ||
             b.sync(b.context, s) || std::memcmp(data->source, h->source, n * sizeof(float)) ||
             std::memcmp(data->control, data->result, n * sizeof(float)) ||
             std::memcmp(data->expected, data->scales, ifn_groups))

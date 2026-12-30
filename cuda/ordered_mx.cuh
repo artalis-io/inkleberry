@@ -19,7 +19,18 @@ namespace ifn_cuda {
  * clamps the minimum scale to 2^-127. Code 255 and NaNs
  * propagate invalid input or reconstruction overflow to the consumer. */
 enum class ifn_scale_rule { ifn_clear_minimum, ifn_exact, ifn_fp32_log2 };
-template <ifn_scale_rule ifn_rule, unsigned ifn_lanes>
+// Only build a normal power of two. Explicit RN multiply also preserves
+// signed zero, gradual underflow and overflow in the non-FTZ trial.
+template <bool ifn_fast>
+static __device__ __forceinline__ float ifn_scale_fp8(float value, int shift) {
+    if constexpr (ifn_fast) {
+        if (shift >= -126 && shift <= 127)
+            return __fmul_rn(value, __uint_as_float(unsigned(127 + shift) << 23));
+    }
+    return ldexpf(value, shift);
+}
+
+template <ifn_scale_rule ifn_rule, unsigned ifn_lanes, bool ifn_fast = false>
 static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
                                        uint8_t *scales, size_t groups
 #ifdef IFN_FP8_SOURCE_CONTROL
@@ -73,8 +84,8 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
             if (zero)
                 group[j] = 0;
             else {
-                __nv_fp8_e4m3 code(ldexpf(src[j], -e));
-                group[j] = ldexpf(static_cast<float>(code), e);
+                __nv_fp8_e4m3 code(ifn_scale_fp8<ifn_fast>(src[j], -e));
+                group[j] = ifn_scale_fp8<ifn_fast>(static_cast<float>(code), e);
                 valid = valid && isfinite(group[j]);
             }
         }
