@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Adapted by Artalis (2026) from andginja/spark.cu src/kernels_fp8.cuh
  * 8f84f48030416ac967a8b6b0ae47247e3a1d873e. Single-vector MXFP8 GEMV.
- * Further adapted by Artalis for shared activation loads and BF16 writeback.
+ * Further adapted by Artalis for shared activation loads and reusable BF16 writeback.
  *
 MIT License
 
@@ -34,14 +34,10 @@ namespace ifn_cuda {
 // The checked caller only groups complete rows. Keep independent dot
 // products and exactly the original FP32 reduction order per row.
 template <unsigned ifn_rows>
-static __global__ void ifn_mxfp8_project_rows(const uint4 *weights, const uint8_t *scales,
-                                              const float4 *input, float *out, size_t rows,
-                                              size_t groups) {
-    const size_t first = (((size_t)blockIdx.x * blockDim.x + threadIdx.x) >> 5) * ifn_rows;
-    if (first >= rows)
-        return;
+static __device__ __forceinline__ void ifn_mxfp8_dot(const uint4 *weights, const uint8_t *scales,
+                                                    const float4 *input, size_t first,
+                                                    size_t groups, float (&acc)[ifn_rows]) {
     const unsigned lane = threadIdx.x & 31;
-    float acc[ifn_rows] = {};
     for (size_t g = lane; g < groups; g += 32) {
         uint4 lo[ifn_rows], hi[ifn_rows];
         float scale[ifn_rows], dot[ifn_rows] = {};
@@ -79,7 +75,23 @@ static __global__ void ifn_mxfp8_project_rows(const uint4 *weights, const uint8_
         for (int d = 16; d; d >>= 1)
             acc[r] += __shfl_xor_sync(0xffffffffu, acc[r], d);
         if (!lane)
-            out[first + r] = __bfloat162float(__float2bfloat16_rn(acc[r]));
+            acc[r] = __bfloat162float(__float2bfloat16_rn(acc[r]));
+    }
+}
+
+template <unsigned ifn_rows>
+static __global__ void ifn_mxfp8_project_rows(const uint4 *weights, const uint8_t *scales,
+                                              const float4 *input, float *out, size_t rows,
+                                              size_t groups) {
+    const size_t first = (((size_t)blockIdx.x * blockDim.x + threadIdx.x) >> 5) * ifn_rows;
+    if (first >= rows)
+        return;
+    float acc[ifn_rows] = {};
+    ifn_mxfp8_dot<ifn_rows>(weights, scales, input, first, groups, acc);
+    if (!(threadIdx.x & 31)) {
+#pragma unroll
+        for (unsigned r = 0; r < ifn_rows; ++r)
+            out[first + r] = acc[r];
     }
 }
 } // namespace ifn_cuda

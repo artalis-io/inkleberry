@@ -72,7 +72,7 @@
     },
     "adapted": {
       "cuda/spark_mxfp8.cuh": "da84735ee3338dbdef7a1d192adc9b57696ef4bc1c494021afa4ee4eede80164",
-      "cuda/mxfp8_project.cuh": "47d9adfe4f8d5288180e7f64df87a3c43aa9b0d16fe5690a23dccf3a8df54cbd"
+      "cuda/mxfp8_project.cuh": "918adcbb8b38a2e42e0ceb1c43e698398d9fc1096e64e2df890ce872a68d40d7"
     }
   }
 }
