@@ -41,7 +41,12 @@ static inline cudaError_t ifn_ordered_sparse(unsigned visible, const float *inde
     status = cudaGetLastError();
     if (status != cudaSuccess)
         return status;
-#ifdef IFN_SPARSE_WIDE_CONTROL
+#ifdef IFN_SPARSE_FUSE_CONTROL
+    if (count <= 128)
+        ifn_head_softmax<16><<<16, 256, 0, s>>>(keys, q, count, work, values, out);
+    else
+        ifn_head_softmax<32><<<16, 256, 0, s>>>(keys, q, count, work, values, out);
+#elif defined(IFN_SPARSE_WIDE_CONTROL)
     ifn_sparse_wide<<<16, 256, 0, s>>>(keys, values, q, count, work, out);
 #else
 #ifdef IFN_SPARSE_HEAD_CONTROL

@@ -8,6 +8,9 @@ extern "C" {
 #include "platform/host_clock.h"
 #include "core/sha256.h"
 }
+#ifdef IFN_SPARSE_CLOCK_CONTROL
+#include "ordered_sparse.cuh"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -21,6 +24,9 @@ struct ifn_grid_rows {
     float output[4096];
     uint8_t scales[32];
     unsigned invalid;
+#ifdef IFN_SPARSE_CLOCK_CONTROL
+    unsigned long long ticks[32];
+#endif
 };
 
 static int ifn_trial(const ifn_device_backend &b, void *s, ifn_grid_rows *d, ifn_grid_rows &h) {
@@ -47,7 +53,8 @@ static int ifn_trial(const ifn_device_backend &b, void *s, ifn_grid_rows *d, ifn
     };
     if (run(0) != cudaErrorInvalidValue || run(8193) != cudaErrorInvalidValue)
         return 1;
-    const unsigned lengths[] = {1, 31, 32, 33, 65, 257, 2047, 2048, 2049, 4097, 8192};
+    const unsigned lengths[] = {1, 31, 32, 33, 35, 65, 66, 128, 129, 257,
+                                2047, 2048, 2049, 4096, 4097, 8064, 8192};
     for (unsigned n : lengths) {
         float scratch[8192], ref[4096];
         uint32_t ids[2048];
@@ -65,6 +72,24 @@ static int ifn_trial(const ifn_device_backend &b, void *s, ifn_grid_rows *d, ifn
             elapsed = end - begin;
         }
         std::sort(times, times + 5);
+        // Amortize host synchronization separately from single-call latency.
+        if (n == 35 || n == 66 || n == 4096 || n == 8064) {
+            uint64_t batches[9];
+            for (auto &elapsed : batches) {
+                uint64_t start = ifn_host_now_ns();
+                for (unsigned j = 0; j < 32; ++j)
+                    if (run(n))
+                        return 1;
+                if (b.sync(b.context, s))
+                    return 1;
+                uint64_t end = ifn_host_now_ns();
+                if (!start || end <= start)
+                    return 1;
+                elapsed = end - start;
+            }
+            std::sort(batches, batches + 9);
+            std::printf("grid %u us %.4f\n", n, double(batches[4]) / 32000.0);
+        }
         if (b.copy(b.context, &h.work, &d->work, sizeof h.work, IFN_COPY_D2H, s) ||
             b.copy(b.context, h.output, d->output, sizeof h.output, IFN_COPY_D2H, s) ||
             b.sync(b.context, s) || h.work.invalid ||
@@ -84,6 +109,26 @@ static int ifn_trial(const ifn_device_backend &b, void *s, ifn_grid_rows *d, ifn
         ifn_sha256_hex(digest, hex);
         std::printf("visible %u rank misses 0 max %.9g median_us %.3f output %s\n", n,
                     (double)peak, (double)times[2] / 1000, hex);
+#ifdef IFN_SPARSE_CLOCK_CONTROL
+        auto stream = static_cast<cudaStream_t>(s);
+        unsigned count = std::min(n, 2048u);
+        for (int rep = 0; rep < 5; ++rep) {
+            if (count <= 128)
+                ifn_cuda::ifn_head_softmax<16><<<16, 256, 0, stream>>>(
+                    d->keys, d->query, count, &d->work, d->values, d->output, d->ticks);
+            else
+                ifn_cuda::ifn_head_softmax<32><<<16, 256, 0, stream>>>(
+                    d->keys, d->query, count, &d->work, d->values, d->output, d->ticks);
+            float timed[4096];
+            if (cudaGetLastError() != cudaSuccess ||
+                b.copy(b.context, h.ticks, d->ticks, sizeof h.ticks, IFN_COPY_D2H, s) ||
+                b.copy(b.context, timed, d->output, sizeof timed, IFN_COPY_D2H, s) ||
+                b.sync(b.context, s) || std::memcmp(timed, h.output, sizeof timed))
+                return 1;
+            for (unsigned k = 0; k < 32; k += 2)
+                std::printf("phase %u %llu %llu\n", n, h.ticks[k], h.ticks[k+1]);
+        }
+#endif
     }
     // Each head must contribute independently. The final row loses its
     // middle term under ordered FP32 and ties the zero row after ReLU.

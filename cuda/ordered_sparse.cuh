@@ -137,6 +137,58 @@ static __global__ void ifn_sparse_wide(const float *keys, const float *values, c
 }
 #else
 #ifdef IFN_SPARSE_HEAD_CONTROL
+#ifdef IFN_SPARSE_FUSE_CONTROL
+// Each warp transposes a tile of independent products. Lane j then owns
+// key j and consumes the columns in order. The extra column avoids a
+// 32-way bank conflict on the transposed read. Tail lanes still stage
+// columns for valid keys and participate in both warp barriers.
+template <unsigned ifn_keys>
+static __device__ __forceinline__ void ifn_score_tile(const float *keys, const float *q,
+                                                     unsigned count, ifn_sparse_work *work,
+                                                     float *scores) {
+    unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
+    __shared__ float products[8][ifn_keys][33];
+    for (unsigned base = warp * ifn_keys; base < count; base += 8 * ifn_keys) {
+        float sum = 0;
+        unsigned active = min(ifn_keys, count - base);
+        unsigned id = lane < active ? work->ids[base + lane] : 0;
+        for (unsigned col = 0; col < 256; col += 32) {
+            float a = q[col + lane];
+#pragma unroll 4
+            for (unsigned i = 0; i < active; ++i) {
+                unsigned row = __shfl_sync(0xffffffffu, id, i);
+                products[warp][i][lane] = __fmul_rn(a, keys[row * 256 + col + lane]);
+            }
+            __syncwarp();
+            if (lane < active) {
+#pragma unroll
+                for (unsigned k = 0; k < 32; ++k)
+                    sum = __fadd_rn(sum, products[warp][lane][k]);
+            }
+            __syncwarp();
+        }
+        if (lane < active) {
+            if (!isfinite(sum))
+                atomicOr(&work->invalid, 2u);
+            scores[base + lane] = sum / 16;
+        }
+    }
+}
+
+template <unsigned ifn_keys>
+static __global__ void ifn_head_softmax(const float *keys, const float *q, unsigned count,
+                                        ifn_sparse_work *work, const float *values, float *out
+#ifdef IFN_SPARSE_CLOCK_CONTROL
+                                        , unsigned long long *ticks
+#endif
+                                        ) {
+    unsigned h = blockIdx.x, t = threadIdx.x;
+    __shared__ float scores[2048], peak, denominator;
+#ifdef IFN_SPARSE_CLOCK_CONTROL
+    auto start = clock64();
+#endif
+    ifn_score_tile<ifn_keys>(keys, q + h * 256, count, work, scores);
+#else
 /* Independent keys share one head's query. Keep every dot in original
  * column order and accumulate the denominator in selected rank order. */
 static __global__ void ifn_head_softmax(const float *keys, const float *q, unsigned count,
@@ -150,6 +202,7 @@ static __global__ void ifn_head_softmax(const float *keys, const float *q, unsig
             atomicOr(&work->invalid, 2u);
         scores[j] = x;
     }
+#endif
     __syncthreads();
     if (!t) {
         float high = -CUDART_INF_F;
@@ -158,18 +211,44 @@ static __global__ void ifn_head_softmax(const float *keys, const float *q, unsig
         peak = high;
     }
     __syncthreads();
+#ifdef IFN_SPARSE_CLOCK_CONTROL
+    auto begin = clock64();
+#endif
     for (unsigned j = t; j < count; j += blockDim.x) {
         float term = ifn_ordered_exp(scores[j] - peak);
         scores[j] = term;
         work->prob[h][j] = term;
     }
     __syncthreads();
+#ifdef IFN_SPARSE_CLOCK_CONTROL
+    auto end = clock64();
+#endif
     if (!t) {
         float mass = 0;
         for (unsigned j = 0; j < count; ++j)
             mass += scores[j];
         work->mass[h] = mass;
+#ifdef IFN_SPARSE_FUSE_CONTROL
+        denominator = mass;
+#endif
     }
+#ifdef IFN_SPARSE_FUSE_CONTROL
+    // Value accumulation is independent of the rank-ordered denominator.
+    float sum = 0;
+    for (unsigned j = 0; j < count; ++j)
+        sum += scores[j] * values[work->ids[j] * 256 + t];
+    __syncthreads();
+    if (!isfinite(sum))
+        atomicOr(&work->invalid, 4u);
+    out[h * 256 + t] = sum / denominator;
+#ifdef IFN_SPARSE_CLOCK_CONTROL
+    __syncthreads();
+    if (!t) {
+        ticks[2*h] = end - begin;
+        ticks[2*h+1] = clock64() - start;
+    }
+#endif
+#endif
 }
 #else
 static __global__ void ifn_sparse_softmax(const float *keys, const float *q, unsigned count,
