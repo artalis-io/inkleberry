@@ -3810,3 +3810,103 @@ activation conversion and exclude model execution.
 cuobjdump reported 44 registers per thread for the original and
 single-row variants and 58 for paired rows, all with zero local,
 stack and shared bytes.
+
+### Nano-100 ordinary experimental baseline
+
+Keep this comparison point fixed for the 125 tok/s campaign.
+Signed source 14fc5376e2d0d667fba05a357b343eb11033a25c,
+tree d61c060cdf30860e931edc072dba6a28fccf55de.
+Use the -fused targets only. The -project targets in the same source
+enable two-row sharing and are a separate experiment.
+
+Checkpoint mistralai/NemoChonk-Nano-95B-A7B-Preview at
+001e8a39c5a0559a4da5683056bcc5547f0a2a18. Verified all nine
+SHA-256 identities against config/mistral-nano-pins.json including
+all four weight shards. Keep the weights external. The private
+core-1 evidence directory nano-100-14fc537 contains a separate
+source archive verified against all 2615 regular files in the build
+tree, the exact four binaries, comparison binary, generated pins,
+environment, build log, guarded commands, full captures, raw samples,
+traffic and executor results, retrieval logs and Nsight report and
+SQLite export. The archive SHA-256 is
+`d3ffa364b30e0b54dc26989b445ddb91561de96081792af5f9542f5b32d1e3bb`.
+
+Rebuild from the signed source on Linux x86-64, GCC 13.3.0,
+CUDA 13.5.37, driver 620.70.10, Nsight Systems 2026.5.2.
+Use the same isolated Make build with GPU visibility disabled.
+
+```sh
+p=.build/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-four-seed-shape-fused
+CUDA_VISIBLE_DEVICES="" BACKEND=epoll make -j4 CUDA_ROOT=/usr/local/cuda-13.5 CUDA_ARCH=120a \
+    "$p-benchmark" "$p-lane" "$p-executor" "$p-chat" nano-check audit-check generated-check
+```
+
+For execution retain the exclusive reservation and idle UUID guard.
+One RTX PRO 6000 Blackwell Max-Q at 300 W, batch one. Compare with
+39992b96c9e7de7568937cd7c70b38d89821fb92 without -fused on both
+sides. Use the fixed 35-token field request and 31 generated IDs
+including EOS, one cold and six warm samples per arm. Ordinary greedy
+vector decoding without speculative steps or graph replay. Require
+the same output SHA-256
+`9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c`.
+Check -lane with --five, --literal and --turns, executor lifecycle,
+--traffic and timing independently. All 36 positions matched
+the original vector captures byte for byte. Executor cancellation,
+callback stop, repeat, release retry, traffic and timing passed.
+Device storage remained 55,694,440,452 bytes.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Seed before | 99.675 | .0494 | 317.86 | 618.80 | 10.028/10.071/10.121 | 154.95/3.249 |
+| Nano-100 | 100.915 | .0298 | 313.56 | 610.86 | 9.907/9.942/9.953 | 153.77/3.134 |
+| Seed after | 99.777 | .0360 | 317.51 | 618.20 | 10.020/10.054/10.065 | 152.04/3.146 |
+
+For the separate 180-step profile use
+`python3 -B test/nano_timeline.py --split --four --project 1 warm`.
+The same single-stream accounting as the RMS comparison gives the
+following means. Count changes refer to device activities. Host
+launch time (2.221 ms on Nano-100) overlaps the measured interval.
+
+| Activity | Count/step | Seed ms | Nano-100 ms |
+| --- | ---: | ---: | ---: |
+| GDP input | 32 | 1.79372 | 1.79416 |
+| RMS | 129 | 1.50663 | 1.50729 |
+| MXFP8 GEMV | 104 | 1.36319 | 1.37414 |
+| Vocabulary | 32 | 0.82567 | 0.82549 |
+| Expert W1 and W2 | 56 | 0.78007 | 0.78064 |
+| GDP convolution and update | 64 | 0.54456 | 0.54414 |
+| Residual writes, mixes and broadcast | 174 | 0.68774 | 0.68737 |
+| Other BF16 GEMV | 132 | 0.68667 | 0.68560 |
+| Top-k and weighted sum | 56 | 0.28926 | 0.28924 |
+| Row normalization | 16 | 0.20907 | 0.20867 |
+| Sparse index, sort, softmax, values and status | 40 | 0.40353 | 0.40172 |
+| Dynamic FP8 and scaled rounding | 248/144 | 0.25828 | 0.16893 |
+| Square activations | 60 | 0.08183 | 0.08070 |
+| Finite checks | 41 | 0.07097 | 0.07039 |
+| Greedy selection | 2 | 0.00471 | 0.00471 |
+| Copies and fills | 140 | 0.10065 | 0.10057 |
+| Gap before API | 0 | 0.00624 | 0.00589 |
+| Gap during API | 0 | 0.01492 | 0.01405 |
+| Gap after API | 0 | 0.41595 | 0.38494 |
+| Total | 1326/1222 | 10.04365 | 9.92865 |
+
+Each step replaces 104 separately rounded projections with fused
+stores. Eight separate rounding launches remain. The projection
+itself took .01095 ms longer. Dynamic FP8 and rounding saved .08935 ms
+and the three gap classes saved .03223 ms together. The 100.720
+profiled tok/s run provides attribution separately from the warm
+100.914578 tok/s median.
+
+Both typed retrieval cases passed via test/nano_quality.py --recall-run
+through EOS (4096 and 8064 prompt tokens, 17 and 18 generated).
+The independent fifth-position discrepancy remains open. This
+checkpoint records repeatable experimental performance on one field
+request and the listed controls. It confers no production approval.
+
+The private read-only snapshot has 32 entries in SHA256SUMS,
+digest `a6ba2826e63052914a46481427bf6b8e80bd53c00a56cbe53317b1725e651c95`.
+Verify the detached GPG signature with the trusted signing key
+and check every entry before reuse. Check checkpoint.sha256 from
+the external weights directory. Keep follow-on output separate.
+The manifest covers the actual benchmark binary
+`e4586bb60364912f879ac10f51457233c162808e71c51a7443bbfa4dc926dd6b`.
