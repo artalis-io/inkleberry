@@ -3733,3 +3733,80 @@ Nsight measured 10.11751 ms across 180 warm steps. W1 and W2
 used .40236 and .37697 ms. Their combined saving of .11772 ms
 accounts for most of the .12029 ms overall reduction. This is
 about 1,201 GB/s of logical matrix bytes with the same caveats.
+
+### Selection by matrix shape
+
+At b6ca06d use -four-span-shape. The checked adapter selects the
+12-group unroll for 18528 rows and keeps four elsewhere. Both
+specializations share the same kernel body. Against 70a5191 the
+three traces, executor, transfer and timing checks passed with the
+same field workload and device allocation. The 180-step profile
+measured 10.08200 ms. GDP stayed at 1.79296 ms and the vocabulary
+tiles recovered from .86638 to .82574 ms.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Full before | 99.091 | .0232 | 318.62 | 621.36 | 10.089/10.125/10.137 | 151.89/3.181 |
+| Shape | 99.447 | .0268 | 318.61 | 620.29 | 10.053/10.086/10.095 | 151.90/3.175 |
+| Full after | 99.053 | .0199 | 318.76 | 621.65 | 10.094/10.125/10.141 | 152.20/3.182 |
+
+### Initial ordered RMS groups
+
+At f0886a5 use nano-rms-seed and compare nano-norm-seed with
+nano-norm-span. One lane of the spare fourth warp folds the first
+128 squares from zero during table construction. Thread zero resumes
+after the barrier at group four. All 2368 direct comparisons and
+the grid passed. Median 3072-wide times in µs were
+9.0698 / 8.6580 / 9.0677 and 9.0660 / 8.6535 / 9.0710.
+
+At 39992b9 select -four-seed-shape against b6ca06d. The 36 full
+trace positions matched and executor, traffic and timing gates passed.
+RMS fell from 1.54103 to 1.50663 ms on the 180-step capture.
+Profiled mean step time was 10.04365 ms. Same device allocation.
+
+| Build | Warm tok/s | SD | TTFT ms | Total ms | Interval p50/95/99 ms | Load/prepare s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Shape before | 99.482 | .0298 | 318.51 | 620.09 | 10.050/10.087/10.093 | 152.32/3.134 |
+| Seed | 99.802 | .0188 | 317.51 | 618.11 | 10.017/10.052/10.061 | 152.49/3.119 |
+| Shape after | 99.499 | .0252 | 318.51 | 620.04 | 10.047/10.079/10.094 | 152.55/3.105 |
+
+Reject the local 44852bb eight-row MXFP4 probe. It matched the
+five synthetic digests but used 92 registers for both projections,
+limiting both to five blocks per SM. Eager medians in µs were
+821.572 / 850.472 / 822.225 and 821.530 / 850.622 / 822.142.
+Keep four rows. No eight-row change enters the decoder.
+
+Both 4096 and 8064 typed retrieval prompts passed on 39992b9
+through EOS (17 and 18 generated tokens respectively). Intermediate
+-loop and -shape builds had the short controls only.
+
+### MXFP8 projection and writeback
+
+42dbcfb adds cuda/mxfp8_project.cuh, adapted from the pinned MIT
+spark.cu implementation via cuda/spark_mxfp8.cuh. The new file
+retains the MIT notice. The raw FP32 path remains unchanged. For
+dynamic projections keep the same activation conversion, E8M0
+endpoints, 32 FMAs per group, scale FMA and XOR reduction. Round
+once to BF16 at the final store. A second specialization shares
+the activation vector between two independent rows when even.
+The single-row path handles odd counts.
+
+Use nano-mx8-base, nano-mx8-fused and nano-mx8-pair. Each compares
+the checked projection on six matrix sizes and their odd tails with
+the separate checked linear operation on the converted input followed
+by checked rounding. All twelve matched bitwise in each run. This
+isolates the writeback change. The two paths share FP8 decoding.
+It does not establish independent model accuracy.
+
+Synthetic SM120a medians in µs for 104 projections over disjoint
+matrices, seven batches of 32 after warmup. These timings include
+activation conversion and exclude model execution.
+
+| Run | Base | Fused | Paired | Fused | Base |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1586.632 | 1479.824 | 1390.930 | 1479.825 | 1586.469 |
+| 2 | 1586.441 | 1479.897 | 1390.795 | 1479.378 | 1586.740 |
+
+cuobjdump reported 44 registers per thread for the original and
+single-row variants and 58 for paired rows, all with zero local,
+stack and shared bytes.
