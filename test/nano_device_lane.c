@@ -12,6 +12,9 @@ typedef struct {
     FILE *file;
     float buffer[24 * 64 * 128];
     size_t blocks;
+#ifdef IFN_TEST_RESIDUAL_CROSS
+    unsigned mask, crossed;
+#endif
 #ifdef IFN_TEST_SUM_INTERVENTION
     ifn_nano_device_history *history;
     unsigned replacements;
@@ -205,6 +208,10 @@ static float *ifn_checkpoint_logits(float *repeat, size_t position) {
 static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint32_t *tokens,
                      float *logits, float *repeat) {
     size_t count = l->history.plan.capacity;
+#ifdef IFN_TEST_RESIDUAL_CROSS
+    if (count != 5)
+        return 1;
+#endif
 #ifdef IFN_DEVICE_GREEDY_CONTROL
     unsigned expected[sizeof ifn_trace_turns / sizeof *ifn_trace_turns];
     if (count > sizeof expected / sizeof *expected)
@@ -341,7 +348,68 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
     return 0;
 }
 
+#ifdef IFN_TEST_RESIDUAL_CROSS
+/* Cross the two first-position outputs isolated by nano_projection_origin.py.
+ * Recurrent history and all other streams stay on the vector schedule. */
+static ifn_status ifn_cross_capture(void *ctx, const ifn_nano_device_lane *l,
+                                    const ifn_nano_block *b, size_t mixer) {
+    ifn_capture_target *t = ctx;
+    const ifn_nano_device_history *h = &l->history;
+    if (!h->position && !b->layer) {
+        const ifn_device_backend *mem = &h->memory;
+        const unsigned columns[] = {2044, 2 * 3072 + 580};
+        const float initial[] = {95.0f / 65536, 205.0f / 128};
+        const float donor[] = {94.0f / 65536, 206.0f / 128};
+        if (t->blocks || t->crossed)
+            return IFN_FORMAT;
+        for (unsigned j = 0; j < 2; ++j) {
+            float *v = l->work->rows.data + columns[j];
+            if (mem->copy(mem->context, t->buffer, v, sizeof(float), IFN_COPY_D2H, h->stream) ||
+                mem->sync(mem->context, h->stream))
+                return IFN_GPU_ERROR;
+            if (t->buffer[0] != initial[j])
+                return IFN_FORMAT;
+            if (t->mask & (1u << j)) {
+                t->buffer[0] = donor[j];
+                if (mem->copy(mem->context, v, t->buffer, sizeof(float), IFN_COPY_H2D, h->stream) ||
+                    mem->sync(mem->context, h->stream))
+                    return IFN_GPU_ERROR;
+                t->crossed |= 1u << j;
+            }
+        }
+    }
+    return ifn_capture(ctx, l, b, mixer);
+}
+
+static int ifn_cross_trial(ifn_nano_device_lane *lane, ifn_capture_target *t, float *logits,
+                           char **paths) {
+    for (unsigned mask = 1; mask <= 3; ++mask) {
+        int failed = fclose(t->file);
+        t->file = NULL;
+        if (failed || ifn_nano_history_reset(&lane->history) ||
+            !(t->file = fopen(paths[mask - 1], "wbx")))
+            return 1;
+        t->mask = mask;
+        t->crossed = 0;
+        t->blocks = 0;
+        for (unsigned i = 0; i < 5; ++i)
+            if (ifn_nano_device_step(lane, ifn_trace_tokens[i], logits, 262144, NULL, NULL,
+                                     ifn_cross_capture, t) ||
+                fwrite(logits, 4, 262144, t->file) != 262144)
+                return 1;
+        if (t->crossed != mask || t->blocks != 200 || fflush(t->file))
+            return 1;
+    }
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef IFN_TEST_RESIDUAL_CROSS
+    if (argc != 7 || strcmp(argv[3], "--five"))
+        return 1;
+    argc = 4;
+#endif
     const uint32_t *tokens;
     size_t count = ifn_trace_input(argc, argv, 3, &tokens);
 #ifdef IFN_TEST_SUM_INTERVENTION
@@ -379,6 +447,10 @@ int main(int argc, char **argv) {
     if (!failed) {
         printf("workspace %zu history %zu\n", ifn_nano_work_bytes(), lane.history.plan.bytes);
         failed = ifn_trial(&lane, t, tokens, output, output + 262144);
+#ifdef IFN_TEST_RESIDUAL_CROSS
+        if (!failed)
+            failed = ifn_cross_trial(&lane, t, output, argv + 4);
+#endif
     }
     if (ifn_nano_device_close(&lane) || ifn_nano_device_close(&lane))
         return 1;
