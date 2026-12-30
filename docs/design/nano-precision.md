@@ -3386,8 +3386,13 @@ python3 -B test/nano_tasks.py --run "$CUDA_RUNTIME" "$CHAT_BINARY" "$ROOT" > "$R
 python3 -B test/nano_tasks.py --compare "$ORDERED_RECORDS" "$VECTOR_RECORDS"
 ```
 
-The pinned panel has 12 batches of 42 requests. Local native prompt
-encoding produced 23,933 IDs in total, at most 2,009 per batch. Count
+The pinned panel reuses a prepared session across 504 independent
+requests, avoiding repeated checkpoint loads. The initial 637c535
+driver split the same inputs into 12 groups of 42. Local native prompt
+encoding produced 23,933 IDs in total, at most 76 per request. Only
+the test driver increases the aggregate ID buffer. Session capacity
+still follows the longest prompt plus 128. Use the existing guarded
+long-run timeout for the ordered control. Count
 capped or empty answers as misses. Reject malformed or missing records
 and provider failures. Compare paired outcomes against the same fixed
 answers, including exact JSON bytes. Each family has 72 synthetic

@@ -613,9 +613,9 @@ int main(int argc, char **argv) {
     bool incremental = argc >= 4 && !strcmp(argv[3], "--stream");
     bool prompts = argc >= 4 && !strcmp(argv[3], "--prompt-ids");
 #ifdef IFN_TEST_TASK_BATCH
-    enum { IFN_CASES = 42 };
+    enum { IFN_CASES = 504, IFN_SUITE_IDS = 32768 };
 #else
-    enum { IFN_CASES = 16 };
+    enum { IFN_CASES = 16, IFN_SUITE_IDS = 8192 };
 #endif
     const char *questions[IFN_CASES] = {argv[2]};
     size_t lengths[IFN_CASES] = {0}, cases = 1;
@@ -671,8 +671,8 @@ int main(int argc, char **argv) {
     ifn_infer_model *model = NULL;
     ifn_infer_session *session = NULL;
     ifn_infer_request *request = NULL;
-    uint32_t tokens[8192];
-    int32_t ids[8192];
+    uint32_t tokens[IFN_SUITE_IDS];
+    int32_t ids[IFN_SUITE_IDS];
     size_t n = 0;
     const size_t limit = require_eos ? 128 : 8;
     ifn_status status = ifn_nano_vocab_open(argv[1], NULL, &v);
@@ -684,8 +684,11 @@ int main(int argc, char **argv) {
         size_t used = 0;
         for (size_t i = 0; !status && i < cases; ++i) {
             conversation[turns - 1] = ifn_turn(IFN_CHAT_USER, questions[i]);
+            size_t remaining = IFN_SUITE_IDS - limit - used;
+            if (remaining > 8192 - limit)
+                remaining = 8192 - limit;
             status = ifn_nano_conversation(v, s, conversation, turns, effort, tokens + used,
-                                           8192 - limit - used, &lengths[i]);
+                                           remaining, &lengths[i]);
             if (status)
                 break;
             for (size_t j = 0; j < lengths[i]; ++j)

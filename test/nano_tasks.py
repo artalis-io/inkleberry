@@ -182,15 +182,9 @@ def main():
         print(compact(score(rows, args.score.read_bytes())))
     else:
         guard = Path(__file__).resolve().parents[1] / "tools" / "run_cuda_smoke.py"
-        batches = []
-        for start in range(0, len(rows), 42):
-            subset = rows[start:start + 42]
-            command = [sys.executable, "-B", guard, *args.run, *arguments(subset)]
-            records = subprocess.check_output(
-                command, env=dict(os.environ, INKLEBERRY_TEST_GUARD_STDERR="1"))
-            score(subset, records)
-            batches.append(records)
-        output = b"".join(batches)
+        command = [sys.executable, "-B", guard, *args.run, *arguments(rows)]
+        output = subprocess.check_output(
+            command, env=dict(os.environ, INKLEBERRY_TEST_GUARD_STDERR="1"))
         report = score(rows, output)
         sys.stdout.buffer.write(output)
         print(compact(report), file=sys.stderr)
