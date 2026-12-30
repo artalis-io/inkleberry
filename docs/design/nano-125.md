@@ -765,3 +765,79 @@ proposal, context exhaustion and a cancelled peer. Qualify target
 greedy equivalence before considering probabilistic verification.
 Do not enable MTP, change numerical gates or count proposed tokens
 as ordinary throughput.
+
+### Dependency audit at 134.66 tok/s
+
+Replay the unchanged 8a6e40a Nsight export (SQLite SHA-256
+`ff3ed989a1db7cffdcea28a9fb84487f951690efea73877230d90b4858fc1c50`)
+with `python3 -B test/nano_decode_budget.py --parallel-index warm`.
+The original timeline and recomputation agreed exactly. At each feed
+join, compare the last main producer's end with the last route producer's
+end. The later end to consumer start is a gap. Tails include gaps on
+their respective streams and overlap the existing latency accounting.
+
+| Mixer | Joins over 180 steps | Route finished last | Main tail µs/step | Join gap µs/step |
+| --- | ---: | ---: | ---: | ---: |
+| GDP | 3600 | 0 | 297.56 | 5.91 |
+| Sparse | 1440 | 0 | 876.90 | 2.36 |
+
+The entire 168.74 µs of route-only time can coexist with zero late
+routed arrivals. Removing route work can still change contention.
+The measurements give no evidence for a blocking route tail. Do not
+count route-only duration as additional direct savings.
+
+| Main operations | Alone µs/step | Concurrent µs/step |
+| --- | ---: | ---: |
+| Packed GDP input | 1548.32 | 291.75 |
+| Packed vocabulary | 825.99 | 0 |
+| Paired and single mixed RMS | 706.61 | 221.42 |
+| Fused projection and write | 583.91 | 0 |
+| Remaining MXFP8 grids including Q/K/V | 534.31 | 122.52 |
+| GDP update | 215.86 | 325.34 |
+| Attention softmax | 147.42 | 0 |
+
+For 150 tok/s prioritize these tests, one at a time.
+
+1. The RMS long-seed and wide-span probes have standalone evidence.
+   Applying the measured 9.89 to 9.47 and 9.99 to 9.66 µs ratios to
+   the current exposed single and paired times gives only about 27 µs.
+   Validate the connected schedule before retaining either.
+2. Check short-context head softmax with parallel column products and
+   ordered accumulation. Its full exposed cost caps direct savings at
+   147 µs. Keep selected order and the actual softmax denominator.
+3. Compare a whole index branch with the 137 µs ideal split above
+   only if the independent scratch and synchronization cost fits.
+4. The packed GDP input and vocabulary contain 4.018 GB of logical
+   payload combined. At 1,792 GB/s one pass requires about 2.242 ms,
+   versus 2.666 ms of measured kernel time including overlap. The
+   424 µs difference is conditional on streaming each byte once and
+   cannot all be charged to single-token headroom.
+
+None of these individual estimates covers the 759 µs gap. Do not sum
+them. The current lab driver still reports `RmProfilingAdminOnly: 1`.
+Physical read/write counters remain unavailable to the lab account.
+The matrix-only model gives 6.815 GB/step and 917.74 logical GB/s
+at 134.66 tok/s. Actual DRAM service, register occupancy and contention
+require an authorized counter capture. No driver policy was changed.
+
+### Weight reuse across independent inputs
+
+Run `python3 -B test/nano_decode_budget.py --reuse join` on the same
+build's three trace files. Count a hit only when both inputs select
+the same expert in the same layer. Preserve rank and weight per input.
+The cross column pairs every position across different fixtures.
+Aligned pairs zip equal positions through the shorter fixture.
+
+| Inputs | Aligned hits / possible | Cross hits / possible |
+| --- | ---: | ---: |
+| Five IDs × literal | 269 / 1400 | 783 / 7000 |
+| Five IDs × conversation | 551 / 1400 | 5749 / 36400 |
+| Literal × conversation | 255 / 1400 | 2318 / 36400 |
+
+The 285 cross pairs include 8,850 hits out of 79,800 (11.09%).
+At 3,342,336 logical bytes per expert this permits about 103.79 MB
+of shared expert reads per pair with perfect reuse. The equal-position
+subset includes a common BOS and gives 25.60%. These correlated
+short prompts cannot predict a serving distribution. Non-routed matrices account
+for 5,879,405,056 logical bytes per step and are shared unconditionally
+at matching layers. Start with dense/shared W2 (519,045,120 bytes).
