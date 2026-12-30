@@ -613,3 +613,67 @@ grid-576 calls and reject residual grid-32 projections. Compare total,
 exposed and overlapping time, reset, cancellation and both retrieval
 lengths before retaining a winner. No measured speed or equivalence
 claim for this build yet.
+
+### Multi-row execution design · no enabled path
+
+The first experiment should amortize immutable projection reads across
+two already-known inputs. The paired MXFP8 kernel today shares one
+activation across two **output channels**. A second token dimension
+would share one weight tile across two **inputs**. Keep the two axes
+separate. No second ordinary greedy token is known before the first
+winner. Measure singleton latency separately from batched throughput.
+
+| Workload | Which rows are available | State and publication |
+| --- | --- | --- |
+| Independent requests | One current token per active request | Disjoint histories, context capacities, status and cancellation. Advance each successful row exactly once. |
+| Teacher-forced prefill | A contiguous known suffix | GDP and convolution update in position order for each mixer. Limit each sparse row to its causal prefix. |
+| Future MTP verification | Candidate suffix from an independently checked draft head | Verify the first proposal with the preceding target logits. Each subsequent decision uses logits after its predecessor. Publish only accepted history and handle the correction token once. |
+
+**First slice.** Replay two saved input activations on one shared W2
+matrix through the checked scaled operator boundary. Compare against
+two separate paired launches, with an independent activation conversion
+and scale span per input. The backend may load one packed MXFP8 group
+for both accumulators. Preserve each group's column order, warp tree,
+BF16 store and residual boundary. Start with dense/shared projections.
+Expert weight reuse requires equal selected expert IDs and independent
+rank weights. Do not force common routing. Measure registers, spills,
+work per pair, time to each output and bytes on both sides of staging.
+Two rows can at most halve logical weight reads per row for that
+projection. Actual device traffic remains unmeasured.
+
+**Ownership.** Keep one execution owner. The prepared lane in
+`src/infer/nemochonk/device_session.c` currently bundles mutable state
+and weights. The offset of `ifn_nano_constants_at` depends on the
+single layout in `src/engine/nemochonk/forward.h`. Before connected
+multi-request execution, expose a borrowed immutable view of prepared
+banks and constants within the engine. Charge those once. Budget each
+row's mutable work, route branch destinations, flags and history
+separately through the current checked layout and device backend.
+Never copy the owning lane. Keep one-row session admission, provider
+capabilities and ABI unchanged until that extension is reviewed.
+Schedule projection tiles only after all participating inputs are ready.
+Join each routed branch before consuming its result or recycling storage.
+
+**Commit boundary.** In `history.c`, each independent history needs
+two GDP banks of 32 planned strides and eight sets of K/V/index rows
+(20,480 bytes per context position, 160 MiB at 8192 before GDP).
+The two banks protect only one unpublished transition. Advancing
+twice and decrementing position would corrupt the committed state.
+For initial verification research, replay a proposed suffix on a
+private scratch history and commit accepted inputs through the existing
+single-step lane. Charge the scratch copy and replay in the benchmark.
+Require exact GDP, convolution, index, K/V and logits agreement after
+every prefix, rejection, cancellation, retry and reset. Failures must
+drain dependent work before reuse. No speculative state or output is
+visible to callbacks during verification.
+
+**MTP prerequisites.** Inventory in `tools/mistral_layout.py` identifies
+`mtp_norm_e`, `mtp_norm_h`, `mtp_linear`, `mtp_layers.0` attention and
+experts, and `mtp_norm`. Require independent captures of shifted
+embedding and hidden inputs, their concatenation and normalization,
+draft state and logits at each depth. Keep draft history separate.
+Test all acceptance lengths including zero, EOS, a rejected first
+proposal, context exhaustion and a cancelled peer. Qualify target
+greedy equivalence before considering probabilistic verification.
+Do not enable MTP, change numerical gates or count proposed tokens
+as ordinary throughput.

@@ -16,9 +16,10 @@ remain binding. Do not select a profile based on the fifth greedy ID.
 | Profile equivalence | Compare all captured fields with the frozen build of the declared profile, including ordered IDs, weights, states and full vocabulary. Reject any byte drift on vector controls. | Both fusion builds matched Nano-125 on 36 positions. Vector fails ordered equivalence. |
 | Mathematical accuracy | Evaluate fixed operands against independent arithmetic and compare connected execution with independent model evidence. Record discrete decisions even near ties. | Open. Both reductions miss some correctly rounded results. Both fail the mixed reference comparison. |
 
-The serial profile remains an executable reference for its own reduction
-order. It can expose changes in semantics or arithmetic. It has no
-general priority over a different FP32 reduction as an accuracy oracle.
+Ordered is the historical regression reference for its own reduction
+order. Vector was more accurate on the evaluated feed projections by
+mean accumulation error and aggregate BF16 miss count. Neither profile
+is an independently qualified full-model oracle.
 Exact final rounding is a diagnostic here. Requiring it for every
 production reduction would impose a new contract. Neither sample
 frequencies nor observed error maxima define tolerances.
