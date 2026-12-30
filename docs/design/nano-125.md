@@ -894,3 +894,21 @@ matched the vector traces bytewise. Cancellation before join, callback
 stop, repeat, release retry, traffic accounting and exact 4096/8064 retrieval
 passed. Retain as experimental control only. Independent acceptance remains
 blocked.
+
+## A1b · GDP projection and residual write
+
+Signed `ce72d8b` adds `read-store-` against `a6e118a`. One warp retains
+the rounded update and distributes lane zero to three residual lanes.
+All 32 fixtures matched the update and both write destinations including
+the high-exception layer. Projection plus write took 8.501/6.489/8.500
+µs per matrix before/trial/after. Ordinary field decode measured
+139.098/141.615/139.091 tok/s with unchanged allocation and transfer
+counts. All 36 forced positions, cancellation, repeat, callback stop,
+release retry and exact retrieval at 4096 and 8064 passed.
+
+The 180-step timeline confirmed all 32 standalone writes disappeared.
+Mean time fell 7207 → 7081 µs. Main-only, route-only, concurrent and
+idle time changed from 4934/323/1691/259 to 4874/180/1780/247 µs.
+Only 29 µs had been exposed standalone writer time. Overlap changed
+across the schedule, so attributing all 126 µs to writer execution
+would overstate the direct effect. Retain the experimental trial.
