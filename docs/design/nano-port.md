@@ -3967,3 +3967,30 @@ Estimated saving 147.76 MiB (23.45%). The 132 BF16 launches cost
 .68500 ms on the paired MXFP8 profile. No proportional timing claim
 follows from the storage scan. Start with the GDP output and compare
 against the exact uncompressed kernel before changing storage policy.
+
+### GDP output packing probe (pending native qualification)
+
+On the paired MXFP8 trace, distinguish the two 768-block BF16
+launches by their preceding kernel. Over 180 warm steps the 32
+launches after ifn_gdp_update cost .23404 ms per step, the 28 after
+ifn_rms_row cost .11780 ms. The GDP output alone accounts for
+70,588,032 bytes of potential savings. Eliminating its full kernel
+cost would cap the profiled rate at 104.35 tok/s with all other
+durations held constant.
+
+Build nano-bf16-short to compare 32 rotating 3072 × 1536 matrices
+with the attributed raw BF16 kernel. This isolated trial uses the
+existing verified append format, six groups per row and one raw group
+every 30 groups (615 of 18432 per matrix). It checks rejection of
+incorrect extents and misalignment, split append, capacity failure,
+packed bytes, decoded words, unrounded FP32 and rounded BF16 outputs.
+Keep the existing nano-bf16-band control at 18528 × 3072 and twelve
+groups per row. Require both raw arms to be slower in two independent
+guarded runs before considering a decoder storage change.
+
+A local C++20 UBSan host simulation of the device arithmetic passed
+one matrix of each shape, including comparison of each lane with
+a direct traversal of the original BF16 data before shuffle. A
+deliberate five-group stride instead of six failed at row one.
+The host simulation substitutes CUDA intrinsics. CUDA compilation,
+device checks, timing and integration remain pending.

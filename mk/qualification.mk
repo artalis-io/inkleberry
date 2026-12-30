@@ -1383,6 +1383,12 @@ $(BUILD_DIR)/nano-expert-four.o: test/nano_expert_graph.cu src/core/sha256.h src
 $(BUILD_DIR)/nano-expert-four: $(BUILD_DIR)/nano-expert-four.o $(BUILD_DIR)/four-experts.o $(GPU_STATIC) $(HOST_STATIC)
 	$(CC) $< $(BUILD_DIR)/four-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 
+$(BUILD_DIR)/short-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_1536_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-short.o: test/nano_bf16_band.cu cuda/bf16_band.cuh src/engine/ordered/bf16_band.h cuda/spark_bf16.cuh src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_1536_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-short: $(BUILD_DIR)/nano-bf16-short.o $(BUILD_DIR)/short-bf16-band.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/nano-bf16-band.o: test/nano_bf16_band.cu cuda/bf16_band.cuh src/engine/ordered/bf16_band.h cuda/spark_bf16.cuh src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-bf16-band: $(BUILD_DIR)/nano-bf16-band.o $(BUILD_DIR)/checked-bf16-band.o $(GPU_STATIC) $(HOST_STATIC)

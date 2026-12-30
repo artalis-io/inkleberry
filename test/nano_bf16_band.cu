@@ -13,7 +13,13 @@ extern "C" {
 #include <memory>
 
 namespace ifn_cuda {
+#ifdef IFN_BAND_1536_CONTROL
+constexpr unsigned ifn_rows = 3072, ifn_cols = 1536, ifn_matrices = 32;
+constexpr unsigned ifn_raw_interval = 30;
+#else
 constexpr unsigned ifn_rows = 18528, ifn_cols = 3072, ifn_matrices = 4;
+constexpr unsigned ifn_raw_interval = 39;
+#endif
 constexpr unsigned ifn_groups = ifn_rows * ifn_cols / 256;
 struct ifn_band {
     unsigned index[ifn_groups];
@@ -79,12 +85,19 @@ struct ifn_device_rows {
 
 static int ifn_launch_band(ifn_device_rows *d, unsigned i, bool packed, cudaStream_t s) {
     auto &f = d->f[i];
+#ifdef IFN_BAND_1536_CONTROL
+    if (packed)
+        return ifn_checked_band_project_1536(f.packed.index, ifn_groups, f.packed.words,
+                                             reinterpret_cast<const float *>(d->x), f.trial, ifn_rows, s);
+    constexpr bool round = true;
+#else
     if (packed)
         return ifn_checked_band_logits(f.packed.index, ifn_groups, f.packed.words,
                                        reinterpret_cast<const float *>(d->x), f.trial, ifn_rows, s);
-    else
-        ifn_spark_bf16_gemv<<<ifn_rows / 4, 128, 0, s>>>(
-            reinterpret_cast<const uint4 *>(f.raw), d->x, f.control, ifn_rows, ifn_cols, false);
+    constexpr bool round = false;
+#endif
+    ifn_spark_bf16_gemv<<<ifn_rows / 4, 128, 0, s>>>(
+        reinterpret_cast<const uint4 *>(f.raw), d->x, f.control, ifn_rows, ifn_cols, round);
     return cudaGetLastError() != cudaSuccess;
 }
 
@@ -93,13 +106,25 @@ static int ifn_trial(ifn_device_backend &b, ifn_device_rows *d, cudaStream_t s,
     if (b.copy(b.context, d->x, input, sizeof d->x, IFN_COPY_H2D, s) ||
         b.copy(b.context, &d->bad, &bad, sizeof bad, IFN_COPY_H2D, s))
         return 1;
+#ifdef IFN_BAND_1536_CONTROL
+    auto reject = [&](unsigned entries, unsigned rows, unsigned shift) {
+        auto &f = d->f[0];
+        return ifn_checked_band_project_1536(f.packed.index, entries, f.packed.words,
+                                             reinterpret_cast<const float *>(d->x) + shift,
+                                             f.trial, rows, s) == cudaErrorInvalidValue;
+    };
+    if (!reject(ifn_groups * 2, ifn_rows, 0) || !reject(ifn_groups - 1, ifn_rows, 0) ||
+        !reject(ifn_groups, ifn_rows, 1) || !reject(ifn_groups - 6, ifn_rows - 1, 0) ||
+        !reject(0, 0, 0) || !reject(0, 1u << 31, 0))
+        return 1;
+#endif
     unsigned seed = 49;
     for (unsigned i = 0; i < ifn_matrices; ++i) {
         for (unsigned j = 0; j < ifn_rows * ifn_cols; ++j) {
             seed = 1664525u * seed + 1013904223u;
             h.raw[j] = (uint16_t)((seed & 0x80000000u) >> 16 | (108u << 7) + ((seed >> 8) & 2047u));
-            if (j % (39 * 256) == 0)
-                h.raw[j] = (j & 256) ? 0x8000 : 0x3f80;
+            if (j % (ifn_raw_interval * 256) == 0)
+                h.raw[j] = ((j / (ifn_raw_interval * 256)) & 1) ? 0x8000 : 0x3f80;
         }
         unsigned words = ifn_pack(h.raw, h.packed);
         auto &f = d->f[i];
@@ -116,8 +141,9 @@ static int ifn_trial(ifn_device_backend &b, ifn_device_rows *d, cudaStream_t s,
             append(0, ifn_groups, words - 1) || invalid() || !bad)
             return 1;
         // Split after an odd number of groups, including a raw last group.
-        if (append(0, 79, words) || invalid() || bad ||
-            append(79, ifn_groups - 79, words) || invalid() || bad ||
+        constexpr unsigned split = 2 * ifn_raw_interval + 1;
+        if (append(0, split, words) || invalid() || bad ||
+            append(split, ifn_groups - split, words) || invalid() || bad ||
             b.copy(b.context, &copy, &f.packed, sizeof h.packed.index + words * 4,
                    IFN_COPY_D2H, s) || b.sync(b.context, s) ||
             std::memcmp(&copy, &h.packed, sizeof h.packed.index + words * 4))
@@ -130,6 +156,20 @@ static int ifn_trial(ifn_device_backend &b, ifn_device_rows *d, cudaStream_t s,
             b.copy(b.context, &bad, &d->bad, sizeof bad, IFN_COPY_D2H, s) ||
             b.sync(b.context, s) || bad || std::memcmp(h.control, h.trial, sizeof h.trial))
             return 1;
+#ifdef IFN_BAND_1536_CONTROL
+        // Compare the unrounded sums too. A BF16 match can hide errors.
+        ifn_spark_bf16_gemv<<<ifn_rows / 4, 128, 0, s>>>(
+            reinterpret_cast<const uint4 *>(f.raw), d->x, f.control, ifn_rows, ifn_cols, false);
+        if (cudaGetLastError() != cudaSuccess)
+            return 1;
+        ifn_band_gemv<6, 6><<<ifn_rows / 4, 128, 0, s>>>(f.packed.index, f.packed.words,
+                                                        d->x, f.trial, false);
+        if (cudaGetLastError() != cudaSuccess ||
+            b.copy(b.context, h.control, f.control, sizeof h.control, IFN_COPY_D2H, s) ||
+            b.copy(b.context, h.trial, f.trial, sizeof h.trial, IFN_COPY_D2H, s) ||
+            b.sync(b.context, s) || std::memcmp(h.control, h.trial, sizeof h.trial))
+            return 1;
+#endif
         std::printf("matched %u raw %zu packed %zu\n", i, sizeof h.raw,
                     sizeof h.packed.index + words * 4);
     }

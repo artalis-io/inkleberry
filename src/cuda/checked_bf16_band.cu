@@ -30,26 +30,29 @@ extern "C" int ifn_checked_band_append(const uint16_t *src, unsigned groups, uns
     return cudaGetLastError();
 }
 
+template <unsigned ifn_cols = 3072>
 static int ifn_band_linear(const unsigned *index, unsigned entries, const unsigned *words,
                            const float *input, float *out, unsigned rows, void *stream,
                            bool round) {
+    static_assert(ifn_cols == 3072 || ifn_cols == 1536);
+    constexpr unsigned groups = ifn_cols / 256;
     if (!index || !words || !input || !out || !stream || !rows || rows % 4 ||
-        rows > UINT_MAX / 3072 || rows * 12 != entries || (uintptr_t)input % alignof(float4) ||
+        rows > UINT_MAX / ifn_cols || rows * groups != entries || (uintptr_t)input % alignof(float4) ||
         ((uintptr_t)index | (uintptr_t)words | (uintptr_t)out) % 4)
         return cudaErrorInvalidValue;
 #if defined(IFN_BAND_SHAPE_CONTROL)
-    // Only the larger measured matrix benefited from full unrolling.
+    // The 3072-column trial retained full unrolling only at 18528 rows.
     const bool full = rows == 18528;
 #elif defined(IFN_BAND_UNROLL_CONTROL)
     constexpr bool full = true;
 #else
     constexpr bool full = false;
 #endif
-    if (full)
-        ifn_cuda::ifn_band_gemv<12><<<rows / 4, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+    if (ifn_cols == 1536 || full)
+        ifn_cuda::ifn_band_gemv<groups, groups><<<rows / 4, 128, 0, static_cast<cudaStream_t>(stream)>>>(
             index, words, reinterpret_cast<const float4 *>(input), out, round);
     else
-        ifn_cuda::ifn_band_gemv<4><<<rows / 4, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+        ifn_cuda::ifn_band_gemv<4, groups><<<rows / 4, 128, 0, static_cast<cudaStream_t>(stream)>>>(
             index, words, reinterpret_cast<const float4 *>(input), out, round);
     return cudaGetLastError();
 }
@@ -65,3 +68,11 @@ extern "C" int ifn_checked_band_logits(const unsigned *index, unsigned entries,
                                         unsigned rows, void *stream) {
     return ifn_band_linear(index, entries, words, input, out, rows, stream, false);
 }
+
+#ifdef IFN_BAND_1536_CONTROL
+extern "C" int ifn_checked_band_project_1536(const unsigned *index, unsigned entries,
+                                             const unsigned *words, const float *input, float *out,
+                                             unsigned rows, void *stream) {
+    return ifn_band_linear<1536>(index, entries, words, input, out, rows, stream, true);
+}
+#endif

@@ -17,6 +17,11 @@ int ifn_checked_band_append(const uint16_t *src, unsigned groups, unsigned first
  * Four rows per CTA, rounded BF16 result in FP32 storage. */
 int ifn_checked_band_project(const unsigned *index, unsigned entries, const unsigned *words,
                              const float *input, float *out, unsigned rows, void *stream);
+#ifdef IFN_BAND_1536_CONTROL
+/* Verified 1536-column projection, six groups per row. Same BF16 rounding. */
+int ifn_checked_band_project_1536(const unsigned *index, unsigned entries, const unsigned *words,
+                                 const float *input, float *out, unsigned rows, void *stream);
+#endif
 /* Same verified layout and extents. Keep FP32 outputs unrounded. */
 int ifn_checked_band_logits(const unsigned *index, unsigned entries, const unsigned *words,
                             const float *input, float *out, unsigned rows, void *stream);
