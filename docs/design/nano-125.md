@@ -665,6 +665,43 @@ Use the `qkv-index-` suffix and add `--warp-index` to the joined
 timeline check for the 8a6e40a connected trial. Require exactly eight
 parallel score launches and zero serial score launches per step.
 
+### Connected parallel index trial · 134.66 tok/s
+
+Signed 8a6e40a benchmark SHA-256
+`acee8f454a8317554e8bec71b0098df4dedeb720d387170d48cf320d3f8fc3c3`.
+Same SM120a field workload and 637c535 controls, ordinary decode
+132.106 / **134.662** / 132.047 tok/s. Candidate SD .0394 tok/s,
+warm TTFT 228.743 ms, total 451.531 ms, inter-token p50/p95/p99
+7.425/7.443/7.455 ms. Load 152.120 s, preparation 3.132 s.
+Allocation and transfers matched the joined control. All 36 forced
+positions matched vector byte for byte with cancellation before join.
+Executor and traffic checks passed. Both typed retrieval cases matched
+at 4096 and 8064 prompt tokens through EOS in 17 and 18 generated tokens.
+Retain as an opt-in experimental vector build. The fifth ID is still 1682.
+Keep the independent acceptance gate closed.
+
+All 180 profiled steps passed the scoring and projection counts.
+Main alone 5.22540 ms, both 1.80046 ms, route alone .16874 ms and
+idle .25715 ms total 7.45175 ms. Scoring fell from .15738 to .01372 ms
+alone. Profiled savings .14737 ms versus .14540 ms unprofiled.
+Ordinary 7.42598 ms leaves .75932 ms to reach 150 tok/s.
+
+For each of 1,440 sparse calls, subtract the route stream intersection
+from every main activity. Sum the smaller exposed arm per call, then
+divide by 180. Overlapping just the two activation copies, conversions
+and projections gives .00917 ms per token. A broader split gives
+.13688 ms with unchanged durations and perfect overlap. One arm
+contains both index normalizations, index key and coefficient projections,
+index query staging and projection, index quantization, index cache
+copy, invalid clear, scoring and bitonic selection (.14577 ms alone).
+The other contains Q/K/V staging and projection, K/V quantization and
+cache copies (.14049 ms alone). These estimates are alternatives.
+They exclude new waits and contention. A third stream would require
+disjoint conversion scratch, separate cache readiness and an explicit
+join before softmax. The current `ifn_nano_sparse_step` requires all
+three rows staged. Avoid weakening that condition. Mixed RMS reads
+still expose .70661 ms and head softmax .14742 ms.
+
 ### Multi-row execution design · no enabled path
 
 The first experiment should amortize immutable projection reads across
