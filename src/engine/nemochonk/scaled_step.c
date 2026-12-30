@@ -51,12 +51,20 @@ static ifn_status ifn_nano_pack_scaled(ifn_nano_device_history *h, const ifn_nan
 static ifn_status ifn_nano_project_scaled(ifn_nano_device_history *h, const uint8_t *packed,
                                           const uint8_t *scales, const float *x, size_t cols,
                                           float *y, size_t rows, ifn_nano_scaled_scratch *w) {
+#ifndef IFN_FP8_SOURCE_CONTROL
     const ifn_device_backend *b = &h->memory;
+#endif
     void *s = h->stream;
     size_t count = rows * cols, groups = count / 32;
-    if (b->copy(b->context, w->input, x, cols * sizeof(float), IFN_COPY_D2D, s) ||
-        ifn_checked_mxfp8_project(packed, count, scales, groups, w->input, cols,
-                                  w->activation_scales, y, rows, s)) {
+    if (
+#ifndef IFN_FP8_SOURCE_CONTROL
+        b->copy(b->context, w->input, x, cols * sizeof(float), IFN_COPY_D2D, s) ||
+#endif
+        ifn_checked_mxfp8_project(packed, count, scales, groups, w->input,
+#ifdef IFN_FP8_SOURCE_CONTROL
+                                  x,
+#endif
+                                  cols, w->activation_scales, y, rows, s)) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }
@@ -182,9 +190,15 @@ ifn_status ifn_nano_project_write(ifn_nano_device_history *h, const ifn_nano_out
         !w || !rows || !factors || !out || (down->width != 4096 && down->width != 12288))
         return IFN_INVALID_ARGUMENT;
     size_t count = 3072 * down->width;
-    if (h->memory.copy(h->memory.context, w->input, input, down->width * sizeof(float),
+    if (
+#ifndef IFN_FP8_SOURCE_CONTROL
+        h->memory.copy(h->memory.context, w->input, input, down->width * sizeof(float),
                        IFN_COPY_D2D, h->stream) ||
+#endif
         ifn_checked_mxfp8_write(down->weights, count, down->weights + count, count / 32, w->input,
+#ifdef IFN_FP8_SOURCE_CONTROL
+                                input,
+#endif
                                 down->width, w->activation_scales, projection, 3072, rows, extra,
                                 factors,
 #ifdef IFN_FINITE_WRITE_CONTROL

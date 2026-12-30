@@ -56,10 +56,16 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
         {a->k, sizeof a->k, w->key, 256},
         {a->v, sizeof a->v, w->value, 256},
     };
-    if (!status &&
-        (h->memory.copy(h->memory.context, scaled->input, input, 3072 * sizeof(float), IFN_COPY_D2D,
-                        s) ||
-         ifn_checked_mxfp8_triplet(views, scaled->input, 3072, scaled->activation_scales, s))) {
+    if (!status && (
+#ifndef IFN_FP8_SOURCE_CONTROL
+                       h->memory.copy(h->memory.context, scaled->input, input, 3072 * sizeof(float),
+                                      IFN_COPY_D2D, s) ||
+#endif
+                       ifn_checked_mxfp8_triplet(views, scaled->input,
+#ifdef IFN_FP8_SOURCE_CONTROL
+                                                 input,
+#endif
+                                                 3072, scaled->activation_scales, s))) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }

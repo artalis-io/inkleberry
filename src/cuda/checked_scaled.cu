@@ -51,8 +51,21 @@ extern "C" int ifn_checked_mxfp8_linear(const uint8_t *packed, size_t count, con
                                                 scales, groups, input, cols, output, rows, stream);
 }
 
+#ifdef IFN_FP8_SOURCE_CONTROL
+static cudaError_t ifn_prepare_activation(const float *source, float *input, size_t cols,
+                                          uint8_t *powers, void *stream) {
+    if (!source)
+        return cudaErrorInvalidValue;
+    return ifn_cuda::ifn_ordered_dynamic_fp8(input, cols, 32, 0, powers, cols / 32, stream, source);
+}
+#endif
+
 extern "C" int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t *scales,
-                                         size_t groups, float *input, size_t cols,
+                                         size_t groups, float *input,
+#ifdef IFN_FP8_SOURCE_CONTROL
+                              const float *source,
+#endif
+                              size_t cols,
                                          uint8_t *activation_scales, float *output, size_t rows,
                                          void *stream) {
     if (!packed || !scales || !output || !rows || rows > INT_MAX || !cols || cols % 32 ||
@@ -64,8 +77,12 @@ extern "C" int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, co
         reinterpret_cast<uintptr_t>(input) % alignof(float4))
         return cudaErrorInvalidValue;
 #endif
+#ifdef IFN_FP8_SOURCE_CONTROL
+    auto status = ifn_prepare_activation(source, input, cols, activation_scales, stream);
+#else
     auto status =
         ifn_cuda::ifn_ordered_dynamic_fp8(input, cols, 32, 0, activation_scales, cols / 32, stream);
+#endif
     if (status != cudaSuccess)
         return status;
 #ifdef IFN_MX8_PROJECT_CONTROL
@@ -187,7 +204,11 @@ extern "C" int ifn_checked_write_factors(const uint16_t *write, const uint16_t *
 }
 
 extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *scales,
-                                       size_t groups, float *input, size_t cols, uint8_t *powers,
+                                       size_t groups, float *input,
+#ifdef IFN_FP8_SOURCE_CONTROL
+                              const float *source,
+#endif
+                              size_t cols, uint8_t *powers,
                                        float *projection, size_t width, const float *rows,
                                        const float *extra, const float *factors,
 #ifdef IFN_FINITE_WRITE_CONTROL
@@ -209,7 +230,11 @@ extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, cons
          reinterpret_cast<uintptr_t>(out)) % alignof(float) ||
         input == projection || projection == out || rows == out)
         return cudaErrorInvalidValue;
+#ifdef IFN_FP8_SOURCE_CONTROL
+    auto status = ifn_prepare_activation(source, input, cols, powers, stream);
+#else
     auto status = ifn_checked_fp8_groups(input, cols, 32, 0, powers, cols / 32, stream);
+#endif
     if (status)
         return status;
     ifn_cuda::ifn_mxfp8_write<<<384, 128, 0, static_cast<cudaStream_t>(stream)>>>(
@@ -250,7 +275,10 @@ static __global__ void ifn_mxfp8_triplet(ifn_mxfp8_projection a, ifn_mxfp8_proje
 } // namespace ifn_cuda
 
 extern "C" int ifn_checked_mxfp8_triplet(const ifn_mxfp8_projection views[3], float *input,
-                                         size_t cols, uint8_t *powers, void *stream) {
+#ifdef IFN_FP8_SOURCE_CONTROL
+                              const float *source,
+#endif
+                              size_t cols, uint8_t *powers, void *stream) {
     if (!views || !input || !powers || !cols || cols > INT_MAX || cols % 32 ||
         reinterpret_cast<uintptr_t>(input) % alignof(float4))
         return cudaErrorInvalidValue;
@@ -265,7 +293,11 @@ extern "C" int ifn_checked_mxfp8_triplet(const ifn_mxfp8_projection views[3], fl
             return cudaErrorInvalidValue;
         rows += v.rows;
     }
+#ifdef IFN_FP8_SOURCE_CONTROL
+    auto status = ifn_prepare_activation(source, input, cols, powers, stream);
+#else
     auto status = ifn_checked_fp8_groups(input, cols, 32, 0, powers, cols / 32, stream);
+#endif
     if (status)
         return status;
     ifn_cuda::ifn_mxfp8_triplet<<<(unsigned)(rows / 8), 128, 0, static_cast<cudaStream_t>(stream)>>>(

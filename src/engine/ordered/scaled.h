@@ -38,20 +38,31 @@ typedef struct {
     size_t rows;
 } ifn_mxfp8_projection;
 
-int ifn_checked_mxfp8_triplet(const ifn_mxfp8_projection views[3], float *input, size_t cols,
-                              uint8_t *powers, void *stream);
+int ifn_checked_mxfp8_triplet(const ifn_mxfp8_projection views[3], float *input,
+#ifdef IFN_FP8_SOURCE_CONTROL
+                              const float *source,
+#endif
+                              size_t cols, uint8_t *powers, void *stream);
 #endif
 int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, const uint8_t *scales,
-                              size_t groups, float *rounded_input, size_t cols,
-                              uint8_t *activation_scales, float *output, size_t rows, void *);
+                              size_t groups, float *rounded_input,
+#ifdef IFN_FP8_SOURCE_CONTROL
+                              const float *source,
+#endif
+                              size_t cols, uint8_t *activation_scales, float *output, size_t rows,
+                              void *);
 #ifdef IFN_MX8_WRITE_CONTROL
 /* Borrow disjoint device spans through stream synchronization. Convert
  * three BF16 write/retention pairs to six interleaved FP32 factors once.
  * Preserve the rounded projection and write three rows. Extra is optional. */
 int ifn_checked_write_factors(const uint16_t *write, const uint16_t *keep, float *factors, void *);
 int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *scales,
-                            size_t groups, float *input, size_t cols, uint8_t *activation_scales,
-                            float *projection, size_t width, const float *rows, const float *extra,
+                            size_t groups, float *input,
+#ifdef IFN_FP8_SOURCE_CONTROL
+                            const float *source,
+#endif
+                            size_t cols, uint8_t *activation_scales, float *projection,
+                            size_t width, const float *rows, const float *extra,
                             const float *factors,
 #ifdef IFN_FINITE_WRITE_CONTROL
                             unsigned *invalid,

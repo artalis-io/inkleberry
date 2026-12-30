@@ -15,12 +15,16 @@
 namespace ifn_cuda {
 enum class ifn_mx_kind { ifn_e2m1, ifn_e4m3fn };
 
-/* In-place dequantized values, one disjoint scale byte per group.
+/* Dequantized values (in-place unless a separate source is supplied), one disjoint scale byte per group.
  * Reject any scale 255 after synchronization. */
 template <ifn_scale_rule ifn_rule = ifn_scale_rule::ifn_clear_minimum>
 static inline cudaError_t ifn_ordered_dynamic_fp8(float *values, size_t count, unsigned width,
                                                   float floor_amax, uint8_t *scales, size_t groups,
-                                                  void *stream) {
+                                                  void *stream
+#ifdef IFN_FP8_SOURCE_CONTROL
+                                                  , const float *source = nullptr
+#endif
+                                                  ) {
     if (!values || !scales || !stream || !groups || groups > INT_MAX ||
         (width != 32 && width != 128) || count > SIZE_MAX / sizeof(float) || count % width ||
         count / width != groups || !(floor_amax >= 0 && floor_amax <= FLT_MAX) ||
@@ -31,10 +35,24 @@ static inline cudaError_t ifn_ordered_dynamic_fp8(float *values, size_t count, u
 #else
     constexpr unsigned lanes = 1;
 #endif
+#ifdef IFN_FP8_SOURCE_CONTROL
+    if (source) {
+        uintptr_t x = (uintptr_t)source, y = (uintptr_t)values, z = (uintptr_t)scales;
+        size_t bytes = count * sizeof(float);
+        if (x % alignof(float) || (x < y ? y - x : x - y) < bytes ||
+            (x < z ? z - x < bytes : x - z < groups) ||
+            (y < z ? z - y < bytes : y - z < groups))
+            return cudaErrorInvalidValue;
+    }
+#endif
     constexpr unsigned per_block = 128 / lanes;
     unsigned blocks = (unsigned)((groups + per_block - 1) / per_block);
     ifn_dynamic_fp8<ifn_rule, lanes><<<blocks, 128, 0, static_cast<cudaStream_t>(stream)>>>(
-        values, width, floor_amax, scales, groups);
+        values, width, floor_amax, scales, groups
+#ifdef IFN_FP8_SOURCE_CONTROL
+        , source ? source : values
+#endif
+        );
     return cudaGetLastError();
 }
 

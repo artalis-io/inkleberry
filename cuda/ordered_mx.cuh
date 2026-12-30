@@ -21,18 +21,27 @@ namespace ifn_cuda {
 enum class ifn_scale_rule { ifn_clear_minimum, ifn_exact, ifn_fp32_log2 };
 template <ifn_scale_rule ifn_rule, unsigned ifn_lanes>
 static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
-                                       uint8_t *scales, size_t groups) {
+                                       uint8_t *scales, size_t groups
+#ifdef IFN_FP8_SOURCE_CONTROL
+                                       , const float *source
+#endif
+                                       ) {
     static_assert(ifn_lanes == 1 || ifn_lanes == 32);
     const unsigned lane = threadIdx.x % ifn_lanes;
     size_t i = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / ifn_lanes;
     if (i >= groups)
         return;
     float *group = values + i * width;
+#ifdef IFN_FP8_SOURCE_CONTROL
+    const float *src = source + i * width;
+#else
+    const float *src = group;
+#endif
     float peak = floor_amax;
     bool valid = true;
     for (unsigned j = lane; j < width; j += ifn_lanes) {
-        valid = valid && isfinite(group[j]);
-        peak = fmaxf(peak, fabsf(group[j]));
+        valid = valid && isfinite(src[j]);
+        peak = fmaxf(peak, fabsf(src[j]));
     }
     if constexpr (ifn_lanes == 32) {
         // The group bound above is uniform within every participating warp.
@@ -64,7 +73,7 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
             if (zero)
                 group[j] = 0;
             else {
-                __nv_fp8_e4m3 code(ldexpf(group[j], -e));
+                __nv_fp8_e4m3 code(ldexpf(src[j], -e));
                 group[j] = ldexpf(static_cast<float>(code), e);
                 valid = valid && isfinite(group[j]);
             }

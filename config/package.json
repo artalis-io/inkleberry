@@ -307,6 +307,7 @@
     "test/nano_carry_factors.cu",
     "test/nano_bf16_band.cu",
     "test/nano_finite.cu",
+    "test/nano_fp8_source.cu",
     "test/nano_expert_graph.cu",
     "cuda/bf16_band.cuh",
     "cuda/bf16_band_pack.cuh",

@@ -236,6 +236,11 @@ def projection_counts(calls, rows, write=False, attention_write=False, qkv=False
             and calls.get('ifn_scaled_round') == 8)
 
 
+def source_counts(calls):
+    return ({k: n for k, n in calls.items() if k.startswith('d2d/')} ==
+            {'d2d/1024': 16, 'd2d/512': 8} and calls['ifn_dynamic_fp8'] == 120)
+
+
 def finite_counts(calls, inline):
     return (calls['ifn_mark_nonfinite'] == (0 if inline else 41)
             and calls['ifn_gdp_convolve'] == calls['ifn_gdp_update'] == 32)
@@ -254,7 +259,9 @@ def mix_counts(calls, fused, dual=False):
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
-            warp_index=False, band_write=False, inline=False, softmax=False):
+            warp_index=False, band_write=False, inline=False, softmax=False, source=False):
+    if source and not inline:
+        raise ValueError('unexpected projection source trial')
     if softmax and not inline:
         raise ValueError('unexpected softmax trial')
     if inline and not band_write:
@@ -299,6 +306,8 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             continue
         elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure, attention_write=attention_write, band_write=band_write) if fork
                                 else step(begin, end, window))
+        if source and not source_counts(calls):
+            raise ValueError('unexpected activation staging schedule')
         if inline and (calls['ifn_head_softmax'], calls['ifn_sparse_values']) != (8, 0 if softmax else 8):
             raise ValueError('unexpected attention value schedule')
         if band_write and not finite_counts(calls, inline):
@@ -370,6 +379,9 @@ def check():
     for bad in ('ifn_mxfp8_triplet/576', 'ifn_mxfp8_project_rows/32', 'ifn_mxfp8_triplet/512'):
         if projection_counts(schedule + Counter([bad]), 2, True, True, True):
             raise AssertionError('invalid triplet profile accepted')
+    copied = Counter({'d2d/1024': 16, 'd2d/512': 8, 'ifn_dynamic_fp8': 120})
+    if not source_counts(copied) or source_counts(copied + Counter(['d2d/12288'])):
+        raise AssertionError('unexpected activation copy accepted')
     scans = Counter(ifn_gdp_convolve=32, ifn_gdp_update=32)
     if not finite_counts(scans, True) or finite_counts(scans, False):
         raise AssertionError('missing legacy scans')
@@ -488,6 +500,7 @@ if __name__ == '__main__':
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
     parser.add_argument('--softmax', action='store_true', help='require fused attention values')
+    parser.add_argument('--source', action='store_true', help='require disjoint projection inputs')
     parser.add_argument('--inline', action='store_true', help='require in-writer finite checks')
     parser.add_argument('--band-write', action='store_true', help='require all GDP writes fused')
     parser.add_argument('--attention-write', action='store_true', help='also fuse all eight attention writes')
@@ -508,6 +521,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source), indent=2))
     else:
         parser.error('expected --check or a trace directory')
