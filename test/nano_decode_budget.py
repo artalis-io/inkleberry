@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Account for the signed packed-output Nano diagnostic. All times are milliseconds."""
 import argparse
+from collections import Counter
+from itertools import combinations, product
 import json
 import math
 import sqlite3
@@ -105,7 +107,90 @@ def profile(directory):
     return trace
 
 
+def join_cost(main_end, route_end, consume):
+    """Return mutually exclusive branch tails and gap to the consumer."""
+    if consume < max(main_end, route_end):
+        raise ValueError('early consume')
+    return max(0, main_end-route_end), max(0, route_end-main_end), consume-max(main_end, route_end)
+
+
+def parallel_index(directory):
+    from nano_timeline import ROUTE, analyze, load
+    totals = Counter()
+
+    def observe(window):
+        primary, = {r[-1] for r in window if r[2] == 'ifn_mix_rms_pair'}
+        main = [r for r in window if r[-1] == primary]
+        side = [r for r in window if r[-1] != primary]
+        starts = [i for i, row in enumerate(main) if row[2] == 'ifn_mix_rms_pair']
+        for layer, begin in enumerate(starts):
+            # fork_step already verified mixer and feed writer order.
+            first = next(i for i in range(begin+1, len(main))
+                         if main[i][2] in ('ifn_write_rows', 'ifn_mxfp8_write/384'))
+            second = next(i for i in range(first+1, len(main)) if main[i][2] == 'ifn_mxfp8_write/384')
+            kind = 'GDP' if main[first][2] == 'ifn_write_rows' else 'sparse'
+            end = side[(layer+1)*len(ROUTE)-1][1]
+            a, b, gap = join_cost(main[second-1][1], end, main[second][0])
+            totals[kind+' joins'] += 1
+            totals[kind+' route last'] += int(b > 0)
+            for name, dt in zip((' main tail', ' route tail', ' join gap'), (a, b, gap)):
+                totals[kind+name] += dt
+
+    uri = (directory / 'profile.sqlite').resolve().as_uri() + '?mode=ro'
+    with sqlite3.connect(uri, uri=True) as db:
+        trace = analyze(db, load(directory, 'ordinary'), split=True, four=True, project=2,
+                        mix=True, short=True, dual=True, fork=True, write=True,
+                        attention_write=True, qkv=True, warp_index=True, observe=observe)
+    if trace['steps'] != 180 or totals['GDP joins'] != 3600 or totals['sparse joins'] != 1440:
+        raise ValueError('incomplete indexed timeline')
+    print(json.dumps({k: v if k.endswith(('joins', 'last')) else v / 180e6
+                      for k, v in totals.items()}))
+
+
+def intersections(a, b):
+    if (a.keys() != b.keys() or len(a) != 28 or
+            any(len(row) != 10 for rows in (a, b) for row in rows.values())):
+        raise ValueError('invalid route extent')
+    return sum(len(a[k] & b[k]) for k in a)
+
+
+def reuse(directory):
+    """Logical W1+W2 reuse across different prompts. No batch execution."""
+    from nano_profile_delta import capture
+    from nano_real import TURN_TOKENS, LITERAL_TOKENS
+    fixtures = {}
+    for name, n in [('five', 5), ('literal', len(LITERAL_TOKENS)), ('turns', len(TURN_TOKENS))]:
+        data, digest = capture(directory / (name+'.bin'), positions=n)
+        print(name, digest)
+        fixtures[name] = [{layer: set(map(int, row['ids'])) for (pos, layer), row in data.items()
+                           if pos == i and 'ids' in row} for i in range(n)]
+    per_hit = matrix_bytes()['Routed MXFP4'] // 280
+    for x, y in combinations(fixtures, 2):
+        a, b = fixtures[x], fixtures[y]
+        for mode, pairs in [('aligned', zip(a, b)), ('cross', product(a, b))]:
+            hits = [intersections(left, right) for left, right in pairs]
+            print(x, y, mode, len(hits), sum(hits), sum(hits)*per_hit / len(hits))
+
+
 def check():
+    assert join_cost(10, 4, 12) == (6, 0, 2)
+    assert join_cost(3, 10, 10) == (0, 7, 0)
+    try:
+        join_cost(10, 11, 10)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('missing join accepted')
+    first = {i: set(range(10)) for i in range(28)}
+    second = {i: set(range(7, 17)) for i in range(28)}
+    assert intersections(first, first) == 280 and intersections(first, second) == 84
+    del second[1]
+    try:
+        intersections(first, second)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('missing route accepted')
     activities = {('ifn_' + k if not group.startswith(('Copies', 'Gap')) else k): [1, .125]
                   for group, keys in GROUPS.items() for k in keys.split()}
     activities['ifn_mix_rms'][0] += 1121 - len(activities)
@@ -139,12 +224,19 @@ def check():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--check', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--check', action='store_true')
+    modes.add_argument('--parallel-index', type=Path, metavar='WARM')
+    modes.add_argument('--reuse', type=Path, metavar='TRACE_DIRECTORY')
     parser.add_argument('--dram-range-bytes', nargs=2, type=int, metavar=('READ', 'WRITE'))
     parser.add_argument('timeline', nargs='?', type=Path)
     args = parser.parse_args()
     if args.check:
         check()
+    elif args.parallel_index:
+        parallel_index(args.parallel_index)
+    elif args.reuse:
+        reuse(args.reuse)
     elif args.timeline:
         trace = profile(args.timeline) if args.timeline.is_dir() else json.loads(args.timeline.read_text())
         for name, (calls, ms) in budget(trace).items():
