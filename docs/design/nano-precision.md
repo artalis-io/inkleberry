@@ -3395,3 +3395,37 @@ questions generated from a few templates. Code output prediction,
 month names, short retrieval and tool serialization cannot establish
 open-ended coding, multilingual fluency, long-context performance or
 tool use. No panel result replaces independent logits or changes a gate.
+
+### Three connected reference comparisons
+
+At 637c535, replay the six pairings with
+`test/nano_nemo_compare.py NATIVE MIXED --router-detail`, adding
+`--turns` only for the conversation. Use the same ordered traces as
+the census and the joined QKV vector traces. Verify the three mixed
+logit hashes recorded above (c0109544, f8a1e3f2 and 44706462) before
+comparison. These are previously captured independent operator
+compositions, with the respective precision controls documented for
+each fixture. All six strict comparisons failed. The table counts
+teacher-forced positions, common top-ten entries and routed blocks
+with changed expert sets. KL runs from native to mixed.
+
+| Fixture | Profile | Greedy | Top ten | Changed sets | Mean KL | Max KL |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Five IDs | Ordered | 2/5 | 41/50 | 88/140 | .210773 | .444655 |
+| Five IDs | Vector | 2/5 | 39/50 | 96/140 | .355427 | 1.173575 |
+| Literal | Ordered | 5/5 | 49/50 | 44/140 | .005074 | .013265 |
+| Literal | Vector | 5/5 | 48/50 | 50/140 | .004463 | .008296 |
+| Conversation | Ordered | 24/26 | 231/260 | 222/728 | .038328 | .564043 |
+| Conversation | Vector | 22/26 | 236/260 | 222/728 | .044563 | .774034 |
+
+Across these fixed positions, ordered matched 31/36 and vector 29/36.
+Vector was closer by KL at 17/36 positions. The largest vector KL
+occurred at zero-based diagnostic position 1, where both native
+profiles chose 1010 and mixed chose 1104 with margin .02402.
+The native profiles disagreed at diagnostic position 4 and conversation
+positions 5 and 12. On the latter two, mixed agreed with ordered
+(4803 and 1913) while vector chose 2731 and 1046. Mixed margins were
+.01303 and .25190. Vector had lower KL at both of those positions.
+Keep discrete and distributional results separate. High local arithmetic
+accuracy does not resolve any failed connected comparison. Three short
+inputs cannot establish model-level acceptance.
