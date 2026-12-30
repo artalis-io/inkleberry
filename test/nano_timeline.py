@@ -143,7 +143,7 @@ def activities(db, first, last, fork=False):
                 if label == 'ifn_mix_rms_pair' and size != 2:
                     raise ValueError('expected two independent read blocks')
                 if label in ('ifn_spark_bf16_gemv', 'ifn_band_gemv', 'ifn_mx4_vector_rows',
-                             'ifn_mxfp8_project_rows', 'ifn_mxfp8_write'):
+                             'ifn_mxfp8_project_rows', 'ifn_mxfp8_write', 'ifn_mxfp8_triplet'):
                     label += f'/{size}'
             elif table == 'MEMCPY':
                 label = {2: 'd2h', 8: 'd2d'}[label] + f'/{size}'
@@ -204,7 +204,7 @@ def expert_counts(calls, pair, four=False):
     return actual == {f'ifn_mx4_vector_rows/{grid}': 28 for grid in grids}
 
 
-def projection_counts(calls, rows, write=False, attention_write=False):
+def projection_counts(calls, rows, write=False, attention_write=False, qkv=False):
     fused = {k: v for k, v in calls.items() if k.startswith('ifn_mxfp8_write')}
     if attention_write and not write:
         return False
@@ -214,11 +214,17 @@ def projection_counts(calls, rows, write=False, attention_write=False):
             return False
     elif fused:
         return False
+    joined = {k: v for k, v in calls.items() if k.startswith('ifn_mxfp8_triplet')}
+    if joined != ({'ifn_mxfp8_triplet/576': 8} if qkv else {}) or (qkv and not attention_write):
+        return False
     actual = {k: v for k, v in calls.items() if k.startswith('ifn_mxfp8_project_rows')}
     if not rows:
         return not actual
     # The 3072-output grid includes 36 ordinary and four wider inputs.
     widths = {64: 16, 128: 8, 768: 40-n if write else 40, 1024: 36, 3072: 4}
+    if qkv:
+        widths[64] = 0
+        widths[1024] -= 8
     expected = {f'ifn_mxfp8_project_rows/{grid // rows}': n for grid, n in widths.items() if n}
     return (actual == expected and not calls.get('ifn_spark_mxfp8_gemv')
             and calls.get('ifn_scaled_round') == 8)
@@ -236,7 +242,7 @@ def mix_counts(calls, fused, dual=False):
 
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
-            observe=None, dual=False, fork=False, write=False, attention_write=False):
+            observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False):
     if write and not (fork and dual and mix):
         raise ValueError('unexpected fused feed profile')
     pick = pick or split
@@ -273,7 +279,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             continue
         elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure, attention_write=attention_write) if fork
                                 else step(begin, end, window))
-        if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write)
+        if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write, qkv)
                 or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
                 or (counts is not None and counts != calls)):
@@ -329,6 +335,14 @@ def check():
     del schedule['ifn_mxfp8_project_rows/384']
     if not projection_counts(schedule, 2, True, True) or projection_counts(schedule, 2, True):
         raise AssertionError('attention profile confused with feed only')
+    del schedule['ifn_mxfp8_project_rows/32']
+    schedule['ifn_mxfp8_project_rows/512'] -= 8
+    schedule['ifn_mxfp8_triplet/576'] = 8
+    if not projection_counts(schedule, 2, True, True, True) or projection_counts(schedule, 2, True, True):
+        raise AssertionError('joined projection profile confused with separate projections')
+    for bad in ('ifn_mxfp8_triplet/576', 'ifn_mxfp8_project_rows/32', 'ifn_mxfp8_triplet/512'):
+        if projection_counts(schedule + Counter([bad]), 2, True, True, True):
+            raise AssertionError('invalid triplet profile accepted')
     for bad in (side[:-1], [(1, 3, ROUTE[0], 0, 1, 1)] + side[1:],
                 side[:-1] + [(18, 21, ROUTE[-1], 0, 1, 1)],
                 [side[0], (3, 5, ROUTE[1], 1, 2, 1)] + side[2:]):
@@ -433,6 +447,7 @@ if __name__ == '__main__':
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
     parser.add_argument('--attention-write', action='store_true', help='also fuse all eight attention writes')
+    parser.add_argument('--qkv', action='store_true', help='require eight joined QKV grids')
     parser.add_argument('--write', action='store_true', help='require 32 fused feed writers')
     parser.add_argument('--fork', action='store_true', help='validate concurrent expert routing')
     parser.add_argument('--dual', action='store_true', help='require paired pre-mixer reads')
@@ -447,6 +462,6 @@ if __name__ == '__main__':
         with sqlite3.connect(uri, uri=True) as db:
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
-                                     fork=args.fork, write=args.write, attention_write=args.attention_write), indent=2))
+                                     fork=args.fork, write=args.write, attention_write=args.attention_write, qkv=args.qkv), indent=2))
     else:
         parser.error('expected --check or a trace directory')

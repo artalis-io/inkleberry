@@ -202,3 +202,54 @@ extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, cons
     return cudaGetLastError();
 }
 #endif
+
+#ifdef IFN_MX8_TRIPLET_CONTROL
+namespace ifn_cuda {
+// Block boundaries coincide with matrix boundaries. Keep the existing paired
+// reduction and BF16 store for each warp, including the two smaller matrices.
+static __global__ void ifn_mxfp8_triplet(ifn_mxfp8_projection a, ifn_mxfp8_projection b,
+                                         ifn_mxfp8_projection c, const float4 *input,
+                                         size_t groups) {
+    size_t first = (size_t)blockIdx.x * 8 + threadIdx.x / 32 * 2;
+    if (first >= a.rows) {
+        first -= a.rows;
+        a = b;
+        if (first >= b.rows) {
+            first -= b.rows;
+            a = c;
+        }
+    }
+    float acc[2] = {};
+    ifn_mxfp8_dot<2>(reinterpret_cast<const uint4 *>(a.packed), a.packed + a.rows * groups * 32,
+                     input, first, groups, acc);
+    if (!(threadIdx.x & 31)) {
+        a.output[first] = acc[0];
+        a.output[first + 1] = acc[1];
+    }
+}
+} // namespace ifn_cuda
+
+extern "C" int ifn_checked_mxfp8_triplet(const ifn_mxfp8_projection views[3], float *input,
+                                         size_t cols, uint8_t *powers, void *stream) {
+    if (!views || !input || !powers || !cols || cols > INT_MAX || cols % 32 ||
+        reinterpret_cast<uintptr_t>(input) % alignof(float4))
+        return cudaErrorInvalidValue;
+    size_t rows = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto &v = views[i];
+        if (!v.packed || !v.output || v.output == input || !v.rows || v.rows % 8 ||
+            v.rows > INT_MAX - rows || v.rows > SIZE_MAX / 33 / (cols / 32) ||
+            v.bytes != v.rows * (cols / 32) * 33 ||
+            reinterpret_cast<uintptr_t>(v.packed) % alignof(uint4) ||
+            reinterpret_cast<uintptr_t>(v.output) % alignof(float))
+            return cudaErrorInvalidValue;
+        rows += v.rows;
+    }
+    auto status = ifn_checked_fp8_groups(input, cols, 32, 0, powers, cols / 32, stream);
+    if (status)
+        return status;
+    ifn_cuda::ifn_mxfp8_triplet<<<(unsigned)(rows / 8), 128, 0, static_cast<cudaStream_t>(stream)>>>(
+        views[0], views[1], views[2], reinterpret_cast<const float4 *>(input), cols / 32);
+    return cudaGetLastError();
+}
+#endif

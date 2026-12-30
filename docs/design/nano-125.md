@@ -583,3 +583,33 @@ The 40-write build passed the same 4096/8064 retrieval checks with
 17/18 generated tokens through EOS. Fifth ID 1682 remains unchanged.
 Retain as an opt-in vector experiment. Keep the 32-write arm available
 for attribution and the 907a33b snapshot as the frozen control.
+
+### Joined sparse projections · experiment pending
+
+On the 40-write control, the two extra 12,288-byte copies per sparse
+layer account for 11.55 µs per token and the two extra dynamic FP8
+conversions for 17.60 µs. The sixteen grid-32 K/V calls contribute
+89.23 µs outside overlap. The grid-64 index query contributes 63.01 µs
+total but only 8.11 µs alone. Its input has passed through layer norm.
+The index key and coefficients retain their BF16 projections. None of
+these index paths can consume the converted Q/K/V buffer.
+
+The opt-in `qkv-` suffix after `write-all-` copies and scales the shared
+3072-wide input once. One grid schedules 512 Q blocks and 32 each
+for K and V. Each warp still computes two adjacent rows within one
+matrix with the existing FP32 reduction and BF16 store. The three
+output spans, scale offsets, stream, workspace and downstream consumers
+are unchanged. There is no new queue or cross-stream event.
+
+Staging alone offers 29.15 µs on this capture. Even hiding all K/V work
+as well would remove only 118.38 µs at unchanged Q time, about 132.3
+tokens/s starting from 130.28. This is a local thought experiment.
+The larger grid still reads the K/V weights and may increase Q time.
+
+Require the same surrounding 40-write controls and frozen vector trace
+comparisons. Expect 16 fewer D2D copies and 196,608 fewer bytes per
+step. Add `--qkv` to the 40-write timeline analysis. Require eight
+grid-576 calls and reject residual grid-32 projections. Compare total,
+exposed and overlapping time, reset, cancellation and both retrieval
+lengths before retaining a winner. No measured speed or equivalence
+claim for this build yet.

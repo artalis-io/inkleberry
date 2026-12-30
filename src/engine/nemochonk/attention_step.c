@@ -49,12 +49,28 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
     }
     ifn_status status =
         ifn_nano_apply_scaled(h, a->iq, sizeof a->iq, w->normalized, 3072, w->iq, 512, scaled);
+#ifdef IFN_MX8_TRIPLET_CONTROL
+    /* Only these three projections consume the same unnormalized activation. */
+    const ifn_mxfp8_projection views[3] = {
+        {a->q, sizeof a->q, w->q, 4096},
+        {a->k, sizeof a->k, w->key, 256},
+        {a->v, sizeof a->v, w->value, 256},
+    };
+    if (!status &&
+        (h->memory.copy(h->memory.context, scaled->input, input, 3072 * sizeof(float), IFN_COPY_D2D,
+                        s) ||
+         ifn_checked_mxfp8_triplet(views, scaled->input, 3072, scaled->activation_scales, s))) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+#else
     if (!status)
         status = ifn_nano_apply_scaled(h, a->q, sizeof a->q, input, 3072, w->q, 4096, scaled);
     if (!status)
         status = ifn_nano_apply_scaled(h, a->k, sizeof a->k, input, 3072, w->key, 256, scaled);
     if (!status)
         status = ifn_nano_apply_scaled(h, a->v, sizeof a->v, input, 3072, w->value, 256, scaled);
+#endif
 #else
     if (ifn_nano_index_norm(h, w, a->q_gain, a->q_bias, input, 3072, w->normalized) ||
         b->copy(b->context, w->ik, a->ik, sizeof w->ik, IFN_COPY_H2D, s) ||
