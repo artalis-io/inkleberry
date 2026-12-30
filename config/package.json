@@ -404,6 +404,7 @@
     "test/nano_bf16_reduction.py",
     "test/nano_head_precision.py",
     "test/nano_mx_reduction.py",
+    "test/nano_mx_accuracy.py",
     "test/nano_nemo_gdp.py",
     "test/nano_nemo_replay.py",
     "test/nano_gdp_origin.py",
