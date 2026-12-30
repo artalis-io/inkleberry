@@ -94,5 +94,53 @@ static __global__ void ifn_mxfp8_project_rows(const uint4 *weights, const uint8_
             out[first + r] = acc[r];
     }
 }
+#ifdef IFN_MX8_INPUTS_CONTROL
+// Artalis 2026 experimental two-input adaptation of the same MIT GEMV.
+// One warp computes one output channel for two independent activations.
+// Load each group and decode its bytes once. Neither sum crosses inputs.
+static __global__ void ifn_mxfp8_inputs(const uint4 *weights, const uint8_t *scales,
+                                        const float4 *left, const float4 *right,
+                                        float *y, float *z, size_t rows, size_t groups) {
+    const unsigned lane = threadIdx.x % 32;
+    const size_t row = size_t(blockIdx.x) * 4 + threadIdx.x / 32;
+    if (row >= rows)
+        return;
+    float2 acc = {};
+    for (size_t g = lane; g < groups; g += 32) {
+        size_t k = row * groups + g;
+        uint4 lo = weights[2 * k], hi = weights[2 * k + 1];
+        const uint32_t words[] = {lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w};
+        const unsigned power = scales[k];
+        float scale = power == 255 ? __uint_as_float(0x7fc00000u)
+                                   : __uint_as_float(power ? power << 23 : 0x00400000u);
+        float2 dot = {};
+#pragma unroll
+        for (unsigned j = 0; j < 8; ++j) {
+            const float4 a = left[g * 8 + j], b = right[g * 8 + j];
+            const float2 u = ifn_spark_unpack_fp8x2((uint16_t)words[j]);
+            const float2 v = ifn_spark_unpack_fp8x2((uint16_t)(words[j] >> 16));
+            dot.x = fmaf(u.x, a.x, dot.x);
+            dot.y = fmaf(u.x, b.x, dot.y);
+            dot.x = fmaf(u.y, a.y, dot.x);
+            dot.y = fmaf(u.y, b.y, dot.y);
+            dot.x = fmaf(v.x, a.z, dot.x);
+            dot.y = fmaf(v.x, b.z, dot.y);
+            dot.x = fmaf(v.y, a.w, dot.x);
+            dot.y = fmaf(v.y, b.w, dot.y);
+        }
+        acc.x = fmaf(dot.x, scale, acc.x);
+        acc.y = fmaf(dot.y, scale, acc.y);
+    }
+#pragma unroll
+    for (int d = 16; d; d >>= 1) {
+        acc.x += __shfl_xor_sync(0xffffffffu, acc.x, d);
+        acc.y += __shfl_xor_sync(0xffffffffu, acc.y, d);
+    }
+    if (!lane) {
+        y[row] = __bfloat162float(__float2bfloat16_rn(acc.x));
+        z[row] = __bfloat162float(__float2bfloat16_rn(acc.y));
+    }
+}
+#endif
 } // namespace ifn_cuda
 #endif

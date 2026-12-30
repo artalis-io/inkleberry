@@ -20,6 +20,14 @@ int ifn_checked_calibrate_mxfp8(const uint16_t *src, size_t count, float *scratc
 int ifn_checked_mxfp8_linear(const uint8_t *packed, size_t count, const uint8_t *scales,
                              size_t groups, const float *input, size_t cols, float *output,
                              size_t rows, void *);
+#ifdef IFN_MX8_INPUTS_CONTROL
+/* Two disjoint activation rows and powers, converted in place. All device
+ * spans are borrowed through synchronization, including independent outputs. */
+int ifn_checked_mxfp8_inputs(const uint8_t *packed, size_t count, const uint8_t *scales,
+                             size_t groups, float *left, float *right, size_t cols,
+                             uint8_t *left_power, uint8_t *right_power, float *y, float *z,
+                             size_t rows, void *stream);
+#endif
 #ifdef IFN_MX8_TRIPLET_CONTROL
 /* Three host descriptors copied at launch. All device spans must be disjoint
  * and live through synchronization. Each packed matrix ends with its scales. */

@@ -28,7 +28,16 @@ constexpr size_t ifn_weight_count() {
         total += size_t(shape.rows) * shape.cols * shape.copies;
     return total;
 }
+#ifdef IFN_MX8_INPUTS_CONTROL
+struct ifn_two_rows {
+    alignas(16) float x[2][12288], y[2][3072];
+    uint8_t powers[2][384];
+};
+#endif
 struct ifn_fixture {
+#ifdef IFN_MX8_INPUTS_CONTROL
+    ifn_two_rows separate, joined;
+#endif
 #ifdef IFN_MX8_WRITE_CONTROL
     float rows[9216], extra[3072];
     float factors[6];
@@ -118,6 +127,80 @@ static int ifn_trial_write(const ifn_device_backend &b, ifn_fixture *d, void *s)
 }
 #endif
 
+#ifdef IFN_MX8_INPUTS_CONTROL
+static int ifn_trial_inputs(const ifn_device_backend &b, ifn_fixture *d, void *s) {
+    auto project = [&](bool joined, unsigned cols, unsigned rows, size_t offset) {
+        auto &v = joined ? d->joined : d->separate;
+        size_t n = size_t(cols) * rows;
+        auto w = d->weights + offset, scales = d->scales + offset / 32;
+        if (joined)
+            return ifn_checked_mxfp8_inputs(w, n, scales, n / 32, v.x[0], v.x[1], cols,
+                                            v.powers[0], v.powers[1], v.y[0], v.y[1], rows, s) != 0;
+        for (unsigned i = 0; i < 2; ++i)
+            if (ifn_checked_mxfp8_project(w, n, scales, n / 32, v.x[i], cols, v.powers[i],
+                                           v.y[i], rows, s))
+                return true;
+        return false;
+    };
+    auto &v = d->joined;
+    if (ifn_checked_mxfp8_inputs(d->weights, 256, d->scales, 8, v.x[0], v.x[1], 32,
+                                 v.powers[0], v.powers[0], v.y[0], v.y[1], 8, s) !=
+        cudaErrorInvalidValue)
+        return 1;
+    ifn_two_rows seed = {}, a, c;
+    for (unsigned j = 0; j < 12288; ++j) {
+        seed.x[0][j] = float(int(j % 29) - 14) / 17;
+        seed.x[1][j] = j < 32 ? 0.f : float(int(j % 83) - 41) / 3;
+    }
+    // Both arms start with independent raw inputs. Compare converted rows,
+    // power bytes, final projections and untouched tails on odd row counts.
+    size_t matrix_offset = 0;
+    for (unsigned index = 0; index < 32; ++index) {
+        unsigned cols = index < 28 ? 4096 : 12288;
+        for (unsigned rows : {3071u, 3072u}) {
+            if (b.copy(b.context, &d->separate, &seed, sizeof seed, IFN_COPY_H2D, s) ||
+                b.copy(b.context, &d->joined, &seed, sizeof seed, IFN_COPY_H2D, s) ||
+                project(false, cols, rows, matrix_offset) ||
+                project(true, cols, rows, matrix_offset) ||
+                b.copy(b.context, &a, &d->separate, sizeof a, IFN_COPY_D2H, s) ||
+                b.copy(b.context, &c, &d->joined, sizeof c, IFN_COPY_D2H, s) ||
+                b.sync(b.context, s) || std::memcmp(&a, &c, sizeof a) ||
+                !std::memcmp(a.y[0], a.y[1], rows * sizeof(float)))
+                return 1;
+            for (auto &row : a.y)
+                for (float value : row)
+                    if (!std::isfinite(value))
+                        return 1;
+        }
+        matrix_offset += size_t(cols) * 3072;
+    }
+    std::puts("independent input conversions and 64 projections matched");
+    // Same 28 shared and four dense W2 matrices for both requests.
+    for (unsigned arm = 0; arm < 3; ++arm) {
+        for (unsigned rep = 0; rep < 8; ++rep) {
+            uint64_t start = ifn_host_now_ns();
+            for (unsigned batch = 0; batch < 32; ++batch) {
+                size_t offset = 0;
+                for (unsigned i = 0; i < 32; ++i) {
+                    unsigned cols = i < 28 ? 4096 : 12288;
+                    if (project(arm == 1, cols, 3072, offset))
+                        return 1;
+                    offset += size_t(cols) * 3072;
+                }
+            }
+            if (b.sync(b.context, s))
+                return 1;
+            uint64_t end = ifn_host_now_ns();
+            if (!start || end <= start)
+                return 1;
+            if (rep)
+                std::printf("arm %u us %.3f\n", arm, double(end - start) / 32000);
+        }
+    }
+    return 0;
+}
+#endif
+
 static int ifn_run_projection(const ifn_device_backend &b, ifn_fixture *d, void *s) {
     ifn_fill<<<1024, 256, 0, static_cast<cudaStream_t>(s)>>>(d);
     if (cudaGetLastError() != cudaSuccess)
@@ -145,7 +228,9 @@ static int ifn_run_projection(const ifn_device_backend &b, ifn_fixture *d, void 
         }
     }
     std::puts("12 projection shapes matched");
-#ifdef IFN_MX8_WRITE_CONTROL
+#ifdef IFN_MX8_INPUTS_CONTROL
+    return ifn_trial_inputs(b, d, s);
+#elif defined(IFN_MX8_WRITE_CONTROL)
     return ifn_trial_write(b, d, s);
 #else
     for (unsigned rep = 0; rep < 8; ++rep) {

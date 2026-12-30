@@ -253,3 +253,31 @@ extern "C" int ifn_checked_mxfp8_triplet(const ifn_mxfp8_projection views[3], fl
     return cudaGetLastError();
 }
 #endif
+
+#ifdef IFN_MX8_INPUTS_CONTROL
+extern "C" int ifn_checked_mxfp8_inputs(const uint8_t *packed, size_t count, const uint8_t *scales,
+                                        size_t groups, float *left, float *right, size_t cols,
+                                        uint8_t *left_power, uint8_t *right_power, float *y,
+                                        float *z, size_t rows, void *stream) {
+    if (!packed || !scales || !left || !right || !left_power || !right_power || !y || !z ||
+        !stream || !rows || rows > INT_MAX || !cols || cols % 32 ||
+        cols > SIZE_MAX / sizeof(float) / rows || rows * cols != count || count / 32 != groups ||
+        left == right || left_power == right_power || y == z || y == left || y == right ||
+        z == left || z == right || reinterpret_cast<uintptr_t>(packed) % alignof(uint4) ||
+        reinterpret_cast<uintptr_t>(left) % alignof(float4) ||
+        reinterpret_cast<uintptr_t>(right) % alignof(float4) ||
+        reinterpret_cast<uintptr_t>(y) % alignof(float) ||
+        reinterpret_cast<uintptr_t>(z) % alignof(float))
+        return cudaErrorInvalidValue;
+    auto status = ifn_checked_fp8_groups(left, cols, 32, 0, left_power, cols / 32, stream);
+    if (!status)
+        status = ifn_checked_fp8_groups(right, cols, 32, 0, right_power, cols / 32, stream);
+    if (status)
+        return status;
+    ifn_cuda::ifn_mxfp8_inputs<<<(unsigned)((rows + 3) / 4), 128, 0,
+                                  static_cast<cudaStream_t>(stream)>>>(
+        reinterpret_cast<const uint4 *>(packed), scales, reinterpret_cast<const float4 *>(left),
+        reinterpret_cast<const float4 *>(right), y, z, rows, cols / 32);
+    return cudaGetLastError();
+}
+#endif
