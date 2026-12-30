@@ -6,6 +6,9 @@
 #include "platform/host_clock.h"
 #include "cuda_abi.h"
 #include "sha256.h"
+#ifdef IFN_NANO_COUNTER_RANGE
+#include <nvtx3/nvToolsExt.h>
+#endif
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,6 +66,9 @@ typedef struct {
     uint64_t start, when[IFN_OUTPUT_CAP];
     ifn_meter *meter;
     ifn_traffic first, last;
+#ifdef IFN_NANO_COUNTER_RANGE
+    bool capture, active;
+#endif
 } ifn_sample;
 
 static uint32_t IFN_INFER_CALL ifn_observe(void *ctx, const ifn_infer_event_v1 *e) {
@@ -78,6 +84,16 @@ static uint32_t IFN_INFER_CALL ifn_observe(void *ctx, const ifn_infer_event_v1 *
         if (!s->count)
             s->first = s->last;
     }
+#ifdef IFN_NANO_COUNTER_RANGE
+    /* Last warm request only. Exclude prefill, reset and request teardown. */
+    if (s->capture && !s->count) {
+        nvtxRangePushA("ifn_nano_decode_30");
+        s->active = true;
+    } else if (s->active && s->count == 30) {
+        nvtxRangePop();
+        s->active = false;
+    }
+#endif
     s->when[s->count] = now;
     s->ids[s->count++] = (uint32_t)e->tokens[0];
     return IFN_CALLBACK_CONTINUE;
@@ -108,6 +124,9 @@ static int ifn_measure(const ifn_infer_api_v1 *api, ifn_infer_session *session, 
     ifn_infer_result_v1 result;
     IFN_INFER_INIT(result);
     ifn_sample sample = {.meter = meter};
+#ifdef IFN_NANO_COUNTER_RANGE
+    sample.capture = index == 6;
+#endif
     if (meter)
         meter->counts = (ifn_traffic){0};
     sample.start = ifn_host_now_ns();
@@ -116,6 +135,11 @@ static int ifn_measure(const ifn_infer_api_v1 *api, ifn_infer_session *session, 
                  api->request_result(r, &result, NULL) || result.status ||
                  result.finish_reason != IFN_FINISH_EOS_V1 || result.prefix_reused_tokens ||
                  result.input_tokens != IFN_PROMPT_COUNT || result.generated_tokens != sample.count;
+#ifdef IFN_NANO_COUNTER_RANGE
+    if (sample.active)
+        nvtxRangePop();
+    failed |= sample.capture && sample.count != 31;
+#endif
     failed |= api->request_close(&r, NULL) != IFN_OK;
     uint64_t end = ifn_host_now_ns();
     size_t start = 0;
