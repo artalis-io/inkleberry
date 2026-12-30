@@ -203,9 +203,30 @@ extern "C" int ifn_checked_write_factors(const uint16_t *write, const uint16_t *
     return cudaGetLastError();
 }
 
+#ifdef IFN_FP8_CURVE_CONTROL
+extern "C" int ifn_checked_observed_groups(float *observed, size_t count, const float *curve,
+                                          size_t curve_count, float *rounded, uint8_t *powers,
+                                          void *stream) {
+    if (!curve)
+        return curve_count ? cudaErrorInvalidValue
+                           : ifn_prepare_activation(observed, rounded, count, powers, stream);
+    if (!observed || !rounded || !powers || !stream || !count || count > INT_MAX ||
+        count % 32 || curve_count != 0x7f80 ||
+        ((uintptr_t)observed | (uintptr_t)curve | (uintptr_t)rounded) % alignof(float))
+        return cudaErrorInvalidValue;
+    uintptr_t x = (uintptr_t)observed, y = (uintptr_t)rounded;
+    if ((x < y ? y - x : x - y) < count * sizeof(float))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_dynamic_fp8<ifn_cuda::ifn_scale_rule::ifn_clear_minimum, 32, true, true>
+        <<<(unsigned)((count + 127) / 128), 128, 0, static_cast<cudaStream_t>(stream)>>>(
+            rounded, 32, 0, powers, count / 32, observed, observed, curve);
+    return cudaGetLastError();
+}
+#endif
+
 extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *scales,
                                        size_t groups, float *input,
-#ifdef IFN_FP8_SOURCE_CONTROL
+#if defined(IFN_FP8_SOURCE_CONTROL) && !defined(IFN_FP8_CURVE_CONTROL)
                               const float *source,
 #endif
                               size_t cols, uint8_t *powers,
@@ -230,6 +251,7 @@ extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, cons
          reinterpret_cast<uintptr_t>(out)) % alignof(float) ||
         input == projection || projection == out || rows == out)
         return cudaErrorInvalidValue;
+#ifndef IFN_FP8_CURVE_CONTROL
 #ifdef IFN_FP8_SOURCE_CONTROL
     auto status = ifn_prepare_activation(source, input, cols, powers, stream);
 #else
@@ -237,6 +259,7 @@ extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, cons
 #endif
     if (status)
         return status;
+#endif
     ifn_cuda::ifn_mxfp8_write<<<384, 128, 0, static_cast<cudaStream_t>(stream)>>>(
         reinterpret_cast<const uint4 *>(packed), scales, reinterpret_cast<const float4 *>(input),
         cols / 32, projection, rows, extra, factors,

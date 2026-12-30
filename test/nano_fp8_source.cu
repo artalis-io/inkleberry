@@ -2,6 +2,9 @@
 /* Bitwise comparison of disjoint and in-place conversion, including invalid groups. */
 #include "engine/device_cuda.h"
 #include "cuda/ordered_mx.hpp"
+#ifdef IFN_FP8_CURVE_CONTROL
+#include "engine/ordered/scaled.h"
+#endif
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -10,6 +13,9 @@ namespace {
 constexpr unsigned ifn_groups = 256 * 4 + 3;
 struct ifn_fixture {
     float source[ifn_groups * 128], control[ifn_groups * 128], result[ifn_groups * 128];
+#ifdef IFN_FP8_CURVE_CONTROL
+    float curve[0x7f80], observer[32768];
+#endif
     uint8_t expected[ifn_groups], scales[ifn_groups];
 };
 
@@ -81,6 +87,34 @@ static int ifn_probe(ifn_device_backend &b, ifn_fixture *d, void *s) {
             return 1;
         std::printf("width %u: %u exact groups, source intact\n", width, ifn_groups);
     }
+#ifdef IFN_FP8_CURVE_CONTROL
+    constexpr unsigned count = 32768;
+    for (unsigned i = 0; i < 0x7f80; ++i)
+        h->curve[i] = float(i % 4093) / 257;
+    for (unsigned sign = 0; sign < 2; ++sign) {
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned bits = (sign << 31) | (i << 16);
+            std::memcpy(&h->source[i], &bits, sizeof bits);
+        }
+        std::memcpy(h->observer, h->source, sizeof h->observer);
+        if (b.copy(b.context, d, h.get(), sizeof *d, IFN_COPY_H2D, s) ||
+            !ifn_checked_observed_groups(d->source, count, d->curve, 0x7f80,
+                                         d->source + 1, d->scales, s) ||
+            !ifn_checked_observed_groups(d->source, count, d->curve, 0x7f7f,
+                                         d->result, d->scales, s) ||
+            ifn_checked_curve_square(d->observer, count, d->curve, 0x7f80, s) ||
+            ifn_cuda::ifn_ordered_dynamic_fp8(d->control, count, 32, 0, d->expected,
+                                              count / 32, s, d->observer) ||
+            ifn_checked_observed_groups(d->source, count, d->curve, 0x7f80,
+                                         d->result, d->scales, s) ||
+            b.copy(b.context, data.get(), d, sizeof *d, IFN_COPY_D2H, s) || b.sync(b.context, s) ||
+            std::memcmp(data->source, data->observer, sizeof h->observer) ||
+            std::memcmp(data->control, data->result, sizeof h->observer) ||
+            std::memcmp(data->expected, data->scales, count / 32))
+            return 1;
+    }
+    std::puts("65536 curve inputs matched observer, projection and scale bytes");
+#endif
     return 0;
 }
 }

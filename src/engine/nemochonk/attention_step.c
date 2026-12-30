@@ -141,6 +141,13 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
         return IFN_GPU_ERROR;
     }
 #ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
+#ifdef IFN_FP8_CURVE_CONTROL
+    if (ifn_checked_observed_groups(w->attended, 4096, NULL, 0, scaled->input,
+                                    scaled->activation_scales, s)) {
+        h->ready = false;
+        return IFN_GPU_ERROR;
+    }
+#endif
     const ifn_nano_output_matrix down = {a->o, 4096};
     return ifn_nano_project_write(h, &down, w->attended, w->output, scaled, rows, NULL, factors,
 

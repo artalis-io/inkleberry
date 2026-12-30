@@ -109,8 +109,15 @@ ifn_status ifn_nano_device_scaled(ifn_nano_device_history *h, const ifn_nano_sca
 
 static ifn_status ifn_nano_activate_feed(ifn_nano_device_history *h, ifn_nano_dense_scratch *d,
                                          unsigned width, ifn_nano_scaled_scratch *w) {
-    if (ifn_checked_curve_square(d->hidden, width, w->curve, sizeof w->curve / sizeof(float),
-                                 h->stream)) {
+#ifdef IFN_FP8_CURVE_CONTROL
+    int failed =
+        ifn_checked_observed_groups(d->hidden, width, w->curve, sizeof w->curve / sizeof(float),
+                                    w->input, w->activation_scales, h->stream);
+#else
+    int failed = ifn_checked_curve_square(d->hidden, width, w->curve,
+                                          sizeof w->curve / sizeof(float), h->stream);
+#endif
+    if (failed) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }
@@ -196,7 +203,7 @@ ifn_status ifn_nano_project_write(ifn_nano_device_history *h, const ifn_nano_out
                        IFN_COPY_D2D, h->stream) ||
 #endif
         ifn_checked_mxfp8_write(down->weights, count, down->weights + count, count / 32, w->input,
-#ifdef IFN_FP8_SOURCE_CONTROL
+#if defined(IFN_FP8_SOURCE_CONTROL) && !defined(IFN_FP8_CURVE_CONTROL)
                                 input,
 #endif
                                 down->width, w->activation_scales, projection, 3072, rows, extra,

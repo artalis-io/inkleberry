@@ -3,6 +3,9 @@
 #ifndef IFN_ORDERED_MX_CUH
 #define IFN_ORDERED_MX_CUH
 #include <cuda_runtime.h>
+#ifdef IFN_FP8_CURVE_CONTROL
+#include "ordered_scaled.cuh"
+#endif
 #include <cuda_fp8.h>
 #include <stdint.h>
 #if defined(IFN_MX4_GROUP_CONTROL) && defined(IFN_MX4_SUBGROUP_CONTROL)
@@ -30,11 +33,14 @@ static __device__ __forceinline__ float ifn_scale_fp8(float value, int shift) {
     return ldexpf(value, shift);
 }
 
-template <ifn_scale_rule ifn_rule, unsigned ifn_lanes, bool ifn_fast = false>
+template <ifn_scale_rule ifn_rule, unsigned ifn_lanes, bool ifn_fast = false, bool ifn_curve = false>
 static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
                                        uint8_t *scales, size_t groups
 #ifdef IFN_FP8_SOURCE_CONTROL
                                        , const float *source
+#ifdef IFN_FP8_CURVE_CONTROL
+                                       , float *observed = nullptr, const float *curve = nullptr
+#endif
 #endif
                                        ) {
     static_assert(ifn_lanes == 1 || ifn_lanes == 32);
@@ -47,6 +53,16 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
     const float *src = source + i * width;
 #else
     const float *src = group;
+#endif
+#ifdef IFN_FP8_CURVE_CONTROL
+    if constexpr (ifn_curve) {
+        static_assert(ifn_lanes == 32);
+        // Exactly one element per lane. Retain the rounded pre-conversion
+        // value for the observer even if another lane invalidates the group.
+        float y = ifn_curve_value(src[lane], curve);
+        observed[i * width + lane] = y;
+        src = observed + i * width;
+    }
 #endif
     float peak = floor_amax;
     bool valid = true;

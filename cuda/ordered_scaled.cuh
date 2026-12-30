@@ -73,25 +73,34 @@ static __global__ void ifn_dense_square(float *x, unsigned width, float cap) {
     x[i] = __bfloat162float(__float2bfloat16_rn(y * y));
 }
 
+#ifndef IFN_SCALED_WIDE_CONTROL
+static __device__ __forceinline__ float ifn_curve_value(float x, const float *curve) {
+    unsigned bits = __float_as_uint(x);
+    if ((bits & 65535u) || !isfinite(x))
+        return __uint_as_float(0x7fc00000u);
+    float y = (bits >> 31) ? 0.0f : curve[bits >> 16];
+    return __bfloat162float(__float2bfloat16_rn(y * y));
+}
+#endif
+
 /* Finite BF16 input and nonnegative half of the session activation
  * curve. A non-BF16 input is a misplaced rounding boundary. */
 static __global__ void ifn_curve_square(float *x, unsigned width, const float *curve) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= width)
         return;
+#ifdef IFN_SCALED_WIDE_CONTROL
     unsigned bits = __float_as_uint(x[i]);
     if ((bits & 65535u) || !isfinite(x[i])) {
         x[i] = __uint_as_float(0x7fc00000u);
         return;
     }
-#ifdef IFN_SCALED_WIDE_CONTROL
     // Isolate intermediate rounding before the final BF16 boundary.
     (void)curve;
     double y = fmax(0., 16. * tanh((double)x[i] / 16.));
     x[i] = __bfloat162float(__float2bfloat16_rn((float)(y * y)));
 #else
-    float y = (bits >> 31) ? 0.0f : curve[bits >> 16];
-    x[i] = __bfloat162float(__float2bfloat16_rn(y * y));
+    x[i] = ifn_curve_value(x[i], curve);
 #endif
 }
 } // namespace ifn_cuda
