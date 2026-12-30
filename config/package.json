@@ -400,6 +400,7 @@
     "test/nano_state_rounding.py",
     "test/nano_callback.h",
     "test/nano_profile_delta.py",
+    "test/nano_projection_origin.py",
     "test/nano_bf16_reduction.py",
     "test/nano_head_precision.py",
     "test/nano_mx_reduction.py",
