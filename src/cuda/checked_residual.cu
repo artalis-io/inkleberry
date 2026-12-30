@@ -36,6 +36,24 @@ extern "C" int ifn_checked_mix_rms(const float *rows, const uint16_t *logits, co
     ifn_cuda::ifn_mix_rms<<<1, 128, 0, static_cast<cudaStream_t>(s)>>>(rows, logits, gain, epsilon, out);
     return cudaGetLastError();
 }
+
+extern "C" int ifn_checked_mix_rms_pair(const float *rows, const uint16_t *logits, const uint16_t *gain,
+                             float *out, const uint16_t *other_logits, const uint16_t *other_gain,
+                             float *other_out, unsigned width, unsigned n, float epsilon, void *s) {
+    if (!rows || !logits || !gain || !out || !other_logits || !other_gain || !other_out ||
+        !s || width != 3072 || n != 3 || !(epsilon > 0 && epsilon <= FLT_MAX))
+        return cudaErrorInvalidValue;
+    const auto overlap = [](const float *a, unsigned count, const float *b, unsigned size) {
+        const uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
+        return x <= y ? y - x < count * sizeof(float) : x - y < size * sizeof(float);
+    };
+    if (overlap(rows, n * width, out, width) || overlap(rows, n * width, other_out, width) ||
+        overlap(out, width, other_out, width))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_mix_rms_pair<<<2, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        rows, logits, gain, out, other_logits, other_gain, other_out, epsilon);
+    return cudaGetLastError();
+}
 #endif
 
 extern "C" int ifn_checked_rms(const float *x, const uint16_t *gain, unsigned width, float epsilon,

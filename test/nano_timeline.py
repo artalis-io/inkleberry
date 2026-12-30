@@ -59,6 +59,8 @@ def activities(db, first, last):
         for start, end, ctx, stream, key, label, size in db.execute(query, (first, last)):
             streams.add((ctx, stream))
             if table == 'KERNEL':
+                if label == 'ifn_mix_rms_pair' and size != 2:
+                    raise ValueError('expected two independent read blocks')
                 if label in ('ifn_spark_bf16_gemv', 'ifn_band_gemv', 'ifn_mx4_vector_rows',
                              'ifn_mxfp8_project_rows'):
                     label += f'/{size}'
@@ -132,15 +134,19 @@ def projection_counts(calls, rows):
             and calls.get('ifn_scaled_round') == 8)
 
 
-def mix_counts(calls, fused):
+def mix_counts(calls, fused, dual=False):
+    if calls.get('ifn_mix_rms_pair', 0) != (28 if dual else 0):
+        return False
+    if dual and not fused:
+        return False
     if not fused:
         return not calls.get('ifn_mix_rms')
-    return (calls.get('ifn_mix_rms') == 101 and calls.get('ifn_rms_row') == 28
+    return (calls.get('ifn_mix_rms') == (45 if dual else 101) and calls.get('ifn_rms_row') == 28
             and not calls.get('ifn_mix_rows'))
 
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
-            observe=None):
+            observe=None, dual=False):
     pick = pick or split
     timing = report(samples, False)
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
@@ -174,7 +180,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             continue
         elapsed, calls, host = step(begin, end, window)
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project)
-                or not mix_counts(calls, mix) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
+                or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
@@ -192,6 +198,12 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
 
 
 def check():
+    paired = Counter(ifn_mix_rms_pair=28, ifn_mix_rms=45, ifn_rms_row=28)
+    if not mix_counts(paired, True, True) or mix_counts(paired, True):
+        raise AssertionError('paired residual schedule')
+    for key in paired:
+        if mix_counts(paired + Counter({key: 1}), True, True):
+            raise AssertionError('extra paired read')
     mixed = Counter(ifn_mix_rms=101, ifn_rms_row=28)
     if not mix_counts(mixed, True) or mix_counts(mixed, False):
         raise AssertionError('fused residual schedule')
@@ -280,6 +292,7 @@ if __name__ == '__main__':
     parser.add_argument('--project', type=int, choices=(1, 2), default=0,
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
+    parser.add_argument('--dual', action='store_true', help='require paired pre-mixer reads')
     parser.add_argument('--mix', action='store_true', help='require combined residual mix and RMS')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
@@ -290,6 +303,6 @@ if __name__ == '__main__':
         uri = (args.directory/'profile.sqlite').resolve().as_uri() + '?mode=ro'
         with sqlite3.connect(uri, uri=True) as db:
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
-                                     args.pair, args.four, args.project, args.mix, args.short), indent=2))
+                                     args.pair, args.four, args.project, args.mix, args.short, dual=args.dual), indent=2))
     else:
         parser.error('expected --check or a trace directory')

@@ -17,6 +17,10 @@ int ifn_checked_stream_mix(const float *rows, const uint16_t *logits, unsigned w
 /* Three disjoint 3072-wide input rows. Keep the rounded mix internal. */
 int ifn_checked_mix_rms(const float *rows, const uint16_t *logits, const uint16_t *gain,
                         unsigned width, unsigned streams, float epsilon, float *out, void *);
+/* Two disjoint outputs from the same three rows, with independent gates and gains. */
+int ifn_checked_mix_rms_pair(const float *rows, const uint16_t *logits, const uint16_t *gain,
+                             float *out, const uint16_t *other_logits, const uint16_t *other_gain,
+                             float *other_out, unsigned width, unsigned n, float epsilon, void *s);
 #endif
 int ifn_checked_rms(const float *x, const uint16_t *gain, unsigned width, float epsilon, float *out,
                     void *);

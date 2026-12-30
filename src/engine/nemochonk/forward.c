@@ -48,12 +48,17 @@ static ifn_status ifn_nano_device_shortcut(ifn_nano_device_history *h,
 #else
     const ifn_nano_route_source *source = owner;
 #endif
+#ifdef IFN_MIX_PAIR_CONTROL
+    /* The attention read already produced this layer's pre-mixer shortcut. */
+    ifn_status status = IFN_OK;
+#else
 #ifdef IFN_NANO_ALL_WEIGHTS
     ifn_nano_residual_scratch *shortcut = &ifn_nano_constants_at(d)->shortcut[b->layer];
 #else
     ifn_nano_residual_scratch *shortcut = &d->residual;
 #endif
     ifn_status status = ifn_nano_device_read(h, &r->shortcut, shortcut, &d->rows, d->shortcut);
+#endif
 #ifdef IFN_MX4_INDEXED_CONTROL
     ifn_nano_route_status *result = &d->invalid;
 #else
@@ -127,7 +132,26 @@ ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_chec
 #else
     ifn_nano_residual_scratch *attention = &d->residual;
 #endif
-    ifn_status status = ifn_nano_device_read(h, &b->attention, attention, &d->rows, d->input);
+    ifn_status status;
+#ifdef IFN_MIX_PAIR_CONTROL
+#if !defined(IFN_NANO_ALL_WEIGHTS) || !defined(IFN_MIX_RMS_CONTROL)
+#error "Paired reads require resident gains and the ordered mix operator"
+#endif
+    if (b->ffn == 'E') {
+        const ifn_nano_connection *c = &b->router.shortcut;
+        if (!h->memory.copy || !b->attention.read || !b->attention.norm || !c->read || !c->norm)
+            return IFN_INVALID_ARGUMENT;
+        const ifn_nano_residual_scratch *shortcut = &ifn_nano_constants_at(d)->shortcut[b->layer];
+        if (ifn_checked_mix_rms_pair(d->rows.data, attention->read, attention->row, d->input,
+                                     shortcut->read, shortcut->row, d->shortcut, 3072, 3, 1e-5f,
+                                     h->stream)) {
+            h->ready = false;
+            return IFN_GPU_ERROR;
+        }
+        status = IFN_OK;
+    } else
+#endif
+        status = ifn_nano_device_read(h, &b->attention, attention, &d->rows, d->input);
     if (status)
         return status;
     const float *update;

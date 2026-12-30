@@ -319,7 +319,7 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
 #ifdef IFN_MIX_RMS_CONTROL
 // Stage the BF16-rounded mixture locally. Each thread consumes its own
 // entries before the first block barrier in the ordered sum.
-static __global__ void ifn_mix_rms(const float *rows, const uint16_t *logits,
+static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const uint16_t *logits,
                                     const uint16_t *gain, float epsilon, float *out) {
     constexpr unsigned width = 3072;
     __shared__ float mixed[width], inv;
@@ -342,6 +342,20 @@ static __global__ void ifn_mix_rms(const float *rows, const uint16_t *logits,
     __syncthreads();
     for (unsigned i = threadIdx.x; i < width; i += 128)
         out[i] = ifn_row_round(mixed[i] * inv * ifn_row_weight(gain[i]));
+}
+
+static __global__ void ifn_mix_rms(const float *rows, const uint16_t *logits,
+                                    const uint16_t *gain, float epsilon, float *out) {
+    ifn_mix_rms_body(rows, logits, gain, epsilon, out);
+}
+
+// Both blocks read the same immutable rows. Each has its own shared state.
+static __global__ void ifn_mix_rms_pair(const float *rows, const uint16_t *logits,
+                                         const uint16_t *gain, float *out,
+                                         const uint16_t *other_logits, const uint16_t *other_gain,
+                                         float *other_out, float epsilon) {
+    ifn_mix_rms_body(rows, blockIdx.x ? other_logits : logits, blockIdx.x ? other_gain : gain,
+                     epsilon, blockIdx.x ? other_out : out);
 }
 #endif
 

@@ -9,6 +9,8 @@
 typedef struct {
     float rows[3 * 3072], actual[3072], expected[3072];
     uint16_t gain[3072], logits[3];
+    float paired[3072], other[3072], reference[3072];
+    uint16_t second[3072], gates[3];
 } ifn_mix_case;
 
 static int ifn_read(ifn_mix_case *d, void *s, int fused) {
@@ -18,18 +20,32 @@ static int ifn_read(ifn_mix_case *d, void *s, int fused) {
            ifn_checked_rms(d->expected, d->gain, 3072, 1e-5f, d->expected, s);
 }
 
+static int ifn_pair(ifn_mix_case *d, void *s, float *second) {
+    return ifn_checked_mix_rms_pair(d->rows, d->logits, d->gain, d->paired, d->gates, d->second,
+                                    second, 3072, 3, 1e-5f, s);
+}
+
 static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, void *s) {
     if (!ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3071, 3, 1e-5f, d->actual, s) ||
         !ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3072, 2, 1e-5f, d->actual, s) ||
         !ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3072, 3, 0, d->actual, s) ||
         !ifn_checked_mix_rms(d->rows, d->logits, d->gain, 3072, 3, 1e-5f, d->rows, s))
         return 1;
+    if (!ifn_pair(d, s, d->paired + 1) || !ifn_pair(d, s, d->rows + 3072) ||
+        !ifn_pair(d, s, NULL) || !ifn_pair(d, NULL, d->other))
+        return 1;
     unsigned state = 17;
     for (unsigned t = 0; t < 64; ++t) {
         h->logits[0] = (uint16_t)(0xbf00 + t);
         h->logits[1] = 0;
+        h->gates[0] = 0x3f80;
+        h->gates[1] = (uint16_t)(0x3e00 + t);
+        h->gates[2] = 0xc300;
+        memset(h->paired, 0xff, sizeof h->paired);
+        memset(h->other, 0xff, sizeof h->other);
         h->logits[2] = t == 1 ? 0x4300 : 0x3f82;
         for (unsigned i = 0; i < 3072; ++i) {
+            h->second[i] = (uint16_t)(0xbf00 + i % 64);
             h->gain[i] = (uint16_t)(0x3f40 + i % 128);
             for (unsigned j = 0; j < 3; ++j) {
                 state = state * 1664525u + 1013904223u;
@@ -37,10 +53,16 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
             }
         }
         if (b->copy(b->context, d, h, sizeof *d, IFN_COPY_H2D, s) || ifn_read(d, s, 0) ||
-            ifn_read(d, s, 1) || b->copy(b->context, h, d, sizeof *h, IFN_COPY_D2H, s) ||
-            b->sync(b->context, s) || memcmp(h->actual, h->expected, sizeof h->actual))
+            ifn_read(d, s, 1) ||
+            ifn_checked_stream_mix(d->rows, d->gates, 3072, 3, d->reference, s) ||
+            ifn_checked_rms(d->reference, d->second, 3072, 1e-5f, d->reference, s) ||
+            ifn_pair(d, s, d->other) || b->copy(b->context, h, d, sizeof *h, IFN_COPY_D2H, s) ||
+            b->sync(b->context, s) || memcmp(h->actual, h->expected, sizeof h->actual) ||
+            memcmp(h->paired, h->expected, sizeof h->paired) ||
+            memcmp(h->other, h->reference, sizeof h->other))
             return 1;
     }
+    puts("64 paired reads matched");
     puts("64 mixtures matched");
     for (unsigned arm = 0; arm < 3; ++arm)
         for (unsigned rep = 0; rep < 8; ++rep) {
