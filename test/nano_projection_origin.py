@@ -46,6 +46,39 @@ def adjudicate(w, x, left, right):
     return dict(serial=str(serial), tree=str(tree), exact=str(exact), once=nearest_bf16(exact))
 
 
+def residual_cross(read, streams, receiver, donor, gate):
+    """Factor the first block only if both feeds have identical inputs."""
+    write = device_profile().writer
+
+    def mixer(name):
+        return read('layers.0.'+name)
+
+    def feed(name):
+        return read('layers.1.'+name)
+
+    for name in ('feed', 'activation'):
+        np.testing.assert_array_equal(receiver[name], donor[name])
+    # The donor differs in both projection order and gate. Require that
+    # crossing the gate alone reproduces its rounded mixer update.
+    np.testing.assert_array_equal(gate['update'], donor['update'])
+    original = receiver['streams'].reshape(streams.shape)
+    target = donor['streams'].reshape(streams.shape)
+    masks = []
+    for update in (receiver['update'], gate['update']):
+        rows = write(mixer, 'attention', streams, update)
+        np.testing.assert_array_equal(receive(feed, 'ffn', rows), receiver['feed'])
+        for shared in (receiver['shared'], donor['shared']):
+            out = write(feed, 'ffn', rows, shared)
+            masks.append(out != original)
+    np.testing.assert_array_equal(write(feed, 'ffn', rows, donor['shared']), target)
+    baseline, shared_only, gate_only, both = masks
+    if baseline.any() or (shared_only & gate_only).any() or not shared_only.any() or not gate_only.any():
+        raise ValueError('unexpected interaction between residual changes')
+    np.testing.assert_array_equal(shared_only | gate_only, both)
+    for name, mask in [('gate', gate_only), ('shared', shared_only)]:
+        print(name, 'residual coordinates', np.argwhere(mask).tolist())
+
+
 def investigate(read, ordered_trace, vector_trace):
     def get(name):
         return read('layers.0.'+name)
@@ -90,6 +123,7 @@ def investigate(read, ordered_trace, vector_trace):
                 for key in ('projected', 'conv', 'state'):
                     np.testing.assert_array_equal(gate[key], a[key])
                 print('gate swap on', dot.__name__, counts(a, gate))
+                residual_cross(read, streams, trace, (right, left)[j], gate)
             trial = cross(p[j], p[1-j], 'v', indices['v']) if not pos else p[j]
             b = advance(weight, banks[j][1], trial, dot)
             native.append(a)
