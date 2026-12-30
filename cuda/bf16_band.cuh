@@ -22,8 +22,10 @@ static __device__ uint4 ifn_read_band(const unsigned *index, const unsigned *pay
                       __byte_perm(c, r, 0x5140), __byte_perm(c, r, 0x7362));
 }
 
-template <unsigned ifn_unroll, unsigned ifn_row_groups>
-static __global__ void ifn_band_gemv(const unsigned *index, const unsigned *payload, const float4 *input, float *out, bool round) {
+template <unsigned ifn_unroll, unsigned ifn_row_groups, bool ifn_write = false>
+static __global__ void ifn_band_gemv(const unsigned *index, const unsigned *payload, const float4 *input, float *out, bool round,
+                                     const float *rows = nullptr, const float *factors = nullptr,
+                                     float *dest = nullptr) {
     unsigned row = blockIdx.x * 4 + threadIdx.x / 32, lane = threadIdx.x % 32;
     float acc = 0;
 #pragma unroll (ifn_unroll)
@@ -42,7 +44,18 @@ static __global__ void ifn_band_gemv(const unsigned *index, const unsigned *payl
     }
     for (unsigned d = 16; d; d >>= 1)
         acc = __fadd_rn(acc, __shfl_xor_sync(0xffffffffu, acc, d));
-    if (!lane)
+    if constexpr (ifn_write) {
+        static_assert(ifn_row_groups == 6);
+        float y = __bfloat162float(__float2bfloat16_rn(acc));
+        if (!lane)
+            out[row] = y;
+        y = __shfl_sync(0xffffffffu, y, 0);
+        if (lane < 3) {
+            unsigned k = lane * 3072 + row;
+            float v = __fmaf_rn(factors[2*lane], y + 0.0f, rows[k] * factors[2*lane+1]);
+            dest[k] = __bfloat162float(__float2bfloat16_rn(v));
+        }
+    } else if (!lane)
         out[row] = round ? __bfloat162float(__float2bfloat16_rn(acc)) : acc;
 }
 

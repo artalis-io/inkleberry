@@ -3,8 +3,9 @@
 #include "engine/ordered/checked.h"
 #include "engine/ordered/residual.h"
 
-static ifn_status ifn_nano_device_recur(ifn_nano_device_history *h, const ifn_nano_gdp *g,
+static ifn_status ifn_nano_device_recur(ifn_nano_device_history *h, const ifn_nano_block *b,
                                         size_t mixer, ifn_nano_device_work *d) {
+    const ifn_nano_gdp *g = &b->gdp;
 #ifdef IFN_NANO_RESIDENT_GDP
     const ifn_nano_gdp_matrices *matrices = ifn_nano_gdp_bank(d) + mixer;
     ifn_status status = IFN_OK;
@@ -23,9 +24,16 @@ static ifn_status ifn_nano_device_recur(ifn_nano_device_history *h, const ifn_na
                                                   sizeof d->scaled.source / sizeof(uint16_t),
                                                   &d->coefficients);
 #endif
+#ifdef IFN_BAND_WRITE_CONTROL
+    ifn_nano_gdp_target target = {d->update, d->rows.data,
+                                  ifn_nano_constants_at(d)->gdp_factors[mixer],
+                                  b->ffn ? d->mixed.data : d->rows.data};
+#else
+    ifn_nano_gdp_target target = d->update;
+#endif
     if (!status)
         status = ifn_nano_gdp_step(h, mixer, matrices, coefficients, d->input, &d->projected,
-                                   &d->recurrent, d->update);
+                                   &d->recurrent, target);
     return status;
 }
 
@@ -198,9 +206,9 @@ ifn_status ifn_nano_device_block(ifn_nano_device_history *h, const ifn_nano_chec
 #endif
     const float *update;
     if (b->mixer == 'M' && mixer < 32) {
-        status = ifn_nano_device_recur(h, &b->gdp, mixer, d);
+        status = ifn_nano_device_recur(h, b, mixer, d);
         update = d->update;
-#ifdef IFN_PREPARED_READ_CONTROL
+#if defined(IFN_PREPARED_READ_CONTROL) && !defined(IFN_BAND_WRITE_CONTROL)
         if (!status && ifn_checked_prepared_write(d->rows.data, update,
                                                   ifn_nano_constants_at(d)->gdp_factors[mixer],
                                                   b->ffn ? d->mixed.data : d->rows.data, h->stream))

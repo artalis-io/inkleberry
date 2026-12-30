@@ -57,9 +57,12 @@ static int ifn_nano_gdp_inputs(const ifn_nano_gdp_matrices *m, const float *inpu
 #endif
 }
 
-static int ifn_nano_gdp_output(const ifn_nano_gdp_matrices *m, const float *input, float *output,
-                               void *s) {
-#ifdef IFN_BAND_1536_CONTROL
+static int ifn_nano_gdp_output(const ifn_nano_gdp_matrices *m, const float *input,
+                               ifn_nano_gdp_target output, void *s) {
+#ifdef IFN_BAND_WRITE_CONTROL
+    return ifn_checked_band_write(m->out_index, IFN_NANO_OUT_GROUPS, m->out_words, input,
+                                  output.update, output.rows, output.factors, output.dest, s);
+#elif defined(IFN_BAND_1536_CONTROL)
     return ifn_checked_band_project_1536(m->out_index, IFN_NANO_OUT_GROUPS, m->out_words, input,
                                          output, 3072, s);
 #else
@@ -70,8 +73,15 @@ static int ifn_nano_gdp_output(const ifn_nano_gdp_matrices *m, const float *inpu
 ifn_status ifn_nano_gdp_step(ifn_nano_device_history *h, size_t mixer,
                              const ifn_nano_gdp_matrices *m, const ifn_gdp_coefficients *w,
                              const float *input, ifn_gdp_input *x, ifn_gdp_result *y,
-                             float *output) {
-    if (!m || !w || !input || !x || !y || !output)
+                             ifn_nano_gdp_target output) {
+#ifdef IFN_BAND_WRITE_CONTROL
+    if (!output.update || !output.rows || !output.factors || !output.dest)
+        return IFN_INVALID_ARGUMENT;
+#else
+    if (!output)
+        return IFN_INVALID_ARGUMENT;
+#endif
+    if (!m || !w || !input || !x || !y)
         return IFN_INVALID_ARGUMENT;
     const void *current;
     void *next;

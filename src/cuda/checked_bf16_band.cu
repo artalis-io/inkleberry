@@ -76,3 +76,27 @@ extern "C" int ifn_checked_band_project_1536(const unsigned *index, unsigned ent
     return ifn_band_linear<1536>(index, entries, words, input, out, rows, stream, true);
 }
 #endif
+
+#ifdef IFN_BAND_WRITE_CONTROL
+extern "C" int ifn_checked_band_write(const unsigned *index, unsigned entries, const unsigned *words,
+                           const float *input, float *update, const float *rows,
+                           const float *factors, float *dest, void *stream) {
+    if (!index || !words || !input || !update || !rows || !factors || !dest || !stream ||
+        entries != 3072 * 6 || (uintptr_t)input % alignof(float4) ||
+        ((uintptr_t)index | (uintptr_t)words | (uintptr_t)update | (uintptr_t)rows |
+         (uintptr_t)factors | (uintptr_t)dest) % 4)
+        return cudaErrorInvalidValue;
+    const auto overlap = [](const float *a, unsigned n, const float *b, unsigned m) {
+        uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
+        return x <= y ? y - x < n * sizeof(float) : x - y < m * sizeof(float);
+    };
+    if ((rows != dest && overlap(rows, 9216, dest, 9216)) ||
+        overlap(update, 3072, dest, 9216) || overlap(update, 3072, rows, 9216) ||
+        overlap(update, 3072, factors, 6) || overlap(dest, 9216, factors, 6) ||
+        overlap(update, 3072, input, 1536) || overlap(dest, 9216, input, 1536))
+        return cudaErrorInvalidValue;
+    ifn_cuda::ifn_band_gemv<6, 6, true><<<768, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+        index, words, reinterpret_cast<const float4 *>(input), update, true, rows, factors, dest);
+    return cudaGetLastError();
+}
+#endif

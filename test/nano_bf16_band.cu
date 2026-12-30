@@ -2,6 +2,9 @@
 /* Private bandwidth trial. Compare to the attributed spark.cu port in
  * spark_bf16.cuh. No checkpoint conversion or runtime dispatch. */
 #include "engine/device_cuda.h"
+#ifdef IFN_BAND_WRITE_CONTROL
+#include "engine/ordered/residual.h"
+#endif
 #include "spark_bf16.cuh"
 #include "bf16_band.cuh"
 #include "engine/ordered/bf16_band.h"
@@ -28,6 +31,9 @@ struct ifn_band {
 struct ifn_fixture {
     alignas(128) uint16_t raw[ifn_rows * ifn_cols];
     ifn_band packed;
+#ifdef IFN_BAND_WRITE_CONTROL
+    float rows[9216], expected[9216], actual[9216], factors[6];
+#endif
     float control[ifn_rows], trial[ifn_rows];
 };
 
@@ -100,6 +106,20 @@ static int ifn_launch_band(ifn_device_rows *d, unsigned i, bool packed, cudaStre
         reinterpret_cast<const uint4 *>(f.raw), d->x, f.control, ifn_rows, ifn_cols, round);
     return cudaGetLastError() != cudaSuccess;
 }
+
+#ifdef IFN_BAND_WRITE_CONTROL
+static int ifn_write_trial(ifn_device_rows *d, unsigned i, bool fused, cudaStream_t s,
+                           bool inplace = false) {
+    auto &f = d->f[i];
+    if (fused)
+        return ifn_checked_band_write(f.packed.index, ifn_groups, f.packed.words,
+                                      reinterpret_cast<const float *>(d->x), f.trial, f.rows,
+                                      f.factors, inplace ? f.rows : f.actual, s);
+    return ifn_checked_band_project_1536(f.packed.index, ifn_groups, f.packed.words,
+                                          reinterpret_cast<const float *>(d->x), f.control, ifn_rows, s) ||
+           ifn_checked_prepared_write(f.rows, f.control, f.factors, f.expected, s);
+}
+#endif
 
 static int ifn_trial(ifn_device_backend &b, ifn_device_rows *d, cudaStream_t s,
                      ifn_fixture &h, ifn_band &copy, float4 *input, unsigned &bad) {
@@ -186,6 +206,27 @@ static int ifn_trial(ifn_device_backend &b, ifn_device_rows *d, cudaStream_t s,
             b.sync(b.context, s) || std::memcmp(h.control, h.trial, sizeof h.trial))
             return 1;
 #endif
+#ifdef IFN_BAND_WRITE_CONTROL
+        const float factors[] = {0.0f, 0.94f, 1.77f, 0.97f, 0.76f, 1.0f};
+        for (unsigned j = 0; j < 9216; ++j)
+            h.rows[j] = (int(j % 331) - 154) / 37.0f;
+        if (!ifn_checked_band_write(f.packed.index, ifn_groups, f.packed.words,
+                                    reinterpret_cast<const float *>(d->x), f.trial, f.rows,
+                                    f.factors, f.rows + 1, s) ||
+            b.copy(b.context, f.factors, factors, sizeof factors, IFN_COPY_H2D, s) ||
+            b.copy(b.context, f.rows, h.rows, sizeof h.rows, IFN_COPY_H2D, s) ||
+            ifn_write_trial(d, i, false, s) || ifn_write_trial(d, i, true, s) ||
+            ifn_write_trial(d, i, true, s, true) ||
+            b.copy(b.context, h.control, f.control, sizeof h.control, IFN_COPY_D2H, s) ||
+            b.copy(b.context, h.trial, f.trial, sizeof h.trial, IFN_COPY_D2H, s) ||
+            b.copy(b.context, h.rows, f.rows, sizeof h.rows, IFN_COPY_D2H, s) ||
+            b.copy(b.context, h.expected, f.expected, sizeof h.expected, IFN_COPY_D2H, s) ||
+            b.copy(b.context, h.actual, f.actual, sizeof h.actual, IFN_COPY_D2H, s) ||
+            b.sync(b.context, s) || std::memcmp(h.control, h.trial, sizeof h.trial) ||
+            std::memcmp(h.expected, h.actual, sizeof h.expected) ||
+            std::memcmp(h.expected, h.rows, sizeof h.expected))
+            return 1;
+#endif
         std::printf("matched %u raw %zu packed %zu\n", i, sizeof h.raw,
                     sizeof h.packed.index + words * 4);
     }
@@ -193,7 +234,11 @@ static int ifn_trial(ifn_device_backend &b, ifn_device_rows *d, cudaStream_t s,
         for (unsigned rep = 0; rep < 8; ++rep) {
             uint64_t start = ifn_host_now_ns();
             for (unsigned i = 0; i < 128; ++i)
+#ifdef IFN_BAND_WRITE_CONTROL
+                if (ifn_write_trial(d, i % ifn_matrices, arm == 1, s))
+#else
                 if (ifn_launch_band(d, i % ifn_matrices, arm == 1, s))
+#endif
                     return 1;
             if (b.sync(b.context, s))
                 return 1;
