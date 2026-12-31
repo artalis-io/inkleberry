@@ -123,7 +123,9 @@ static __device__ float ifn_row_fold(const float *x, unsigned width, float cente
 #endif
 // A parallel prefix only predicts the exponent. The smaller groups
 // shorten the serial replay when a partial sum crosses a power of two.
-#ifdef IFN_RMS_HALF_CONTROL
+#ifdef IFN_RMS_EIGHT_CONTROL
+constexpr unsigned ifn_mix_group = 8;
+#elif defined(IFN_RMS_HALF_CONTROL)
 constexpr unsigned ifn_mix_group = 16;
 #else
 constexpr unsigned ifn_mix_group = 32;
@@ -133,9 +135,9 @@ constexpr unsigned ifn_mix_threads = 4096 / ifn_mix_group;
 // Within one normal binade, translation by an even number of ULPs
 // preserves every ties-to-even addition. Tabulate both starting parities.
 // Squares are nonnegative, so checking the end also bounds all prefixes.
-template <unsigned ifn_group = 32, bool ifn_local = false>
-static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
-    static_assert(ifn_group == 16 || ifn_group == 32);
+template <unsigned ifn_group = 32, bool ifn_local = false, bool ifn_centered = false>
+static __device__ float ifn_rms_chunks(const float *x, unsigned width, float center = 0) {
+    static_assert(ifn_group == 8 || ifn_group == 16 || ifn_group == 32);
     constexpr unsigned max_groups = 3072 / ifn_group, threads = 4096 / ifn_group;
     __shared__ float squares[max_groups][ifn_group + 1], totals[threads / 32];
     __shared__ uint4 table[max_groups];
@@ -144,15 +146,19 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     if constexpr (ifn_local) {
         // The register trial owns three vectors per thread.
         // Restore logical column order in the existing padded square table.
-        static_assert(threads == 256);
+        static_assert(threads >= 256);
 #pragma unroll
         for (unsigned k = 0; k < 12; ++k) {
-            unsigned i = (t + (k / 4) * threads) * 4 + k % 4;
+            if (t >= 256)
+                break;
+            unsigned i = (t + (k / 4) * 256) * 4 + k % 4;
             squares[i / ifn_group][i % ifn_group] = __fmul_rn(x[k], x[k]);
         }
     } else {
-        for (unsigned i = t; i < width; i += threads)
-            squares[i / ifn_group][i % ifn_group] = __fmul_rn(x[i], x[i]);
+        for (unsigned i = t; i < width; i += threads) {
+            float v = ifn_centered ? __fsub_rn(x[i], center) : x[i];
+            squares[i / ifn_group][i % ifn_group] = __fmul_rn(v, v);
+        }
     }
     __syncthreads();
 
@@ -179,7 +185,7 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     __shared__ float seed;
     constexpr unsigned seed_groups =
 #ifdef IFN_RMS_LONG_SEED_CONTROL
-        ifn_group == 16 ? 8 : 4;
+        128 / ifn_group;
 #else
         4;
 #endif
@@ -273,7 +279,11 @@ static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigne
     __shared__ float4 stage[3072 / 4];
     if (width <= 3072 && width % 64 == 0) {
 #ifdef IFN_RMS_CHUNK_CONTROL
-        float sum = width == 3072 ? ifn_rms_chunks(x, width) : ifn_row_fold<true>(x, width, 0, stage);
+        bool chunks = width == 3072;
+#ifdef IFN_RMS_LATENT_CONTROL
+        chunks |= width == 768;
+#endif
+        float sum = chunks ? ifn_rms_chunks(x, width) : ifn_row_fold<true>(x, width, 0, stage);
 #else
         float sum = ifn_row_fold<true>(x, width, 0, stage);
 #endif
@@ -393,10 +403,13 @@ static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const
         factor[j] = ifn_row_round(ifn_row_sigmoid(ifn_row_weight(logits[j])));
 #endif
 #ifdef IFN_MIX_REGISTER_CONTROL
-    static_assert(ifn_mix_threads * 12 == width);
+    // With 8-column groups the extra warps participate only in the fold.
+    static_assert(ifn_mix_threads >= 256);
 #pragma unroll
     for (unsigned k = 0; k < 12; k += 4) {
-        unsigned i = 4 * threadIdx.x + k * ifn_mix_threads;
+        if (threadIdx.x >= 256)
+            break;
+        unsigned i = 4 * threadIdx.x + k * 256;
         float4 v = {};
 #pragma unroll
         for (unsigned j = 0; j < 3; ++j) {
@@ -433,7 +446,9 @@ static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const
 #ifdef IFN_MIX_REGISTER_CONTROL
 #pragma unroll
     for (unsigned k = 0; k < 12; ++k) {
-        unsigned i = (threadIdx.x + (k / 4) * ifn_mix_threads) * 4 + k % 4;
+        if (threadIdx.x >= 256)
+            break;
+        unsigned i = (threadIdx.x + (k / 4) * 256) * 4 + k % 4;
         out[i] = ifn_row_round(mixed[k] * inv * ifn_row_weight(gain[i]));
     }
 #else
@@ -472,7 +487,11 @@ static __global__ void ifn_normalize_row(const float *x, const uint16_t *gain, c
         if (!threadIdx.x)
             mean = sum / (float)width;
         __syncthreads();
-        float variance = ifn_row_fold<true>(x, width, mean, stage);
+        float variance =
+#ifdef IFN_RMS_VARIANCE_CONTROL
+            width == 3072 ? ifn_rms_chunks<32, false, true>(x, width, mean) :
+#endif
+            ifn_row_fold<true>(x, width, mean, stage);
         if (!threadIdx.x)
             inv = isfinite(variance) ? 1 / sqrt(variance / (float)width + epsilon)
                                      : __uint_as_float(0x7fc00000u);

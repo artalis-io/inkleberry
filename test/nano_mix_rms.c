@@ -6,6 +6,9 @@
 #include "engine/ordered/scaled.h"
 #endif
 #include "platform/host_clock.h"
+#ifdef IFN_RMS_ROW_PROBE
+#include "core/sha256.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -127,6 +130,33 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
 #endif
     puts("64 paired reads matched");
     puts("64 mixtures matched");
+#ifdef IFN_RMS_ROW_PROBE
+    for (unsigned arm = 0; arm < 2; ++arm) {
+        for (unsigned rep = 0; rep < 8; ++rep) {
+            uint64_t start = ifn_host_now_ns();
+            for (unsigned j = 0; j < 512; ++j)
+                if (arm ? ifn_checked_layer_norm(d->rows, d->gain, d->second, 3072, 1e-5f,
+                                                 d->actual, s)
+                        : ifn_checked_rms(d->rows, d->gain, 768, 1e-5f, d->actual, s))
+                    return 1;
+            if (b->sync(b->context, s))
+                return 1;
+            uint64_t end = ifn_host_now_ns();
+            if (!start || end <= start)
+                return 1;
+            if (rep)
+                printf("row %u us %.4f\n", arm, (double)(end - start) / 512000.0);
+        }
+        size_t bytes = (arm ? 3072 : 768) * sizeof(float);
+        unsigned char digest[32];
+        char hex[65];
+        if (b->copy(b->context, h->actual, d->actual, bytes, IFN_COPY_D2H, s) ||
+            b->sync(b->context, s) || !ifn_sha256_hash(h->actual, bytes, digest))
+            return 1;
+        ifn_sha256_hex(digest, hex);
+        printf("digest %u %s\n", arm, hex);
+    }
+#endif
     for (unsigned arm = 0; arm < 4; ++arm)
         for (unsigned rep = 0; rep < 8; ++rep) {
             uint64_t start = ifn_host_now_ns();
