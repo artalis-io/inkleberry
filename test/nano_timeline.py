@@ -264,7 +264,9 @@ def mix_counts(calls, fused, dual=False):
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
-            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False):
+            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False, status_pick=False):
+    if status_pick and not (stage and split):
+        raise ValueError('unexpected checked winner schedule')
     if stage and not rounded:
         raise ValueError('unexpected cache stage trial')
     if rounded and not curve:
@@ -329,7 +331,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
                 (8, 0) if warp_index else (0, 8)):
             raise ValueError('unexpected index scoring schedule')
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write, qkv, band_write, rounded)
-                or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
+                or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick - status_pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
@@ -523,6 +525,7 @@ if __name__ == '__main__':
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
     parser.add_argument('--softmax', action='store_true', help='require fused attention values')
+    parser.add_argument('--status-pick', action='store_true', help='one checked ID transfer')
     parser.add_argument('--stage', action='store_true', help='require sparse conversion into cache')
     parser.add_argument('--rounded', action='store_true', help='require fused attention rounding')
     parser.add_argument('--curve', action='store_true', help='require fused feed activation')
@@ -547,6 +550,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick), indent=2))
     else:
         parser.error('expected --check or a trace directory')

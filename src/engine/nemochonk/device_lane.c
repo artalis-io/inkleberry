@@ -294,6 +294,13 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
     }
 #ifdef IFN_DEVICE_GREEDY_CONTROL
     if (!logits) {
+#ifdef IFN_STATUS_PICK_CONTROL
+        /* The layer joins precede this reduction on the main stream.
+         * The next step clears the status before any writer runs. */
+        int code =
+            ifn_checked_argmax_status(d->logits, 262144, &d->invalid, d->attention.work.ids,
+                                      sizeof d->attention.work.ids / sizeof(unsigned), h->stream);
+#else
         /* Layer validation consumed both status words. Reuse them only
          * after that fence. The next step clears the device word. */
 #ifdef IFN_SPLIT_PICK_CONTROL
@@ -304,6 +311,7 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
                                      sizeof d->attention.work.ids / sizeof(unsigned), h->stream);
 #else
         int code = ifn_checked_argmax(d->logits, 262144, &d->invalid, h->stream);
+#endif
 #endif
         if (code ||
             b->copy(b->context, &l->status.invalid, &d->invalid, sizeof d->invalid, IFN_COPY_D2H,
@@ -372,6 +380,12 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
         return IFN_GPU_ERROR;
 #endif
 #endif
+    return IFN_OK;
+}
+
+static ifn_status ifn_nano_validate_layers(ifn_nano_device_lane *l) {
+    ifn_nano_device_history *h = &l->history;
+    ifn_nano_device_work *d = l->work;
     if (h->memory.copy(h->memory.context, &l->status.invalid, &d->invalid, sizeof d->invalid,
                        IFN_COPY_D2H, h->stream) ||
         h->memory.sync(h->memory.context, h->stream))
@@ -392,10 +406,22 @@ static ifn_status ifn_nano_step_impl(ifn_nano_device_lane *l, uint32_t token, fl
     if (cancel && cancel(context))
         return IFN_CANCELLED;
     ifn_status status = ifn_nano_run_layers(l, token, cancel, context, observe, opaque);
+    /* Full logits must remain untouched on invalid layers. A prefill-only
+     * step has no readout, so its status transfer is also its final fence. */
+#ifdef IFN_STATUS_PICK_CONTROL
+    if (!status && !winner)
+#else
+    if (!status)
+#endif
+        status = ifn_nano_validate_layers(l);
     if (!status && (logits || winner))
         status = ifn_nano_readout(l, logits, cancel, context);
     if (!status) {
+#ifdef IFN_STATUS_PICK_CONTROL
+        status = ifn_nano_history_publish_synced(h, cancel, context);
+#else
         status = ifn_nano_history_finish(h, cancel, context);
+#endif
         if (!status && winner)
             *winner = l->status.invalid;
         return status;

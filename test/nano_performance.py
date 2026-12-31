@@ -26,6 +26,9 @@ def timing(row):
 # contract explicitly from the signed build, never infer it from the counters.
 # Field order: H2D bytes, D2H bytes, D2D bytes, total copies, host syncs.
 TRAFFIC_CONTRACTS = {
+    # Prefill validates the first 34 tokens individually. The last prompt
+    # position and every subsequent decode return one checked winner.
+    'status-pick': {'through_first': (0, 140, 0, 35, 35), 'decode': (0, 120, 0, 30, 30)},
     'sparse-stage': {'through_first': (0, 144, 0, 36, 71), 'decode': (0, 240, 0, 60, 90)},
 }
 
@@ -139,6 +142,21 @@ def retained(before, candidate, after, source, target, added, **removed):
             expected[key] -= delta * tokens
         if expected != candidate['traffic'][phase]:
             raise ValueError(f'unexpected {target} traffic in {phase}')
+    return timing_gate(before, candidate, after)
+
+
+def status_pick(before, candidate, after):
+    """Check phase-specific deltas. Only one prefill position produces an ID."""
+    profile = 'nano-device-vector-trial-v1'
+    if (any(run['profile'] != profile for run in (before, candidate, after))
+            or any(before[k] != candidate[k] or after[k] != before[k]
+                   for k in ('sha256', 'device_bytes'))):
+        raise ValueError('incompatible checked winner controls')
+    for run, contract in ((before, 'sparse-stage'), (candidate, 'status-pick')):
+        for phase, expected in TRAFFIC_CONTRACTS[contract].items():
+            counts = run['traffic'][phase]
+            if tuple(counts[k] for k in ('h2d_bytes', 'd2h_bytes', 'd2d_bytes', 'copies', 'syncs')) != expected:
+                raise ValueError(f'unexpected {contract} traffic in {phase}')
     return timing_gate(before, candidate, after)
 
 
@@ -320,6 +338,7 @@ def check():
     rows = [head, dict(row, events_ns=[i*1_000_000 for i in range(1, 32)]),
             *(dict(row, sample=i) for i in range(1, 7)), dict(closed=True)]
     meter = [dict(head, mode='traffic'), dict(row, through_first=[1]*5, decode=[30]*5), rows[-1]]
+    check_contract(meter, 'status-pick', [0, 140, 0, 35, 35], [0, 120, 0, 30, 30])
     check_contract(meter, 'sparse-stage', [0, 144, 0, 36, 71], [0, 240, 0, 60, 90])
     data = summarize(rows, meter)
     if (data['median']['decode_tps'] != 1000 or data['median']['ttft_ms'] != 4

@@ -11,7 +11,8 @@ extern "C" int ifn_checked_argmax(const float *values, unsigned count, unsigned 
     return cudaGetLastError();
 }
 
-extern "C" int ifn_checked_argmax_split(const float *values, unsigned count, unsigned *index,
+template <bool ifn_check_status>
+static int ifn_launch_split(const float *values, unsigned count, unsigned *index,
                                          unsigned *scratch, unsigned capacity, void *stream) {
     if (!values || !count || count > INT_MAX || !index || !scratch || !stream || index == scratch)
         return cudaErrorInvalidValue;
@@ -25,6 +26,18 @@ extern "C" int ifn_checked_argmax_split(const float *values, unsigned count, uns
     cudaError_t status = cudaGetLastError();
     if (status != cudaSuccess)
         return status;
-    ifn_cuda::ifn_argmax_finish<<<1, threads, 0, s>>>(values, count, scratch, blocks, index);
+    ifn_cuda::ifn_argmax_finish<ifn_check_status><<<1, threads, 0, s>>>(values, count, scratch, blocks, index);
     return cudaGetLastError();
 }
+
+extern "C" int ifn_checked_argmax_split(const float *values, unsigned count, unsigned *index,
+                                         unsigned *scratch, unsigned capacity, void *stream) {
+    return ifn_launch_split<false>(values, count, index, scratch, capacity, stream);
+}
+
+#ifdef IFN_STATUS_PICK_CONTROL
+extern "C" int ifn_checked_argmax_status(const float *values, unsigned count, unsigned *status,
+                                          unsigned *scratch, unsigned capacity, void *stream) {
+    return ifn_launch_split<true>(values, count, status, scratch, capacity, stream);
+}
+#endif

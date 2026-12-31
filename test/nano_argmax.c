@@ -73,6 +73,19 @@ static int ifn_trial(ifn_device_backend *b, void *s, ifn_argmax_row *d, ifn_argm
                 if (h->values[i] > h->values[expected])
                     expected = i;
             }
+#ifdef IFN_STATUS_PICK_CONTROL
+            if (b->copy(b->context, d->values, h->values, n * sizeof(float), IFN_COPY_H2D, s))
+                return 1;
+            const unsigned flags[] = {0, 1, 0x80000000u};
+            for (unsigned k = 0; k < 3; ++k) {
+                unsigned answer;
+                if (b->copy(b->context, &d->split, flags + k, sizeof answer, IFN_COPY_H2D, s) ||
+                    ifn_checked_argmax_status(d->values, n, &d->split, d->scratch, capacity, s) ||
+                    b->copy(b->context, &answer, &d->split, sizeof answer, IFN_COPY_D2H, s) ||
+                    b->sync(b->context, s) || answer != (flags[k] ? n : expected))
+                    return 1;
+            }
+#endif
             h->scratch[0] = UINT_MAX;
             if (b->copy(b->context, d->scratch + capacity, h->scratch, sizeof *h->scratch,
                         IFN_COPY_H2D, s) ||

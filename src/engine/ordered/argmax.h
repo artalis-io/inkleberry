@@ -12,6 +12,12 @@ int ifn_checked_argmax(const float *values, unsigned count, unsigned *index, voi
  * at least min(256, ceil(count / 256)) entries through synchronization. */
 int ifn_checked_argmax_split(const float *values, unsigned count, unsigned *index,
                              unsigned *scratch, unsigned capacity, void *stream);
+#ifdef IFN_STATUS_PICK_CONTROL
+/* Split selection with a borrowed input/output status word. A nonzero
+ * input forces the count sentinel. The caller must clear it for reuse. */
+int ifn_checked_argmax_status(const float *values, unsigned count, unsigned *status,
+                              unsigned *scratch, unsigned capacity, void *stream);
+#endif
 #ifdef __cplusplus
 }
 #endif

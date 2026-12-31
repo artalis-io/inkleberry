@@ -128,6 +128,26 @@ typedef struct {
     unsigned calls, stop;
 } ifn_poll_count;
 
+#ifdef IFN_STATUS_PICK_CONTROL
+typedef struct {
+    ifn_nano_device_lane *lane;
+    bool injected;
+} ifn_bad_pick;
+
+/* Inject a layer failure on the main stream before selection, leaving
+ * the scores finite so an ordinary argmax would incorrectly succeed. */
+static bool ifn_inject_status(void *ctx) {
+    ifn_bad_pick *p = ctx;
+    ifn_nano_device_history *h = &p->lane->history;
+    if (!p->injected && h->staged_rows == 255u) {
+        if (h->fill(&p->lane->work->invalid, 1, sizeof(unsigned), h->stream))
+            return true;
+        p->injected = true;
+    }
+    return false;
+}
+#endif
+
 static bool ifn_cancel_at_poll(void *ctx) {
     ifn_poll_count *poll = ctx;
     return ++poll->calls == poll->stop;
@@ -325,6 +345,15 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
     if (ifn_nano_history_reset(&l->history))
         return 1;
     unsigned pick = 262144;
+#ifdef IFN_STATUS_PICK_CONTROL
+    ifn_bad_pick fault = {l, false};
+    pick = 262145;
+    if (ifn_nano_device_greedy(l, tokens[0], &pick, ifn_inject_status, &fault) != IFN_FORMAT ||
+        !fault.injected || pick != 262145 || l->history.position || l->history.staged_rows ||
+        !l->history.ready || l->status.invalid != 262144)
+        return 1;
+    puts("invalid greedy status rejected without publication");
+#endif
     ifn_poll_count poll = {0};
     if (ifn_nano_device_greedy(l, tokens[0], &pick, ifn_cancel_at_poll, &poll) ||
         pick != expected[0] || !poll.calls || ifn_nano_history_reset(&l->history))

@@ -43,5 +43,9 @@ ifn_status ifn_nano_history_gdp(const ifn_nano_device_history *, size_t mixer, s
 /* Advance only after successful synchronization. Discard on cancellation,
  * overwriting the unpublished bank and current cache row on retry. */
 ifn_status ifn_nano_history_finish(ifn_nano_device_history *, bool (*cancel)(void *), void *);
+/* Only for the lane which already synchronized and validated this token.
+ * No work may be queued between that fence and publication. */
+ifn_status ifn_nano_history_publish_synced(ifn_nano_device_history *, bool (*cancel)(void *),
+                                           void *);
 ifn_status ifn_nano_history_close(ifn_nano_device_history *);
 #endif

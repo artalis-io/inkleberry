@@ -94,6 +94,19 @@ ifn_status ifn_nano_history_gdp(const ifn_nano_device_history *h, size_t mixer, 
     return IFN_OK;
 }
 
+ifn_status ifn_nano_history_publish_synced(ifn_nano_device_history *h, bool (*cancel)(void *),
+                                           void *context) {
+    if (!h || !h->ready)
+        return IFN_INVALID_ARGUMENT;
+    if (h->position >= h->plan.capacity)
+        return IFN_LIMIT;
+    h->staged_rows = 0;
+    if (cancel && cancel(context))
+        return IFN_CANCELLED;
+    h->position++;
+    return IFN_OK;
+}
+
 ifn_status ifn_nano_history_finish(ifn_nano_device_history *h, bool (*cancel)(void *),
                                    void *context) {
     if (!h || !h->ready)
@@ -102,13 +115,7 @@ ifn_status ifn_nano_history_finish(ifn_nano_device_history *h, bool (*cancel)(vo
         h->ready = false;
         return IFN_GPU_ERROR;
     }
-    if (h->position >= h->plan.capacity)
-        return IFN_LIMIT;
-    h->staged_rows = 0;
-    if (cancel && cancel(context))
-        return IFN_CANCELLED;
-    h->position++;
-    return IFN_OK;
+    return ifn_nano_history_publish_synced(h, cancel, context);
 }
 
 ifn_status ifn_nano_history_close(ifn_nano_device_history *h) {

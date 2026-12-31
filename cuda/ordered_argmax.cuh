@@ -67,12 +67,19 @@ static __global__ void ifn_argmax_parts(const float *values, unsigned count, uns
 
 // Each block in the first grid owns at least one entry. Read its score
 // from the unchanged row so equal scores still break by original index.
+template <bool ifn_check_status>
 static __global__ void ifn_argmax_finish(const float *values, unsigned count,
                                          const unsigned *ids, unsigned blocks, unsigned *out) {
     ifn_maximum best = {-CUDART_INF_F, count};
     if (threadIdx.x < blocks) {
         const unsigned id = ids[threadIdx.x];
         best = id < count ? ifn_maximum{values[id], id} : ifn_maximum{CUDART_INF_F, count};
+    }
+    // Only lane zero consumes the sticky status, then overwrites it after
+    // reduction. A failed layer wins even when every logit is finite.
+    if constexpr (ifn_check_status) {
+        if (!threadIdx.x && *out)
+            best = {CUDART_INF_F, count};
     }
     ifn_max_block(best, count, out);
 }
