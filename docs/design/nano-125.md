@@ -1014,3 +1014,14 @@ conversion increased 39.18 → 83.28 µs. Mean profiled time fell
 145.174/145.963/145.078 tok/s, 210.04/208.81/210.20 ms to first token.
 All 36 forced positions, lifecycle, unchanged traffic and allocation
 and exact retrieval at both lengths passed. Retain the trial.
+
+## A2b-2 · attention rounding
+
+Signed `8c2093a` against `31ca3e9`. The conversion publishes the BF16
+observer value before computing FP8 group peaks. Across 196608 inputs
+immediately below, at and above rounding boundaries, the observed
+row, projection input and scales matched the two-call sequence. The
+eight separate rounds (8.40 µs exposed) disappeared. Mean profiled
+time fell 6878 → 6861 µs. Ordinary before/trial/after measured
+145.970/146.213/145.970 tok/s. All 36 forced positions, lifecycle,
+allocation and traffic checks and 4096/8064 retrieval passed. Retain.
