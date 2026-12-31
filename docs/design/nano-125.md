@@ -1025,3 +1025,35 @@ eight separate rounds (8.40 µs exposed) disappeared. Mean profiled
 time fell 6878 → 6861 µs. Ordinary before/trial/after measured
 145.970/146.213/145.970 tok/s. All 36 forced positions, lifecycle,
 allocation and traffic checks and 4096/8064 retrieval passed. Retain.
+
+## A2b-3 · sparse slot trial stopped at the traffic gate
+
+Signed `4779d7f` against `8c2093a`. Replace four conversion launches
+and three D2D copies per sparse block with one launch writing the
+observer rows and unpublished cache slots. Expected net reduction is
+48 activities per token (56 replaced by eight), pending timeline
+verification. All nine fault locations, slot canaries and scale checks,
+36 forced positions, cancellation, callback stop, repeat and release
+retry passed. Ordinary before/trial/after measured 146.201/147.220/146.256
+tok/s and 208.37/206.72/208.31 ms to first token. **Unqualified.**
+
+The report parser in `test/nano_performance.py` requires strictly
+positive D2D bytes. It raised `incomplete backend counters` before
+the matched traffic gate could run. Raw records in field order:
+
+| Phase | Revision | H2D bytes | D2H bytes | D2D bytes | Copies | Syncs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Through first (35 steps) | control | 0 | 144 | 716800 | 876 | 71 |
+| Through first | trial | 0 | 144 | 0 | 36 | 71 |
+| Decode (30 steps) | control | 0 | 240 | 614400 | 780 | 90 |
+| Decode | trial | 0 | 240 | 0 | 60 | 90 |
+
+Independent inspection found exactly 24 fewer copies and 20480 fewer
+D2D bytes per step with the other counters, output hash and device
+allocation unchanged. This does not pass the existing gate. No A2b-3
+timeline or 4096/8064 retrieval run. Keep A2b-2 as the last retained
+experimental profile. Before resuming, define a dedicated staging
+traffic contract requiring exactly zero D2D bytes and exact remaining
+counters in both phases. Reject missing or noninteger counters and
+retain the positive D2D requirement for prior profiles. No A4a or
+context-specialized attention trial started.
