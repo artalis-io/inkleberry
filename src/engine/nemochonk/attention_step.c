@@ -136,10 +136,12 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
     if (*invalid)
         return IFN_FORMAT;
 #endif
+#ifndef IFN_FP8_ROUND_CONTROL
     if (ifn_checked_round_row(w->attended, 4096, s)) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }
+#endif
 #ifdef IFN_MX8_ATTENTION_WRITE_CONTROL
 #ifdef IFN_FP8_CURVE_CONTROL
     if (ifn_checked_observed_groups(w->attended, 4096, NULL, 0, scaled->input,

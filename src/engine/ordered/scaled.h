@@ -59,7 +59,8 @@ int ifn_checked_write_factors(const uint16_t *write, const uint16_t *keep, float
 #ifdef IFN_FP8_CURVE_CONTROL
 /* Produce a disjoint FP8 scratch row before the joined projection.
  * A non-null curve applies the BF16 square and updates the observed row.
- * Otherwise the observed row is already rounded and is left unchanged. */
+ * Without a curve the round trial stores BF16 in the observed row.
+ * The curve-only trial consumes that row already rounded. */
 int ifn_checked_observed_groups(float *observed, size_t count, const float *curve,
                                 size_t curve_count, float *rounded, uint8_t *powers, void *stream);
 #endif

@@ -33,7 +33,7 @@ static __device__ __forceinline__ float ifn_scale_fp8(float value, int shift) {
     return ldexpf(value, shift);
 }
 
-template <ifn_scale_rule ifn_rule, unsigned ifn_lanes, bool ifn_fast = false, bool ifn_curve = false>
+template <ifn_scale_rule ifn_rule, unsigned ifn_lanes, bool ifn_fast = false, bool ifn_curve = false, bool ifn_round = false>
 static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
                                        uint8_t *scales, size_t groups
 #ifdef IFN_FP8_SOURCE_CONTROL
@@ -55,11 +55,13 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
     const float *src = group;
 #endif
 #ifdef IFN_FP8_CURVE_CONTROL
-    if constexpr (ifn_curve) {
+    if constexpr (ifn_curve || ifn_round) {
+        static_assert(!(ifn_curve && ifn_round));
         static_assert(ifn_lanes == 32);
         // Exactly one element per lane. Retain the rounded pre-conversion
         // value for the observer even if another lane invalidates the group.
-        float y = ifn_curve_value(src[lane], curve);
+        float y = ifn_round ? __bfloat162float(__float2bfloat16_rn(src[lane]))
+                            : ifn_curve_value(src[lane], curve);
         observed[i * width + lane] = y;
         src = observed + i * width;
     }

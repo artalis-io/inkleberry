@@ -114,6 +114,29 @@ static int ifn_probe(ifn_device_backend &b, ifn_fixture *d, void *s) {
             return 1;
     }
     std::puts("65536 curve inputs matched observer, projection and scale bytes");
+#ifdef IFN_FP8_ROUND_CONTROL
+    for (unsigned tail : {0x7fffu, 0x8000u, 0x8001u}) {
+        for (unsigned sign = 0; sign < 2; ++sign) {
+            for (unsigned i = 0; i < count; ++i) {
+                unsigned bits = (sign << 31) | (i << 16) | tail;
+                std::memcpy(&h->source[i], &bits, sizeof bits);
+            }
+            std::memcpy(h->observer, h->source, sizeof h->observer);
+            if (b.copy(b.context, d, h.get(), sizeof *d, IFN_COPY_H2D, s) ||
+                ifn_checked_round_row(d->observer, count, s) ||
+                ifn_cuda::ifn_ordered_dynamic_fp8(d->control, count, 32, 0, d->expected,
+                                                  count / 32, s, d->observer) ||
+                ifn_checked_observed_groups(d->source, count, nullptr, 0,
+                                             d->result, d->scales, s) ||
+                b.copy(b.context, data.get(), d, sizeof *d, IFN_COPY_D2H, s) || b.sync(b.context, s) ||
+                std::memcmp(data->source, data->observer, sizeof h->observer) ||
+                std::memcmp(data->control, data->result, sizeof h->observer) ||
+                std::memcmp(data->expected, data->scales, count / 32))
+                return 1;
+        }
+    }
+    std::puts("196608 rounding inputs matched observer, projection and scale bytes");
+#endif
 #endif
     return 0;
 }

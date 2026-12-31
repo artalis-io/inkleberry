@@ -208,7 +208,7 @@ def expert_counts(calls, pair, four=False):
     return actual == {f'ifn_mx4_vector_rows/{grid}': 28 for grid in grids}
 
 
-def projection_counts(calls, rows, write=False, attention_write=False, qkv=False, band_write=False):
+def projection_counts(calls, rows, write=False, attention_write=False, qkv=False, band_write=False, rounded=False):
     if band_write and (not attention_write or calls.get('ifn_band_gemv/768') != 32):
         return False
     fused = {k: v for k, v in calls.items() if k.startswith('ifn_mxfp8_write')}
@@ -233,7 +233,7 @@ def projection_counts(calls, rows, write=False, attention_write=False, qkv=False
         widths[1024] -= 8
     expected = {f'ifn_mxfp8_project_rows/{grid // rows}': n for grid, n in widths.items() if n}
     return (actual == expected and not calls.get('ifn_spark_mxfp8_gemv')
-            and calls.get('ifn_scaled_round') == 8)
+            and calls.get('ifn_scaled_round', 0) == (0 if rounded else 8))
 
 
 def source_counts(calls):
@@ -259,7 +259,9 @@ def mix_counts(calls, fused, dual=False):
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
-            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False):
+            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False):
+    if rounded and not curve:
+        raise ValueError('unexpected rounding trial')
     if curve and not source:
         raise ValueError('unexpected activation trial')
     if source and not inline:
@@ -319,7 +321,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
         if qkv and (calls['ifn_index_warp_scores'], calls['ifn_index_scores']) != (
                 (8, 0) if warp_index else (0, 8)):
             raise ValueError('unexpected index scoring schedule')
-        if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write, qkv, band_write)
+        if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write, qkv, band_write, rounded)
                 or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
                 or (counts is not None and counts != calls)):
@@ -395,6 +397,12 @@ def check():
     stored = schedule.copy()
     del stored['ifn_write_rows']
     stored['ifn_band_gemv/768'] = 32
+    rounded = stored.copy()
+    del rounded['ifn_scaled_round']
+    if (not projection_counts(rounded, 2, True, True, True, True, True)
+            or projection_counts(stored, 2, True, True, True, True, True)
+            or projection_counts(rounded, 2, True, True, True, True)):
+        raise AssertionError('unexpected rounding schedule')
     if (not projection_counts(stored, 2, True, True, True, True)
             or projection_counts(stored, 2, True, True, True)
             or projection_counts(stored + Counter(['ifn_write_rows']), 2, True, True, True, True)
@@ -504,6 +512,7 @@ if __name__ == '__main__':
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
     parser.add_argument('--softmax', action='store_true', help='require fused attention values')
+    parser.add_argument('--rounded', action='store_true', help='require fused attention rounding')
     parser.add_argument('--curve', action='store_true', help='require fused feed activation')
     parser.add_argument('--source', action='store_true', help='require disjoint projection inputs')
     parser.add_argument('--inline', action='store_true', help='require in-writer finite checks')
@@ -526,6 +535,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded), indent=2))
     else:
         parser.error('expected --check or a trace directory')
