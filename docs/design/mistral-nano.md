@@ -1,12 +1,26 @@
-# Mistral 5 Nano preview inventory and offline preflight
+# Mistral 5 Nano experimental text decoder
 
-27 December 2026. The [private qualification build](nano-port.md#m5-connected-device-control)
-runs ordinary greedy text through all 40 mixers on CPU and one RTX PRO
-6000. The ordered GPU matched the CPU on five logit vectors and eight
-single-turn chat events. The [wider diagnostic](nano-port.md#m5-arithmetic-diagnostics-and-four-tap-history)
-chose a different fifth token. Both five-token higher-precision gates failed.
-The 8,192-token admission limit remains unqualified for full inference.
-No installed provider is advertised.
+**Independent numerical acceptance remains open.** Nano is an opt-in
+qualification build for the pinned NemoChonk Nano preview. The source
+archive includes the implementation and its tests so that `make check`
+can run synthetic CPU checks. Native Nano execution requires explicit
+qualification targets and external weights. The installed SDK, runtime
+and server expose no Nano provider or model selector.
+
+The [connected decoder](nano-port.md#m5-connected-device-control)
+runs ordinary greedy text through all 40 mixers. The
+[Nano-150 checkpoint](nano-125.md#nano-150-checkpoint) at `fcdf5cc`
+measured 150.19 tokens/s on one RTX PRO 6000 Blackwell Max-Q with
+a 35-token prompt and 31 generated tokens. The vector profile
+reproduced its frozen traces at all 36 teacher-forced positions and
+passed the 4096- and 8064-token retrieval fixtures. These two examples
+do not qualify the full 8192-token admission limit.
+
+The [independent comparison](nano-precision.md#three-connected-reference-comparisons)
+matched greedy predictions at 29 of 36 positions for vector and 31 of
+36 for ordered. Both profiles failed the strict comparisons. The
+fifth prediction still differs between profiles. The current evidence
+supports experimental regression testing only.
 
 ## Checkpoint evidence
 

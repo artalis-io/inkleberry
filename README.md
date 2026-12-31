@@ -15,6 +15,11 @@ engine that fits your hardware and application.
 | **Inkling-2-Mini** | [Packaged Linux server](#quickstart) or [embedded C provider](#embed-in-your-application). Text, tools and image input. | RTX PRO 6000 Blackwell Max-Q or DGX Spark GB10 |
 | **Inkling-2-Small** | [Two text streams](#small-text-pilot) or [one image request at a time](#small-vision-pilot). Separate experimental builds from source. | Two 96 GB RTX PRO 6000 Blackwell Max-Q GPUs and 512 GB host RAM on Linux x86-64 |
 
+[Mistral 5 Nano](docs/design/mistral-nano.md) is an **experimental,
+opt-in text decoder** for source-based qualification. Independent
+numerical acceptance remains open. The installed SDK, runtime and
+server offer no Nano provider or model selector.
+
 [Download Mini v0.6.0](https://github.com/artalis-io/inkleberry/releases/tag/v0.6.0) ·
 [Switch models](#switch-models-at-startup) · [Mini vision](#ask-about-a-screenshot) · [Benchmarks](#measured-performance) ·
 [Small pilot runbook](docs/performance/small-decode/small-pilot.md) ·
