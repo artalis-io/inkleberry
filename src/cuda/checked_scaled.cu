@@ -8,6 +8,14 @@
 #error "Fused writeback requires vector alignment checks"
 #endif
 #include "../../cuda/mxfp8_project.cuh"
+// Keep eight output rows per block and the existing lane reduction.
+// The small projection stays paired even in the four-row trial.
+#ifdef IFN_MX8_QUAD_CONTROL
+static constexpr unsigned ifn_mx8_columns = 4;
+#else
+static constexpr unsigned ifn_mx8_columns = 2;
+#endif
+static constexpr unsigned ifn_mx8_threads = 8 * 32 / ifn_mx8_columns;
 #endif
 
 extern "C" int ifn_checked_pack_mxfp8(const uint16_t *src, size_t count, const float *divisors,
@@ -90,6 +98,12 @@ extern "C" int ifn_checked_mxfp8_project(const uint8_t *packed, size_t count, co
     const auto *weights = reinterpret_cast<const uint4 *>(packed);
     const auto *x = reinterpret_cast<const float4 *>(input);
 #ifdef IFN_MX8_PAIR_CONTROL
+#ifdef IFN_MX8_QUAD_CONTROL
+    if ((rows == 4096 || rows == 12288) && cols == 3072)
+        ifn_cuda::ifn_mxfp8_project_rows<4><<<(unsigned)(rows / 8), 64, 0, s>>>(
+            weights, scales, x, output, rows, cols / 32);
+    else
+#endif
     if (rows % 2 == 0)
         ifn_cuda::ifn_mxfp8_project_rows<2><<<(unsigned)((rows + 7) / 8), 128, 0, s>>>(
             weights, scales, x, output, rows, cols / 32);
@@ -205,8 +219,7 @@ static __global__ void ifn_write_factors(const uint16_t *write, const uint16_t *
     }
 }
 
-// Each warp keeps the rounded projection observable. Six lanes apply
-// three residual gains to its two columns, using lane zero's exact bits.
+// Lane zero broadcasts each rounded projection to three residual streams.
 static __global__ void ifn_mxfp8_write(const uint4 *weights, const uint8_t *scales,
                                           const float4 *input, size_t groups, float *projection,
                                           const float *rows, const float *extra,
@@ -215,14 +228,19 @@ static __global__ void ifn_mxfp8_write(const uint4 *weights, const uint8_t *scal
                                           unsigned *invalid,
 #endif
                                           float *out) {
-    unsigned lane = threadIdx.x % 32, first = (blockIdx.x * blockDim.x + threadIdx.x) / 32 * 2;
-    float acc[2] = {};
-    ifn_mxfp8_dot<2>(weights, scales, input, first, groups, acc);
-    float a = __shfl_sync(0xffffffffu, acc[0], 0);
-    float b = __shfl_sync(0xffffffffu, acc[1], 0);
-    unsigned i = first + lane % 2, j = lane / 2;
-    float value = lane % 2 ? b : a;
-    if (lane < 2)
+    constexpr unsigned n = ifn_mx8_columns;
+    unsigned lane = threadIdx.x % 32, first = (blockIdx.x * blockDim.x + threadIdx.x) / 32 * n;
+    float acc[n] = {};
+    ifn_mxfp8_dot<n>(weights, scales, input, first, groups, acc);
+    unsigned i = first + lane % n, j = lane / n;
+    float value = __shfl_sync(0xffffffffu, acc[0], 0);
+#pragma unroll
+    for (unsigned r = 1; r < n; ++r) {
+        float v = __shfl_sync(0xffffffffu, acc[r], 0);
+        if (lane % n == r)
+            value = v;
+    }
+    if (lane < n)
         projection[i] = value;
     if (j < 3) {
         float update = value + (extra ? extra[i] : 0);
@@ -314,7 +332,7 @@ extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, cons
     if (status)
         return status;
 #endif
-    ifn_cuda::ifn_mxfp8_write<<<384, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+    ifn_cuda::ifn_mxfp8_write<<<384, ifn_mx8_threads, 0, static_cast<cudaStream_t>(stream)>>>(
         reinterpret_cast<const uint4 *>(packed), scales, reinterpret_cast<const float4 *>(input),
         cols / 32, projection, rows, extra, factors,
 #ifdef IFN_FINITE_WRITE_CONTROL
@@ -327,12 +345,12 @@ extern "C" int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, cons
 
 #ifdef IFN_MX8_TRIPLET_CONTROL
 namespace ifn_cuda {
-// Block boundaries coincide with matrix boundaries. Keep the existing paired
+// Block boundaries coincide with matrix boundaries. Keep the existing ordered
 // reduction and BF16 store for each warp, including the two smaller matrices.
 static __global__ void ifn_mxfp8_triplet(ifn_mxfp8_projection a, ifn_mxfp8_projection b,
                                          ifn_mxfp8_projection c, const float4 *input,
                                          size_t groups) {
-    size_t first = (size_t)blockIdx.x * 8 + threadIdx.x / 32 * 2;
+    size_t first = (size_t)blockIdx.x * 8 + threadIdx.x / 32 * ifn_mx8_columns;
     if (first >= a.rows) {
         first -= a.rows;
         a = b;
@@ -341,12 +359,13 @@ static __global__ void ifn_mxfp8_triplet(ifn_mxfp8_projection a, ifn_mxfp8_proje
             a = c;
         }
     }
-    float acc[2] = {};
-    ifn_mxfp8_dot<2>(reinterpret_cast<const uint4 *>(a.packed), a.packed + a.rows * groups * 32,
-                     input, first, groups, acc);
+    float acc[ifn_mx8_columns] = {};
+    ifn_mxfp8_dot<ifn_mx8_columns>(reinterpret_cast<const uint4 *>(a.packed),
+                                   a.packed + a.rows * groups * 32, input, first, groups, acc);
     if (!(threadIdx.x & 31)) {
-        a.output[first] = acc[0];
-        a.output[first + 1] = acc[1];
+#pragma unroll
+        for (unsigned r = 0; r < ifn_mx8_columns; ++r)
+            a.output[first + r] = acc[r];
     }
 }
 } // namespace ifn_cuda
@@ -377,7 +396,7 @@ extern "C" int ifn_checked_mxfp8_triplet(const ifn_mxfp8_projection views[3], fl
 #endif
     if (status)
         return status;
-    ifn_cuda::ifn_mxfp8_triplet<<<(unsigned)(rows / 8), 128, 0, static_cast<cudaStream_t>(stream)>>>(
+    ifn_cuda::ifn_mxfp8_triplet<<<(unsigned)(rows / 8), ifn_mx8_threads, 0, static_cast<cudaStream_t>(stream)>>>(
         views[0], views[1], views[2], reinterpret_cast<const float4 *>(input), cols / 32);
     return cudaGetLastError();
 }
