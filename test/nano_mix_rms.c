@@ -16,6 +16,9 @@ typedef struct {
     uint16_t second[3072], gates[3];
 #ifdef IFN_PREPARED_READ_CONTROL
     float factors[6], written[9216], original[9216], inplace[9216];
+#ifdef IFN_MIX_REGISTER_CONTROL
+    float offset_rows[9217];
+#endif
     uint16_t prepared[3], other_prepared[3];
 #endif
 } ifn_mix_case;
@@ -110,6 +113,18 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
             memcmp(h->other, h->reference, sizeof h->other))
             return 1;
     }
+#ifdef IFN_MIX_REGISTER_CONTROL
+    /* Scalar-aligned rows and outputs are legal even without vector alignment. */
+    float *offset = d->offset_rows + 1;
+    if (b->copy(b->context, offset, h->rows, sizeof h->rows, IFN_COPY_H2D, s) ||
+        ifn_checked_mix_rms_pair(offset, d->prepared, d->gain, d->original + 1, d->other_prepared,
+                                 d->second, d->original + 3073, 3072, 3, 1e-5f, s) ||
+        b->copy(b->context, h->original, d->original + 1, 6144 * sizeof(float), IFN_COPY_D2H, s) ||
+        b->sync(b->context, s) || memcmp(h->original, h->expected, sizeof h->expected) ||
+        memcmp(h->original + 3072, h->reference, sizeof h->reference))
+        return 1;
+    puts("offset paired reads matched");
+#endif
     puts("64 paired reads matched");
     puts("64 mixtures matched");
     for (unsigned arm = 0; arm < 4; ++arm)

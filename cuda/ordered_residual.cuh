@@ -133,7 +133,7 @@ constexpr unsigned ifn_mix_threads = 4096 / ifn_mix_group;
 // Within one normal binade, translation by an even number of ULPs
 // preserves every ties-to-even addition. Tabulate both starting parities.
 // Squares are nonnegative, so checking the end also bounds all prefixes.
-template <unsigned ifn_group = 32>
+template <unsigned ifn_group = 32, bool ifn_local = false>
 static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     static_assert(ifn_group == 16 || ifn_group == 32);
     constexpr unsigned max_groups = 3072 / ifn_group, threads = 4096 / ifn_group;
@@ -141,8 +141,19 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width) {
     __shared__ uint4 table[max_groups];
     const unsigned t = threadIdx.x, lane = t % 32, warp = t / 32;
     const unsigned groups = width / ifn_group, mask = 0x7f800000u;
-    for (unsigned i = t; i < width; i += threads)
-        squares[i / ifn_group][i % ifn_group] = __fmul_rn(x[i], x[i]);
+    if constexpr (ifn_local) {
+        // The register trial owns three vectors per thread.
+        // Restore logical column order in the existing padded square table.
+        static_assert(threads == 256);
+#pragma unroll
+        for (unsigned k = 0; k < 12; ++k) {
+            unsigned i = (t + (k / 4) * threads) * 4 + k % 4;
+            squares[i / ifn_group][i % ifn_group] = __fmul_rn(x[k], x[k]);
+        }
+    } else {
+        for (unsigned i = t; i < width; i += threads)
+            squares[i / ifn_group][i % ifn_group] = __fmul_rn(x[i], x[i]);
+    }
     __syncthreads();
 
     float prefix = 0;
@@ -367,7 +378,12 @@ static __global__ void ifn_prepare_read(uint16_t *read) {
 static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const uint16_t *logits,
                                     const uint16_t *gain, float epsilon, float *out) {
     constexpr unsigned width = 3072;
-    __shared__ float mixed[width], inv;
+    __shared__ float inv;
+#ifdef IFN_MIX_REGISTER_CONTROL
+    float mixed[12];
+#else
+    __shared__ float mixed[width];
+#endif
     float factor[3];
 #pragma unroll
     for (unsigned j = 0; j < 3; ++j)
@@ -376,6 +392,30 @@ static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const
 #else
         factor[j] = ifn_row_round(ifn_row_sigmoid(ifn_row_weight(logits[j])));
 #endif
+#ifdef IFN_MIX_REGISTER_CONTROL
+    static_assert(ifn_mix_threads * 12 == width);
+#pragma unroll
+    for (unsigned k = 0; k < 12; k += 4) {
+        unsigned i = 4 * threadIdx.x + k * ifn_mix_threads;
+        float4 v = {};
+#pragma unroll
+        for (unsigned j = 0; j < 3; ++j) {
+            const float *p = rows + j * width + i;
+            float4 x = reinterpret_cast<uintptr_t>(rows) % alignof(float4)
+                ? make_float4(p[0], p[1], p[2], p[3])
+                : *reinterpret_cast<const float4 *>(p);
+            v.x = __fmaf_rn(factor[j], x.x, v.x);
+            v.y = __fmaf_rn(factor[j], x.y, v.y);
+            v.z = __fmaf_rn(factor[j], x.z, v.z);
+            v.w = __fmaf_rn(factor[j], x.w, v.w);
+        }
+        mixed[k] = ifn_row_round(v.x);
+        mixed[k + 1] = ifn_row_round(v.y);
+        mixed[k + 2] = ifn_row_round(v.z);
+        mixed[k + 3] = ifn_row_round(v.w);
+    }
+    float sum = ifn_rms_chunks<ifn_mix_group, true>(mixed, width);
+#else
 #pragma unroll 4
     for (unsigned i = threadIdx.x; i < width; i += ifn_mix_threads) {
         float value = 0;
@@ -385,12 +425,21 @@ static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const
         mixed[i] = ifn_row_round(value);
     }
     float sum = ifn_rms_chunks<ifn_mix_group>(mixed, width);
+#endif
     if (!threadIdx.x)
         inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
                             : __uint_as_float(0x7fc00000u);
     __syncthreads();
+#ifdef IFN_MIX_REGISTER_CONTROL
+#pragma unroll
+    for (unsigned k = 0; k < 12; ++k) {
+        unsigned i = (threadIdx.x + (k / 4) * ifn_mix_threads) * 4 + k % 4;
+        out[i] = ifn_row_round(mixed[k] * inv * ifn_row_weight(gain[i]));
+    }
+#else
     for (unsigned i = threadIdx.x; i < width; i += ifn_mix_threads)
         out[i] = ifn_row_round(mixed[i] * inv * ifn_row_weight(gain[i]));
+#endif
 }
 
 static __global__ void ifn_mix_rms(const float *rows, const uint16_t *logits,
