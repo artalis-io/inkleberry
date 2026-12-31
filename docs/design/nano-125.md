@@ -1478,3 +1478,29 @@ profiler overhead and do not predict untraced parameter cost.
 Guarded exact retrieval passed at 4096 and 8064 tokens (17 and 18
 generated). Retain the opt-in A4b control at 158.44 tok/s for
 matched trials. Independent numerical acceptance remains open.
+
+### A5b isolated packed BF16 sweep, no promotion
+
+Signed `a27c743`, target `.build/nano-band-sweep`, CUDA 13.5 SM120a
+on the same guarded RTX. Three runs each measured 73 cases including
+surrounding controls. Each cell below is the median across runs of
+seven CUDA event samples, six repetitions per sample, in µs for 32
+launches plus reduction for vocabulary. Synthetic packed groups
+include one aligned raw exception per 32. GDP inputs cycle four
+matrices, outputs cycle 32, vocabulary spans 32 distinct 8192-row
+tiles. These timings exclude the connected decoder and graph overlap.
+
+| Shape | Before | One-row uint4 | Best multi-row | After |
+|---|---:|---:|---:|---:|
+| GDP 18528 × 3072 | 1768.133 | 1769.712 | 1780.971 | 1779.872 |
+| Vocabulary 262144 × 3072 | 844.203 | 844.992 | 845.365 | 844.000 |
+| GDP write 3072 × 1536 | 204.016 | 206.075 | 214.411 | 203.675 |
+
+The fastest multi-row cases used two rows per warp, scalar exception
+loads, full unrolling and 64/128/128 threads respectively. Four-row
+variants also lost. The fastest fused vocabulary pick (two rows,
+128 threads, unroll four, scalar) took 871.643 µs including the final
+reduction. Projection and residual comparisons were bitwise. Fused
+selection compared IDs against the split reduction. Separate zero-tie,
+nonfinite and sticky-status controls passed. No variant beat both
+controls. Stop before connected qualification and keep A4b unchanged.
