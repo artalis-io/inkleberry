@@ -1057,3 +1057,17 @@ traffic contract requiring exactly zero D2D bytes and exact remaining
 counters in both phases. Reject missing or noninteger counters and
 retain the positive D2D requirement for prior profiles. No A4a or
 context-specialized attention trial started.
+
+## A2b-3 · sparse slot closeout
+
+Retain signed `4779d7f` at 147.220 ordinary tok/s. The original
+146.201/147.220/146.256 controls above passed replay under the explicit
+`sparse-stage` contract in `1aa3789`. Select the contract from the
+signed build because the experimental vector provider ID is shared.
+The earlier default still rejects zero D2D. Both phases require every
+counter in the table above, with integer types. Nsight independently
+verifies the copy directions. All 180 warm steps had zero D2D, 88
+remaining dynamic conversions and eight fused staging calls. Mean time
+fell 6861 → 6817 µs (4689 main only, 171 route only, 1772 concurrent,
+185 idle). Both exact 4096/8064 retrieval checks passed on the same
+verified binaries, completing the earlier trace and lifecycle checks.
