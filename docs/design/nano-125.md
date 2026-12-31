@@ -1462,3 +1462,19 @@ The largest singly active times were GDP input 1545.53 µs, vocabulary
 fork/join ordering. A separate graph profile would need to verify
 each launch and both dependency paths independently of physical stream
 assignment, and count the graph launch API once per replay.
+
+### A4b retained after graph attribution and retrieval
+
+Signed analyzer `1cebe3d` with `--graph` verified the saved node export
+for `d98a7cd`. Both alternating graphs ran 105 times. Each launch had
+24 sparse parameter updates and 28 routed sequences bounded by the
+paired read and consuming write. Physical streams swap logical roles
+between joins. The eager profile still rejects this export.
+
+Of 222.65 µs idle per warm step, 107.07 µs was inside the graph and
+115.59 µs outside. Parameter get/set APIs occupied 84.14 µs of the
+outside interval under node tracing. These measurements include
+profiler overhead and do not predict untraced parameter cost.
+Guarded exact retrieval passed at 4096 and 8064 tokens (17 and 18
+generated). Retain the opt-in A4b control at 158.44 tok/s for
+matched trials. Independent numerical acceptance remains open.
