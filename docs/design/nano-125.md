@@ -1418,3 +1418,47 @@ Fusion increases block size from 64 to 256, shared bytes from 36,372
 to 39,188 and leaves only two warps doing recurrence after convolution.
 These resource changes merit investigation but do not establish cause.
 Keep `9329d69` as the performance control. No graph trial started.
+
+### A4b two-parity replay stopped at attribution
+
+Signed `d98a7cd` enables the separate `gp-gr-` trial on the prologue
+control. The rejected GDP fusion stays disabled. On the RTX PRO 6000
+Blackwell Max-Q, CUDA 13.5 SM120a, ordinary Nano-150 workload, the
+six warm requests per run gave these medians and pooled p99 values.
+
+| Metric | Before 9329d69 | Replay | After 9329d69 |
+| --- | ---: | ---: | ---: |
+| Decode tok/s | 156.358 | 158.438 | 156.306 |
+| Decode SD | 0.025 | 0.037 | 0.035 |
+| TTFT ms | 193.517 | 193.648 | 193.541 |
+| Total ms | 385.400 | 383.022 | 385.506 |
+| Inter-token p99 ms | 6.430 | 6.354 | 6.423 |
+
+The trial patches 24 sparse kernel nodes before launch. The input
+kernel stages token and position in logit scratch. Prefill including
+the first selection stays eager. Replay polls before dispatch and
+before publication. Cancellation during a graph waits for the step
+fence. The 36 eager observer positions matched bytewise and both
+graphs reproduced the corresponding greedy IDs. This does not compare
+every graph intermediate. Poisoned GDP state, reset, cancellation,
+retry, close and executor checks passed. The owner reported
+55,639,130,756 device bytes, excluding driver graph overhead.
+Each decode had one 4-byte D2H and one sync, zero H2D and D2D.
+
+Nsight node tracing with `--cuda-graph-trace=node` exposed one context,
+eager streams 13/14 and graph IDs 2 and 5 on 15/16 and 17/18 respectively.
+Each graph had 105 launches with 406 and 330 distinct kernel nodes on
+its two streams. The existing `nano_timeline.py` two-stream check
+rejected the trace. Keep the original gate and retain `9329d69`.
+No 4096/8064 retrieval ran. Sparse transitions beyond the short
+workload remain unverified.
+
+Diagnostic only, using the existing selection marks and excluding
+request boundaries, sweep kernel, memset and copy start/end events
+across the 180 warm decode intervals. Mean 6429.52 µs comprised
+4370.88 µs singly active, 1835.99 µs overlapping and 222.65 µs idle.
+The largest singly active times were GDP input 1545.53 µs, vocabulary
+817.26 µs and MXFP8 writes 530.50 µs. This does not validate logical
+fork/join ordering. A separate graph profile would need to verify
+each launch and both dependency paths independently of physical stream
+assignment, and count the graph launch API once per replay.
