@@ -1090,3 +1090,90 @@ All 36 positions, full-logit rejection, forced greedy failure with
 finite logits, unchanged winner and state, retry, cancellation,
 callback stop, release retry and both retrieval lengths passed.
 Retain the experimental trial.
+
+## A3-spec · context-specialized attention
+
+Signed `23781de` against A4a. At most 128 selected keys use one
+thread per dot and 128 shared scores per head. Larger counts retain
+the 32-key transpose from `47bc342`. Both consume the shared terms
+in the same launch for value accumulation. Column order, selected
+rank order, probability and mass writes, and `ifn_ordered_exp`
+are unchanged. Only the explicit context trial selects this object.
+
+All 17 grid hashes agreed, including counts 128 and 129. Medians
+in µs for the sparse grid on SM120a follow. The final two workloads
+select 2048 keys.
+
+| Visible | Before | Trial | After |
+| ---: | ---: | ---: | ---: |
+| 35 | 22.654 | 21.152 | 22.654 |
+| 66 | 26.719 | 25.759 | 26.719 |
+| 4096 | 695.131 | 517.326 | 696.956 |
+| 8064 | 1194.041 | 1006.753 | 1199.095 |
+
+Ordinary decode measured 147.392 / 147.908 / 147.358 tok/s,
+with TTFT 206.784 / 206.119 / 206.763 ms. All 36 forced positions
+matched the frozen vector traces. Lifecycle, failure injection and
+the A4a traffic contract passed. The eight separate value launches
+disappeared. Exposed head and value time fell from 190.10 to
+176.34 µs. Total profiled time fell 20.26 µs against the prior
+profile. The unprofiled difference against the surrounding controls
+was 24.48 µs per token.
+
+### A3-spec warm timeline
+
+Mean over 180 decode steps in `test/nano_timeline.py`, µs per token.
+Main alone 4663.57 + route alone 170.67 + both 1776.94 + neither
+169.91 = 6781.09. Each overlapping interval appears on both streams
+in the concurrent column. Count it once for wall time. Alone measures
+uncovered activity, not the saving available from removing a kernel.
+
+| Stream and operation / grid | Alone | Concurrent |
+| --- | ---: | ---: |
+| `main/ifn_band_gemv/4632` | 1543.54 | 290.75 |
+| `main/ifn_band_gemv/2048` | 826.14 | 0.00 |
+| `main/ifn_mxfp8_write/384` | 582.71 | 0.00 |
+| `main/ifn_mix_rms_pair` | 264.82 | 0.00 |
+| `main/ifn_mix_rms` | 259.37 | 280.65 |
+| `main/ifn_gdp_update` | 214.05 | 322.41 |
+| `main/ifn_mxfp8_project_rows/512` | 206.15 | 125.65 |
+| `main/ifn_head_softmax` | 176.34 | 0.00 |
+| `main/ifn_mxfp8_project_rows/1536` | 151.78 | 0.00 |
+| `main/ifn_band_gemv/768` | 96.86 | 220.60 |
+| `main/ifn_mxfp8_triplet/576` | 90.17 | 19.77 |
+| `main/ifn_dynamic_fp8` | 71.11 | 79.69 |
+| `route/ifn_spark_bf16_gemv/768` | 65.28 | 63.15 |
+| `route/ifn_mx4_vector_rows/48` | 58.35 | 325.09 |
+| `main/ifn_bitonic_indices` | 47.12 | 0.00 |
+| `main/ifn_normalize_row` | 32.80 | 270.63 |
+| `main/ifn_gdp_convolve` | 26.62 | 45.03 |
+| `main/ifn_sparse_groups` | 17.01 | 0.00 |
+| `main/ifn_index_warp_scores` | 14.17 | 0.00 |
+| `route/ifn_parallel_topk` | 11.56 | 251.19 |
+| `main/ifn_spark_bf16_gemv/128` | 10.97 | 32.11 |
+| `route/ifn_rms_row` | 9.77 | 146.30 |
+| `main/ifn_sparse_status` | 9.30 | 0.00 |
+| `route/ifn_capped_square` | 8.93 | 26.47 |
+| `route/ifn_mx4_vector_rows/64` | 8.43 | 444.62 |
+| `route/ifn_ordered_weighted_sum` | 8.35 | 91.40 |
+| `main/ifn_spark_bf16_gemv/4` | 6.73 | 34.12 |
+| `main/ifn_mxfp8_project_rows/64` | 5.98 | 55.53 |
+| `main/fill` | 3.37 | 0.00 |
+| `main/ifn_argmax_parts` | 3.15 | 0.00 |
+| `main/ifn_argmax_finish` | 1.56 | 0.00 |
+| `main/ifn_broadcast_row` | 1.35 | 0.00 |
+| `main/d2h/4` | 0.40 | 0.00 |
+| `route/ifn_spark_bf16_gemv/128` | 0.00 | 283.14 |
+| `route/ifn_spark_bf16_gemv/192` | 0.00 | 145.58 |
+
+Both exact retrieval checks passed (4096 and 8064, generating 17
+and 18 tokens respectively). Retain as experimental only. The fifth
+vector prediction remains 1682 and independent acceptance stays open.
+
+At 147.908 tok/s the unprofiled gap to 150 is 94.3 µs. A5 is the
+next proposed experiment. MXFP8 operations account for 1036.78 µs
+alone, including 582.71 µs in the grid-384 write. Closing the gap
+from this family alone would require about 9.1% to reach wall time.
+A4b would have to recover over half of all profiled idle time to
+close it from gaps alone. The timeline cannot attribute every gap
+to submission or determine physical DRAM throughput.
