@@ -1071,3 +1071,22 @@ remaining dynamic conversions and eight fused staging calls. Mean time
 fell 6861 → 6817 µs (4689 main only, 171 route only, 1772 concurrent,
 185 idle). Both exact 4096/8064 retrieval checks passed on the same
 verified binaries, completing the earlier trace and lifecycle checks.
+
+## A4a · checked greedy selection
+
+Signed `9a3f3db` against `4779d7f`. Lane zero of the final split
+reduction consumes the sticky flag before writing the winner. Nonzero
+status or nonfinite scores produce the count sentinel. Full logits
+still validate before any output transfer. Only an already synchronized
+and validated step can use the internal publication helper. The original
+history finish still synchronizes other callers.
+
+The `status-pick` contract passed with no H2D or D2D. Through first
+token recorded 35 copies, 140 D2H bytes and 35 syncs. Decode recorded
+30 copies, 120 D2H bytes and 30 syncs. All 180 warm timeline steps
+returned exactly one four-byte ID. Matched ordinary before/trial/after
+147.163/147.452/147.166 tok/s. Mean profiled latency fell 6817 → 6801 µs.
+All 36 positions, full-logit rejection, forced greedy failure with
+finite logits, unchanged winner and state, retry, cancellation,
+callback stop, release retry and both retrieval lengths passed.
+Retain the experimental trial.
