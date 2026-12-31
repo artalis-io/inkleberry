@@ -1001,3 +1001,16 @@ but the margin is comparable to run variation. Exposed conversion fell
 Unchanged allocation and traffic. All 36 forced positions, cancellation,
 callback stop, repeat, release retry and 4096/8064 retrieval passed.
 Use as an isolated experimental control without claiming a durable gain.
+
+## A2b-1 · feed curve before the join
+
+Signed `31ca3e9` against `05ca6f2`. Preserve the BF16-rounded hidden
+row and convert into the existing scratch before the routing join.
+All 65536 BF16 encodings matched the separate curve and conversion
+for the observer, scales and converted row. The 32 curve calls vanished.
+Exposed curve plus conversion fell 132.28 → 104.63 µs. Concurrent
+conversion increased 39.18 → 83.28 µs. Mean profiled time fell
+6910 → 6878 µs per step. Ordinary before/trial/after measured
+145.174/145.963/145.078 tok/s, 210.04/208.81/210.20 ms to first token.
+All 36 forced positions, lifecycle, unchanged traffic and allocation
+and exact retrieval at both lengths passed. Retain the trial.
