@@ -15,10 +15,16 @@ extern "C" int ifn_checked_gdp(const ifn_gdp_coefficients *weights, const ifn_gd
 #ifdef IFN_FINITE_WRITE_CONTROL
                                unsigned *invalid,
 #endif
+#ifdef IFN_GDP_FUSE_CONTROL
+                               float *capture,
+#endif
                                void *stream) {
     return (int)ifn_cuda::ifn_ordered_gdp(weights, x, current, next, result,
 #ifdef IFN_FINITE_WRITE_CONTROL
     invalid,
+#endif
+#ifdef IFN_GDP_FUSE_CONTROL
+    capture,
 #endif
     stream);
 }

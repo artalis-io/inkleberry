@@ -18,6 +18,9 @@ int ifn_checked_gdp(const ifn_gdp_coefficients *, const ifn_gdp_input *, const i
 #ifdef IFN_FINITE_WRITE_CONTROL
                     unsigned *invalid,
 #endif
+#ifdef IFN_GDP_FUSE_CONTROL
+                    float *capture,
+#endif
                     void *);
 #ifdef __cplusplus
 }

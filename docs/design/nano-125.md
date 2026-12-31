@@ -1378,3 +1378,13 @@ ordinary tok/s. TTFT 194.147/193.566/194.116 ms. The same 36 trace,
 lifecycle, failure, traffic and 4096/8064 retrieval checks passed.
 Mean profiled latency was 6428.32 µs across 180 steps. Exposed mixed
 RMS fell to 322.26 µs (165.93 paired and 156.33 single). Retain.
+
+## A6b · GDP prologue
+
+Signed `9329d69` separates the four unit vectors, decay and three beta
+gates onto lanes 0–7. The 16-column span control bracket measured
+156.276/156.359/156.222 tok/s and 193.577/193.451/193.594 ms TTFT.
+All 36 positions, lifecycle, traffic and both retrieval tests passed.
+Retain as a small change. Profiled median 6420.47 µs. A 19.738 ms
+interval raised the 180-step mean to 6495.15 µs (249.93 µs idle).
+GDP update alone fell 212.36 → 203.51 µs. Preserve the entire capture.

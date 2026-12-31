@@ -351,6 +351,9 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
 #else
     ifn_status status = ifn_nano_device_embed(h, l->text, token, &d->residual, &d->rows);
 #endif
+#ifdef IFN_GDP_FUSE_CONTROL
+    h->capture_conv = observe != NULL;
+#endif
     size_t g = 0, s = 0;
     for (size_t i = 0; !status && i < 40; ++i) {
         if (cancel && cancel(context))

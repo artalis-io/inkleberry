@@ -246,9 +246,10 @@ def source_counts(calls, stage=False):
             {'d2d/1024': 16, 'd2d/512': 8} and calls['ifn_dynamic_fp8'] == 120)
 
 
-def finite_counts(calls, inline):
+def finite_counts(calls, inline, fused_gdp=False):
     return (calls['ifn_mark_nonfinite'] == (0 if inline else 41)
-            and calls['ifn_gdp_convolve'] == calls['ifn_gdp_update'] == 32)
+            and calls['ifn_gdp_convolve'] == (0 if fused_gdp else 32)
+            and calls['ifn_gdp_update'] == 32)
 
 
 def mix_counts(calls, fused, dual=False):
@@ -264,7 +265,10 @@ def mix_counts(calls, fused, dual=False):
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
-            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False, status_pick=False):
+            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False, status_pick=False,
+            fused_gdp=False):
+    if fused_gdp and not (band_write and inline):
+        raise ValueError('fused GDP requires inline checks and packed output')
     if status_pick and not (stage and split):
         raise ValueError('unexpected checked winner schedule')
     if stage and not rounded:
@@ -325,7 +329,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             raise ValueError('unexpected activation staging schedule')
         if inline and (calls['ifn_head_softmax'], calls['ifn_sparse_values']) != (8, 0 if softmax else 8):
             raise ValueError('unexpected attention value schedule')
-        if band_write and not finite_counts(calls, inline):
+        if band_write and not finite_counts(calls, inline, fused_gdp):
             raise ValueError('unexpected finite scan schedule')
         if qkv and (calls['ifn_index_warp_scores'], calls['ifn_index_scores']) != (
                 (8, 0) if warp_index else (0, 8)):
@@ -404,6 +408,10 @@ def check():
     scans = Counter(ifn_gdp_convolve=32, ifn_gdp_update=32)
     if not finite_counts(scans, True) or finite_counts(scans, False):
         raise AssertionError('missing legacy scans')
+    fused = Counter(ifn_gdp_update=32)
+    if (not finite_counts(fused, True, True) or finite_counts(fused, True)
+            or finite_counts(scans, True, True) or finite_counts(Counter(ifn_gdp_update=31), True, True)):
+        raise AssertionError('unexpected GDP launch count')
     scans['ifn_mark_nonfinite'] = 41
     if finite_counts(scans, True) or not finite_counts(scans, False):
         raise AssertionError('standalone scans in fused profile')
@@ -530,6 +538,7 @@ if __name__ == '__main__':
     parser.add_argument('--rounded', action='store_true', help='require fused attention rounding')
     parser.add_argument('--curve', action='store_true', help='require fused feed activation')
     parser.add_argument('--source', action='store_true', help='require disjoint projection inputs')
+    parser.add_argument('--fused-gdp', action='store_true', help='require exactly 32 joint updates')
     parser.add_argument('--inline', action='store_true', help='require in-writer finite checks')
     parser.add_argument('--band-write', action='store_true', help='require all GDP writes fused')
     parser.add_argument('--attention-write', action='store_true', help='also fuse all eight attention writes')
@@ -550,6 +559,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick, fused_gdp=args.fused_gdp), indent=2))
     else:
         parser.error('expected --check or a trace directory')

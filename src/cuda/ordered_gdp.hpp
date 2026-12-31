@@ -13,6 +13,9 @@ static inline cudaError_t ifn_ordered_gdp(const ifn_gdp_coefficients *w, const i
 #ifdef IFN_FINITE_WRITE_CONTROL
                                           unsigned *invalid,
 #endif
+#ifdef IFN_GDP_FUSE_CONTROL
+                                          float *capture,
+#endif
                                           void *stream) {
     if (!w || !x || !current || !next || !result || !stream || next == current)
         return cudaErrorInvalidValue;
@@ -21,6 +24,9 @@ static inline cudaError_t ifn_ordered_gdp(const ifn_gdp_coefficients *w, const i
         return cudaErrorInvalidValue;
 #endif
     auto s = static_cast<cudaStream_t>(stream);
+#ifdef IFN_GDP_FUSE_CONTROL
+    ifn_gdp_update<<<24, 256, 0, s>>>(w, x, current, next, invalid, capture, result);
+#else
     ifn_gdp_convolve<<<132, 128, 0, s>>>(w, x, current, next,
 #ifdef IFN_FINITE_WRITE_CONTROL
     invalid,
@@ -34,6 +40,7 @@ static inline cudaError_t ifn_ordered_gdp(const ifn_gdp_coefficients *w, const i
     invalid,
 #endif
     result);
+#endif
     return cudaGetLastError();
 }
 } // namespace ifn_cuda

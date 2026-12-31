@@ -98,6 +98,9 @@ ifn_status ifn_nano_gdp_step(ifn_nano_device_history *h, size_t mixer,
 #ifdef IFN_FINITE_WRITE_CONTROL
                         output.invalid,
 #endif
+#ifdef IFN_GDP_FUSE_CONTROL
+                        h->capture_conv ? y->conv : NULL,
+#endif
                         s) ||
         ifn_nano_gdp_output(m, y->output, output, s)) {
         h->ready = false;

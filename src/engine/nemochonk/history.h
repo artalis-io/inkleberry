@@ -30,6 +30,9 @@ typedef struct {
     size_t position;
     unsigned staged_rows;
     bool ready;
+#ifdef IFN_GDP_FUSE_CONTROL
+    bool capture_conv; /* Per-step observer requests the convolution row. */
+#endif
 } ifn_nano_device_history;
 
 ifn_status ifn_nano_history_prepare(ifn_nano_device_history *, size_t context, size_t limit,
