@@ -22,9 +22,20 @@ def timing(row):
                 decode_tps=1e9*(len(events)-1)/(events[-1]-events[0]))
 
 
-def report(rows, traffic):
+# The experimental vector binaries share a provider ID. Select the execution
+# contract explicitly from the signed build, never infer it from the counters.
+# Field order: H2D bytes, D2H bytes, D2D bytes, total copies, host syncs.
+TRAFFIC_CONTRACTS = {
+    'sparse-stage': {'through_first': (0, 144, 0, 36, 71), 'decode': (0, 240, 0, 60, 90)},
+}
+
+
+def report(rows, traffic, *, contract=None):
     mode = 'traffic' if traffic else 'ordinary'
     header, *samples, trailer = rows
+    if contract is not None and (not traffic or contract not in TRAFFIC_CONTRACTS
+                                 or header['profile'] != 'nano-device-vector-trial-v1'):
+        raise ValueError('incompatible vector traffic contract')
     if (header['mode'] != mode or not header['profile'] or trailer != {'closed': True}
             or not all(positive(header[k]) for k in ('load_ns', 'prepare_ns', 'device_bytes'))
             or len(samples) != (1 if traffic else 7)):
@@ -39,7 +50,11 @@ def report(rows, traffic):
         result = dict(sha256=digest)
         for key in ('through_first', 'decode'):
             values = samples[0][key]
-            if len(values) != 5 or not all(positive(v) for v in values[1:]):
+            if contract is not None:
+                if (not isinstance(values, list) or not all(type(v) is int for v in values)
+                        or tuple(values) != TRAFFIC_CONTRACTS[contract][key]):
+                    raise ValueError(f'unexpected {contract} counters in {key}')
+            elif len(values) != 5 or not all(positive(v) for v in values[1:]):
                 raise ValueError('incomplete backend counters')
             if header['profile'] in ('nano-device-ordered-resident-v1',
                                      'nano-device-ordered-warp8-v1',
@@ -72,9 +87,9 @@ def report(rows, traffic):
                                 for p in (50, 95, 99)})
 
 
-def summarize(ordinary, traffic):
+def summarize(ordinary, traffic, *, contract=None):
     data = report(ordinary, False)
-    counters = report(traffic, True)
+    counters = report(traffic, True, contract=contract)
     if (any(ordinary[0][k] != traffic[0][k] for k in ('profile', 'device_bytes'))
             or data['sha256'] != counters['sha256']):
         raise ValueError('mismatched timing and traffic runs')
@@ -267,8 +282,35 @@ def load(directory, name):
     return [json.loads(line) for line in (directory/(name + '.jsonl')).read_text().splitlines()]
 
 
-def read_run(directory):
-    return summarize(load(directory, 'ordinary'), load(directory, 'traffic'))
+def read_run(directory, *, contract=None):
+    return summarize(load(directory, 'ordinary'), load(directory, 'traffic'), contract=contract)
+
+
+def check_contract(meter, name, first, decode):
+    header = dict(meter[0], profile='nano-device-vector-trial-v1')
+    sample = dict(meter[1], through_first=first, decode=decode)
+    report([header, sample, meter[2]], True, contract=name)
+
+    def reject(head, row, contract):
+        try:
+            report([head, row, meter[2]], True, contract=contract)
+        except ValueError:
+            return
+        raise AssertionError('accepted invalid vector traffic')
+
+    reject(header, sample, None)
+    reject(meter[0], sample, name)
+    for other in TRAFFIC_CONTRACTS:
+        if other != name:
+            reject(header, sample, other)
+    for key in ('through_first', 'decode'):
+        values = sample[key]
+        reject(header, dict(sample, **{key: values[:-1]}), name)
+        for i, original in enumerate(values):
+            for bad in (original + 1, float(original), False, None):
+                changed = values.copy()
+                changed[i] = bad
+                reject(header, dict(sample, **{key: changed}), name)
 
 
 def check():
@@ -278,6 +320,7 @@ def check():
     rows = [head, dict(row, events_ns=[i*1_000_000 for i in range(1, 32)]),
             *(dict(row, sample=i) for i in range(1, 7)), dict(closed=True)]
     meter = [dict(head, mode='traffic'), dict(row, through_first=[1]*5, decode=[30]*5), rows[-1]]
+    check_contract(meter, 'sparse-stage', [0, 144, 0, 36, 71], [0, 240, 0, 60, 90])
     data = summarize(rows, meter)
     if (data['median']['decode_tps'] != 1000 or data['median']['ttft_ms'] != 4
             or data['cold']['ttft_ms'] != 1 or data['traffic']['decode_h2d_per_token'] != 1):
@@ -524,6 +567,8 @@ if __name__ == '__main__':
                        grouped=grouped, index=bitonic_index, head=parallel_heads, rms=warp_rms,
                        indexed=indexed, sparse_status=sparse_status, device_pick=device_pick,
                        band_gdp=band_gdp, band_head=band_head)
+    trials.add_argument('--traffic-contract', choices=TRAFFIC_CONTRACTS,
+                        help='explicit vector build contract for a single run')
     for option in comparisons:
         trials.add_argument('--' + option, type=Path, help='candidate directory with post.jsonl')
     parser.add_argument('directory', nargs='?', type=Path)
@@ -531,7 +576,7 @@ if __name__ == '__main__':
     if args.check:
         check()
     elif args.directory:
-        data = read_run(args.directory)
+        data = read_run(args.directory, contract=args.traffic_contract)
         choice = next((name for name in comparisons if getattr(args, name)), None)
         if choice:
             trial = getattr(args, choice)
