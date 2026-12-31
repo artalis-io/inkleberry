@@ -30,6 +30,9 @@ typedef struct {
     size_t position;
     unsigned staged_rows;
     bool ready;
+#ifdef IFN_PARITY_CONTROL
+    const float *params;
+#endif
 #ifdef IFN_GDP_FUSE_CONTROL
     bool capture_conv; /* Per-step observer requests the convolution row. */
 #endif

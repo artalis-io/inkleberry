@@ -81,8 +81,12 @@ int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *
 /* Borrow eight disjoint spans through synchronization. Convert 4/1/2/2
  * groups of 128 in place, emitting nine scales and copying the last
  * three rows into caller-owned unpublished slots. */
-int ifn_checked_sparse_groups(float *iq, float *index, float *key, float *value, uint8_t *scales,
-                              float *index_slot, float *key_slot, float *value_slot, void *stream);
+int ifn_checked_sparse_groups(
+#ifdef IFN_PARITY_CONTROL
+    const float *params,
+#endif
+    float *iq, float *index, float *key, float *value, uint8_t *scales, float *index_slot,
+    float *key_slot, float *value_slot, void *stream);
 #endif
 int ifn_checked_fp8_groups(float *x, size_t count, unsigned width, float floor_amax,
                            uint8_t *scales, size_t groups, void *);

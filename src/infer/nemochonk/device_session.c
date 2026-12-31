@@ -36,13 +36,23 @@ static ifn_status ifn_nano_device_reset(ifn_infer_session *s) {
     ifn_nano_device_lane *lane = &((ifn_nano_device_owner *)s)->lane;
     if (!lane->text)
         return ifn_nano_device_close(lane);
+#ifdef IFN_PARITY_CONTROL
+    lane->decode = false;
+#endif
     return ifn_nano_history_reset(&lane->history);
 }
 
 #ifdef IFN_DEVICE_GREEDY_CONTROL
 static ifn_status ifn_nano_device_token(ifn_infer_request *r, uint32_t token, unsigned *winner) {
     ifn_nano_device_owner *o = (ifn_nano_device_owner *)r->session;
-    return ifn_nano_device_greedy(&o->lane, token, winner, ifn_infer_request_cancelled, r);
+    ifn_status status =
+        ifn_nano_device_greedy(&o->lane, token, winner, ifn_infer_request_cancelled, r);
+#ifdef IFN_PARITY_CONTROL
+    /* The final prompt token, including its first readout, stays eager. */
+    if (!status && winner)
+        o->lane.decode = true;
+#endif
+    return status;
 }
 #else
 static ifn_status ifn_nano_device_token(ifn_infer_request *r, uint32_t token, float *logits) {

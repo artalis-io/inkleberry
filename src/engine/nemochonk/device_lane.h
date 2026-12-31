@@ -2,6 +2,9 @@
 #ifndef IFN_NANO_DEVICE_LANE_H
 #define IFN_NANO_DEVICE_LANE_H
 #include "forward.h"
+#ifdef IFN_PARITY_CONTROL
+#include "engine/ordered/replay.h"
+#endif
 
 /* Embedded by one exclusive caller. Borrow admitted text, active device
  * scope and non-default stream through successful close. Zero-initialize
@@ -11,6 +14,10 @@ typedef struct {
     ifn_nano_device_history history;
     ifn_nano_device_work *work;
     ifn_nano_device_status status;
+#ifdef IFN_PARITY_CONTROL
+    ifn_ordered_replay parity[2];
+    bool decode;
+#endif
 } ifn_nano_device_lane;
 
 /* Observer receives borrowed device spans for one block, in stream order.

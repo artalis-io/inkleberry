@@ -19,10 +19,17 @@ ifn_status ifn_nano_stage_row(ifn_nano_device_history *h, size_t mixer,
     unsigned char *base = h->base;
     size_t i = h->position * 128 * sizeof(float);
 #ifdef IFN_FP8_STAGE_CONTROL
-    int failed = ifn_checked_sparse_groups(iq, index, key, value, scales,
-                                           (float *)(base + c->index.offset + i),
-                                           (float *)(base + c->keys.offset + 2 * i),
-                                           (float *)(base + c->values.offset + 2 * i), h->stream);
+#ifdef IFN_PARITY_CONTROL
+    if (h->params)
+        i = 0;
+#endif
+    int failed = ifn_checked_sparse_groups(
+#ifdef IFN_PARITY_CONTROL
+        h->params,
+#endif
+        iq, index, key, value, scales, (float *)(base + c->index.offset + i),
+        (float *)(base + c->keys.offset + 2 * i), (float *)(base + c->values.offset + 2 * i),
+        h->stream);
 #else
     const ifn_device_backend *b = &h->memory;
     int failed = b->copy(b->context, base + c->index.offset + i, index, 128 * sizeof(float),

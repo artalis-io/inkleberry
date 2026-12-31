@@ -18,3 +18,7 @@ extern "C" int ifn_checked_sparse_status(const ifn_sparse_work *work, const uint
         work, scales, count, invalid);
     return (int)cudaGetLastError();
 }
+
+#ifdef IFN_PARITY_CONTROL
+#include "sparse_replay.hpp"
+#endif

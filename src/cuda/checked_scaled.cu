@@ -132,7 +132,11 @@ extern "C" int ifn_checked_dense_square(float *x, unsigned width, float cap, voi
 
 #ifdef IFN_FP8_STAGE_CONTROL
 namespace ifn_cuda {
-static __global__ void ifn_sparse_groups(float *iq, float *index, float *key, float *value,
+static __global__ void ifn_sparse_groups(
+#ifdef IFN_PARITY_CONTROL
+    const float *params,
+#endif
+    float *iq, float *index, float *key, float *value,
                                          uint8_t *scales, float *index_slot, float *key_slot,
                                          float *value_slot) {
     unsigned g = (blockIdx.x * blockDim.x + threadIdx.x) / 32, lane = threadIdx.x % 32;
@@ -144,6 +148,10 @@ static __global__ void ifn_sparse_groups(float *iq, float *index, float *key, fl
         row, row, 128, g < 5 ? 1e-10f : 0.0f, scales + g, lane);
     if (g >= 4) {
         float *slot = (g < 5 ? index_slot : g < 7 ? key_slot : value_slot) + offset;
+#ifdef IFN_PARITY_CONTROL
+        if (params)
+            slot += (unsigned)params[1] * (g < 5 ? 128 : 256);
+#endif
 #pragma unroll
         for (unsigned j = lane; j < 128; j += 32)
             slot[j] = row[j];
@@ -151,7 +159,11 @@ static __global__ void ifn_sparse_groups(float *iq, float *index, float *key, fl
 }
 } // namespace ifn_cuda
 
-extern "C" int ifn_checked_sparse_groups(float *iq, float *index, float *key, float *value,
+extern "C" int ifn_checked_sparse_groups(
+#ifdef IFN_PARITY_CONTROL
+    const float *params,
+#endif
+    float *iq, float *index, float *key, float *value,
                                uint8_t *scales, float *index_slot, float *key_slot,
                                float *value_slot, void *stream) {
     if (!stream)
@@ -169,6 +181,9 @@ extern "C" int ifn_checked_sparse_groups(float *iq, float *index, float *key, fl
         }
     }
     ifn_cuda::ifn_sparse_groups<<<3, 128, 0, static_cast<cudaStream_t>(stream)>>>(
+#ifdef IFN_PARITY_CONTROL
+        params,
+#endif
         iq, index, key, value, scales, index_slot, key_slot, value_slot);
     return cudaGetLastError();
 }
