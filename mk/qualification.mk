@@ -1425,6 +1425,15 @@ $(BUILD_DIR)/round-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scale
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_FP8_ROUND_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/stage-fp8-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh cuda/ordered_residual.cuh
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_FP8_ROUND_CONTROL -DIFN_FP8_STAGE_CONTROL -Iinclude -c $< -o $@
+# Isolated MXFP8 experiments share the checked status and conversion ABI.
+NANO_WAVE_FLAGS = -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_FP8_ROUND_CONTROL -DIFN_FP8_STAGE_CONTROL
+$(BUILD_DIR)/nano-wave-%.o: test/nano_mx8_wave.cu test/nano_mx8_wave.cuh cuda/spark_mxfp8.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/ordered/scaled.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h src/core/sha256.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(NANO_WAVE_FLAGS) \
+	    -DIFN_MX8_THREADS=$(word 1,$(subst -, ,$*)) -DIFN_MX8_ROWS=$(word 2,$(subst -, ,$*)) \
+	    $(if $(findstring nc4,$*),-DIFN_MX8_NC4) $(if $(findstring nc8,$*),-DIFN_MX8_NC8) \
+	    $(if $(findstring shared,$*),-DIFN_MX8_SHARED) -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-wave-%: $(BUILD_DIR)/nano-wave-%.o $(BUILD_DIR)/stage-fp8-scaled.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
 $(BUILD_DIR)/finite-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config cuda/spark_bf16.cuh
 	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_BAND_SHAPE_CONTROL -DIFN_BAND_1536_CONTROL -DIFN_BAND_WRITE_CONTROL -Iinclude -c $< -o $@
 $(BUILD_DIR)/nano-fp8-source.o: test/nano_fp8_source.cu src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
