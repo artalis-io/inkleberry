@@ -1326,3 +1326,26 @@ overlap only once for elapsed time.
 
 Independent acceptance remains blocked. The fifth vector prediction
 remains 1682. This checkpoint qualifies the measured RTX workload only.
+
+## A6a-1 · register staging
+
+On 31 December 2026, signed `d947073` on top of `5e883f7` used the
+[Nano-150](#nano-150-checkpoint) setup and verified frozen benchmark.
+Each of 256 threads holds 12 rounded entries across the ordered square
+fold. The square table still indexes the original columns. Scalar-aligned
+inputs use a fallback. Both single and paired kernels use 40 registers
+and 17,204 shared bytes instead of 29,492 bytes. No local or stack bytes
+were reported. All 64 single and paired cases and the offset check passed.
+Single medians before/trial/after were 6.815/5.138/6.813 µs and paired
+6.815/5.742/6.816 µs.
+
+Ordinary warm decode measured 150.236/155.741/150.125 tok/s. TTFT
+was 202.514/194.191/202.588 ms. The 36 forced positions, cancellation,
+failure atomicity, release retry, traffic contract and 4096/8064 retrieval
+through EOS (17/18 tokens) passed. Retain the opt-in trial. Independent
+acceptance remains open.
+
+The 180-step timeline averaged 6441.07 µs. Main alone 4305.54, route
+alone 229.16, both 1730.57 and idle 175.80. Exposed paired RMS fell
+263.60 → 174.49 µs and single RMS 259.87 → 164.39 µs. Grid-512
+MXFP8 alone fell 195.60 → 143.17 µs as overlap grew 113.43 → 172.70 µs.
