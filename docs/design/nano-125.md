@@ -1388,3 +1388,33 @@ All 36 positions, lifecycle, traffic and both retrieval tests passed.
 Retain as a small change. Profiled median 6420.47 µs. A 19.738 ms
 interval raised the 180-step mean to 6495.15 µs (249.93 µs idle).
 GDP update alone fell 212.36 → 203.51 µs. Preserve the entire capture.
+
+### Head-local GDP fusion rejected
+
+Signed `8405f18` ran between two `9329d69` controls on the same
+SM120a host and Nano-150 workload. The opt-in kernel gathers 704
+channels per head, publishes convolution values only for an observer
+and retains both history and state finite checks. The independent
+fault fixture matched all 21 sticky scan controls. All 36 forced
+positions, greedy comparisons, cancellation, retry, callback and
+release checks passed. Traffic remained one four-byte D2H and one
+sync per decode step with no H2D or D2D. Device allocation stayed
+at 55,639,130,756 bytes.
+
+| Warm metric | Before | Fused | After |
+| --- | ---: | ---: | ---: |
+| Decode tok/s | 156.277 | 154.418 | 156.344 |
+| Decode SD | 0.032 | 0.045 | 0.048 |
+| Median TTFT ms | 193.527 | 196.274 | 193.497 |
+| Median total ms | 385.519 | 390.591 | 385.407 |
+| Inter-token p99 ms | 6.425 | 6.503 | 6.418 |
+
+The decode rate lost to both controls, adding 78.41 µs/token relative
+to their mean rate. Stop at the timing gate. No fused timeline or
+long retrieval was collected. The retained prologue timeline shows
+25.09 µs alone and 41.89 µs concurrent for convolution, 203.51 and
+313.26 µs for update. Both update images report 255 registers/thread.
+Fusion increases block size from 64 to 256, shared bytes from 36,372
+to 39,188 and leaves only two warps doing recurrence after convolution.
+These resource changes merit investigation but do not establish cause.
+Keep `9329d69` as the performance control. No graph trial started.
