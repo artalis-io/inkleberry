@@ -236,7 +236,12 @@ def projection_counts(calls, rows, write=False, attention_write=False, qkv=False
             and calls.get('ifn_scaled_round', 0) == (0 if rounded else 8))
 
 
-def source_counts(calls):
+def source_counts(calls, stage=False):
+    if stage:
+        return (not any(k.startswith('d2d/') for k in calls)
+                and calls['ifn_dynamic_fp8'] == 88 and calls['ifn_sparse_groups'] == 8)
+    if calls['ifn_sparse_groups']:
+        return False
     return ({k: n for k, n in calls.items() if k.startswith('d2d/')} ==
             {'d2d/1024': 16, 'd2d/512': 8} and calls['ifn_dynamic_fp8'] == 120)
 
@@ -259,7 +264,9 @@ def mix_counts(calls, fused, dual=False):
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
-            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False):
+            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False):
+    if stage and not rounded:
+        raise ValueError('unexpected cache stage trial')
     if rounded and not curve:
         raise ValueError('unexpected rounding trial')
     if curve and not source:
@@ -312,7 +319,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
                                 else step(begin, end, window))
         if source and calls['ifn_curve_square'] != (0 if curve else 32):
             raise ValueError('unexpected feed curve schedule')
-        if source and not source_counts(calls):
+        if source and not source_counts(calls, stage):
             raise ValueError('unexpected activation staging schedule')
         if inline and (calls['ifn_head_softmax'], calls['ifn_sparse_values']) != (8, 0 if softmax else 8):
             raise ValueError('unexpected attention value schedule')
@@ -388,6 +395,10 @@ def check():
     copied = Counter({'d2d/1024': 16, 'd2d/512': 8, 'ifn_dynamic_fp8': 120})
     if not source_counts(copied) or source_counts(copied + Counter(['d2d/12288'])):
         raise AssertionError('unexpected activation copy accepted')
+    staged = Counter(ifn_dynamic_fp8=88, ifn_sparse_groups=8)
+    if (not source_counts(staged, True) or source_counts(copied, True)
+            or source_counts(staged + Counter(['d2d/512']), True)):
+        raise AssertionError('unexpected sparse cache copies')
     scans = Counter(ifn_gdp_convolve=32, ifn_gdp_update=32)
     if not finite_counts(scans, True) or finite_counts(scans, False):
         raise AssertionError('missing legacy scans')
@@ -512,6 +523,7 @@ if __name__ == '__main__':
                         help='require fused MXFP8 projections with this many rows per warp')
     parser.add_argument('--short', action='store_true', help='require packed GDP outputs')
     parser.add_argument('--softmax', action='store_true', help='require fused attention values')
+    parser.add_argument('--stage', action='store_true', help='require sparse conversion into cache')
     parser.add_argument('--rounded', action='store_true', help='require fused attention rounding')
     parser.add_argument('--curve', action='store_true', help='require fused feed activation')
     parser.add_argument('--source', action='store_true', help='require disjoint projection inputs')
@@ -535,6 +547,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage), indent=2))
     else:
         parser.error('expected --check or a trace directory')

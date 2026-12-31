@@ -33,39 +33,10 @@ static __device__ __forceinline__ float ifn_scale_fp8(float value, int shift) {
     return ldexpf(value, shift);
 }
 
-template <ifn_scale_rule ifn_rule, unsigned ifn_lanes, bool ifn_fast = false, bool ifn_curve = false, bool ifn_round = false>
-static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
-                                       uint8_t *scales, size_t groups
-#ifdef IFN_FP8_SOURCE_CONTROL
-                                       , const float *source
-#ifdef IFN_FP8_CURVE_CONTROL
-                                       , float *observed = nullptr, const float *curve = nullptr
-#endif
-#endif
-                                       ) {
-    static_assert(ifn_lanes == 1 || ifn_lanes == 32);
-    const unsigned lane = threadIdx.x % ifn_lanes;
-    size_t i = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / ifn_lanes;
-    if (i >= groups)
-        return;
-    float *group = values + i * width;
-#ifdef IFN_FP8_SOURCE_CONTROL
-    const float *src = source + i * width;
-#else
-    const float *src = group;
-#endif
-#ifdef IFN_FP8_CURVE_CONTROL
-    if constexpr (ifn_curve || ifn_round) {
-        static_assert(!(ifn_curve && ifn_round));
-        static_assert(ifn_lanes == 32);
-        // Exactly one element per lane. Retain the rounded pre-conversion
-        // value for the observer even if another lane invalidates the group.
-        float y = ifn_round ? __bfloat162float(__float2bfloat16_rn(src[lane]))
-                            : ifn_curve_value(src[lane], curve);
-        observed[i * width + lane] = y;
-        src = observed + i * width;
-    }
-#endif
+template <ifn_scale_rule ifn_rule, unsigned ifn_lanes, bool ifn_fast>
+static __device__ __forceinline__ void ifn_dynamic_group(const float *src, float *group,
+                                                         unsigned width, float floor_amax,
+                                                         uint8_t *scale, unsigned lane) {
     float peak = floor_amax;
     bool valid = true;
     for (unsigned j = lane; j < width; j += ifn_lanes) {
@@ -115,7 +86,44 @@ static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floo
         for (unsigned j = lane; j < width; j += ifn_lanes)
             group[j] = __uint_as_float(0x7fc00000u);
     if (!lane)
-        scales[i] = valid ? (zero ? 0 : (uint8_t)(127 + e)) : 255;
+        *scale = valid ? (zero ? 0 : (uint8_t)(127 + e)) : 255;
+}
+
+template <ifn_scale_rule ifn_rule, unsigned ifn_lanes, bool ifn_fast = false, bool ifn_curve = false, bool ifn_round = false>
+static __global__ void ifn_dynamic_fp8(float *values, unsigned width, float floor_amax,
+                                       uint8_t *scales, size_t groups
+#ifdef IFN_FP8_SOURCE_CONTROL
+                                       , const float *source
+#ifdef IFN_FP8_CURVE_CONTROL
+                                       , float *observed = nullptr, const float *curve = nullptr
+#endif
+#endif
+                                       ) {
+    static_assert(ifn_lanes == 1 || ifn_lanes == 32);
+    const unsigned lane = threadIdx.x % ifn_lanes;
+    size_t i = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) / ifn_lanes;
+    if (i >= groups)
+        return;
+    float *group = values + i * width;
+#ifdef IFN_FP8_SOURCE_CONTROL
+    const float *src = source + i * width;
+#else
+    const float *src = group;
+#endif
+#ifdef IFN_FP8_CURVE_CONTROL
+    if constexpr (ifn_curve || ifn_round) {
+        static_assert(!(ifn_curve && ifn_round));
+        static_assert(ifn_lanes == 32);
+        // Exactly one element per lane. Retain the rounded pre-conversion
+        // value for the observer even if another lane invalidates the group.
+        float y = ifn_round ? __bfloat162float(__float2bfloat16_rn(src[lane]))
+                            : ifn_curve_value(src[lane], curve);
+        observed[i * width + lane] = y;
+        src = observed + i * width;
+    }
+#endif
+    ifn_dynamic_group<ifn_rule, ifn_lanes, ifn_fast>(src, group, width, floor_amax,
+                                                      scales + i, lane);
 }
 
 /* One E8M0 scale per 32 consecutive values. Code zero is 2^-127.

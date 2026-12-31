@@ -98,6 +98,9 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
 #endif
     if (status)
         return status;
+#ifdef IFN_FP8_STAGE_CONTROL
+    status = ifn_nano_stage_row(h, mixer, w->index, w->key, w->value, w->iq, w->scales);
+#else
     if (ifn_checked_fp8_groups(w->iq, 512, 128, 1e-10f, w->scales, 4, s) ||
         ifn_checked_fp8_groups(w->index, 128, 128, 1e-10f, w->scales + 4, 1, s) ||
         ifn_checked_fp8_groups(w->key, 256, 128, 0, w->scales + 5, 2, s) ||
@@ -116,6 +119,7 @@ ifn_status ifn_nano_device_attention(ifn_nano_device_history *h, size_t mixer,
             return IFN_FORMAT;
 #endif
     status = ifn_nano_stage_row(h, mixer, w->index, w->key, w->value);
+#endif
     if (!status)
         status = ifn_nano_sparse_step(h, mixer, w->iq, w->coeff, w->q, &w->work, w->attended);
     if (status)

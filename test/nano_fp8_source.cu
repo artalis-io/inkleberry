@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <limits>
 
 namespace {
 constexpr unsigned ifn_groups = 256 * 4 + 3;
@@ -137,6 +138,41 @@ static int ifn_probe(ifn_device_backend &b, ifn_fixture *d, void *s) {
     }
     std::puts("196608 rounding inputs matched observer, projection and scale bytes");
 #endif
+#endif
+#ifdef IFN_FP8_STAGE_CONTROL
+    for (unsigned fault = 0; fault <= 9; ++fault) {
+        for (unsigned j = 0; j < 1152; ++j) {
+            h->source[j] = j < 640 ? float(int(j % 71) - 30) * 1e-14f : float(j - 640) / 123;
+            h->result[j] = -789;
+        }
+        if (fault < 9)
+            h->source[128 * fault + 127] = std::numeric_limits<float>::infinity();
+        std::memcpy(h->control, h->source, 1152 * sizeof(float));
+        auto stage = [&](float *slot) {
+            return ifn_checked_sparse_groups(d->source, d->source + 512, d->source + 640,
+                                              d->source + 896, d->scales, slot,
+                                              d->result + 257, d->result + 515, s);
+        };
+        if (b.copy(b.context, d, h.get(), sizeof *d, IFN_COPY_H2D, s) ||
+            stage(d->source + 511) != cudaErrorInvalidValue ||
+            stage(d->result + 130) != cudaErrorInvalidValue ||
+            ifn_checked_fp8_groups(d->control, 512, 128, 1e-10f, d->expected, 4, s) ||
+            ifn_checked_fp8_groups(d->control + 512, 128, 128, 1e-10f, d->expected + 4, 1, s) ||
+            ifn_checked_fp8_groups(d->control + 640, 256, 128, 0, d->expected + 5, 2, s) ||
+            ifn_checked_fp8_groups(d->control + 896, 256, 128, 0, d->expected + 7, 2, s) ||
+            stage(d->result + 1) ||
+            b.copy(b.context, data.get(), d, sizeof *d, IFN_COPY_D2H, s) || b.sync(b.context, s) ||
+            std::memcmp(data->source, data->control, 1152 * sizeof(float)) ||
+            std::memcmp(data->scales, data->expected, 9) ||
+            (fault < 9 && data->scales[fault] != 255))
+            return 1;
+        std::memcpy(h->result + 1, data->control + 512, 128 * sizeof(float));
+        std::memcpy(h->result + 257, data->control + 640, 256 * sizeof(float));
+        std::memcpy(h->result + 515, data->control + 896, 256 * sizeof(float));
+        if (std::memcmp(data->result, h->result, 1152 * sizeof(float)))
+            return 1;
+    }
+    std::puts("sparse slots, canaries, observer and scales matched all nine fault locations");
 #endif
     return 0;
 }

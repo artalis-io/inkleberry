@@ -77,6 +77,13 @@ int ifn_checked_mxfp8_write(const uint8_t *packed, size_t count, const uint8_t *
 #endif
                             float *out, void *);
 #endif
+#ifdef IFN_FP8_STAGE_CONTROL
+/* Borrow eight disjoint spans through synchronization. Convert 4/1/2/2
+ * groups of 128 in place, emitting nine scales and copying the last
+ * three rows into caller-owned unpublished slots. */
+int ifn_checked_sparse_groups(float *iq, float *index, float *key, float *value, uint8_t *scales,
+                              float *index_slot, float *key_slot, float *value_slot, void *stream);
+#endif
 int ifn_checked_fp8_groups(float *x, size_t count, unsigned width, float floor_amax,
                            uint8_t *scales, size_t groups, void *);
 /* Groups of 32 with full E8M0 scale range. Code zero denotes 2^-127.
