@@ -137,6 +137,18 @@ static __global__ void ifn_sparse_wide(const float *keys, const float *values, c
 }
 #else
 #ifdef IFN_SPARSE_HEAD_CONTROL
+// One thread per selected key keeps the original column order.
+static __device__ __forceinline__ void ifn_head_scores(const float *keys, const float *q,
+                                                       unsigned count, ifn_sparse_work *work,
+                                                       float *scores) {
+    for (unsigned j = threadIdx.x; j < count; j += blockDim.x) {
+        float x = ifn_sparse_dot(q, keys + work->ids[j] * 256, 256) / 16;
+        if (!isfinite(x))
+            atomicOr(&work->invalid, 2u);
+        scores[j] = x;
+    }
+}
+
 #ifdef IFN_SPARSE_FUSE_CONTROL
 // Each warp transposes a tile of independent products. Lane j then owns
 // key j and consumes the columns in order. The extra column avoids a
@@ -183,11 +195,14 @@ static __global__ void ifn_head_softmax(const float *keys, const float *q, unsig
 #endif
                                         ) {
     unsigned h = blockIdx.x, t = threadIdx.x;
-    __shared__ float scores[2048], peak, denominator;
+    __shared__ float scores[ifn_keys ? 2048 : 128], peak, denominator;
 #ifdef IFN_SPARSE_CLOCK_CONTROL
     auto start = clock64();
 #endif
-    ifn_score_tile<ifn_keys>(keys, q + h * 256, count, work, scores);
+    if constexpr (ifn_keys == 0)
+        ifn_head_scores(keys, q + h * 256, count, work, scores);
+    else
+        ifn_score_tile<ifn_keys>(keys, q + h * 256, count, work, scores);
 #else
 /* Independent keys share one head's query. Keep every dot in original
  * column order and accumulate the denominator in selected rank order. */
@@ -196,12 +211,7 @@ static __global__ void ifn_head_softmax(const float *keys, const float *q, unsig
     unsigned h = blockIdx.x, t = threadIdx.x;
     __shared__ float scores[2048];
     __shared__ float peak;
-    for (unsigned j = t; j < count; j += blockDim.x) {
-        float x = ifn_sparse_dot(q + h * 256, keys + work->ids[j] * 256, 256) / 16;
-        if (!isfinite(x))
-            atomicOr(&work->invalid, 2u);
-        scores[j] = x;
-    }
+    ifn_head_scores(keys, q + h * 256, count, work, scores);
 #endif
     __syncthreads();
     if (!t) {
