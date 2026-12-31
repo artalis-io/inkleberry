@@ -1349,3 +1349,24 @@ The 180-step timeline averaged 6441.07 µs. Main alone 4305.54, route
 alone 229.16, both 1730.57 and idle 175.80. Exposed paired RMS fell
 263.60 → 174.49 µs and single RMS 259.87 → 164.39 µs. Grid-512
 MXFP8 alone fell 195.60 → 143.17 µs as overlap grew 113.43 → 172.70 µs.
+
+## A6a-2 · isolated fold trials
+
+Signed `42088a0` on the same guarded RTX. Long seed, eight columns
+and centered variance each matched the scalar FP32 fold on 3552 rows
+before rounding, including nonfinites and halfway cases. Every arm
+passed single, paired and offset checks and matched both row digests.
+Each entry below is the median of seven synchronized 512-call batches
+after warmup, µs per call. Controls use the A6a-1 register schedule.
+
+| Trial | Before | Trial | After |
+| --- | ---: | ---: | ---: |
+| 32-group span and 128-square seed, single | 5.1718 | 4.7253 | 5.1865 |
+| Same, paired | 5.6832 | 5.3795 | 5.6844 |
+| Eight-column groups, single | 5.1596 | 5.1398 | 5.1581 |
+| Same, paired | 5.7057 | 5.7038 | 5.6970 |
+| 768-column RMS | 4.0035 | 3.8071 | 4.0028 |
+| 3072-column centered variance | 17.9692 | 14.2386 | 17.9651 |
+
+Keep eight-column groups isolated. The paired median sits within the
+controls. Test the 16-column span and seed winner first.
