@@ -1,5 +1,8 @@
 # Nano-125 ordinary decode audit
 
+[Nano-150](#nano-150-checkpoint) reached **150.19 ordinary tok/s** on
+the experimental SM120a vector profile on 31 December 2026.
+
 30 December 2026. The [frozen Nano-125 checkpoint](#nano-125-checkpoint)
 achieved 126.88 ordinary tok/s. The [40-write trial](#mxfp8-attention-writes)
 reached **130.28 ordinary tok/s** on one SM120a RTX.
@@ -1177,3 +1180,149 @@ from this family alone would require about 9.1% to reach wall time.
 A4b would have to recover over half of all profiled idle time to
 close it from gaps alone. The timeline cannot attribute every gap
 to submission or determine physical DRAM throughput.
+
+## A5 · MXFP8 geometry and loads
+
+Signed fixture `ccb996f` compared 30 configurations on SM120a. Build
+`.build/nano-wave-<threads>-<rows>[-nc4|-nc8][-shared]` with the same
+CUDA flags as the staging trial. Use 128/2, 64/2, 32/2, 64/4 or 32/4.
+Run each under the idle UUID guard. Each shape compares the actual
+checked adapter with the test kernel on 32-byte-aligned and 16-byte-offset
+packed data. The latter exercises the paired-load fallback. Compare
+the 12 output hashes across binaries too. All 360 comparisons passed.
+The write fixture includes the rounded projection and three residual
+rows, with and without extra input. The sticky status stayed clear.
+
+Each timing is the median of nine synchronized batches after a warmup.
+Each batch rotates over more than 192 MiB of synthetic packed data
+16 times. Timings include activation preparation for projections and
+the triplet. Writes take an already prepared input. The isolated
+costs below cannot measure stream overlap in the decoder.
+
+| Rows × columns | Calls | Before µs | 64/4 µs | After µs |
+| --- | ---: | ---: | ---: | ---: |
+| 3072 × 4096 write | 36 | 12.5277 | 11.1657 | 12.5280 |
+| 3072 × 12288 write | 4 | 30.4935 | 29.5807 | 30.4610 |
+| 4096 × 3072 W1 | 28 | 12.6032 | 11.8211 | 12.6031 |
+| 12288 × 3072 dense W1 | 4 | 37.7738 | 29.2644 | 37.7963 |
+| 4608 × 3072 QKV | 8 | 13.9233 | 12.8913 | 13.9286 |
+| 512 × 3072 index query | 8 | 7.4249 | 7.7445 | 7.4234 |
+
+These are repeat measurements. Keep the index query paired. The first
+five shapes saved about 117 µs weighted by calls in both sweeps.
+Over all six shapes the first sweep saved 114.7 µs for plain 64/4,
+114.3 with paired read-only loads and 94.5 with 256-bit loads.
+Adding shared staging to plain 64/4 cost 46.4 µs versus control.
+32/4 with paired read-only loads saved 114.6 µs overall but lost
+8.8 µs on index queries. The repeat put it within 0.2 µs overall
+of plain 64/4. Prefer a single geometry change with ordinary loads.
+
+Signed `fcdf5cc` opts into 64 threads with four rows per warp for
+the five winning shapes. Both geometries process eight rows per CTA,
+so grid sizes stay unchanged. These results do not demonstrate that
+partial waves caused the earlier cost. The existing pinned dot template
+supports four rows directly. Its source, MIT notice, SHA-256 and
+verification rules remain unchanged. Candidate load instructions and
+shared staging stay in the MIT-attributed test fixture.
+
+## Nano-150 checkpoint
+
+31 December 2026. Retain `fcdf5cc` as a frozen experimental control.
+One RTX PRO 6000 Blackwell Max-Q, SM120a, 300 W limit, driver
+620.70.10, CUDA 13.5.37 and GCC 13.3. Compile with `--fmad=false`
+and `--ftz=false`. NemoChonk Nano
+`001e8a39c5a0559a4da5683056bcc5547f0a2a18`, same packed weights
+and vector arithmetic as `23781de`. Ordinary greedy, one request,
+no graphs or speculation. Feed 35 tokens and generate 31 including
+EOS. One cold and six warm samples per arm.
+
+| Warm metric | Before | A5 | After |
+| --- | ---: | ---: | ---: |
+| Median decode tok/s | 147.848 | 150.189 | 147.845 |
+| Decode standard deviation | 0.049 | 0.030 | 0.031 |
+| Median TTFT ms | 206.267 | 202.495 | 206.177 |
+| Median total ms | 409.213 | 402.247 | 409.133 |
+| Inter-token p50 ms | 6.766 | 6.656 | 6.765 |
+| Inter-token p95 ms | 6.781 | 6.679 | 6.781 |
+| Inter-token p99 ms | 6.789 | 6.688 | 6.794 |
+
+The trial saved 105.49 µs per token against the mean control rate
+(+1.58%). All three allocated 55,639,130,756 device bytes excluding
+driver overhead. Candidate load and preparation took 156.18 and
+3.11 seconds. The `status-pick` contract passed with no H2D or D2D
+and one four-byte D2H and one sync per decode step. The three
+teacher-forced traces matched all 36 positions against `8a6e40a`.
+Invalid route, invalid greedy status, cancellation, retry, reset,
+context bound, prefill/decode, callback stop and release retry passed.
+Exact retrieval through EOS passed at 4096 and 8064 input tokens
+(17 and 18 generated tokens). Both GPUs returned idle. Service state
+was unchanged.
+
+The private read-only snapshot `nano-150-fcdf5cc` preserves source,
+build log, environment, commands, candidate binaries, control benchmark,
+sweep results, traces, traffic, lifecycle, timings, retrieval and Nsight
+artifacts. Verified 2629 source files and rehashed all nine external
+checkpoint files against Nano-125. Only the checkpoint hashes are stored.
+Signed 107-file manifest SHA-256
+`af27dd85e3ff1840bf9ae24d2f85ab677b425806a26df901492bb3906a0cb193`.
+
+### A5 warm timeline
+
+Nsight recorded 64 threads per block for both writes, both W1 shapes
+and the triplet. The grid-64 index query retained 128 threads. Across
+180 warm steps the profiled rate was 149.79 tok/s. Exposed MXFP8
+time fell from 1036.78 to 935.80 µs. Total profiled time fell
+105.85 µs. These are elapsed activity measurements. Physical DRAM
+counters remain unavailable.
+
+| Mean µs/token | A3-spec | A5 |
+| --- | ---: | ---: |
+| Main only | 4663.57 | 4560.59 |
+| Route only | 170.67 | 193.14 |
+| Both streams | 1776.94 | 1745.78 |
+| Neither | 169.91 | 175.73 |
+| Total | 6781.09 | 6675.24 |
+
+Each concurrent interval contributes to both streams below. Count
+overlap only once for elapsed time.
+
+| Operation / grid | A3-spec alone µs | A5 alone µs | A5 concurrent µs |
+| --- | ---: | ---: | ---: |
+| `main/ifn_band_gemv/4632` | 1543.54 | 1545.18 | 290.19 |
+| `main/ifn_band_gemv/2048` | 826.14 | 826.22 | 0.00 |
+| `main/ifn_mxfp8_write/384` | 582.71 | 533.68 | 0.00 |
+| `main/ifn_mix_rms_pair` | 264.82 | 263.60 | 0.00 |
+| `main/ifn_mix_rms` | 259.37 | 259.87 | 279.72 |
+| `main/ifn_gdp_update` | 214.05 | 213.31 | 322.98 |
+| `main/ifn_mxfp8_project_rows/512` | 206.15 | 195.60 | 113.43 |
+| `main/ifn_head_softmax` | 176.34 | 175.32 | 0.00 |
+| `main/ifn_mxfp8_project_rows/1536` | 151.78 | 111.63 | 0.00 |
+| `main/ifn_band_gemv/768` | 96.86 | 96.84 | 221.05 |
+| `main/ifn_mxfp8_triplet/576` | 90.17 | 88.88 | 10.29 |
+| `route/ifn_spark_bf16_gemv/768` | 65.28 | 77.67 | 46.36 |
+| `main/ifn_dynamic_fp8` | 71.11 | 70.09 | 76.53 |
+| `route/ifn_mx4_vector_rows/48` | 58.35 | 68.11 | 315.47 |
+| `main/ifn_bitonic_indices` | 47.12 | 47.07 | 0.00 |
+| `main/ifn_normalize_row` | 32.80 | 31.60 | 271.61 |
+| `main/ifn_gdp_convolve` | 26.62 | 26.40 | 44.08 |
+| `main/ifn_sparse_groups` | 17.01 | 16.72 | 0.00 |
+| `main/ifn_index_warp_scores` | 14.17 | 13.75 | 0.00 |
+| `main/ifn_spark_bf16_gemv/128` | 10.97 | 12.37 | 28.54 |
+| `route/ifn_parallel_topk` | 11.56 | 11.57 | 250.57 |
+| `route/ifn_rms_row` | 9.77 | 10.40 | 143.65 |
+| `main/ifn_sparse_status` | 9.30 | 9.31 | 0.00 |
+| `route/ifn_mx4_vector_rows/64` | 8.43 | 8.61 | 443.24 |
+| `route/ifn_capped_square` | 8.93 | 8.45 | 26.15 |
+| `route/ifn_ordered_weighted_sum` | 8.35 | 8.34 | 89.69 |
+| `main/ifn_spark_bf16_gemv/4` | 6.73 | 7.65 | 29.61 |
+| `main/ifn_mxfp8_project_rows/64` | 5.98 | 6.02 | 57.75 |
+| `main/ifn_argmax_parts` | 3.15 | 3.16 | 0.00 |
+| `main/fill` | 3.37 | 3.03 | 0.00 |
+| `main/ifn_argmax_finish` | 1.56 | 1.55 | 0.00 |
+| `main/ifn_broadcast_row` | 1.35 | 1.34 | 0.00 |
+| `main/d2h/4` | 0.40 | 0.40 | 0.00 |
+| `route/ifn_spark_bf16_gemv/128` | 0.00 | 0.00 | 284.44 |
+| `route/ifn_spark_bf16_gemv/192` | 0.00 | 0.00 | 146.21 |
+
+Independent acceptance remains blocked. The fifth vector prediction
+remains 1682. This checkpoint qualifies the measured RTX workload only.
