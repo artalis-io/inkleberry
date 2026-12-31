@@ -1,18 +1,36 @@
-# Mistral 5 Nano preview investigation (M0)
+# Mistral 5 Nano experimental text decoder
 
-21 December 2026. This is a feasibility study for a new family. There is no
-Mistral loader, serving profile or native inference result. The first proposed
-target is greedy text on a single 96 GB RTX PRO 6000, one request and an
-8,192-token context. Device fit and numerical parity remain untested.
+**Independent numerical acceptance remains open.** Nano is an opt-in
+qualification build for the pinned NemoChonk Nano preview. The source
+archive includes the implementation and its tests so that `make check`
+can run synthetic CPU checks. Native Nano execution requires explicit
+qualification targets and external weights. The installed SDK, runtime
+and server expose no Nano provider or model selector.
+
+The [connected decoder](nano-port.md#m5-connected-device-control)
+runs ordinary greedy text through all 40 mixers. The
+[Nano-150 checkpoint](nano-125.md#nano-150-checkpoint) at `fcdf5cc`
+measured 150.19 tokens/s on one RTX PRO 6000 Blackwell Max-Q with
+a 35-token prompt and 31 generated tokens. The vector profile
+reproduced its frozen traces at all 36 teacher-forced positions and
+passed the 4096- and 8064-token retrieval fixtures. These two examples
+do not qualify the full 8192-token admission limit.
+
+The [independent comparison](nano-precision.md#three-connected-reference-comparisons)
+matched greedy predictions at 29 of 36 positions for vector and 31 of
+36 for ordered. Both profiles failed the strict comparisons. The
+fifth prediction still differs between profiles. The current evidence
+supports experimental regression testing only.
 
 ## Checkpoint evidence
 
 The [preview revision](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/tree/001e8a39c5a0559a4da5683056bcc5547f0a2a18)
-contains four consolidated safetensors shards. [Pins](mistral-nano-pins.json)
+contains four consolidated safetensors shards. [Pins](../../config/mistral-nano-pins.json)
 record file sizes and SHA-256 digests. The complete shard digests come from
-the publisher's LFS metadata. Only the metadata files, tokenizer and four
-length-prefixed headers were independently hashed here. Bounded range reads
-included some bytes past the headers. No tensor values were evaluated.
+the publisher's LFS metadata. The initial inventory used only metadata and headers.
+On 27 December 2026 the full private checkpoint passed all nine file
+digests and the mapped native gate. See the [M4d measurements](nano-port.md#m4d-results)
+for what the real-weight tests cover.
 
 The [offline inventory](../../tools/mistral_inventory.py) reconciled every
 index key against its owning shard, shape, physical dtype and contiguous
@@ -78,14 +96,14 @@ Use a private directory outside the checkout. Obtain the five non-shard files
 listed in the pins from the exact revision. For each shard save only bytes
 0 through `header_bytes - 1` inclusive as `<shard filename>.header`.
 The following example uses curl with bounded responses from the pinned repo.
-The offline tool reads only those files and never initializes a GPU.
+The default mode reads only those files. Neither mode initializes a GPU.
 
 ```sh
 set -eu
 mkdir -p "$OUT"
 python3 - "$OUT" <<'PY'
 import json, pathlib, subprocess, sys
-pins = json.loads(pathlib.Path("docs/design/mistral-nano-pins.json").read_text())
+pins = json.loads(pathlib.Path("config/mistral-nano-pins.json").read_text())
 base = "https://huggingface.co/{repository}/resolve/{revision}/".format(**pins)
 for name, spec in pins["files"].items():
     url = base + name
@@ -99,18 +117,45 @@ PY
 python3 tools/mistral_inventory.py "$OUT" > "$OUT/inventory.json"
 ```
 
-## Next gates
+## M1 offline preflight
 
-1. M1 must validate full shard identities and an independent per-sublayer
-   role and shape specification before upload. Reject missing, duplicate,
-   misplaced or unexpected keys, incompatible layouts and bad extents.
-   The inventory is a description of one revision, never a runtime validator.
-2. M2 needs independent Tekken and chat fixtures. Use the existing provider
-   ABI and test raw tokens before adding any model-specific extensions.
-3. For M3 capture reference states after GDP, sparse attention, residual
-   updates, routing, expert reduction and final projection. Compare exact
-   token IDs and routing choices. Establish per-operator error budgets from
-   measured controls before accepting any optimized implementation.
+The [physical layout](../../tools/mistral_layout.py) enumerates keys,
+storage types and shapes independently of the checkpoint index. The
+72 schedule positions use two different conventions for feed-forward
+weights. Dense sublayers keep their own indices (1, 3, 69 and 71).
+Each routed sublayer shares the preceding mixer index. For example,
+the sparse mixer at position 5 and the routed sublayer at position 6
+both use `layers.5`. The four headers matched all 60,861 roles, including
+the vision and MTP tensors excluded from text execution.
+
+To check a local full checkpoint, put the five pinned metadata files
+and four complete shards in the same private directory. Keep all files
+immutable throughout the check. The tool hashes each shard in bounded
+chunks, checks its embedded header and ignores any sidecar headers.
+
+```sh
+python3 -B tools/mistral_inventory.py --full "$CHECKPOINT"
+```
+
+Only a successful full run reports `full_shards_verified` as true.
+The [CPU regression tests](../../test/mistral_preflight.py) exercise
+payload verification with synthetic files. Header verification alone
+cannot establish the identity of the weights.
+
+## Native qualification
+
+Run `make nano-check ordered-shard-check` for synthetic coverage.
+With an immutable local checkpoint on a qualified host, run
+`.build/nano-checkpoint "$CHECKPOINT"` for native digest admission.
+For the three isolated real-weight comparisons run
+`make nano-real-check NANO_CHECKPOINT="$CHECKPOINT"` on Linux with NumPy.
+The [connected run](nano-port.md#connected-cpu-lane) adds two complete
+token steps and a separate single-turn chat probe. Its higher-precision
+numerical gate remains open. The separate `.build/nano-mixer --checkpoint "$CHECKPOINT"` verifies
+the same files again and emits a layer-zero diagnostic trace on synthetic
+normalized inputs. It does not tokenize, run a whole block or verify the
+trace against Mistral. See the [integration record](nano-port.md)
+for reference methods, gaps and next gates.
 
 ## License scope
 

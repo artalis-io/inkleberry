@@ -45,7 +45,7 @@ their implementation status before using them as operating instructions.
 [Validation records](validation/) apply to the recorded revision,
 hardware, checkpoint and workload.
 
-- [Architecture assessment](audits/2026-12-23-architecture.md), [consistency design](design/architecture-and-numerical-consistency.md), [Mistral Nano inventory](design/mistral-nano.md).
+- [Architecture assessment](audits/2026-12-23-architecture.md), [consistency design](design/architecture-and-numerical-consistency.md), [Experimental Mistral Nano](design/mistral-nano.md), [Nano integration record](design/nano-port.md), [Nano-150 checkpoint](design/nano-125.md#nano-150-checkpoint).
 - [Small development log](design/inkling2-small.md), [optimization plan](design/inkling2-small-optimization.md), [accelerated numerical contract](performance/small-decode/accelerated-numerical-contract.md).
 - [Mini vision design](design/vision-input.md), [model](vision-model.md), [encoder](vision-encoder.md), [decoder handoff](vision-native-handoff.md).
 - [Batched decode](design/batched-decode.md), [speculative verification](design/batched-speculative-decode.md), [prefill fairness](design/chunked-prefill-fairness.md).

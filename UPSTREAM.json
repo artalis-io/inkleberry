@@ -13,5 +13,66 @@
     "cuda/kernels_prefill.cu": "69320ec051750aef4341ac61c4f443e1c526ea4275b51963ddaba3e72beacc21",
     "cuda/weights.hpp": "56caa3100339f6065bfaac77899109e32b102836f551bc1a98a90da23aee74c9"
   },
-  "policy": "Retained CUDA mathematics remain pinned. Reversing config/native-namespace.json, the reviewed host-only adapters in config/native-host-adaptations.json and target-launch/resource hooks in config/native-platform-adaptations.json must reproduce the original hashes. C is the sole maintained host; the retired Zig implementation is not required."
+  "policy": "Retained CUDA mathematics remain pinned. Reversing config/native-namespace.json, the reviewed host-only adapters in config/native-host-adaptations.json and target-launch/resource hooks in config/native-platform-adaptations.json must reproduce the original hashes. C is the sole maintained host; the retired Zig implementation is not required.",
+  "spark_bf16": {
+    "repository": "https://github.com/andginja/spark.cu",
+    "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
+    "license": "MIT",
+    "upstream": {
+      "src/kernels_fp8.cuh": "b18d21208f81969d996b72dde6736a19d8adba2729b826b15b7383924e0798a7",
+      "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
+    },
+    "adapted": {
+      "cuda/spark_bf16.cuh": "bf1fa3b07d8ebffe2c6f9111e09181d77666ecc4bd66be14e6309c03a1ddf0fe"
+    }
+  },
+  "spark_select": {
+    "repository": "https://github.com/andginja/spark.cu",
+    "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
+    "license": "MIT",
+    "upstream": {
+      "src/kernels_dsa.cuh": "d409c0daa5d1d757a1e53da4f66f3cbd23934aa37762bb05eed6aaf24895fd2c",
+      "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
+    },
+    "adapted": {
+      "cuda/spark_select.cuh": "588afd6d65d0c7e52b2a23e6a1d68aa23659ef1fac38ba526957d0a8e4a159ab"
+    }
+  },
+  "spark_route": {
+    "repository": "https://github.com/andginja/spark.cu",
+    "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
+    "license": "MIT",
+    "upstream": {
+      "src/kernels_moe_v10_fast.cuh": "b83a53de5b553495787a5a4e89533e927c7446e8c5340e29091ad46e879c1ea8",
+      "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
+    },
+    "adapted": {
+      "cuda/spark_route.cuh": "174aafa63735a57601e5f0716d53623539165618f732bb7ab00c76fd8ddde1f9"
+    }
+  },
+  "spark_mxfp4": {
+    "repository": "https://github.com/andginja/spark.cu",
+    "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
+    "license": "MIT",
+    "upstream": {
+      "src/kernels_mxfp4.cuh": "05d02ab7baa8f4d10e6caee9586361c52b99d57a79d23e41f9b6d017cd4e7b84",
+      "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
+    },
+    "adapted": {
+      "cuda/spark_mxfp4.cuh": "c654cb34abdf17a5a8ad2173c579c2c0977c7d343e7045b898119b49d7373dbb"
+    }
+  },
+  "spark_mxfp8": {
+    "repository": "https://github.com/andginja/spark.cu",
+    "revision": "8f84f48030416ac967a8b6b0ae47247e3a1d873e",
+    "license": "MIT",
+    "upstream": {
+      "src/kernels_fp8.cuh": "b18d21208f81969d996b72dde6736a19d8adba2729b826b15b7383924e0798a7",
+      "LICENSE": "efb698be6089b66a9605bf255ac9eda0241a11943d944a999aebce0b1526a5a5"
+    },
+    "adapted": {
+      "cuda/spark_mxfp8.cuh": "da84735ee3338dbdef7a1d192adc9b57696ef4bc1c494021afa4ee4eede80164",
+      "cuda/mxfp8_project.cuh": "cf7d9815c595b15ad7f82e30d11e82c049dec8604eed929d6391d517f864a9e5"
+    }
+  }
 }

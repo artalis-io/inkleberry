@@ -99,6 +99,7 @@ generated-check:
 	$(PYTHON) test/cuda_abi_schema.py
 	$(PYTHON) test/native_namespace.py
 	$(PYTHON) test/cuda_guard.py
+	$(PYTHON) -B test/mistral_preflight.py
 $(BUILD_DIR)/tokenizer-fixture.json: test/tokenizer_fixtures.py | $(BUILD_DIR)
 	$(PYTHON) $< $@
 $(BUILD_DIR)/tokenizer-test$(EXE): test/tokenizer.c $(HOST_STATIC) $(BUILD_DIR)/config

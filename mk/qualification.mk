@@ -1106,3 +1106,892 @@ $(BUILD_DIR)/vision-policy$(EXE): test/vision_policy.c src/infer/infer_vision_in
 vision-policy-check: $(BUILD_DIR)/vision-policy$(EXE)
 	$(BUILD_DIR)/vision-policy$(EXE)
 check: vision-policy-check
+
+.PHONY: ordered-shard-check
+check: ordered-shard-check
+ordered-shard-check: $(BUILD_DIR)/ordered-shards$(EXE)
+	$<
+$(BUILD_DIR)/ordered-shards$(EXE): test/ordered_shards.c $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_MODEL = src/model/nemochonk/checkpoint.c
+.PHONY: nano-check
+check: nano-check
+nano-check: $(BUILD_DIR)/nano-checkpoint$(EXE)
+	$(PYTHON) -B test/nano_reference.py
+	$<
+$(BUILD_DIR)/nano_pins.inc: tools/nano_pins.py tools/mistral_layout.py tools/mistral_inventory.py config/mistral-nano-pins.json | $(BUILD_DIR)
+	$(PYTHON) -B tools/nano_pins.py $@
+$(BUILD_DIR)/nano-checkpoint$(EXE): test/nano_checkpoint.c $(NANO_MODEL) src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_MODEL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+.PHONY: mxfp4-check
+nano-check: mxfp4-check
+mxfp4-check: $(BUILD_DIR)/mxfp4$(EXE)
+	$<
+$(BUILD_DIR)/mxfp4$(EXE): test/mxfp4_decode.c src/cpu/mxfp4.c src/cpu/mxfp4.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/mxfp4.c,$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_MIXER = $(NANO_MODEL) src/model/nemochonk/gdp.c src/cpu/nemochonk/mixer.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
+.PHONY: nano-mixer-check
+nano-check: nano-mixer-check
+nano-mixer-check: $(BUILD_DIR)/nano-mixer$(EXE)
+	$(PYTHON) -B test/nano_mixer.py $<
+$(BUILD_DIR)/nano-mixer$(EXE): test/nano_mixer.c $(NANO_MIXER) src/model/nemochonk/gdp.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/mixer.h src/cpu/nemochonk/round.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_MIXER) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+# A separate executable prevents fixture identities entering the pinned reader.
+.PHONY: nano-admission-check
+nano-check: nano-admission-check
+nano-admission-check: $(BUILD_DIR)/nano-fixture$(EXE) $(BUILD_DIR)/nano-checkpoint$(EXE)
+	$(PYTHON) -B test/nano_admission.py $^
+$(BUILD_DIR)/nano-fixture-pins/nano_pins.inc: test/nano_admission.py | $(BUILD_DIR)
+	$(PYTHON) -B $< --emit $@
+$(BUILD_DIR)/nano-fixture$(EXE): test/nano_checkpoint.c $(NANO_MODEL) src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR)/nano-fixture-pins $(CFLAGS) $(WARNFLAGS),$< $(NANO_MODEL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_ROUTED = $(NANO_MODEL) src/model/nemochonk/experts.c src/cpu/nemochonk/routed.c src/cpu/mxfp4.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
+.PHONY: nano-routed-check
+nano-check: nano-routed-check
+nano-routed-check: $(BUILD_DIR)/nano-routed$(EXE)
+	$(PYTHON) -B test/nano_routed.py $<
+$(BUILD_DIR)/nano-routed$(EXE): test/nano_routed.c $(NANO_ROUTED) src/model/nemochonk/experts.h src/model/nemochonk/checkpoint.h src/cpu/nemochonk/routed.h src/cpu/nemochonk/round.h src/cpu/mxfp4.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_ROUTED) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_SPARSE = src/cpu/nemochonk/sparse.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
+.PHONY: nano-sparse-check
+nano-check: nano-sparse-check
+nano-sparse-check: $(BUILD_DIR)/nano-sparse$(EXE)
+	$(PYTHON) -B test/nano_sparse.py $<
+$(BUILD_DIR)/nano-sparse$(EXE): test/nano_sparse.c $(NANO_SPARSE) src/cpu/nemochonk/sparse.h $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_SPARSE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+# Opt-in, external immutable checkpoint. NumPy is confined to the independent oracle.
+.PHONY: nano-real-check
+nano-real-check: $(BUILD_DIR)/nano-real$(EXE)
+	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $(PYTHON) -B test/nano_real.py $< "$(NANO_CHECKPOINT)"
+NANO_REAL = $(sort $(NANO_MIXER) $(NANO_ROUTED) $(NANO_SPARSE) src/cpu/mxfp8_encode.c)
+$(BUILD_DIR)/nano-real$(EXE): test/nano_real.c $(NANO_REAL) $(wildcard src/model/nemochonk/*.h src/cpu/nemochonk/*.h src/cpu/*.h) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_REAL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+.PHONY: mxfp8-pack-check
+nano-check: mxfp8-pack-check
+mxfp8-pack-check: $(BUILD_DIR)/mxfp8-pack$(EXE)
+	$<
+$(BUILD_DIR)/mxfp8-pack$(EXE): test/mxfp8_pack.c src/cpu/mxfp8_encode.c src/cpu/mxfp8_encode.h src/cpu/weight_decode.c src/cpu/weight_decode.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< src/cpu/mxfp8_encode.c src/cpu/weight_decode.c,$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_TEXT = $(NANO_MODEL) src/model/nemochonk/gdp.c src/model/nemochonk/experts.c src/model/nemochonk/text.c
+NANO_TEXT_HEADERS = $(wildcard src/model/nemochonk/*.h)
+.PHONY: nano-bind-check
+nano-check: nano-bind-check
+nano-bind-check: $(BUILD_DIR)/nano-text-bind$(EXE)
+	$<
+$(BUILD_DIR)/nano-text-bind$(EXE): test/nano_text_bind.c $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_TEXT) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_RESIDUAL = src/cpu/nemochonk/residual.c src/cpu/operators.c src/cpu/weights.c src/cpu/weight_decode.c
+.PHONY: nano-residual-check
+nano-check: nano-residual-check
+nano-residual-check: $(BUILD_DIR)/nano-residual$(EXE)
+	$<
+$(BUILD_DIR)/nano-residual$(EXE): test/nano_residual.c $(NANO_RESIDUAL) $(NANO_TEXT_HEADERS) src/cpu/nemochonk/round.h src/cpu/nemochonk/residual.h $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_RESIDUAL) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_PROJECTION = src/cpu/nemochonk/projection.c src/cpu/mxfp8_encode.c src/cpu/weight_decode.c
+NANO_CPU_HEADERS = $(NANO_TEXT_HEADERS) $(wildcard src/cpu/nemochonk/*.h) src/cpu/mxfp8_encode.h
+.PHONY: nano-projection-check
+nano-check: nano-projection-check
+nano-projection-check: $(BUILD_DIR)/nano-projection$(EXE)
+	$<
+$(BUILD_DIR)/nano-projection$(EXE): test/nano_projection.c $(NANO_PROJECTION) $(NANO_CPU_HEADERS) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_PROJECTION) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_BLOCK = $(sort $(NANO_TEXT) $(NANO_REAL) $(NANO_PROJECTION) $(NANO_RESIDUAL) src/cpu/nemochonk/block.c)
+.PHONY: nano-block-check
+nano-check: nano-block-check
+nano-block-check: $(BUILD_DIR)/nano-block$(EXE)
+	$<
+$(BUILD_DIR)/nano-block$(EXE): test/nano_block.c $(NANO_BLOCK) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_BLOCK) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_ATTENTION = $(sort $(NANO_SPARSE) $(NANO_PROJECTION) src/cpu/nemochonk/attention.c)
+.PHONY: nano-attention-check
+nano-check: nano-attention-check
+nano-attention-check: $(BUILD_DIR)/nano-attention$(EXE)
+	$<
+$(BUILD_DIR)/nano-attention$(EXE): test/nano_attention.c $(NANO_ATTENTION) $(NANO_CPU_HEADERS) $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_ATTENTION) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+NANO_LANE = $(sort $(NANO_BLOCK) $(NANO_ATTENTION) src/cpu/nemochonk/lane.c)
+.PHONY: nano-lane-check
+nano-check: nano-lane-check
+nano-lane-check: $(BUILD_DIR)/nano-lane$(EXE)
+	$<
+$(BUILD_DIR)/nano-lane$(EXE): test/nano_lane.c $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_LANE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+$(BUILD_DIR)/nano-capture$(EXE): test/nano_capture.c test/nano_trace_input.h $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_LANE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+# Isolate only recurrent decay rounding. The ordinary CPU reference stays separate.
+$(BUILD_DIR)/nano-decay-capture$(EXE): test/nano_capture.c test/nano_trace_input.h $(NANO_LANE) $(NANO_CPU_HEADERS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_GDP_DECAY_CONTROL,$< $(NANO_LANE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+.PHONY: nano-connected-check
+nano-connected-check: $(BUILD_DIR)/nano-capture$(EXE)
+	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $(PYTHON) -B test/nano_connected.py $< "$(NANO_CHECKPOINT)"
+
+NANO_TEKKEN = $(NANO_MODEL) src/model/nemochonk/tekken.c
+.PHONY: nano-tekken-check
+nano-check: nano-tekken-check
+nano-tekken-check: $(BUILD_DIR)/nano-tekken$(EXE)
+	$<
+$(BUILD_DIR)/nano-tekken$(EXE): test/nano_tekken.c $(NANO_TEKKEN) $(NANO_TEXT_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_TEKKEN) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+$(BUILD_DIR)/tekken_classes.inc: tools/tekken_classes.py config/nano/tekken-16.txt | $(BUILD_DIR)
+	$(PYTHON) -B $< $@
+NANO_ENCODE = $(NANO_TEKKEN) src/model/nemochonk/encode.c
+.PHONY: nano-encode-check
+nano-check: nano-encode-check
+nano-encode-check: $(BUILD_DIR)/nano-encode$(EXE)
+	$<
+$(BUILD_DIR)/nano-encode$(EXE): test/nano_encode.c test/nano_trace_input.h $(NANO_ENCODE) $(NANO_TEXT_HEADERS) src/model/tokenizer.h $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_ENCODE) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+# Separate qualification image. No fast math or additional production objects.
+NANO_GPU_CONTROL = $(NANO_TEXT) src/cpu/mxfp4.c src/cpu/mxfp8_encode.c src/cpu/weights.c src/cpu/weight_decode.c
+$(BUILD_DIR)/nano-subgroup-cuda.o: test/nano_cuda.cu cuda/spark_mxfp4.cuh src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_SUBGROUP_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-subgroup-cuda: $(BUILD_DIR)/nano-subgroup-cuda.o $(BUILD_DIR)/checked-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/checked-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-dynamic-cuda.o $(BUILD_DIR)/nano-vector8-cuda.o: test/nano_cuda.cu cuda/spark_mxfp8.cuh src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_WARP_CONTROL -DIFN_MX8_WARP_CONTROL -DIFN_BF16_WARP_CONTROL -DIFN_MX8_VECTOR_CONTROL $(if $(filter nano-dynamic-cuda.o,$(@F)),-DIFN_DYNAMIC_WARP_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-vector8-cuda: $(BUILD_DIR)/nano-vector8-cuda.o $(BUILD_DIR)/vector-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/vector-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-dynamic-cuda: $(BUILD_DIR)/nano-dynamic-cuda.o $(BUILD_DIR)/dynamic-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/dynamic-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-octet-cuda.o: test/nano_cuda.cu cuda/spark_bf16.cuh src/cpu/nemochonk/round.h src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_WARP_CONTROL -DIFN_MX8_WARP_CONTROL -DIFN_BF16_WARP_CONTROL -DIFN_BF16_OCTET_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-octet-cuda: $(BUILD_DIR)/nano-octet-cuda.o $(BUILD_DIR)/warp-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/warp-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-grouped-vector-cuda.o: test/nano_cuda.cu cuda/spark_mxfp4.cuh src/engine/ordered/experts.h src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_WARP_CONTROL -DIFN_MX8_WARP_CONTROL -DIFN_BF16_WARP_CONTROL -DIFN_MX4_SUBGROUP_CONTROL -DIFN_MX4_GROUP_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-grouped-vector-cuda: $(BUILD_DIR)/nano-grouped-vector-cuda.o $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/vector-grouped-experts.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/vector-grouped-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-pair-cuda: $(BUILD_DIR)/nano-grouped-vector-cuda.o $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/pair-experts.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/pair-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-four-cuda: $(BUILD_DIR)/nano-grouped-vector-cuda.o $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/four-experts.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/four-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-grouped-cuda.o: test/nano_cuda.cu src/engine/ordered/experts.h src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_WARP_CONTROL -DIFN_MX8_WARP_CONTROL -DIFN_BF16_WARP_CONTROL -DIFN_MX4_GROUP_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-grouped-cuda: $(BUILD_DIR)/nano-grouped-cuda.o $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/grouped-experts.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/grouped-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-bf16-cuda.o $(BUILD_DIR)/nano-mx8-cuda.o: test/nano_cuda.cu src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_WARP_CONTROL -DIFN_MX8_WARP_CONTROL $(if $(filter nano-bf16-cuda.o,$(@F)),-DIFN_BF16_WARP_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-cuda: $(BUILD_DIR)/nano-bf16-cuda.o $(BUILD_DIR)/warp-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/warp-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-mx8-cuda: $(BUILD_DIR)/nano-mx8-cuda.o $(BUILD_DIR)/warp-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/warp-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-warp-cuda.o: test/nano_cuda.cu src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_WARP_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-warp-cuda: $(BUILD_DIR)/nano-warp-cuda.o $(BUILD_DIR)/checked-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/checked-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-cuda.o: test/nano_cuda.cu src/engine/ordered/scaled.h src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_TEXT_HEADERS) $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-cuda: $(BUILD_DIR)/nano-cuda.o $(BUILD_DIR)/checked-scaled.o $(NANO_GPU_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GPU_CONTROL) $< $(BUILD_DIR)/checked-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-cuda-check
+nano-cuda-check: $(BUILD_DIR)/nano-cuda
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+NANO_REQUEST = src/model/nemochonk/tekken.c src/infer/nemochonk/model.c src/infer/nemochonk/session.c src/infer/nemochonk/request.c src/infer/infer.c src/infer/infer_lifecycle.c src/infer/infer_request.c
+NANO_EXECUTOR = $(NANO_LANE) src/infer/cpu/nemochonk/executor.c $(NANO_REQUEST)
+.PHONY: nano-executor-check
+nano-check: nano-executor-check
+nano-executor-check: $(BUILD_DIR)/nano-executor$(EXE)
+	$<
+$(BUILD_DIR)/nano-executor$(EXE): test/nano_executor.c test/nano_request_trial.h test/nano_callback.h $(NANO_EXECUTOR) src/model/tokenizer.h $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+
+NANO_CHAT_REQUEST = $(NANO_MODEL) src/model/nemochonk/encode.c src/infer/nemochonk/chat_request.c
+NANO_CHAT = $(sort $(NANO_EXECUTOR) $(NANO_CHAT_REQUEST)) src/infer/nemochonk/provider.c src/infer/cpu/nemochonk/cpu_provider.c
+nano-check: nano-chat-request-check
+.PHONY: nano-chat-request-check
+nano-chat-request-check: $(BUILD_DIR)/nano-chat-request$(EXE)
+	$<
+$(BUILD_DIR)/nano-chat-request$(EXE): test/nano_chat_request.c $(NANO_CHAT_REQUEST) $(NANO_REQUEST) src/infer/nemochonk/extension.h $(NANO_TEXT_HEADERS) src/model/tokenizer.h src/infer/nemochonk/chat_request.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT_REQUEST) $(NANO_REQUEST) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+
+nano-check: nano-model-check
+.PHONY: nano-model-check
+nano-model-check: $(BUILD_DIR)/nano-model$(EXE)
+	$<
+$(BUILD_DIR)/nano-model$(EXE): test/nano_model.c $(NANO_MODEL) $(NANO_REQUEST) $(NANO_TEXT_HEADERS) src/model/tokenizer.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_MODEL) $(NANO_REQUEST) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+
+nano-check: nano-provider-check
+.PHONY: nano-provider-check
+nano-provider-check: $(BUILD_DIR)/nano-chat$(EXE)
+	$< --api-check
+	$(PYTHON) -B test/nano_quality.py --check
+	$(PYTHON) -B test/nano_tasks.py --check
+	$(PYTHON) -B test/nano_performance.py --check
+	$(PYTHON) -B test/nano_decode_budget.py --check
+	$(PYTHON) -B test/nano_timeline.py --check
+$(BUILD_DIR)/nano-chat$(EXE): test/nano_chat.c $(NANO_CHAT) src/infer/nemochonk/provider.h src/infer/nemochonk/extension.h src/infer/nemochonk/chat_request.h $(NANO_CPU_HEADERS) src/model/tokenizer.h src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_CHAT) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+
+# Exercise copied-input admission and pre-run cancellation against test pins.
+# The same synthetic directory must fail admission with production pins.
+nano-executor-check: nano-session-fixture-check
+.PHONY: nano-session-fixture-check
+nano-session-fixture-check: $(BUILD_DIR)/nano-session-fixture$(EXE) $(BUILD_DIR)/nano-executor$(EXE)
+	$(PYTHON) -B test/nano_admission.py $^
+$(BUILD_DIR)/nano-session-fixture$(EXE): test/nano_executor.c test/nano_request_trial.h test/nano_callback.h $(NANO_EXECUTOR) src/model/tokenizer.h $(NANO_CPU_HEADERS) src/infer/cpu/nemochonk/executor.h src/infer/nemochonk/request.h $(IFN_HEADER_DEPS) $(BUILD_DIR)/nano-fixture-pins/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_ADMISSION_ONLY -I$(BUILD_DIR)/nano-fixture-pins $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP),$< $(NANO_EXECUTOR) $(HOST_STATIC),$(THREAD_LIBS) $(LDFLAGS) $(LDLIBS),$@)
+
+$(BUILD_DIR)/tile-gdp.o $(BUILD_DIR)/octet-gdp.o: cuda/spark_bf16.cuh
+$(BUILD_DIR)/ordered-tile-gdp.o $(BUILD_DIR)/tile-gdp.o $(BUILD_DIR)/octet-gdp.o $(BUILD_DIR)/warp-gdp.o $(BUILD_DIR)/key-gdp.o $(BUILD_DIR)/tree-gdp.o $(BUILD_DIR)/rsqrt-gdp.o $(BUILD_DIR)/carry-gdp.o $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/checked-ordered.o: src/cuda/checked_ordered.cu src/engine/ordered/checked.h src/core/ordered/gdp_types.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-gdp.o carry-gdp.o,$(@F)),-DIFN_GDP_WIDE_CONTROL) $(if $(filter carry-gdp.o,$(@F)),-DIFN_GDP_CARRY_CONTROL) $(if $(filter rsqrt-gdp.o tree-gdp.o key-gdp.o,$(@F)),-DIFN_GDP_RSQRT_CONTROL) $(if $(filter tree-gdp.o,$(@F)),-DIFN_GDP_TREE_CONTROL) $(if $(filter key-gdp.o,$(@F)),-DIFN_GDP_KEY_TREE_CONTROL) $(if $(filter warp-gdp.o octet-gdp.o tile-gdp.o ordered-tile-gdp.o,$(@F)),-DIFN_BF16_WARP_CONTROL) $(if $(filter octet-gdp.o tile-gdp.o,$(@F)),-DIFN_BF16_OCTET_CONTROL) $(if $(filter tile-gdp.o ordered-tile-gdp.o,$(@F)),-DIFN_GDP_TILE_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-spans.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-spans: $(BUILD_DIR)/nano-rms-spans.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-rms-seed.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-seed: $(BUILD_DIR)/nano-rms-seed.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-rms-half.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-half: $(BUILD_DIR)/nano-rms-half.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-rms-wide.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_RMS_FULL_WARP_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-wide: $(BUILD_DIR)/nano-rms-wide.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-rms-long.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_RMS_FULL_WARP_CONTROL -DIFN_RMS_LONG_SEED_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-long: $(BUILD_DIR)/nano-rms-long.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-rms-chunks.o: test/nano_rms_chunks.cu cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-rms-chunks: $(BUILD_DIR)/nano-rms-chunks.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
+$(BUILD_DIR)/checked-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-expert-graph.o: test/nano_expert_graph.cu src/core/sha256.h src/engine/ordered/experts.h src/core/ordered/route_types.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_GROUP_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-expert-graph: $(BUILD_DIR)/nano-expert-graph.o $(BUILD_DIR)/joint-experts.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(BUILD_DIR)/joint-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-expert-unrolled: $(BUILD_DIR)/nano-expert-graph.o $(BUILD_DIR)/unrolled-experts.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(BUILD_DIR)/unrolled-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-expert-pair.o: test/nano_expert_graph.cu src/core/sha256.h src/engine/ordered/experts.h src/core/ordered/route_types.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_GROUP_CONTROL -DIFN_MX4_PAIR_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-expert-pair: $(BUILD_DIR)/nano-expert-pair.o $(BUILD_DIR)/pair-experts.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(BUILD_DIR)/pair-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-expert-four.o: test/nano_expert_graph.cu src/core/sha256.h src/engine/ordered/experts.h src/core/ordered/route_types.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX4_GROUP_CONTROL -DIFN_MX4_FOUR_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-expert-four: $(BUILD_DIR)/nano-expert-four.o $(BUILD_DIR)/four-experts.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(BUILD_DIR)/four-experts.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
+$(BUILD_DIR)/short-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_1536_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-short.o: test/nano_bf16_band.cu cuda/bf16_band.cuh src/engine/ordered/bf16_band.h cuda/spark_bf16.cuh src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_1536_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-short: $(BUILD_DIR)/nano-bf16-short.o $(BUILD_DIR)/short-bf16-band.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-bf16-band.o: test/nano_bf16_band.cu cuda/bf16_band.cuh src/engine/ordered/bf16_band.h cuda/spark_bf16.cuh src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-band: $(BUILD_DIR)/nano-bf16-band.o $(BUILD_DIR)/checked-bf16-band.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(BUILD_DIR)/checked-bf16-band.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/unrolled-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_UNROLL_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/shape-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_SHAPE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/finite-gdp.o: src/cuda/checked_ordered.cu src/engine/ordered/checked.h src/core/ordered/gdp_types.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(BUILD_DIR)/config cuda/spark_bf16.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_BF16_WARP_CONTROL -DIFN_BF16_OCTET_CONTROL -DIFN_GDP_TILE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/finite-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh cuda/ordered_residual.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/source-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh cuda/ordered_residual.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/power-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh cuda/ordered_residual.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/curve-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh cuda/ordered_residual.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/round-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh cuda/ordered_residual.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_FP8_ROUND_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/stage-fp8-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh cuda/ordered_residual.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_FP8_ROUND_CONTROL -DIFN_FP8_STAGE_CONTROL -Iinclude -c $< -o $@
+# Isolated MXFP8 experiments share the checked status and conversion ABI.
+NANO_WAVE_FLAGS = -DIFN_FINITE_WRITE_CONTROL -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL -DIFN_MX8_PAIR_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_MX8_TRIPLET_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_FP8_ROUND_CONTROL -DIFN_FP8_STAGE_CONTROL
+$(BUILD_DIR)/quad-fp8-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh cuda/ordered_residual.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(NANO_WAVE_FLAGS) -DIFN_MX8_QUAD_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-wave-%.o: test/nano_mx8_wave.cu test/nano_mx8_wave.cuh cuda/spark_mxfp8.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/ordered/scaled.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h src/core/sha256.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(NANO_WAVE_FLAGS) \
+	    -DIFN_MX8_THREADS=$(word 1,$(subst -, ,$*)) -DIFN_MX8_ROWS=$(word 2,$(subst -, ,$*)) \
+	    $(if $(findstring nc4,$*),-DIFN_MX8_NC4) $(if $(findstring nc8,$*),-DIFN_MX8_NC8) \
+	    $(if $(findstring shared,$*),-DIFN_MX8_SHARED) -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-wave-%: $(BUILD_DIR)/nano-wave-%.o $(BUILD_DIR)/stage-fp8-scaled.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/finite-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config cuda/spark_bf16.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_BAND_SHAPE_CONTROL -DIFN_BAND_1536_CONTROL -DIFN_BAND_WRITE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-fp8-source.o: test/nano_fp8_source.cu src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_DYNAMIC_WARP_CONTROL -DIFN_FP8_SOURCE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-fp8-power.o: test/nano_fp8_source.cu src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_DYNAMIC_WARP_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-fp8-curve.o: test/nano_fp8_source.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_DYNAMIC_WARP_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_MX8_WRITE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-fp8-round.o: test/nano_fp8_source.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_DYNAMIC_WARP_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_FP8_ROUND_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-fp8-stage.o: test/nano_fp8_source.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_DYNAMIC_WARP_CONTROL -DIFN_FP8_SOURCE_CONTROL -DIFN_FP8_POWER_CONTROL -DIFN_FP8_CURVE_CONTROL -DIFN_MX8_WRITE_CONTROL -DIFN_FP8_ROUND_CONTROL -DIFN_FP8_STAGE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-fp8-source: $(BUILD_DIR)/nano-fp8-source.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -lstdc++ -o $@
+$(BUILD_DIR)/nano-fp8-power: $(BUILD_DIR)/nano-fp8-power.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -lstdc++ -o $@
+$(BUILD_DIR)/nano-fp8-curve: $(BUILD_DIR)/nano-fp8-curve.o $(BUILD_DIR)/curve-scaled.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -lstdc++ -o $@
+$(BUILD_DIR)/nano-fp8-round: $(BUILD_DIR)/nano-fp8-round.o $(BUILD_DIR)/round-scaled.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -lstdc++ -o $@
+$(BUILD_DIR)/nano-fp8-stage: $(BUILD_DIR)/nano-fp8-stage.o $(BUILD_DIR)/stage-fp8-scaled.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -lstdc++ -o $@
+$(BUILD_DIR)/nano-finite.o: test/nano_finite.cu src/engine/ordered/bf16_band.h src/engine/ordered/scaled.h src/engine/ordered/residual.h cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/core/ordered/gdp_types.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_FINITE_WRITE_CONTROL -DIFN_GDP_TILE_CONTROL -DIFN_BAND_1536_CONTROL -DIFN_BAND_WRITE_CONTROL -DIFN_MX8_WRITE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-finite: $(BUILD_DIR)/nano-finite.o $(BUILD_DIR)/finite-scaled.o $(BUILD_DIR)/finite-band.o $(BUILD_DIR)/read-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
+$(BUILD_DIR)/write-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_SHAPE_CONTROL -DIFN_BAND_1536_CONTROL -DIFN_BAND_WRITE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-write.o: test/nano_bf16_band.cu src/engine/ordered/residual.h cuda/bf16_band.cuh src/engine/ordered/bf16_band.h cuda/spark_bf16.cuh src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_1536_CONTROL -DIFN_BAND_WRITE_CONTROL -DIFN_PREPARED_READ_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-write: $(BUILD_DIR)/nano-bf16-write.o $(BUILD_DIR)/write-bf16-band.o $(BUILD_DIR)/read-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/output-bf16-band.o: src/cuda/checked_bf16_band.cu cuda/bf16_band.cuh cuda/bf16_band_pack.cuh src/engine/ordered/bf16_band.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_BAND_SHAPE_CONTROL -DIFN_BAND_1536_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-bf16-band-unrolled: $(BUILD_DIR)/nano-bf16-band.o $(BUILD_DIR)/unrolled-bf16-band.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(BUILD_DIR)/unrolled-bf16-band.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
+$(BUILD_DIR)/nano-carry-factors.o: test/nano_carry_factors.cu cuda/ordered_gdp.cuh cuda/ordered_math.cuh src/core/ordered/gdp_types.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_GDP_WIDE_CONTROL -DIFN_GDP_CARRY_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-carry-factors: $(BUILD_DIR)/nano-carry-factors.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $< $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
+NANO_GDP_CONTROL = src/engine/nemochonk/gdp_step.c src/engine/nemochonk/history.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c $(NANO_BLOCK)
+$(BUILD_DIR)/nano-gdp-cuda.o: test/nano_gdp_cuda.cu src/engine/nemochonk/scaled_step.h src/engine/ordered/scaled.h src/engine/nemochonk/residual_step.h src/engine/ordered/residual.h src/engine/nemochonk/gdp_step.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h cuda/ordered_bf16.cuh src/cuda/ordered_bf16.hpp src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/core/state_layout.h src/cuda_abi.h src/cuda/ordered_gdp.hpp cuda/ordered_gdp.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-gdp-cuda: $(BUILD_DIR)/nano-gdp-cuda.o $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(BUILD_DIR)/checked-scaled.o $(NANO_GDP_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_GDP_CONTROL) $< $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(BUILD_DIR)/checked-scaled.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-gdp-cuda-check
+nano-gdp-cuda-check: $(BUILD_DIR)/nano-gdp-cuda
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+$(BUILD_DIR)/index-warp-sparse.o $(BUILD_DIR)/head-sparse.o $(BUILD_DIR)/bitonic-sparse.o: cuda/spark_select.cuh
+$(BUILD_DIR)/index-warp-sparse.o $(BUILD_DIR)/head-sparse.o $(BUILD_DIR)/bitonic-sparse.o $(BUILD_DIR)/bf16-p.o $(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-sparse.o: src/cuda/checked_sparse.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter index-warp-sparse.o,$(@F)),-DIFN_INDEX_WARP_CONTROL) $(if $(filter index-warp-sparse.o head-sparse.o,$(@F)),-DIFN_SPARSE_HEAD_CONTROL) $(if $(filter index-warp-sparse.o head-sparse.o bitonic-sparse.o,$(@F)),-DIFN_INDEX_BITONIC_CONTROL) $(if $(filter wide-sparse.o,$(@F)),-DIFN_SPARSE_WIDE_CONTROL) $(if $(filter bf16-p.o,$(@F)),-DIFN_SPARSE_BF16_P_CONTROL) -Iinclude -c $< -o $@
+NANO_HISTORY = $(NANO_MODEL) src/engine/nemochonk/history.c
+NANO_DEVICE_SPARSE = $(NANO_SPARSE) $(NANO_HISTORY) src/engine/nemochonk/sparse_step.c
+$(BUILD_DIR)/nano-sparse-cuda.o: test/nano_sparse_cuda.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/engine/nemochonk/history.h src/engine/nemochonk/sparse_step.h src/cuda_abi.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-sparse-cuda: $(BUILD_DIR)/nano-sparse-cuda.o $(BUILD_DIR)/checked-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/checked-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-sparse-grid.o: test/nano_sparse_grid.cu src/platform/host_clock.h src/core/sha256.h src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/engine/nemochonk/history.h src/engine/nemochonk/sparse_step.h src/cuda_abi.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-sparse-grid: $(BUILD_DIR)/nano-sparse-grid.o $(BUILD_DIR)/checked-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/checked-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-bitonic-grid: $(BUILD_DIR)/nano-sparse-grid.o $(BUILD_DIR)/bitonic-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/bitonic-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-bitonic-cuda: $(BUILD_DIR)/nano-sparse-cuda.o $(BUILD_DIR)/bitonic-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/bitonic-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/fused-head-sparse.o: src/cuda/checked_sparse.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh cuda/spark_select.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_INDEX_WARP_CONTROL -DIFN_SPARSE_HEAD_CONTROL -DIFN_INDEX_BITONIC_CONTROL -DIFN_SPARSE_FUSE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/context-head-sparse.o: src/cuda/checked_sparse.cu src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh cuda/spark_select.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_INDEX_WARP_CONTROL -DIFN_SPARSE_HEAD_CONTROL -DIFN_INDEX_BITONIC_CONTROL -DIFN_SPARSE_FUSE_CONTROL -DIFN_SPARSE_SHORT_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-fused-head-grid: $(BUILD_DIR)/nano-sparse-grid.o $(BUILD_DIR)/fused-head-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/fused-head-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-context-head-grid: $(BUILD_DIR)/nano-sparse-grid.o $(BUILD_DIR)/context-head-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/context-head-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-clock-grid.o: test/nano_sparse_grid.cu src/platform/host_clock.h src/core/sha256.h src/core/ordered/sparse_types.h src/engine/ordered/sparse.h src/engine/nemochonk/history.h src/engine/nemochonk/sparse_step.h src/cuda_abi.h src/cuda/ordered_sparse.hpp cuda/ordered_sparse.cuh cuda/ordered_math.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_SPARSE_HEAD_CONTROL -DIFN_SPARSE_FUSE_CONTROL -DIFN_SPARSE_CLOCK_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-clock-grid: $(BUILD_DIR)/nano-clock-grid.o $(BUILD_DIR)/fused-head-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/fused-head-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-index-warp-grid: $(BUILD_DIR)/nano-sparse-grid.o $(BUILD_DIR)/index-warp-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/index-warp-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-head-grid: $(BUILD_DIR)/nano-sparse-grid.o $(BUILD_DIR)/head-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/head-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-head-cuda: $(BUILD_DIR)/nano-sparse-cuda.o $(BUILD_DIR)/head-sparse.o $(BUILD_DIR)/nano_pins.inc $(NANO_DEVICE_SPARSE) $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -I$(BUILD_DIR) $(NANO_DEVICE_SPARSE) $< $(BUILD_DIR)/head-sparse.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-sparse-cuda-check
+nano-sparse-cuda-check: $(BUILD_DIR)/nano-sparse-cuda $(BUILD_DIR)/nano-real$(EXE)
+	$(PYTHON) -B test/nano_sparse_device.py $(BUILD_DIR)/nano-real$(EXE) "$(NANO_CHECKPOINT)" "$(CUDA_RUNTIME_PATH)" $<
+
+.PHONY: nano-history-check
+nano-check: nano-branch-check
+.PHONY: nano-branch-check
+nano-branch-check: $(BUILD_DIR)/nano-branch$(EXE)
+	$<
+$(BUILD_DIR)/nano-branch$(EXE): test/nano_branch.c src/engine/ordered/branch.c src/engine/ordered/branch.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$< src/engine/ordered/branch.c,$(LDFLAGS) $(LDLIBS),$@)
+
+nano-check: nano-history-check
+nano-history-check: $(BUILD_DIR)/nano-history$(EXE)
+	$<
+$(BUILD_DIR)/nano-history$(EXE): test/nano_history.c $(NANO_HISTORY) src/engine/nemochonk/history.h src/engine/device_backend.h src/core/state_layout.h src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+.PHONY: nano-resident-plan-check
+nano-check: nano-resident-plan-check
+NANO_PLAN_TESTS = $(BUILD_DIR)/nano-resident-plan$(EXE) $(BUILD_DIR)/nano-octet-aligned-plan$(EXE)
+nano-resident-plan-check: $(NANO_PLAN_TESTS)
+	$(BUILD_DIR)/nano-resident-plan$(EXE)
+	$(BUILD_DIR)/nano-octet-aligned-plan$(EXE)
+$(NANO_PLAN_TESTS): test/nano_resident_plan.c $(wildcard src/engine/nemochonk/*.h src/core/ordered/*.h src/model/nemochonk/*.h) $(NANO_HISTORY) src/engine/nemochonk/history.h src/engine/device_backend.h src/core/state_layout.h src/model/nemochonk/checkpoint.h $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(if $(filter nano-octet-aligned-%,$(@F)),-DIFN_NANO_VECTOR_LAYOUT -DIFN_BF16_OCTET_CONTROL) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+$(BUILD_DIR)/joint-experts.o $(BUILD_DIR)/unrolled-experts.o $(BUILD_DIR)/pair-experts.o $(BUILD_DIR)/four-experts.o: cuda/spark_bf16.cuh cuda/spark_route.cuh cuda/spark_mxfp4.cuh
+$(BUILD_DIR)/vector-grouped-experts.o $(BUILD_DIR)/subgroup-experts.o: cuda/spark_mxfp4.cuh
+$(BUILD_DIR)/octet-experts.o: cuda/spark_bf16.cuh cuda/spark_route.cuh
+$(BUILD_DIR)/vector-grouped-experts.o $(BUILD_DIR)/grouped-experts.o $(BUILD_DIR)/parallel-experts.o: cuda/spark_route.cuh
+$(BUILD_DIR)/joint-experts.o $(BUILD_DIR)/unrolled-experts.o $(BUILD_DIR)/pair-experts.o $(BUILD_DIR)/four-experts.o $(BUILD_DIR)/vector-grouped-experts.o $(BUILD_DIR)/grouped-experts.o $(BUILD_DIR)/parallel-experts.o $(BUILD_DIR)/octet-experts.o $(BUILD_DIR)/bf16-warp-experts.o $(BUILD_DIR)/subgroup-experts.o $(BUILD_DIR)/warp-experts.o $(BUILD_DIR)/weight-experts.o $(BUILD_DIR)/matched-experts.o $(BUILD_DIR)/bf16-sum.o $(BUILD_DIR)/tree-route.o $(BUILD_DIR)/f32-experts.o $(BUILD_DIR)/checked-experts.o: src/cuda/checked_experts.cu src/engine/ordered/experts.h src/core/ordered/route_types.h src/cuda/ordered_expert.hpp cuda/ordered_expert.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_route.hpp cuda/ordered_route.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter pair-experts.o four-experts.o,$(@F)),-DIFN_MX4_PAIR_CONTROL) $(if $(filter four-experts.o,$(@F)),-DIFN_MX4_FOUR_CONTROL) $(if $(filter unrolled-experts.o pair-experts.o four-experts.o,$(@F)),-DIFN_MX4_UNROLL_CONTROL) $(if $(filter f32-experts.o bf16-sum.o matched-experts.o,$(@F)),-DIFN_EXPERT_F32_CONTROL) $(if $(filter bf16-sum.o matched-experts.o,$(@F)),-DIFN_EXPERT_BF16_SUM_CONTROL) $(if $(filter tree-route.o matched-experts.o,$(@F)),-DIFN_ROUTE_TREE_CONTROL) $(if $(filter weight-experts.o,$(@F)),-DIFN_ROUTE_WEIGHT_CONTROL) $(if $(filter warp-experts.o bf16-warp-experts.o parallel-experts.o grouped-experts.o vector-grouped-experts.o joint-experts.o unrolled-experts.o pair-experts.o four-experts.o octet-experts.o,$(@F)),-DIFN_MX4_WARP_CONTROL) $(if $(filter subgroup-experts.o vector-grouped-experts.o joint-experts.o unrolled-experts.o pair-experts.o four-experts.o,$(@F)),-DIFN_MX4_SUBGROUP_CONTROL) $(if $(filter bf16-warp-experts.o parallel-experts.o grouped-experts.o vector-grouped-experts.o joint-experts.o unrolled-experts.o pair-experts.o four-experts.o octet-experts.o,$(@F)),-DIFN_BF16_WARP_CONTROL) $(if $(filter parallel-experts.o grouped-experts.o vector-grouped-experts.o joint-experts.o unrolled-experts.o pair-experts.o four-experts.o octet-experts.o,$(@F)),-DIFN_ROUTE_PARALLEL_CONTROL) $(if $(filter octet-experts.o joint-experts.o unrolled-experts.o pair-experts.o four-experts.o,$(@F)),-DIFN_BF16_OCTET_CONTROL) $(if $(filter grouped-experts.o vector-grouped-experts.o joint-experts.o unrolled-experts.o pair-experts.o four-experts.o,$(@F)),-DIFN_MX4_GROUP_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-route-cuda.o: test/nano_route_cuda.cu src/engine/nemochonk/route_step.h src/engine/ordered/experts.h src/core/ordered/route_types.h src/cuda/ordered_expert.hpp cuda/ordered_expert.cuh src/cuda/ordered_mx.hpp cuda/ordered_mx.cuh src/cuda/ordered_route.hpp cuda/ordered_route.cuh cuda/ordered_math.cuh src/cuda/ordered_bf16.hpp cuda/ordered_bf16.cuh $(NANO_CPU_HEADERS) $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+NANO_ROUTE_CONTROL = src/engine/nemochonk/route_step.c $(sort $(NANO_TEXT) $(NANO_ROUTED))
+$(BUILD_DIR)/nano-route-cuda: $(BUILD_DIR)/nano-route-cuda.o $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/checked-ordered.o $(NANO_ROUTE_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_ROUTE_CONTROL) $< $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/checked-ordered.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-parallel-cuda: $(BUILD_DIR)/nano-route-cuda.o $(BUILD_DIR)/parallel-experts.o $(BUILD_DIR)/warp-gdp.o $(NANO_ROUTE_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_ROUTE_CONTROL) $< $(BUILD_DIR)/parallel-experts.o $(BUILD_DIR)/warp-gdp.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-weight-route-cuda: $(BUILD_DIR)/nano-route-cuda.o $(BUILD_DIR)/weight-experts.o $(BUILD_DIR)/checked-ordered.o $(NANO_ROUTE_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_ROUTE_CONTROL) $< $(BUILD_DIR)/weight-experts.o $(BUILD_DIR)/checked-ordered.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-route-cuda-check
+nano-route-cuda-check: $(BUILD_DIR)/nano-route-cuda
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+.PHONY: nano-launch-check
+nano-history-check: nano-launch-check
+nano-launch-check: $(BUILD_DIR)/nano-launch$(EXE) $(BUILD_DIR)/nano-join-launch$(EXE)
+	$(BUILD_DIR)/nano-launch$(EXE)
+	$(BUILD_DIR)/nano-join-launch$(EXE)
+$(BUILD_DIR)/nano-join-launch$(EXE) $(BUILD_DIR)/nano-launch$(EXE): test/nano_launch.c src/engine/nemochonk/sparse_step.c src/engine/nemochonk/sparse_step.h src/engine/ordered/sparse.h src/core/ordered/sparse_types.h src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_step.h src/engine/nemochonk/gdp_weights.h src/engine/nemochonk/history.h src/engine/ordered/checked.h src/core/ordered/gdp_types.h $(NANO_HISTORY) $(BUILD_DIR)/nano_pins.inc $(HOST_STATIC) $(BUILD_DIR)/config
+	$(call ifn_program,$(CC),$(CPPFLAGS) $(if $(filter nano-join-launch$(EXE),$(@F)),-DIFN_GDP_JOIN_CONTROL) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS),$< src/engine/nemochonk/sparse_step.c src/engine/nemochonk/gdp_step.c $(NANO_HISTORY) $(HOST_STATIC),$(LDFLAGS) $(LDLIBS),$@)
+
+$(BUILD_DIR)/checked-argmax.o: src/cuda/checked_argmax.cu cuda/ordered_argmax.cuh src/engine/ordered/argmax.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/status-argmax.o: src/cuda/checked_argmax.cu cuda/ordered_argmax.cuh src/engine/ordered/argmax.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_STATUS_PICK_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-argmax: test/nano_argmax.c src/engine/ordered/argmax.h src/platform/host_clock.h $(BUILD_DIR)/checked-argmax.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(BUILD_DIR)/checked-argmax.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-status-argmax: test/nano_argmax.c src/engine/ordered/argmax.h src/platform/host_clock.h $(BUILD_DIR)/status-argmax.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_STATUS_PICK_CONTROL $< $(BUILD_DIR)/status-argmax.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/span-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-norm-span: $(BUILD_DIR)/span-residual.o
+$(BUILD_DIR)/mix-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mix-rms: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/mix-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/read-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_MIX_RMS_CONTROL -DIFN_PREPARED_READ_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mix-read: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/read-residual.o $(BUILD_DIR)/triplet-scaled.o src/engine/ordered/scaled.h $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL -DIFN_PREPARED_READ_CONTROL -DIFN_MX8_WRITE_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/half-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mix-half: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/half-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/rms-wide-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_RMS_FULL_WARP_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mix-wide: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/rms-wide-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/long-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -DIFN_RMS_HALF_CONTROL -DIFN_RMS_FULL_WARP_CONTROL -DIFN_RMS_LONG_SEED_CONTROL -DIFN_MIX_RMS_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mix-long: test/nano_mix_rms.c src/engine/ordered/residual.h src/platform/host_clock.h src/engine/device_backend.h src/engine/device_cuda.h $(BUILD_DIR)/long-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) -DIFN_MIX_RMS_CONTROL $< $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/seed-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_RMS_WARP_CONTROL -DIFN_NORM_QUAD_CONTROL -DIFN_RMS_CHUNK_CONTROL -DIFN_RMS_SPAN_CONTROL -DIFN_RMS_SEED_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-norm-seed: $(BUILD_DIR)/seed-residual.o
+$(BUILD_DIR)/nano-norm-stage: $(BUILD_DIR)/stage-residual.o
+$(BUILD_DIR)/nano-norm-quad: $(BUILD_DIR)/quad-residual.o
+$(BUILD_DIR)/nano-norm-chunk: $(BUILD_DIR)/chunk-residual.o
+$(BUILD_DIR)/nano-norm-stage $(BUILD_DIR)/nano-norm-quad $(BUILD_DIR)/nano-norm-chunk $(BUILD_DIR)/nano-norm-span $(BUILD_DIR)/nano-norm-seed: test/nano_norm_grid.c src/engine/ordered/residual.h src/cpu/nemochonk/round.h src/platform/host_clock.h $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) test/nano_norm_grid.c $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/chunk-residual.o $(BUILD_DIR)/quad-residual.o $(BUILD_DIR)/stage-residual.o $(BUILD_DIR)/warp-residual.o $(BUILD_DIR)/paired-residual.o $(BUILD_DIR)/packed-residual.o $(BUILD_DIR)/tree-residual.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/checked-residual.o: src/cuda/checked_residual.cu src/engine/ordered/residual.h cuda/ordered_residual.cuh cuda/ordered_math.cuh $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter warp-residual.o stage-residual.o quad-residual.o chunk-residual.o,$(@F)),-DIFN_RMS_WARP_CONTROL) $(if $(filter quad-residual.o chunk-residual.o,$(@F)),-DIFN_NORM_QUAD_CONTROL) $(if $(filter chunk-residual.o,$(@F)),-DIFN_RMS_CHUNK_CONTROL) $(if $(filter stage-residual.o,$(@F)),-DIFN_RMS_STAGE_CONTROL) $(if $(filter wide-residual.o,$(@F)),-DIFN_RESIDUAL_WIDE_CONTROL) $(if $(filter tree-residual.o paired-residual.o,$(@F)),-DIFN_RMS_PAIRWISE_CONTROL) $(if $(filter packed-residual.o paired-residual.o,$(@F)),-DIFN_RESIDUAL_PACKED_CONTROL) -Iinclude -c $< -o $@
+
+$(BUILD_DIR)/nano-mx8-write.o: test/nano_mx8_rows.cu cuda/mxfp8_project.cuh cuda/spark_mxfp8.cuh cuda/ordered_residual.cuh cuda/ordered_math.cuh src/engine/ordered/residual.h src/engine/ordered/scaled.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX8_WRITE_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mx8-write: $(BUILD_DIR)/nano-mx8-write.o $(BUILD_DIR)/write-scaled.o $(BUILD_DIR)/half-residual.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-mx8-inputs.o: test/nano_mx8_rows.cu src/engine/ordered/scaled.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX8_INPUTS_CONTROL -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mx8-inputs: $(BUILD_DIR)/nano-mx8-inputs.o $(BUILD_DIR)/inputs-scaled.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-mx8-rows.o: test/nano_mx8_rows.cu src/engine/ordered/scaled.h src/platform/host_clock.h src/engine/device_cuda.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -Iinclude -c $< -o $@
+$(BUILD_DIR)/nano-mx8-base: $(BUILD_DIR)/dynamic-scaled.o
+$(BUILD_DIR)/nano-mx8-fused: $(BUILD_DIR)/fused-scaled.o
+$(BUILD_DIR)/nano-mx8-pair: $(BUILD_DIR)/pair-scaled.o
+$(BUILD_DIR)/nano-mx8-base $(BUILD_DIR)/nano-mx8-fused $(BUILD_DIR)/nano-mx8-pair: $(BUILD_DIR)/nano-mx8-rows.o $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(filter %.o,$^) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/triplet-scaled.o $(BUILD_DIR)/write-scaled.o: cuda/ordered_residual.cuh
+$(BUILD_DIR)/inputs-scaled.o $(BUILD_DIR)/fused-scaled.o $(BUILD_DIR)/pair-scaled.o $(BUILD_DIR)/triplet-scaled.o $(BUILD_DIR)/write-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp cuda/spark_mxfp8.cuh cuda/mxfp8_project.cuh $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false -DIFN_MX8_VECTOR_CONTROL -DIFN_DYNAMIC_WARP_CONTROL -DIFN_MX8_PROJECT_CONTROL $(if $(filter inputs-scaled.o,$(@F)),-DIFN_MX8_INPUTS_CONTROL) $(if $(filter inputs-scaled.o pair-scaled.o triplet-scaled.o write-scaled.o,$(@F)),-DIFN_MX8_PAIR_CONTROL) $(if $(filter triplet-scaled.o write-scaled.o,$(@F)),-DIFN_MX8_WRITE_CONTROL) $(if $(filter triplet-scaled.o,$(@F)),-DIFN_MX8_TRIPLET_CONTROL) -Iinclude -c $< -o $@
+$(BUILD_DIR)/dynamic-scaled.o $(BUILD_DIR)/vector-scaled.o: cuda/spark_mxfp8.cuh
+$(BUILD_DIR)/ordered-dynamic-scaled.o $(BUILD_DIR)/dynamic-scaled.o $(BUILD_DIR)/vector-scaled.o $(BUILD_DIR)/warp-scaled.o $(BUILD_DIR)/wide-scaled.o $(BUILD_DIR)/checked-scaled.o: src/cuda/checked_scaled.cu src/engine/ordered/scaled.h cuda/ordered_scaled.cuh cuda/ordered_mx.cuh src/cuda/ordered_mx.hpp $(BUILD_DIR)/config cuda/ordered_math.cuh
+	$(NVCC) $(filter-out --use_fast_math,$(CUDAFLAGS)) $(CUDA_TARGET_FLAGS) --fmad=false --ftz=false $(if $(filter wide-scaled.o,$(@F)),-DIFN_SCALED_WIDE_CONTROL) $(if $(filter warp-scaled.o ordered-dynamic-scaled.o,$(@F)),-DIFN_MX8_WARP_CONTROL) $(if $(filter vector-scaled.o dynamic-scaled.o,$(@F)),-DIFN_MX8_VECTOR_CONTROL) $(if $(filter dynamic-scaled.o ordered-dynamic-scaled.o,$(@F)),-DIFN_DYNAMIC_WARP_CONTROL) -Iinclude -c $< -o $@
+
+NANO_DEVICE_ATTENTION = src/engine/nemochonk/history.c src/engine/nemochonk/attention_step.c src/engine/nemochonk/sparse_step.c src/engine/nemochonk/residual_step.c src/engine/nemochonk/scaled_step.c
+NANO_ATTENTION_OBJECTS = $(BUILD_DIR)/checked-ordered.o $(BUILD_DIR)/checked-residual.o $(BUILD_DIR)/checked-scaled.o $(BUILD_DIR)/checked-sparse.o
+NANO_ATTENTION_CONTROL = $(NANO_DEVICE_ATTENTION) $(sort $(NANO_TEXT) $(NANO_RESIDUAL) $(NANO_ATTENTION))
+NANO_DEVICE_HEADERS = $(wildcard src/engine/nemochonk/*.h src/engine/ordered/*.h src/core/ordered/*.h) src/engine/device_backend.h src/engine/device_cuda.h src/cuda_abi.h
+$(BUILD_DIR)/nano-attention-cuda: test/nano_attention_device.c $(NANO_ATTENTION_CONTROL) $(NANO_DEVICE_HEADERS) $(NANO_CPU_HEADERS) $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_ATTENTION_CONTROL) $(NANO_ATTENTION_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-attention-cuda-check
+nano-attention-cuda-check: $(BUILD_DIR)/nano-attention-cuda
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+NANO_DEVICE_FORWARD = $(NANO_DEVICE_ATTENTION) src/engine/nemochonk/route_step.c src/engine/nemochonk/gdp_step.c src/engine/nemochonk/gdp_weights.c src/engine/nemochonk/forward.c
+NANO_FORWARD_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/checked-experts.o
+NANO_DEVICE_LANE = $(NANO_DEVICE_FORWARD) src/engine/nemochonk/device_lane.c
+
+$(BUILD_DIR)/nano-boundary: test/nano_boundary.c src/cpu/nemochonk/round.h src/cpu/nemochonk/sparse.h $(NANO_DEVICE_LANE) $(NANO_SPARSE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_SPARSE) $(NANO_TEXT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-boundary-check
+nano-boundary-check: $(BUILD_DIR)/nano-boundary
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+# Private, separate images. Never propagate the storage experiment to prerequisites.
+NANO_SUBGROUP_FLAGS = -DIFN_NANO_RESIDENT_OUTPUT -DIFN_MX4_SUBGROUP_CONTROL -DIFN_NANO_RESIDENT_GDP
+NANO_SUBGROUP_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/subgroup-experts.o
+NANO_WARP_FLAGS = -DIFN_NANO_RESIDENT_OUTPUT -DIFN_MX4_WARP_CONTROL \
+    $(if $(filter-out nano-warp-%,$(@F)),-DIFN_NANO_RESIDENT_GDP) \
+    $(if $(filter nano-feed-% nano-rbank-% nano-full-% nano-mx8-% nano-bf16-% nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_NANO_RESIDENT_FEED) \
+    $(if $(filter nano-rbank-% nano-full-% nano-mx8-% nano-bf16-% nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_NANO_RESIDENT_ROUTE) \
+    $(if $(filter nano-full-% nano-mx8-% nano-bf16-% nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_NANO_ALL_WEIGHTS)
+NANO_CONSTANTS = src/engine/nemochonk/constants.c
+$(BUILD_DIR)/nano-full-lane $(BUILD_DIR)/nano-full-tasks-chat $(BUILD_DIR)/nano-full-chat $(BUILD_DIR)/nano-full-benchmark: $(NANO_CONSTANTS)
+NANO_WARP_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/warp-experts.o
+NANO_MX8_OBJECTS = $(subst checked-scaled.o,warp-scaled.o,$(NANO_WARP_OBJECTS))
+NANO_BF16_OBJECTS = $(subst checked-ordered.o,warp-gdp.o,$(subst warp-experts.o,bf16-warp-experts.o,$(NANO_MX8_OBJECTS)))
+NANO_PARALLEL_OBJECTS = $(subst bf16-warp-experts.o,parallel-experts.o,$(NANO_BF16_OBJECTS))
+NANO_OCTET_OBJECTS = $(subst warp-gdp.o,octet-gdp.o,$(subst parallel-experts.o,octet-experts.o,$(NANO_PARALLEL_OBJECTS)))
+NANO_GROUPED_OBJECTS = $(subst parallel-experts.o,grouped-experts.o,$(NANO_PARALLEL_OBJECTS))
+NANO_JOINT_FLAGS = -DIFN_NANO_VECTOR_TRIAL -DIFN_MX4_VECTOR_BATCH -DIFN_MX8_VECTOR_CONTROL \
+    -DIFN_BF16_OCTET_CONTROL -DIFN_RMS_WARP_CONTROL -DIFN_INDEX_BITONIC_CONTROL -DIFN_SPARSE_HEAD_CONTROL
+NANO_VECTOR_FLAGS = $(if $(filter $(NANO_STATUS_PICK_TRIAL)%,$@),-DIFN_STATUS_PICK_CONTROL) $(if $(filter $(NANO_STAGE_FP8_TRIAL)%,$@),-DIFN_FP8_STAGE_CONTROL) $(if $(filter $(NANO_ROUND_TRIAL)%,$@),-DIFN_FP8_ROUND_CONTROL) $(if $(filter $(NANO_CURVE_TRIAL)%,$@),-DIFN_FP8_CURVE_CONTROL) $(if $(filter $(NANO_SOURCE_TRIAL)%,$@),-DIFN_FP8_SOURCE_CONTROL) $(if $(filter $(NANO_FINITE_TRIAL)%,$@),-DIFN_FINITE_WRITE_CONTROL) $(if $(filter $(NANO_BAND_WRITE_TRIAL)%,$@),-DIFN_BAND_WRITE_CONTROL) $(if $(filter $(NANO_READ_TRIAL)%,$@),-DIFN_PREPARED_READ_CONTROL) \
+    $(if $(filter $(NANO_QKV_TRIAL)%,$@),-DIFN_MX8_TRIPLET_CONTROL) \
+    $(if $(filter $(NANO_ALL_WRITE_TRIAL)%,$@),-DIFN_MX8_ATTENTION_WRITE_CONTROL) \
+    $(if $(filter $(NANO_CROSS_LANE),$@),-DIFN_TEST_RESIDUAL_CROSS) \
+    $(if $(filter $(NANO_WRITE_TRIAL)%,$@),-DIFN_MX8_WRITE_CONTROL) \
+    $(if $(filter $(NANO_FORK_TRIAL)%,$@),-DIFN_ROUTE_FORK_CONTROL) \
+    $(if $(filter $(NANO_DUAL_TRIAL)%,$@),-DIFN_MIX_PAIR_CONTROL) \
+    $(if $(filter $(NANO_SHORT_TRIAL)counters-benchmark,$@),-DIFN_NANO_COUNTER_RANGE -isystem $(CUDA_ROOT)/include) \
+    $(if $(filter $(NANO_SHORT_TRIAL)%,$@),-DIFN_BAND_1536_CONTROL) $(if $(filter $(NANO_MIX_TRIAL)%,$@),-DIFN_MIX_RMS_CONTROL) $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-%,$(@F)),-DIFN_BAND_HEAD_CONTROL) \
+    $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-%,$(@F)),-DIFN_BAND_GDP_CONTROL) \
+    $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-split-%,$(@F)),-DIFN_SPLIT_PICK_CONTROL) \
+    $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-gdp8-%,$(@F)),-DIFN_MX8_GDP_CONTROL) \
+    $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-mx8-%,$(@F)),-DIFN_MX8_HEAD_CONTROL) \
+    $(if $(filter nano-grouped-joint-join-indexed-sparse-quad-pick-%,$(@F)),-DIFN_DEVICE_GREEDY_CONTROL) \
+    $(if $(filter nano-grouped-joint-join-indexed-sparse-%,$(@F)),-DIFN_SPARSE_STATUS_CONTROL) \
+    $(if $(filter nano-grouped-joint-join-indexed-%,$(@F)),-DIFN_MX4_INDEXED_CONTROL) \
+    $(if $(filter nano-grouped-joint-join-% nano-grouped-rms-join-%,$(@F)),-DIFN_GDP_JOIN_CONTROL) \
+    $(if $(filter nano-grouped-a8-lane nano-grouped-joint-a8-lane,$(@F)),-DIFN_EXPERT_GROUP_A8_CONTROL) \
+    $(if $(filter nano-grouped-joint-%,$(@F)),$(NANO_JOINT_FLAGS)) \
+    $(if $(filter nano-grouped-vector8-%,$(@F)),-DIFN_MX8_VECTOR_CONTROL) \
+    $(if $(filter nano-grouped-rms-%,$(@F)),-DIFN_RMS_WARP_CONTROL) $(if $(filter nano-grouped-vector-%,$(@F)),-DIFN_MX4_VECTOR_BATCH) $(if $(filter nano-octet-aligned-%,$(@F)),-DIFN_NANO_VECTOR_LAYOUT) \
+    $(if $(filter nano-grouped-index-% nano-grouped-head-% nano-grouped-rms-%,$(@F)),-DIFN_INDEX_BITONIC_CONTROL) \
+    $(if $(filter nano-grouped-head-% nano-grouped-rms-%,$(@F)),-DIFN_SPARSE_HEAD_CONTROL) \
+    $(if $(filter nano-grouped-%,$(@F)),-DIFN_MX4_GROUP_CONTROL) $(if $(filter nano-octet-%,$(@F)),-DIFN_BF16_OCTET_CONTROL) $(if $(filter nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_ROUTE_PARALLEL_CONTROL) $(NANO_WARP_FLAGS) -DIFN_MX8_WARP_CONTROL $(if $(filter nano-bf16-% nano-parallel-% nano-octet-% nano-grouped-%,$(@F)),-DIFN_BF16_WARP_CONTROL)
+NANO_VECTOR_OBJECTS = $(filter $(BUILD_DIR)/%.o,$^)
+$(BUILD_DIR)/nano-mx8-lane $(BUILD_DIR)/nano-mx8-chat $(BUILD_DIR)/nano-mx8-benchmark: $(NANO_MX8_OBJECTS)
+$(BUILD_DIR)/nano-bf16-lane $(BUILD_DIR)/nano-bf16-chat $(BUILD_DIR)/nano-bf16-benchmark: $(NANO_BF16_OBJECTS)
+$(BUILD_DIR)/nano-parallel-lane $(BUILD_DIR)/nano-parallel-chat $(BUILD_DIR)/nano-parallel-benchmark: $(NANO_PARALLEL_OBJECTS)
+$(BUILD_DIR)/nano-octet-lane $(BUILD_DIR)/nano-octet-chat $(BUILD_DIR)/nano-octet-benchmark: $(NANO_OCTET_OBJECTS)
+$(BUILD_DIR)/nano-octet-aligned-lane $(BUILD_DIR)/nano-octet-aligned-chat $(BUILD_DIR)/nano-octet-aligned-benchmark: $(NANO_OCTET_OBJECTS)
+NANO_JOINT_OBJECTS = $(BUILD_DIR)/octet-gdp.o $(BUILD_DIR)/warp-residual.o $(BUILD_DIR)/vector-scaled.o \
+    $(BUILD_DIR)/head-sparse.o $(BUILD_DIR)/joint-experts.o
+$(BUILD_DIR)/nano-grouped-joint-a8-lane $(BUILD_DIR)/nano-grouped-joint-lane $(BUILD_DIR)/nano-grouped-joint-benchmark: $(NANO_JOINT_OBJECTS)
+NANO_STAGE_OBJECTS = $(subst warp-residual.o,stage-residual.o,$(NANO_JOINT_OBJECTS))
+$(BUILD_DIR)/nano-grouped-joint-stage-lane $(BUILD_DIR)/nano-grouped-joint-stage-benchmark: $(NANO_STAGE_OBJECTS)
+NANO_TILE_OBJECTS = $(subst octet-gdp.o,tile-gdp.o,$(NANO_STAGE_OBJECTS))
+$(BUILD_DIR)/nano-grouped-joint-tile-lane $(BUILD_DIR)/nano-grouped-joint-tile-benchmark: $(NANO_TILE_OBJECTS)
+NANO_DYNAMIC_OBJECTS = $(subst vector-scaled.o,dynamic-scaled.o,$(NANO_TILE_OBJECTS))
+NANO_QUAD_OBJECTS = $(subst stage-residual.o,quad-residual.o,$(NANO_DYNAMIC_OBJECTS))
+NANO_PACKED_BASE = $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-
+NANO_SPAN_TRIAL = $(NANO_PACKED_BASE)pair-span-
+$(addprefix $(NANO_SPAN_TRIAL),chat lane benchmark executor): $(subst joint-experts.o,pair-experts.o,$(subst quad-residual.o,span-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o
+NANO_BAND_LOOP_TRIAL = $(NANO_PACKED_BASE)pair-span-loop-
+$(addprefix $(NANO_BAND_LOOP_TRIAL),chat lane benchmark executor): $(subst joint-experts.o,pair-experts.o,$(subst quad-residual.o,span-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/unrolled-bf16-band.o
+NANO_FOUR_TRIAL = $(NANO_PACKED_BASE)four-span-loop-
+$(addprefix $(NANO_FOUR_TRIAL),chat lane benchmark executor): $(subst joint-experts.o,four-experts.o,$(subst quad-residual.o,span-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/unrolled-bf16-band.o
+NANO_SHAPE_TRIAL = $(NANO_PACKED_BASE)four-span-shape-
+$(addprefix $(NANO_SHAPE_TRIAL),chat lane benchmark executor): $(subst joint-experts.o,four-experts.o,$(subst quad-residual.o,span-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/shape-bf16-band.o
+NANO_SEED_TRIAL = $(NANO_PACKED_BASE)four-seed-shape-
+NANO_FUSED_TRIAL = $(NANO_SEED_TRIAL)fused-
+NANO_PROJECT_TRIAL = $(NANO_SEED_TRIAL)project-
+NANO_SEED_OBJECTS = $(subst joint-experts.o,four-experts.o,$(subst quad-residual.o,seed-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/shape-bf16-band.o
+$(addprefix $(NANO_SEED_TRIAL),chat lane benchmark executor): $(NANO_SEED_OBJECTS)
+$(addprefix $(NANO_FUSED_TRIAL),chat lane benchmark executor): $(subst dynamic-scaled.o,fused-scaled.o,$(NANO_SEED_OBJECTS))
+$(addprefix $(NANO_PROJECT_TRIAL),chat lane benchmark executor): $(subst dynamic-scaled.o,pair-scaled.o,$(NANO_SEED_OBJECTS))
+NANO_MIX_TRIAL = $(NANO_PROJECT_TRIAL)mix-
+$(addprefix $(NANO_MIX_TRIAL),chat lane benchmark executor): $(subst seed-residual.o,mix-residual.o,$(subst dynamic-scaled.o,pair-scaled.o,$(NANO_SEED_OBJECTS)))
+NANO_SHORT_TRIAL = $(NANO_MIX_TRIAL)short-
+NANO_DUAL_TRIAL = $(NANO_SHORT_TRIAL)dual-
+NANO_FORK_TRIAL = $(NANO_DUAL_TRIAL)fork-
+NANO_FORK_OBJECTS = $(BUILD_DIR)/ordered-branch.o $(BUILD_DIR)/checked-branch.o
+$(BUILD_DIR)/ordered-branch.o: src/engine/ordered/branch.c src/engine/ordered/branch.h src/engine/device_backend.h $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+$(BUILD_DIR)/checked-branch.o: src/cuda/checked_branch.c src/engine/ordered/branch.h src/engine/device_backend.h src/engine/device_cuda.h src/cuda_abi.h $(BUILD_DIR)/config
+	$(call ifn_compile,$(CC),$(CPPFLAGS) $(CFLAGS) $(WARNFLAGS),$<,$@)
+NANO_HALF_TRIAL = $(NANO_FORK_TRIAL)half-
+NANO_SHORT_OBJECTS = $(subst shape-bf16-band.o,output-bf16-band.o,$(subst seed-residual.o,mix-residual.o,$(subst dynamic-scaled.o,pair-scaled.o,$(NANO_SEED_OBJECTS))))
+$(addprefix $(NANO_HALF_TRIAL),chat lane benchmark executor) $(addprefix $(NANO_FORK_TRIAL),chat lane benchmark executor): $(NANO_FORK_OBJECTS)
+$(addprefix $(NANO_HALF_TRIAL),chat lane benchmark executor): $(subst mix-residual.o,half-residual.o,$(NANO_SHORT_OBJECTS))
+$(addprefix $(NANO_FORK_TRIAL),chat lane benchmark executor) $(addprefix $(NANO_DUAL_TRIAL),chat lane benchmark executor) $(addprefix $(NANO_SHORT_TRIAL),chat lane benchmark executor counters-benchmark): $(NANO_SHORT_OBJECTS)
+NANO_CROSS_LANE = $(NANO_HALF_TRIAL)cross-lane
+$(NANO_CROSS_LANE): $(NANO_FORK_OBJECTS) $(subst mix-residual.o,half-residual.o,$(NANO_SHORT_OBJECTS))
+NANO_WRITE_TRIAL = $(NANO_HALF_TRIAL)write-
+NANO_ALL_WRITE_TRIAL = $(NANO_WRITE_TRIAL)all-
+$(addprefix $(NANO_ALL_WRITE_TRIAL),tasks-chat chat lane benchmark executor) $(addprefix $(NANO_WRITE_TRIAL),chat lane benchmark executor): $(NANO_FORK_OBJECTS) $(subst pair-scaled.o,write-scaled.o,$(subst mix-residual.o,half-residual.o,$(NANO_SHORT_OBJECTS)))
+NANO_QKV_TRIAL = $(NANO_ALL_WRITE_TRIAL)qkv-
+NANO_QKV_OBJECTS = $(NANO_FORK_OBJECTS) $(subst pair-scaled.o,triplet-scaled.o,$(subst mix-residual.o,half-residual.o,$(NANO_SHORT_OBJECTS)))
+$(addprefix $(NANO_QKV_TRIAL),chat lane benchmark executor): $(NANO_QKV_OBJECTS)
+NANO_INDEX_WARP_TRIAL = $(NANO_QKV_TRIAL)index-
+NANO_INDEX_OBJECTS = $(subst head-sparse.o,index-warp-sparse.o,$(NANO_QKV_OBJECTS))
+$(addprefix $(NANO_INDEX_WARP_TRIAL),chat lane benchmark executor): $(NANO_INDEX_OBJECTS)
+NANO_READ_TRIAL = $(NANO_INDEX_WARP_TRIAL)read-
+$(addprefix $(NANO_READ_TRIAL),chat lane benchmark executor): $(subst half-residual.o,read-residual.o,$(NANO_INDEX_OBJECTS))
+NANO_BAND_WRITE_TRIAL = $(NANO_READ_TRIAL)store-
+$(addprefix $(NANO_BAND_WRITE_TRIAL),chat lane benchmark executor): $(subst output-bf16-band.o,write-bf16-band.o,$(subst half-residual.o,read-residual.o,$(NANO_INDEX_OBJECTS)))
+NANO_FINITE_TRIAL = $(NANO_BAND_WRITE_TRIAL)finite-
+NANO_FINITE_OBJECTS = $(subst tile-gdp.o,finite-gdp.o,$(subst triplet-scaled.o,finite-scaled.o,$(subst output-bf16-band.o,finite-band.o,$(subst half-residual.o,read-residual.o,$(NANO_INDEX_OBJECTS)))))
+$(addprefix $(NANO_FINITE_TRIAL),chat lane benchmark executor): $(NANO_FINITE_OBJECTS)
+NANO_SOFTMAX_TRIAL = $(NANO_FINITE_TRIAL)softmax-
+$(addprefix $(NANO_SOFTMAX_TRIAL),chat lane benchmark executor): $(subst index-warp-sparse.o,fused-head-sparse.o,$(NANO_FINITE_OBJECTS))
+NANO_SOURCE_TRIAL = $(NANO_FINITE_TRIAL)source-
+NANO_SOURCE_OBJECTS = $(subst finite-scaled.o,source-scaled.o,$(NANO_FINITE_OBJECTS))
+$(addprefix $(NANO_SOURCE_TRIAL),chat lane benchmark executor): $(NANO_SOURCE_OBJECTS)
+NANO_POWER_TRIAL = $(NANO_SOURCE_TRIAL)power-
+NANO_POWER_OBJECTS = $(subst source-scaled.o,power-scaled.o,$(NANO_SOURCE_OBJECTS))
+$(addprefix $(NANO_POWER_TRIAL),chat lane benchmark executor): $(NANO_POWER_OBJECTS)
+NANO_CURVE_TRIAL = $(NANO_POWER_TRIAL)curve-
+NANO_CURVE_OBJECTS = $(subst power-scaled.o,curve-scaled.o,$(NANO_POWER_OBJECTS))
+$(addprefix $(NANO_CURVE_TRIAL),chat lane benchmark executor): $(NANO_CURVE_OBJECTS)
+NANO_ROUND_TRIAL = $(NANO_CURVE_TRIAL)round-
+NANO_ROUND_OBJECTS = $(subst curve-scaled.o,round-scaled.o,$(NANO_CURVE_OBJECTS))
+$(addprefix $(NANO_ROUND_TRIAL),chat lane benchmark executor): $(NANO_ROUND_OBJECTS)
+NANO_STAGE_FP8_TRIAL = $(NANO_ROUND_TRIAL)stage-
+NANO_STAGE_FP8_OBJECTS = $(subst round-scaled.o,stage-fp8-scaled.o,$(NANO_ROUND_OBJECTS))
+$(addprefix $(NANO_STAGE_FP8_TRIAL),chat lane benchmark executor): $(NANO_STAGE_FP8_OBJECTS)
+NANO_STATUS_PICK_TRIAL = $(NANO_STAGE_FP8_TRIAL)status-
+NANO_STATUS_PICK_OBJECTS = $(subst checked-argmax.o,status-argmax.o,$(NANO_STAGE_FP8_OBJECTS))
+$(addprefix $(NANO_STATUS_PICK_TRIAL),chat lane benchmark executor): $(NANO_STATUS_PICK_OBJECTS)
+NANO_CONTEXT_TRIAL = $(NANO_STATUS_PICK_TRIAL)context-
+NANO_CONTEXT_OBJECTS = $(subst index-warp-sparse.o,context-head-sparse.o,$(NANO_STATUS_PICK_OBJECTS))
+$(addprefix $(NANO_CONTEXT_TRIAL),chat lane benchmark executor): $(NANO_CONTEXT_OBJECTS)
+NANO_WAVE_TRIAL = $(NANO_CONTEXT_TRIAL)wave-
+$(addprefix $(NANO_WAVE_TRIAL),chat lane benchmark executor): $(subst stage-fp8-scaled.o,quad-fp8-scaled.o,$(NANO_CONTEXT_OBJECTS))
+NANO_PACKED_TRIALS = $(NANO_WAVE_TRIAL) $(NANO_CONTEXT_TRIAL) $(NANO_STATUS_PICK_TRIAL) $(NANO_STAGE_FP8_TRIAL) $(NANO_ROUND_TRIAL) $(NANO_CURVE_TRIAL) $(NANO_POWER_TRIAL) $(NANO_SOURCE_TRIAL) $(NANO_SOFTMAX_TRIAL) $(NANO_FINITE_TRIAL) $(NANO_BAND_WRITE_TRIAL) $(NANO_READ_TRIAL) $(NANO_INDEX_WARP_TRIAL) $(NANO_QKV_TRIAL) $(NANO_ALL_WRITE_TRIAL) $(NANO_WRITE_TRIAL) $(NANO_HALF_TRIAL) $(NANO_FORK_TRIAL) $(NANO_DUAL_TRIAL) $(NANO_SHORT_TRIAL) $(NANO_MIX_TRIAL) $(NANO_PROJECT_TRIAL) $(NANO_FUSED_TRIAL) $(NANO_SEED_TRIAL) $(NANO_SHAPE_TRIAL) $(NANO_FOUR_TRIAL) $(NANO_BAND_LOOP_TRIAL) $(NANO_SPAN_TRIAL)
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-executor: $(subst joint-experts.o,pair-experts.o,$(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-executor: $(subst joint-experts.o,unrolled-experts.o,$(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS))) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-executor: $(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS)) $(BUILD_DIR)/checked-argmax.o $(BUILD_DIR)/checked-bf16-band.o
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-executor: $(subst quad-residual.o,chunk-residual.o,$(NANO_QUAD_OBJECTS)) $(BUILD_DIR)/checked-argmax.o
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-gdp8-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-mx8-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-gdp8-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-mx8-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-gdp8-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-mx8-executor \
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-executor: $(NANO_QUAD_OBJECTS) $(BUILD_DIR)/checked-argmax.o
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-executor: $(NANO_QUAD_OBJECTS)
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-executor \
+$(BUILD_DIR)/nano-grouped-joint-join-executor $(BUILD_DIR)/nano-grouped-joint-join-lane $(BUILD_DIR)/nano-grouped-joint-join-benchmark $(BUILD_DIR)/nano-grouped-joint-dynamic-lane $(BUILD_DIR)/nano-grouped-joint-dynamic-benchmark: $(NANO_DYNAMIC_OBJECTS)
+$(BUILD_DIR)/nano-grouped-vector8-lane $(BUILD_DIR)/nano-grouped-vector8-benchmark: $(subst warp-scaled.o,vector-scaled.o,$(NANO_GROUPED_OBJECTS))
+# Retain the ordered BF16, MXFP8 and grouped MXFP4 reductions while
+# exercising the same staging, conversion and joined projection schedule.
+$(BUILD_DIR)/nano-grouped-rms-join-executor $(BUILD_DIR)/nano-grouped-rms-join-chat $(BUILD_DIR)/nano-grouped-rms-join-lane $(BUILD_DIR)/nano-grouped-rms-join-benchmark: \
+    $(BUILD_DIR)/ordered-tile-gdp.o $(BUILD_DIR)/stage-residual.o $(BUILD_DIR)/ordered-dynamic-scaled.o \
+    $(BUILD_DIR)/head-sparse.o $(BUILD_DIR)/grouped-experts.o
+$(BUILD_DIR)/nano-grouped-rms-lane $(BUILD_DIR)/nano-grouped-rms-benchmark: $(subst checked-residual.o,warp-residual.o,$(subst checked-sparse.o,head-sparse.o,$(NANO_GROUPED_OBJECTS)))
+$(BUILD_DIR)/nano-grouped-vector-lane $(BUILD_DIR)/nano-grouped-vector-benchmark: $(subst grouped-experts.o,vector-grouped-experts.o,$(NANO_GROUPED_OBJECTS))
+$(BUILD_DIR)/nano-grouped-a8-lane $(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-grouped-chat $(BUILD_DIR)/nano-grouped-benchmark: $(NANO_GROUPED_OBJECTS)
+$(BUILD_DIR)/nano-grouped-index-lane $(BUILD_DIR)/nano-grouped-index-chat $(BUILD_DIR)/nano-grouped-index-benchmark $(BUILD_DIR)/nano-grouped-index-boundary: $(subst checked-sparse.o,bitonic-sparse.o,$(NANO_GROUPED_OBJECTS))
+$(BUILD_DIR)/nano-grouped-head-lane $(BUILD_DIR)/nano-grouped-head-chat $(BUILD_DIR)/nano-grouped-head-benchmark $(BUILD_DIR)/nano-grouped-head-boundary: $(subst checked-sparse.o,head-sparse.o,$(NANO_GROUPED_OBJECTS))
+$(BUILD_DIR)/nano-grouped-index-boundary $(BUILD_DIR)/nano-grouped-head-boundary: test/nano_boundary.c src/cpu/nemochonk/round.h src/cpu/nemochonk/sparse.h $(NANO_DEVICE_LANE) $(NANO_SPARSE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_SPARSE) $(NANO_TEXT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
+NANO_RESIDENCY = $(if $(filter nano-resident-%,$(@F)),-DIFN_NANO_RESIDENT_OUTPUT)
+$(BUILD_DIR)/nano-subgroup-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_SUBGROUP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_SUBGROUP_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_SUBGROUP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-lane $(NANO_CROSS_LANE) $(addsuffix lane,$(NANO_PACKED_TRIALS)) $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-gdp8-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-mx8-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-lane $(BUILD_DIR)/nano-grouped-joint-join-indexed-lane $(BUILD_DIR)/nano-grouped-rms-join-lane $(BUILD_DIR)/nano-grouped-joint-join-lane $(BUILD_DIR)/nano-grouped-joint-dynamic-lane $(BUILD_DIR)/nano-grouped-joint-tile-lane $(BUILD_DIR)/nano-grouped-joint-stage-lane $(BUILD_DIR)/nano-grouped-a8-lane $(BUILD_DIR)/nano-grouped-joint-a8-lane $(BUILD_DIR)/nano-grouped-joint-lane $(BUILD_DIR)/nano-grouped-vector8-lane $(BUILD_DIR)/nano-grouped-rms-lane $(BUILD_DIR)/nano-grouped-vector-lane $(BUILD_DIR)/nano-grouped-index-lane $(BUILD_DIR)/nano-grouped-head-lane $(BUILD_DIR)/nano-grouped-lane $(BUILD_DIR)/nano-octet-aligned-lane $(BUILD_DIR)/nano-octet-lane $(BUILD_DIR)/nano-parallel-lane $(BUILD_DIR)/nano-bf16-lane $(BUILD_DIR)/nano-mx8-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-warp-lane $(BUILD_DIR)/nano-bank-lane $(BUILD_DIR)/nano-feed-lane $(BUILD_DIR)/nano-rbank-lane $(BUILD_DIR)/nano-full-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WARP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_WARP_FLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(filter $(NANO_CONSTANTS),$^) $(NANO_WARP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-device-lane $(BUILD_DIR)/nano-resident-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_RESIDENCY) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-device-lane-check
+nano-device-lane-check: $(BUILD_DIR)/nano-device-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+NANO_DEVICE_EXECUTOR = $(sort $(NANO_TEXT) $(NANO_REQUEST) $(NANO_DEVICE_LANE)) src/infer/nemochonk/device_session.c
+NANO_DEVICE_CHAT = $(sort $(NANO_DEVICE_EXECUTOR) $(NANO_CHAT_REQUEST)) src/infer/nemochonk/provider.c src/infer/nemochonk/device_provider.c
+$(BUILD_DIR)/nano-subgroup-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_SUBGROUP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_SUBGROUP_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_SUBGROUP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-chat $(NANO_ALL_WRITE_TRIAL)tasks-chat $(addsuffix chat,$(NANO_PACKED_TRIALS)) $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-chat $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-chat $(BUILD_DIR)/nano-grouped-rms-join-chat $(BUILD_DIR)/nano-grouped-index-chat $(BUILD_DIR)/nano-grouped-head-chat $(BUILD_DIR)/nano-grouped-chat $(BUILD_DIR)/nano-octet-aligned-chat $(BUILD_DIR)/nano-octet-chat $(BUILD_DIR)/nano-parallel-chat $(BUILD_DIR)/nano-bf16-chat $(BUILD_DIR)/nano-mx8-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(if $(filter %-tasks-chat,$@),-DIFN_TEST_TASK_BATCH) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-warp-chat $(BUILD_DIR)/nano-bank-chat $(BUILD_DIR)/nano-feed-chat $(BUILD_DIR)/nano-rbank-chat $(BUILD_DIR)/nano-full-tasks-chat $(BUILD_DIR)/nano-full-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_WARP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_WARP_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(if $(filter %-tasks-chat,$@),-DIFN_TEST_TASK_BATCH) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(filter $(NANO_CONSTANTS),$^) $(NANO_WARP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-device-chat $(BUILD_DIR)/nano-resident-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_RESIDENCY) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-subgroup-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_SUBGROUP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_SUBGROUP_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_SUBGROUP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-benchmark $(addsuffix benchmark,$(NANO_PACKED_TRIALS)) $(NANO_SHORT_TRIAL)counters-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-gdp8-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-mx8-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-benchmark $(BUILD_DIR)/nano-grouped-joint-join-indexed-benchmark $(BUILD_DIR)/nano-grouped-rms-join-benchmark $(BUILD_DIR)/nano-grouped-joint-join-benchmark $(BUILD_DIR)/nano-grouped-joint-dynamic-benchmark $(BUILD_DIR)/nano-grouped-joint-tile-benchmark $(BUILD_DIR)/nano-grouped-joint-stage-benchmark $(BUILD_DIR)/nano-grouped-joint-benchmark $(BUILD_DIR)/nano-grouped-vector8-benchmark $(BUILD_DIR)/nano-grouped-rms-benchmark $(BUILD_DIR)/nano-grouped-vector-benchmark $(BUILD_DIR)/nano-grouped-index-benchmark $(BUILD_DIR)/nano-grouped-head-benchmark $(BUILD_DIR)/nano-grouped-benchmark $(BUILD_DIR)/nano-octet-aligned-benchmark $(BUILD_DIR)/nano-octet-benchmark $(BUILD_DIR)/nano-parallel-benchmark $(BUILD_DIR)/nano-bf16-benchmark $(BUILD_DIR)/nano-mx8-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(filter $(NANO_CONSTANTS),$^) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-warp-benchmark $(BUILD_DIR)/nano-bank-benchmark $(BUILD_DIR)/nano-feed-benchmark $(BUILD_DIR)/nano-rbank-benchmark $(BUILD_DIR)/nano-full-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_WARP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_WARP_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(filter $(NANO_CONSTANTS),$^) $(NANO_WARP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-benchmark $(BUILD_DIR)/nano-resident-benchmark: test/nano_benchmark.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_RESIDENCY) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-device-chat-check
+nano-device-chat-check: $(BUILD_DIR)/nano-device-chat
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" Hi
+
+$(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-executor $(addsuffix executor,$(NANO_PACKED_TRIALS)) $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-pair-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-unroll-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-band-head-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-chunk-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-split-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-gdp8-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-mx8-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-pick-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-quad-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-sparse-executor $(BUILD_DIR)/nano-grouped-joint-join-indexed-executor $(BUILD_DIR)/nano-grouped-rms-join-executor $(BUILD_DIR)/nano-grouped-joint-join-executor: test/nano_device_executor.c test/nano_request_trial.h test/nano_callback.h $(NANO_DEVICE_EXECUTOR) src/model/tokenizer.h $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_CONSTANTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) $(NANO_VECTOR_FLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_EXECUTOR) $(NANO_CONSTANTS) $(NANO_VECTOR_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-device-executor: test/nano_device_executor.c test/nano_request_trial.h test/nano_callback.h $(NANO_DEVICE_EXECUTOR) src/model/tokenizer.h $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_EXECUTOR) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-device-executor-check
+nano-device-executor-check: $(BUILD_DIR)/nano-device-executor
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+# Independent diagnostic image. The ordinary lane always uses the original objects.
+NANO_WIDE_OBJECTS = $(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/wide-gdp.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/wide-scaled.o
+$(BUILD_DIR)/nano-wide-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WIDE_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_WIDE_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-wide-lane-check
+nano-wide-lane-check: $(BUILD_DIR)/nano-wide-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Change only the two routed expert activation conversions.
+$(BUILD_DIR)/nano-a8-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_FORWARD_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_FORWARD_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-a8-lane-check
+nano-a8-lane-check: $(BUILD_DIR)/nano-a8-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Keep W1 and clamp in FP32 before the same W2 input conversion.
+NANO_A8_F32_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/f32-experts.o
+$(BUILD_DIR)/nano-a8-f32-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_A8_F32_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_A8_F32_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-a8-f32-lane-check
+nano-a8-f32-lane-check: $(BUILD_DIR)/nano-a8-f32-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Diagnostic carry is private to the C lane and its checked GDP adapter.
+NANO_CARRY_OBJECTS = $(BUILD_DIR)/wide-sparse.o $(BUILD_DIR)/checked-experts.o $(BUILD_DIR)/carry-gdp.o $(BUILD_DIR)/wide-residual.o $(BUILD_DIR)/wide-scaled.o
+$(BUILD_DIR)/nano-carry-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CARRY_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_CARRY_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-sum-intervention: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_CARRY_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -DIFN_TEST_SUM_INTERVENTION -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_CARRY_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+# Hold all carry operators fixed except normalization of already selected scores.
+NANO_WEIGHT_OBJECTS = $(subst checked-experts.o,weight-experts.o,$(NANO_CARRY_OBJECTS))
+# Private request controls using the same arithmetic and state layout as nano-weight-lane.
+$(BUILD_DIR)/nano-weight-chat: test/nano_chat.c $(NANO_DEVICE_CHAT) $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_WEIGHT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(BUILD_DIR)/tekken_classes.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -DIFN_ROUTE_WEIGHT_CONTROL -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY -DIFN_NANO_DEVICE_CHAT $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_CHAT) $(NANO_WEIGHT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/nano-weight-executor: test/nano_device_executor.c test/nano_request_trial.h test/nano_callback.h $(NANO_DEVICE_EXECUTOR) src/model/tokenizer.h $(wildcard src/infer/nemochonk/*.h) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(IFN_HEADER_DEPS) $(NANO_WEIGHT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -DIFN_ROUTE_WEIGHT_CONTROL -I$(BUILD_DIR) -DIFN_INFER_COMMON_ONLY $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_EXECUTOR) $(NANO_WEIGHT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+
+$(BUILD_DIR)/nano-weight-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_WEIGHT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_GDP_CARRY_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_WEIGHT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-carry-lane-check
+nano-carry-lane-check: $(BUILD_DIR)/nano-carry-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Only the residual RMS sum changes in this independent diagnostic.
+NANO_TREE_OBJECTS = $(subst checked-residual.o,tree-residual.o,$(NANO_FORWARD_OBJECTS))
+$(BUILD_DIR)/nano-tree-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_TREE_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TREE_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-tree-lane-check
+nano-tree-lane-check: $(BUILD_DIR)/nano-tree-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Observed packed RMS tile and writer arithmetic, qualification only.
+NANO_PACKED_OBJECTS = $(subst checked-residual.o,packed-residual.o,$(NANO_FORWARD_OBJECTS))
+$(BUILD_DIR)/nano-packed-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_PACKED_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_PACKED_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-packed-lane-check
+nano-packed-lane-check: $(BUILD_DIR)/nano-packed-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Paired with nano-packed-lane, changing only router arithmetic.
+$(BUILD_DIR)/nano-tree-route-cuda: $(BUILD_DIR)/nano-route-cuda.o $(BUILD_DIR)/tree-route.o $(BUILD_DIR)/checked-ordered.o $(NANO_ROUTE_CONTROL) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $(NANO_ROUTE_CONTROL) $< $(BUILD_DIR)/tree-route.o $(BUILD_DIR)/checked-ordered.o $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-tree-route-cuda-check
+nano-tree-route-cuda-check: $(BUILD_DIR)/nano-tree-route-cuda
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)"
+
+NANO_ROUTE_TREE_OBJECTS = $(subst checked-experts.o,tree-route.o,$(NANO_PACKED_OBJECTS))
+$(BUILD_DIR)/nano-packed-route-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_ROUTE_TREE_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_ROUTE_TREE_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-packed-route-lane-check
+nano-packed-route-lane-check: $(BUILD_DIR)/nano-packed-route-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Paired with nano-a8-f32-lane, changing only W2 finalization.
+NANO_A8_SUM_OBJECTS = $(NANO_ATTENTION_OBJECTS) $(BUILD_DIR)/bf16-sum.o
+$(BUILD_DIR)/nano-a8-sum-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_A8_SUM_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_A8_SUM_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-a8-sum-lane-check
+nano-a8-sum-lane-check: $(BUILD_DIR)/nano-a8-sum-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Paired with nano-device-lane, changing only the value-product operand.
+NANO_BF16_P_OBJECTS = $(subst checked-sparse.o,bf16-p.o,$(NANO_FORWARD_OBJECTS))
+$(BUILD_DIR)/nano-bf16-p-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_BF16_P_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_BF16_P_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-bf16-p-lane-check
+nano-bf16-p-lane-check: $(BUILD_DIR)/nano-bf16-p-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Paired with nano-device-lane, changing only inverse RMS in the GDP gate.
+NANO_RSQRT_OBJECTS = $(subst checked-ordered.o,rsqrt-gdp.o,$(NANO_FORWARD_OBJECTS))
+$(BUILD_DIR)/nano-rsqrt-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_RSQRT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_RSQRT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-rsqrt-lane-check
+nano-rsqrt-lane-check: $(BUILD_DIR)/nano-rsqrt-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Joint precision diagnostic for the independent Mistral operator capture.
+# Keep the ordinary lane and all single-variable images separate.
+NANO_MATCHED_OBJECTS = $(BUILD_DIR)/rsqrt-gdp.o $(BUILD_DIR)/packed-residual.o $(BUILD_DIR)/checked-scaled.o $(BUILD_DIR)/bf16-p.o $(BUILD_DIR)/matched-experts.o
+$(BUILD_DIR)/nano-matched-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_MATCHED_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_MATCHED_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-matched-lane-check
+nano-matched-lane-check: $(BUILD_DIR)/nano-matched-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Retain the packed wide read and use the existing pairwise fallback for short rows.
+NANO_LATENT_OBJECTS = $(subst packed-residual.o,paired-residual.o,$(NANO_MATCHED_OBJECTS))
+$(BUILD_DIR)/nano-latent-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_LATENT_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_LATENT_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-latent-lane-check
+nano-latent-lane-check: $(BUILD_DIR)/nano-latent-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Hold the paired residuals fixed. Change only the 128-column key norm sum.
+NANO_KEY_OBJECTS = $(subst rsqrt-gdp.o,key-gdp.o,$(NANO_LATENT_OBJECTS))
+$(BUILD_DIR)/nano-key-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_KEY_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_KEY_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-key-lane-check
+nano-key-lane-check: $(BUILD_DIR)/nano-key-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Paired with nano-matched-lane. Only the two expert activation conversions change.
+$(BUILD_DIR)/nano-log2-lane $(BUILD_DIR)/nano-e8m0-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_MATCHED_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL $(if $(filter nano-log2-lane,$(@F)),-DIFN_EXPERT_LOG2_CONTROL,-DIFN_EXPERT_FULL_E8M0_CONTROL) -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_MATCHED_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-e8m0-lane-check nano-log2-lane-check
+nano-e8m0-lane-check nano-log2-lane-check: %-check: $(BUILD_DIR)/%
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)
+
+# Paired with nano-log2-lane. Only the GDP 128-wide sum order changes.
+NANO_TREE_GDP_OBJECTS = $(subst rsqrt-gdp.o,tree-gdp.o,$(NANO_MATCHED_OBJECTS))
+$(BUILD_DIR)/nano-tree-gdp-lane: test/nano_device_lane.c test/nano_trace_input.h $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TEXT_HEADERS) $(NANO_DEVICE_HEADERS) $(NANO_TREE_GDP_OBJECTS) $(BUILD_DIR)/nano_pins.inc $(GPU_STATIC) $(HOST_STATIC)
+	$(CC) $(CPPFLAGS) -DIFN_EXPERT_A8_CONTROL -DIFN_EXPERT_LOG2_CONTROL -I$(BUILD_DIR) $(CFLAGS) $(WARNFLAGS) $(IFN_CPU_REFERENCE_FP) $< $(NANO_DEVICE_LANE) $(NANO_TEXT) $(NANO_TREE_GDP_OBJECTS) $(GPU_STATIC) $(HOST_STATIC) $(CUDA_LIBS) $(LDFLAGS) -o $@
+.PHONY: nano-tree-gdp-lane-check
+nano-tree-gdp-lane-check: $(BUILD_DIR)/nano-tree-gdp-lane
+	$(PYTHON) -B tools/run_cuda_smoke.py "$(CUDA_RUNTIME_PATH)" $< "$(NANO_CHECKPOINT)" "$(NANO_PRIVATE_TRACE)" $(if $(filter 1,$(NANO_FIVE)),--five)

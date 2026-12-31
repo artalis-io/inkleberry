@@ -20,4 +20,8 @@ ifn_status ifn_tensor_match(const ifn_tensor_info *, const char *name, ifn_dtype
 ifn_status ifn_tensor_bind(ifn_safetensors *const *shards, size_t count, const char *name,
                            ifn_dtype, uint32_t rank, const uint64_t *shape,
                            ifn_tensor_binding *out);
+/* Private admission for immutable, ordered shards up to 32768 entries.
+ * Same borrowed lifetime as open_memory. Requires contiguous header order. */
+ifn_status ifn_safetensors_open_ordered(const void *, size_t, const ifn_options *,
+                                        ifn_safetensors **);
 #endif

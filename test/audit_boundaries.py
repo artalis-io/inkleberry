@@ -13,6 +13,21 @@ class Boundaries(unittest.TestCase):
         (root/'include/ifn.h').write_text('#include <stdint.h>\n')
         text='\n'.join('int '+name+'(void){return 0;}' for name in sorted(a.CONTROL_ROOTS))
         (root/'src/control.c').write_text(text)
+    def test_nano_dependencies(self):
+        for path, header in [('model/nemochonk/a.c', 'cpu/operators.h'),
+                             ('model/nemochonk/a.h', 'device_cuda.h'),
+                             ('engine/nemochonk/a.c', 'small/internal.h'),
+                             ('model/nemochonk/a.c', 'cuda_runtime.h'),
+                             ('cpu/nemochonk/a.c', 'infer/infer_executor.h'),
+                             ('cuda/ordered_mx.hpp', 'model/nemochonk/text.h'),
+                             ('cuda/ordered_bf16.hpp', 'mini_geometry.h'),
+                             ('cpu/mxfp4.c', 'nemochonk/checkpoint.h')]:
+            with tempfile.TemporaryDirectory() as tmp:
+                file = Path(tmp)/'src'/path
+                file.parent.mkdir(parents=True)
+                file.write_text(f'#include "{header}"')
+                self.assertEqual(len(list(a.model_edges(Path(tmp)))), 1)
+
     def test_model_edges(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
