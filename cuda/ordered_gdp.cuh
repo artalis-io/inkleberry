@@ -137,6 +137,22 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
                                       ifn_gdp_result *result) {
     unsigned h = blockIdx.x, r = threadIdx.x;
     __shared__ ifn_gdp_acc q[128], k[3][128], beta[3], decay, u[64], inv;
+#ifdef IFN_GDP_PROLOGUE_CONTROL
+#if !defined(IFN_GDP_TILE_CONTROL) || defined(IFN_GDP_KEY_TREE_CONTROL)
+#error "Shared query and key normalization requires identical tiled dot arithmetic"
+#endif
+    // Assign the four independent unit vectors to lanes 0..3. The FP32
+    // tile profile uses the same ordered dot for both query and keys.
+    if (r < 4) {
+        const float *src = r ? result->conv + 3072 + 128 * (3 * h + r - 1)
+                             : result->conv + 128 * h;
+        ifn_gdp_unit<false>(src, r ? k[r - 1] : q);
+    } else if (r == 4) {
+        decay = ifn_gdp_decay(x->decay[h], w->bias[h], w->a_log[h]);
+    } else if (r < 8) {
+        beta[r - 5] = ifn_gdp_gate(x->beta[3 * h + r - 5]);
+    }
+#else
     if (r == 0) {
         decay = ifn_gdp_decay(x->decay[h], w->bias[h], w->a_log[h]);
         ifn_gdp_unit<false>(result->conv + 128 * h, q);
@@ -146,6 +162,7 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
         ifn_gdp_unit<true>(result->conv + 3072 + 128 * group, k[r]);
         beta[r] = ifn_gdp_gate(x->beta[group]);
     }
+#endif
     __syncthreads();
 #ifdef IFN_GDP_TILE_CONTROL
 #ifdef IFN_GDP_WIDE_CONTROL

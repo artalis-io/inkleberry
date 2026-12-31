@@ -1370,3 +1370,11 @@ after warmup, µs per call. Controls use the A6a-1 register schedule.
 
 Keep eight-column groups isolated. The paired median sits within the
 controls. Test the 16-column span and seed winner first.
+
+### Connected span and seed
+
+Signed `3feaab2` against `d947073` measured 155.815/156.294/155.873
+ordinary tok/s. TTFT 194.147/193.566/194.116 ms. The same 36 trace,
+lifecycle, failure, traffic and 4096/8064 retrieval checks passed.
+Mean profiled latency was 6428.32 µs across 180 steps. Exposed mixed
+RMS fell to 322.26 µs (165.93 paired and 156.33 single). Retain.
