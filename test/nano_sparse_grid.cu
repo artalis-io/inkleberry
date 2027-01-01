@@ -22,6 +22,9 @@ struct ifn_grid_rows {
     float iq[512], weights[4], query[4096];
     ifn_sparse_work work;
     float output[4096];
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    ifn_step_control control;
+#endif
     uint8_t scales[32];
     unsigned invalid;
 #ifdef IFN_SPARSE_CLOCK_CONTROL
@@ -95,6 +98,20 @@ static int ifn_trial(const ifn_device_backend &b, void *s, ifn_grid_rows *d, ifn
             b.sync(b.context, s) || h.work.invalid ||
             std::memcmp(ids, h.work.ids, std::min(n, 2048u) * sizeof *ids))
             return 1;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+        unsigned span = 1;
+        while (span < n) span *= 2;
+        h.control = {{0, float(n-1)}, n, span};
+        float fixed[4096];
+        if (b.copy(b.context, &d->control, &h.control, sizeof h.control, IFN_COPY_H2D, s) ||
+            ifn_checked_sparse_fixed(&d->control, d->index, d->iq, d->weights, d->keys, d->values,
+                                     d->query, &d->work, d->output, s) ||
+            b.copy(b.context, &h.work, &d->work, sizeof h.work, IFN_COPY_D2H, s) ||
+            b.copy(b.context, fixed, d->output, sizeof fixed, IFN_COPY_D2H, s) ||
+            b.sync(b.context, s) || h.work.invalid || std::memcmp(fixed, h.output, sizeof fixed) ||
+            std::memcmp(ids, h.work.ids, std::min(n, 2048u) * sizeof *ids))
+            return 1;
+#endif
         float peak = 0;
         for (unsigned i = 0; i < 4096; ++i) {
             float error = std::fabs(h.output[i] - ref[i]);

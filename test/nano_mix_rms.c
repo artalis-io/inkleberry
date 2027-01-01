@@ -6,6 +6,9 @@
 #include "engine/ordered/scaled.h"
 #endif
 #include "platform/host_clock.h"
+#ifdef IFN_RMS_ROW_PROBE
+#include "core/sha256.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -16,6 +19,9 @@ typedef struct {
     uint16_t second[3072], gates[3];
 #ifdef IFN_PREPARED_READ_CONTROL
     float factors[6], written[9216], original[9216], inplace[9216];
+#ifdef IFN_MIX_REGISTER_CONTROL
+    float offset_rows[9217];
+#endif
     uint16_t prepared[3], other_prepared[3];
 #endif
 } ifn_mix_case;
@@ -110,8 +116,47 @@ static int ifn_probe(ifn_device_backend *b, ifn_mix_case *d, ifn_mix_case *h, vo
             memcmp(h->other, h->reference, sizeof h->other))
             return 1;
     }
+#ifdef IFN_MIX_REGISTER_CONTROL
+    /* Scalar-aligned rows and outputs are legal even without vector alignment. */
+    float *offset = d->offset_rows + 1;
+    if (b->copy(b->context, offset, h->rows, sizeof h->rows, IFN_COPY_H2D, s) ||
+        ifn_checked_mix_rms_pair(offset, d->prepared, d->gain, d->original + 1, d->other_prepared,
+                                 d->second, d->original + 3073, 3072, 3, 1e-5f, s) ||
+        b->copy(b->context, h->original, d->original + 1, 6144 * sizeof(float), IFN_COPY_D2H, s) ||
+        b->sync(b->context, s) || memcmp(h->original, h->expected, sizeof h->expected) ||
+        memcmp(h->original + 3072, h->reference, sizeof h->reference))
+        return 1;
+    puts("offset paired reads matched");
+#endif
     puts("64 paired reads matched");
     puts("64 mixtures matched");
+#ifdef IFN_RMS_ROW_PROBE
+    for (unsigned arm = 0; arm < 2; ++arm) {
+        for (unsigned rep = 0; rep < 8; ++rep) {
+            uint64_t start = ifn_host_now_ns();
+            for (unsigned j = 0; j < 512; ++j)
+                if (arm ? ifn_checked_layer_norm(d->rows, d->gain, d->second, 3072, 1e-5f,
+                                                 d->actual, s)
+                        : ifn_checked_rms(d->rows, d->gain, 768, 1e-5f, d->actual, s))
+                    return 1;
+            if (b->sync(b->context, s))
+                return 1;
+            uint64_t end = ifn_host_now_ns();
+            if (!start || end <= start)
+                return 1;
+            if (rep)
+                printf("row %u us %.4f\n", arm, (double)(end - start) / 512000.0);
+        }
+        size_t bytes = (arm ? 3072 : 768) * sizeof(float);
+        unsigned char digest[32];
+        char hex[65];
+        if (b->copy(b->context, h->actual, d->actual, bytes, IFN_COPY_D2H, s) ||
+            b->sync(b->context, s) || !ifn_sha256_hash(h->actual, bytes, digest))
+            return 1;
+        ifn_sha256_hex(digest, hex);
+        printf("digest %u %s\n", arm, hex);
+    }
+#endif
     for (unsigned arm = 0; arm < 4; ++arm)
         for (unsigned rep = 0; rep < 8; ++rep) {
             uint64_t start = ifn_host_now_ns();

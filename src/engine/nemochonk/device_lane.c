@@ -241,6 +241,16 @@ ifn_status ifn_nano_device_close(ifn_nano_device_lane *lane) {
     lane->text = NULL;
     ifn_nano_device_history *h = &lane->history;
 #ifdef IFN_ROUTE_FORK_CONTROL
+#ifdef IFN_PARITY_CONTROL
+    lane->decode = false;
+    for (unsigned i = 0; i < 2; ++i) {
+        ifn_ordered_replay *p = lane->parity + i;
+        if ((p->graph || p->exec) &&
+            (ifn_ordered_branch_drain(&lane->status.route_branch, &h->memory, h->stream) ||
+             ifn_ordered_replay_close(p)))
+            return IFN_GPU_ERROR;
+    }
+#endif
     if (ifn_ordered_branch_close(&lane->status.route_branch, &h->memory, h->stream))
         return IFN_GPU_ERROR;
 #endif
@@ -252,6 +262,19 @@ ifn_status ifn_nano_device_close(ifn_nano_device_lane *lane) {
     }
     return ifn_nano_history_close(h);
 }
+
+#ifdef IFN_DEVICE_GREEDY_CONTROL
+static ifn_status ifn_nano_receive_pick(ifn_nano_device_lane *l) {
+    ifn_nano_device_history *h = &l->history;
+    ifn_nano_device_work *d = l->work;
+    const ifn_device_backend *b = &h->memory;
+    if (b->copy(b->context, &l->status.invalid, &d->invalid, sizeof d->invalid, IFN_COPY_D2H,
+                h->stream) ||
+        b->sync(b->context, h->stream))
+        return IFN_GPU_ERROR;
+    return l->status.invalid < 262144 ? IFN_OK : IFN_FORMAT;
+}
+#endif
 
 static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool (*cancel)(void *),
                                    void *context) {
@@ -313,12 +336,13 @@ static ifn_status ifn_nano_readout(ifn_nano_device_lane *l, float *logits, bool 
         int code = ifn_checked_argmax(d->logits, 262144, &d->invalid, h->stream);
 #endif
 #endif
-        if (code ||
-            b->copy(b->context, &l->status.invalid, &d->invalid, sizeof d->invalid, IFN_COPY_D2H,
-                    h->stream) ||
-            b->sync(b->context, h->stream))
+        if (code)
             return IFN_GPU_ERROR;
-        return l->status.invalid < 262144 ? IFN_OK : IFN_FORMAT;
+#ifdef IFN_PARITY_CONTROL
+        if (h->params)
+            return IFN_OK;
+#endif
+        return ifn_nano_receive_pick(l);
     }
 #endif
     if (b->copy(b->context, logits, d->logits, sizeof d->logits, IFN_COPY_D2H, h->stream) ||
@@ -344,12 +368,23 @@ static ifn_status ifn_nano_run_layers(ifn_nano_device_lane *l, uint32_t token,
     if (h->fill(&d->invalid, 0, sizeof d->invalid, h->stream))
         return IFN_GPU_ERROR;
 #ifdef IFN_NANO_ALL_WEIGHTS
-    ifn_status status = ifn_checked_broadcast(ifn_nano_constants_at(d)->embedding[token], 3072, 3,
-                                              d->rows.data, h->stream)
-                            ? IFN_GPU_ERROR
-                            : IFN_OK;
+    ifn_status status =
+#ifdef IFN_PARITY_CONTROL
+        h->params ? (ifn_checked_capture_embed(ifn_nano_constants_at(d)->embedding[0], h->params,
+                                               d->rows.data, h->stream)
+                         ? IFN_GPU_ERROR
+                         : IFN_OK)
+        :
+#endif
+        ifn_checked_broadcast(ifn_nano_constants_at(d)->embedding[token], 3072, 3, d->rows.data,
+                              h->stream)
+            ? IFN_GPU_ERROR
+            : IFN_OK;
 #else
     ifn_status status = ifn_nano_device_embed(h, l->text, token, &d->residual, &d->rows);
+#endif
+#ifdef IFN_GDP_FUSE_CONTROL
+    h->capture_conv = observe != NULL;
 #endif
     size_t g = 0, s = 0;
     for (size_t i = 0; !status && i < 40; ++i) {
@@ -393,6 +428,46 @@ static ifn_status ifn_nano_validate_layers(ifn_nano_device_lane *l) {
     return l->status.invalid ? IFN_FORMAT : IFN_OK;
 }
 
+#ifdef IFN_PARITY_CONTROL
+static ifn_status ifn_nano_replay_step(ifn_nano_device_lane *l, uint32_t token,
+                                       bool (*cancel)(void *), void *context) {
+    ifn_nano_device_history *h = &l->history;
+    ifn_ordered_replay *p = l->parity + h->position % 2;
+    if (!p->exec) {
+        if (ifn_checked_capture_begin(h->stream))
+            return IFN_GPU_ERROR;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+        h->control = &l->work->control;
+        h->params = h->control->inputs;
+#else
+        h->params = l->work->logits;
+#endif
+        /* Never interrupt a capture between a fork and its join. No work
+         * executes until dispatch, which has its own cancellation poll. */
+        ifn_status status = ifn_nano_run_layers(l, token, NULL, NULL, NULL, NULL);
+        if (!status)
+            status = ifn_nano_readout(l, NULL, NULL, NULL);
+        h->params = NULL;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+        h->control = NULL;
+#endif
+        h->staged_rows = 0;
+        if (ifn_checked_capture_end(p, h->stream, status != IFN_OK))
+            return IFN_GPU_ERROR;
+    }
+    if (cancel && cancel(context))
+        return IFN_CANCELLED;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    ifn_step_control *params = &l->work->control;
+#else
+    float *params = l->work->logits;
+#endif
+    if (ifn_checked_replay(p, params, token, (unsigned)h->position, h->stream))
+        return IFN_GPU_ERROR;
+    return ifn_nano_receive_pick(l);
+}
+#endif
+
 static ifn_status ifn_nano_step_impl(ifn_nano_device_lane *l, uint32_t token, float *logits,
                                      size_t count, unsigned *winner, bool (*cancel)(void *),
                                      void *context, ifn_nano_device_observer observe,
@@ -405,17 +480,25 @@ static ifn_status ifn_nano_step_impl(ifn_nano_device_lane *l, uint32_t token, fl
         return IFN_LIMIT;
     if (cancel && cancel(context))
         return IFN_CANCELLED;
-    ifn_status status = ifn_nano_run_layers(l, token, cancel, context, observe, opaque);
-    /* Full logits must remain untouched on invalid layers. A prefill-only
-     * step has no readout, so its status transfer is also its final fence. */
-#ifdef IFN_STATUS_PICK_CONTROL
-    if (!status && !winner)
-#else
-    if (!status)
+    ifn_status status;
+#ifdef IFN_PARITY_CONTROL
+    if (l->decode && winner)
+        status = ifn_nano_replay_step(l, token, cancel, context);
+    else
 #endif
-        status = ifn_nano_validate_layers(l);
-    if (!status && (logits || winner))
-        status = ifn_nano_readout(l, logits, cancel, context);
+    {
+        status = ifn_nano_run_layers(l, token, cancel, context, observe, opaque);
+        /* Full logits must remain untouched on invalid layers. A prefill-only
+         * step has no readout, so its status transfer is also its final fence. */
+#ifdef IFN_STATUS_PICK_CONTROL
+        if (!status && !winner)
+#else
+        if (!status)
+#endif
+            status = ifn_nano_validate_layers(l);
+        if (!status && (logits || winner))
+            status = ifn_nano_readout(l, logits, cancel, context);
+    }
     if (!status) {
 #ifdef IFN_STATUS_PICK_CONTROL
         status = ifn_nano_history_publish_synced(h, cancel, context);

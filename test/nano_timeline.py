@@ -123,7 +123,104 @@ def fork_step(begin, end, rows, layers=28, exposure=None, attention_write=False,
     return busy, calls, host
 
 
-def activities(db, first, last, fork=False):
+def logical_routes(rows):
+    """Physical streams change roles at joins. Anchor each route at its unique top-k."""
+    side = set()
+    for stream in {r[5] for r in rows}:
+        ids = [i for i, r in enumerate(rows) if r[5] == stream]
+        for j, i in enumerate(ids):
+            if rows[i][2] != 'ifn_parallel_topk':
+                continue
+            group = ids[j-1:j-1+len(ROUTE)]
+            if tuple(rows[k][2] for k in group) != ROUTE or side.intersection(group):
+                raise ValueError('broken physical route')
+            side.update(group)
+    return [(*r[:5], int(i in side)) for i, r in enumerate(rows)]
+
+
+class GraphProfile:
+    """Nsight node-mode export for the seven fixed-field requests."""
+    def __init__(self, db, fixed=False):
+        self.fixed = fixed
+        self.launches = set()
+        self.updates = []
+        for key, name, start, end in db.execute(
+                'SELECT correlationId,value,start,end FROM CUPTI_ACTIVITY_KIND_RUNTIME '
+                'JOIN StringIds ON id=nameId WHERE value LIKE "cudaGraph%" ORDER BY start'):
+            if name.startswith('cudaGraphLaunch_'):
+                self.launches.add(key)
+            elif name.startswith(('cudaGraphExecKernelNodeSetParams_', 'cudaGraphKernelNodeGetParams_')):
+                self.updates.append((start, end, name.startswith('cudaGraphExec')))
+        if fixed and self.updates:
+            raise ValueError('fixed replay must have no kernel parameter APIs')
+        if len(self.launches) != 210:
+            raise ValueError('expected 210 graph launches')
+        self.pairs = {}
+        self.signatures = {}
+        self.totals = Counter()
+
+    def window(self, begin, end, rows, step):
+        # The input setter and final winner transfer bracket exactly one launch.
+        if (len(rows) < 3 or rows[0][2] != 'ifn_step_inputs' or rows[-1][2] != 'd2h/4'
+                or rows[0][5] != rows[-1][5] or rows[0][7] or rows[-1][7]):
+            raise ValueError('missing graph boundary')
+        nodes = rows[1:-1]
+        key, = {r[6] for r in nodes}
+        if key not in self.launches:
+            raise ValueError('missing or duplicate graph launch')
+        self.launches.remove(key)
+        graph, = {r[8] for r in nodes if r[2] != 'fill'}
+        pair = frozenset(r[5] for r in nodes if r[2] != 'fill')
+        if graph is None:
+            raise ValueError('missing kernel graph ID')
+        if len(pair) != 2 or rows[0][5] in pair:
+            raise ValueError('invalid graph kernel streams')
+        parity = (step % 31) % 2
+        if self.pairs.setdefault(parity, (graph, pair)) != (graph, pair):
+            raise ValueError('unstable parity mapping')
+        signature = {r[7]: (r[5], r[2]) for r in nodes}
+        if (len(signature) != len(nodes) or not all(signature)
+                or self.signatures.setdefault(graph, signature) != signature):
+            raise ValueError('missing, repeated or reassigned graph node')
+        last = {}
+        prev = begin
+        for i, r in enumerate(rows):
+            a, b, _, _, _, stream = r[:6]
+            if a < last.get(stream, begin) or stream not in pair | {rows[0][5]}:
+                raise ValueError('invalid physical stream')
+            last[stream] = b
+            if step >= 31:
+                gap = max(0, a-prev)
+                self.totals['intra_graph_idle' if 1 < i < len(rows)-1 else 'inter_launch_idle'] += gap
+            prev = max(prev, b)
+        start, stop = nodes[0][3:5]
+        updates = [(a, b, setter) for a, b, setter in self.updates if begin <= a < start]
+        if self.fixed:
+            names = Counter(r[2] for r in nodes)
+            if (names['ifn_select_fixed'] != 8 or names['ifn_index_fixed'] != 8 or
+                    names['ifn_bitonic_indices'] or names['ifn_index_warp_scores']):
+                raise ValueError('unexpected fixed replay schedule')
+        elif sum(setter for _, _, setter in updates) != 24:
+            raise ValueError('expected three sparse updates per attention layer')
+        if step >= 31:
+            self.totals['launch_api'] += stop-start
+            self.totals['parameter_api'] += sum(b-a for a, b, _ in updates)
+            self.totals['parameter_idle'] += sum(max(0, min(b, rows[0][0])-a) for a, b, _ in updates)
+        return logical_routes(rows)
+
+    def finish(self, steps, total):
+        a, b = self.pairs.values()
+        if self.launches or a[0] == b[0] or a[1] & b[1] or steps != 180:
+            raise ValueError('expected two disjoint alternating graphs')
+        if (self.totals['intra_graph_idle'] + self.totals['inter_launch_idle'] !=
+                sum(total[k] for k in ('before_api', 'during_api', 'after_api'))):
+            raise ValueError('inconsistent graph idle time')
+        return dict(launches=210, warm_launches=steps, forks_per_launch=28,
+                    streams={g: sorted(pair) for g, pair in self.pairs.values()},
+                    mean_ms={k: v/(steps*1e6) for k, v in self.totals.items()})
+
+
+def activities(db, first, last, fork=False, graph=False):
     api = {}
     for key, start, end in db.execute(
             'SELECT correlationId,start,end FROM CUPTI_ACTIVITY_KIND_RUNTIME '
@@ -139,9 +236,12 @@ def activities(db, first, last, fork=False):
         ('MEMSET', '"fill",bytes', ''),
     )
     for table, fields, join in queries:
+        if graph:
+            fields += ',graphNodeId,graphId' if table == 'KERNEL' else (
+                ',graphNodeId,NULL' if table == 'MEMSET' else ',NULL,NULL')
         query = (f'SELECT start,end,contextId,streamId,correlationId,{fields} '
                  f'FROM CUPTI_ACTIVITY_KIND_{table} {join} WHERE start>=? AND end<=?')
-        for start, end, ctx, stream, key, label, size in db.execute(query, (first, last)):
+        for start, end, ctx, stream, key, label, size, *node in db.execute(query, (first, last)):
             streams.add((ctx, stream))
             if table == 'KERNEL':
                 if label == 'ifn_mix_rms_pair' and size != 2:
@@ -151,8 +251,8 @@ def activities(db, first, last, fork=False):
                     label += f'/{size}'
             elif table == 'MEMCPY':
                 label = {2: 'd2h', 8: 'd2d'}[label] + f'/{size}'
-            rows.append((start, end, label, *api[key]) + ((stream,) if fork else ()))
-    if len(streams) != 1 + fork or len({c for c, _ in streams}) != 1:
+            rows.append((start, end, label, *api[key]) + ((stream, key, *node) if graph else (stream,) if fork else ()))
+    if len(streams) != (6 if graph else 1 + fork) or len({c for c, _ in streams}) != 1:
         raise ValueError('unexpected GPU streams')
     return sorted(rows)
 
@@ -246,9 +346,10 @@ def source_counts(calls, stage=False):
             {'d2d/1024': 16, 'd2d/512': 8} and calls['ifn_dynamic_fp8'] == 120)
 
 
-def finite_counts(calls, inline):
+def finite_counts(calls, inline, fused_gdp=False):
     return (calls['ifn_mark_nonfinite'] == (0 if inline else 41)
-            and calls['ifn_gdp_convolve'] == calls['ifn_gdp_update'] == 32)
+            and calls['ifn_gdp_convolve'] == (0 if fused_gdp else 32)
+            and calls['ifn_gdp_update'] == 32)
 
 
 def mix_counts(calls, fused, dual=False):
@@ -264,7 +365,14 @@ def mix_counts(calls, fused, dual=False):
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
-            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False, status_pick=False):
+            warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False, status_pick=False,
+            fused_gdp=False, graph=False, fixed=False):
+    if fixed and not graph:
+        raise ValueError('fixed replay needs graph tracing')
+    if graph and not (fork and status_pick and attention_write and band_write and softmax):
+        raise ValueError('graph replay requires the concurrent status-pick profile')
+    if fused_gdp and not (band_write and inline):
+        raise ValueError('fused GDP requires inline checks and packed output')
     if status_pick and not (stage and split):
         raise ValueError('unexpected checked winner schedule')
     if stage and not rounded:
@@ -302,13 +410,15 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             'ORDER BY end')]
     if len(marks) != 7 * 31:
         raise ValueError('expected one cold and six warm requests')
-    rows = iter(activities(db, marks[31], marks[-1], fork))
+    replay = GraphProfile(db, fixed) if graph else None
+    first = 0 if graph else 31
+    rows = iter(activities(db, marks[first], marks[-1], fork, graph))
     current = next(rows, None)
     total, api = Counter(), Counter()
     exposure = Counter(), Counter()
     spans = []
     counts = None
-    for i in range(31, len(marks)-1):
+    for i in range(first, len(marks)-1):
         # Exclude reset and prefill through the next request's first logit row.
         begin, end = marks[i:i+2]
         window = []
@@ -317,6 +427,11 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             current = next(rows, None)
         if (i+1) % 31 == 0:
             continue
+        if graph:
+            window = replay.window(begin, end, window, i)
+            if i < 31:
+                fork_step(begin, end, window, attention_write=True, band_write=True)
+                continue
         elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure, attention_write=attention_write, band_write=band_write) if fork
                                 else step(begin, end, window))
         if source and calls['ifn_curve_square'] != (0 if curve else 32):
@@ -325,9 +440,9 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             raise ValueError('unexpected activation staging schedule')
         if inline and (calls['ifn_head_softmax'], calls['ifn_sparse_values']) != (8, 0 if softmax else 8):
             raise ValueError('unexpected attention value schedule')
-        if band_write and not finite_counts(calls, inline):
+        if band_write and not finite_counts(calls, inline, fused_gdp):
             raise ValueError('unexpected finite scan schedule')
-        if qkv and (calls['ifn_index_warp_scores'], calls['ifn_index_scores']) != (
+        if qkv and (calls['ifn_index_fixed' if fixed else 'ifn_index_warp_scores'], calls['ifn_index_scores']) != (
                 (8, 0) if warp_index else (0, 8)):
             raise ValueError('unexpected index scoring schedule')
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write, qkv, band_write, rounded)
@@ -338,6 +453,9 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
         if observe is not None:
             observe(window)
         counts = calls
+        if graph:
+            # One launch API per graph, regardless of node count.
+            host['launch_api'] = window[0][4]-window[0][3] + window[1][4]-window[1][3]
         total.update(elapsed)
         api.update(host)
         spans.append(end-begin)
@@ -346,6 +464,8 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
                 mean_ms=sum(spans)/scale, median_ms=median(spans)/1e6,
                 overlapping_launch_ms=api['launch_api']/scale,
                 activities={k: [counts[k], v/scale] for k, v in total.most_common()})
+    if graph:
+        result['graph'] = replay.finish(len(spans), total)
     if fork:
         solo, shared = exposure
         result['operations_ms'] = {
@@ -358,6 +478,15 @@ def check():
             (20, 21, 'ifn_write_rows', 2, 3, 0)]
     side = [(2+i*2, 4+i*2, k, 1, 2, 1) for i, k in enumerate(ROUTE)]
     solo, shared = Counter(), Counter()
+    rotated = sorted([(*r[:5], 15-r[5]) for r in main+side])
+    if logical_routes(rotated) != sorted(main+side):
+        raise AssertionError('physical route reconstruction')
+    try:
+        logical_routes([r for r in rotated if r[2] != ROUTE[-1]])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('incomplete graph route accepted')
     times, _, _ = fork_step(0, 21, sorted(main+side), 1, (solo, shared))
     if (solo['main/ifn_write_rows'] != 1 or shared['main/ifn_write_rows'] != 7
             or solo['main/ifn_mix_rms_pair'] != 2 or sum(shared.values()) != 14):
@@ -404,6 +533,10 @@ def check():
     scans = Counter(ifn_gdp_convolve=32, ifn_gdp_update=32)
     if not finite_counts(scans, True) or finite_counts(scans, False):
         raise AssertionError('missing legacy scans')
+    fused = Counter(ifn_gdp_update=32)
+    if (not finite_counts(fused, True, True) or finite_counts(fused, True)
+            or finite_counts(scans, True, True) or finite_counts(Counter(ifn_gdp_update=31), True, True)):
+        raise AssertionError('unexpected GDP launch count')
     scans['ifn_mark_nonfinite'] = 41
     if finite_counts(scans, True) or not finite_counts(scans, False):
         raise AssertionError('standalone scans in fused profile')
@@ -530,6 +663,7 @@ if __name__ == '__main__':
     parser.add_argument('--rounded', action='store_true', help='require fused attention rounding')
     parser.add_argument('--curve', action='store_true', help='require fused feed activation')
     parser.add_argument('--source', action='store_true', help='require disjoint projection inputs')
+    parser.add_argument('--fused-gdp', action='store_true', help='require exactly 32 joint updates')
     parser.add_argument('--inline', action='store_true', help='require in-writer finite checks')
     parser.add_argument('--band-write', action='store_true', help='require all GDP writes fused')
     parser.add_argument('--attention-write', action='store_true', help='also fuse all eight attention writes')
@@ -539,6 +673,8 @@ if __name__ == '__main__':
     parser.add_argument('--fork', action='store_true', help='validate concurrent expert routing')
     parser.add_argument('--dual', action='store_true', help='require paired pre-mixer reads')
     parser.add_argument('--mix', action='store_true', help='require combined residual mix and RMS')
+    parser.add_argument('--fixed', action='store_true', help='require zero sparse kernel updates')
+    parser.add_argument('--graph', action='store_true', help='verify two parity graphs in node mode')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
     args = parser.parse_args()
@@ -550,6 +686,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick, fused_gdp=args.fused_gdp, graph=args.graph, fixed=args.fixed), indent=2))
     else:
         parser.error('expected --check or a trace directory')

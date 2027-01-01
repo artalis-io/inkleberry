@@ -19,10 +19,17 @@ ifn_status ifn_nano_stage_row(ifn_nano_device_history *h, size_t mixer,
     unsigned char *base = h->base;
     size_t i = h->position * 128 * sizeof(float);
 #ifdef IFN_FP8_STAGE_CONTROL
-    int failed = ifn_checked_sparse_groups(iq, index, key, value, scales,
-                                           (float *)(base + c->index.offset + i),
-                                           (float *)(base + c->keys.offset + 2 * i),
-                                           (float *)(base + c->values.offset + 2 * i), h->stream);
+#ifdef IFN_PARITY_CONTROL
+    if (h->params)
+        i = 0;
+#endif
+    int failed = ifn_checked_sparse_groups(
+#ifdef IFN_PARITY_CONTROL
+        h->params,
+#endif
+        iq, index, key, value, scales, (float *)(base + c->index.offset + i),
+        (float *)(base + c->keys.offset + 2 * i), (float *)(base + c->values.offset + 2 * i),
+        h->stream);
 #else
     const ifn_device_backend *b = &h->memory;
     int failed = b->copy(b->context, base + c->index.offset + i, index, 128 * sizeof(float),
@@ -51,9 +58,19 @@ ifn_status ifn_nano_sparse_step(ifn_nano_device_history *h, size_t mixer, const 
     if (!(h->staged_rows & (1u << mixer)))
         return IFN_INVALID_ARGUMENT;
     const unsigned char *base = h->base;
-    if (ifn_checked_sparse((unsigned)h->position + 1, (const float *)(base + c->index.offset), iq,
-                           weights, (const float *)(base + c->keys.offset),
-                           (const float *)(base + c->values.offset), q, w, out, h->stream)) {
+    const float *index = (const float *)(base + c->index.offset);
+    const float *keys = (const float *)(base + c->keys.offset);
+    const float *values = (const float *)(base + c->values.offset);
+    int failed;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    if (h->control)
+        failed = ifn_checked_sparse_fixed(h->control, index, iq, weights, keys, values, q, w, out,
+                                          h->stream);
+    else
+#endif
+        failed = ifn_checked_sparse((unsigned)h->position + 1, index, iq, weights, keys, values, q,
+                                    w, out, h->stream);
+    if (failed) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }

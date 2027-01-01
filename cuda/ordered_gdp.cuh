@@ -22,28 +22,26 @@ static __device__ float ifn_gdp_sigmoid(float x) {
     return (x < 0 ? e : 1.0f) / (1 + e);
 }
 
-static __global__ void ifn_gdp_convolve(const ifn_gdp_coefficients *w, const ifn_gdp_input *x,
-                                        const ifn_gdp_state *current, ifn_gdp_state *next,
+static __device__ __forceinline__ float ifn_gdp_channel(
+    const ifn_gdp_coefficients *w, const ifn_gdp_input *x, const ifn_gdp_state *current,
+    ifn_gdp_state *next,
 #ifdef IFN_FINITE_WRITE_CONTROL
-                                        unsigned *invalid,
+    unsigned *invalid,
 #endif
-                                        ifn_gdp_result *result) {
-    unsigned i = blockDim.x * blockIdx.x + threadIdx.x;
-    if (i >= 16896)
-        return;
+    unsigned i) {
 #ifdef IFN_GDP_CARRY_CONTROL
     double sum = 0;
     for (unsigned j = 0; j < 3; j++)
         sum += (double)w->taps[i][j] * current->history[j][i];
     sum += (double)w->taps[i][3] * x->projected[i];
     double e = exp(-fabs(sum));
-    result->conv[i] = ifn_gdp_round((float)(sum * ((sum < 0 ? e : 1.) / (1. + e))));
+    float value = ifn_gdp_round((float)(sum * ((sum < 0 ? e : 1.) / (1. + e))));
 #else
     float sum = 0;
     for (unsigned j = 0; j < 3; j++)
         sum += w->taps[i][j] * current->history[j][i];
     sum += w->taps[i][3] * x->projected[i];
-    result->conv[i] = ifn_gdp_round(sum * ifn_gdp_sigmoid(sum));
+    float value = ifn_gdp_round(sum * ifn_gdp_sigmoid(sum));
 #endif
     next->history[0][i] = current->history[1][i];
     next->history[1][i] = current->history[2][i];
@@ -53,6 +51,23 @@ static __global__ void ifn_gdp_convolve(const ifn_gdp_coefficients *w, const ifn
         !isfinite(x->projected[i]))
         atomicOr(invalid, 1u);
 #endif
+    return value;
+}
+
+static __global__ void ifn_gdp_convolve(const ifn_gdp_coefficients *w, const ifn_gdp_input *x,
+                                        const ifn_gdp_state *current, ifn_gdp_state *next,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                        unsigned *invalid,
+#endif
+                                        ifn_gdp_result *result) {
+    unsigned i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i >= 16896)
+        return;
+    result->conv[i] = ifn_gdp_channel(w, x, current, next,
+#ifdef IFN_FINITE_WRITE_CONTROL
+                                      invalid,
+#endif
+                                      i);
 }
 
 /* Diagnostic images widen local arithmetic. Only the carry control
@@ -134,9 +149,53 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
 #ifdef IFN_FINITE_WRITE_CONTROL
                                       unsigned *invalid,
 #endif
+#ifdef IFN_GDP_FUSE_CONTROL
+                                      float *capture,
+#endif
                                       ifn_gdp_result *result) {
     unsigned h = blockIdx.x, r = threadIdx.x;
+#ifdef IFN_GDP_FUSE_CONTROL
+#if !defined(IFN_GDP_PROLOGUE_CONTROL) || !defined(IFN_FINITE_WRITE_CONTROL)
+#error "Fused GDP requires the tiled prologue and inline state checks"
+#endif
+    // Each head owns Q[128], K[3][128], V[3][64] in three disjoint
+    // spans. Only an observer needs the full global convolution row.
+    __shared__ float conv[704];
+    for (unsigned j = r; j < 704; j += blockDim.x) {
+        unsigned i = j < 128 ? h * 128 + j :
+                     j < 512 ? 3072 + h * 384 + j - 128 :
+                               12288 + h * 192 + j - 512;
+        float v = ifn_gdp_channel(w, x, current, next, invalid, i);
+        conv[j] = v;
+        if (capture)
+            capture[i] = v;
+    }
+    __syncthreads();
+    // Only the two complete recurrence warps continue past this point.
+    if (r >= 64)
+        return;
+#endif
     __shared__ ifn_gdp_acc q[128], k[3][128], beta[3], decay, u[64], inv;
+#ifdef IFN_GDP_PROLOGUE_CONTROL
+#if !defined(IFN_GDP_TILE_CONTROL) || defined(IFN_GDP_KEY_TREE_CONTROL)
+#error "Shared query and key normalization requires identical tiled dot arithmetic"
+#endif
+    // Assign the four independent unit vectors to lanes 0..3. The FP32
+    // tile profile uses the same ordered dot for both query and keys.
+    if (r < 4) {
+#ifdef IFN_GDP_FUSE_CONTROL
+        const float *src = conv + 128 * r;
+#else
+        const float *src = r ? result->conv + 3072 + 128 * (3 * h + r - 1)
+                             : result->conv + 128 * h;
+#endif
+        ifn_gdp_unit<false>(src, r ? k[r - 1] : q);
+    } else if (r == 4) {
+        decay = ifn_gdp_decay(x->decay[h], w->bias[h], w->a_log[h]);
+    } else if (r < 8) {
+        beta[r - 5] = ifn_gdp_gate(x->beta[3 * h + r - 5]);
+    }
+#else
     if (r == 0) {
         decay = ifn_gdp_decay(x->decay[h], w->bias[h], w->a_log[h]);
         ifn_gdp_unit<false>(result->conv + 128 * h, q);
@@ -146,6 +205,7 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
         ifn_gdp_unit<true>(result->conv + 3072 + 128 * group, k[r]);
         beta[r] = ifn_gdp_gate(x->beta[group]);
     }
+#endif
     __syncthreads();
 #ifdef IFN_GDP_TILE_CONTROL
 #ifdef IFN_GDP_WIDE_CONTROL
@@ -174,7 +234,11 @@ static __global__ void ifn_gdp_update(const ifn_gdp_coefficients *w, const ifn_g
         row[i] = decay * current->state[h][r][i];
 #endif
     for (unsigned j = 0; j < 3; j++) {
+#ifdef IFN_GDP_FUSE_CONTROL
+        float target = conv[512 + 64 * j + r];
+#else
         float target = result->conv[12288 + (3 * h + j) * 64 + r];
+#endif
         ifn_gdp_acc diff = beta[j] * (target - ifn_gdp_dot(row, k[j]));
         for (unsigned i = 0; i < 128; i++)
             row[i] += k[j][i] * diff;

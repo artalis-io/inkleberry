@@ -2,6 +2,9 @@
 #ifndef IFN_NANO_DEVICE_HISTORY_H
 #define IFN_NANO_DEVICE_HISTORY_H
 #include "device_backend.h"
+#ifdef IFN_FIXED_REPLAY_CONTROL
+#include "core/ordered/sparse_types.h"
+#endif
 #include "state_layout.h"
 
 /* Ordered profile stores dequantized FP32 cache rows. The state payload
@@ -30,6 +33,15 @@ typedef struct {
     size_t position;
     unsigned staged_rows;
     bool ready;
+#ifdef IFN_PARITY_CONTROL
+    const float *params;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    const ifn_step_control *control;
+#endif
+#endif
+#ifdef IFN_GDP_FUSE_CONTROL
+    bool capture_conv; /* Per-step observer requests the convolution row. */
+#endif
 } ifn_nano_device_history;
 
 ifn_status ifn_nano_history_prepare(ifn_nano_device_history *, size_t context, size_t limit,

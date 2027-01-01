@@ -40,9 +40,11 @@ static __device__ float ifn_sparse_dot(const float *a, const float *b, unsigned 
 #ifdef IFN_INDEX_WARP_CONTROL
 // One block per position. Parallelize products and heads only. The first
 // lane of each warp adds in column order before the four-head reduction.
-static __global__ void ifn_index_warp_scores(const float *index, const float *iq,
-                                             const float *weights, ifn_sparse_work *work) {
-    const unsigned t = blockIdx.x, head = threadIdx.x / 32, lane = threadIdx.x % 32;
+static __device__ __forceinline__ void ifn_index_position(unsigned t, const float *index,
+                                                           const float *iq, const float *weights,
+                                                           ifn_sparse_work *work) {
+    const unsigned head = threadIdx.x / 32, lane = threadIdx.x % 32;
+    /* one position per block iteration */
     __shared__ float products[4][128], terms[4];
 #pragma unroll
     for (unsigned j = lane; j < 128; j += 32)
@@ -68,6 +70,22 @@ static __global__ void ifn_index_warp_scores(const float *index, const float *iq
         work->scores[t] = sum / sqrtf(512.0f);
     }
 }
+static __global__ void ifn_index_warp_scores(const float *index, const float *iq,
+                                             const float *weights, ifn_sparse_work *work) {
+    ifn_index_position(blockIdx.x, index, iq, weights, work);
+}
+#ifdef IFN_FIXED_REPLAY_CONTROL
+static __global__ void ifn_index_fixed(const float *index, const float *iq, const float *weights,
+                                        ifn_sparse_work *work, const ifn_step_control *control) {
+    unsigned visible = control->visible;
+    for (unsigned t = blockIdx.x; t < visible; t += gridDim.x) {
+        ifn_index_position(t, index, iq, weights, work);
+        // All heads must finish reading terms before the block reuses them.
+        if (t + gridDim.x < visible)
+            __syncthreads();
+    }
+}
+#endif
 #else
 static __global__ void ifn_index_scores(const float *index, const float *iq, const float *weights,
                                         unsigned visible, ifn_sparse_work *work) {
@@ -190,6 +208,9 @@ static __device__ __forceinline__ void ifn_score_tile(const float *keys, const f
 template <unsigned ifn_keys>
 static __global__ void ifn_head_softmax(const float *keys, const float *q, unsigned count,
                                         ifn_sparse_work *work, const float *values, float *out
+#ifdef IFN_FIXED_REPLAY_CONTROL
+                                        , const ifn_step_control *control = nullptr
+#endif
 #ifdef IFN_SPARSE_CLOCK_CONTROL
                                         , unsigned long long *ticks
 #endif
@@ -199,10 +220,16 @@ static __global__ void ifn_head_softmax(const float *keys, const float *q, unsig
 #ifdef IFN_SPARSE_CLOCK_CONTROL
     auto start = clock64();
 #endif
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    if (control)
+        count = min(control->visible, 2048u);
+    if (ifn_keys == 0 || count <= 128)
+#else
     if constexpr (ifn_keys == 0)
+#endif
         ifn_head_scores(keys, q + h * 256, count, work, scores);
     else
-        ifn_score_tile<ifn_keys>(keys, q + h * 256, count, work, scores);
+        ifn_score_tile<ifn_keys ? ifn_keys : 32>(keys, q + h * 256, count, work, scores);
 #else
 /* Independent keys share one head's query. Keep every dot in original
  * column order and accumulate the denominator in selected rank order. */

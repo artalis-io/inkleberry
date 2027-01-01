@@ -18,7 +18,11 @@ static __host__ __device__ unsigned ifn_width(unsigned i) {
 
 static __global__ void ifn_sums(ifn_rows *data) {
     unsigned i = blockIdx.x;
+#ifdef IFN_RMS_VARIANCE_CONTROL
+    float sum = ifn_rms_chunks<32, false, true>(data->x[i], ifn_width(i), float(int(i % 17) - 8) / 7);
+#else
     float sum = ifn_rms_chunks<ifn_mix_group>(data->x[i], ifn_width(i));
+#endif
     if (!threadIdx.x)
         data->sum[i] = sum;
 }
@@ -90,7 +94,11 @@ int main() {
     for (unsigned i = 0; i < ifn_count; ++i) {
         float sum = 0;
         for (unsigned j = 0; j < ifn_width(i); ++j) {
-            volatile float square = h->x[i][j] * h->x[i][j];
+            float v = h->x[i][j];
+#ifdef IFN_RMS_VARIANCE_CONTROL
+            v -= float(int(i % 17) - 8) / 7;
+#endif
+            volatile float square = v * v;
             sum += square;
         }
         if (sum != h->sum[i] && !(std::isnan(sum) && std::isnan(h->sum[i]))) {

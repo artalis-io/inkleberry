@@ -354,6 +354,17 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
         return 1;
     puts("invalid greedy status rejected without publication");
 #endif
+#ifdef IFN_PARITY_CONTROL
+    l->decode = true;
+    /* Poison the committed bank, then reset and reuse the same graph. */
+    ifn_nano_device_history *h = &l->history;
+    if (h->fill((unsigned char *)h->base + h->plan.bank[0].offset, 255, h->plan.stride,
+                h->stream) ||
+        ifn_nano_device_greedy(l, tokens[0], &pick, NULL, NULL) != IFN_FORMAT || pick != 262145 ||
+        h->position || h->staged_rows || !h->ready || l->status.invalid != 262144 ||
+        ifn_nano_history_reset(h))
+        return 1;
+#endif
     ifn_poll_count poll = {0};
     if (ifn_nano_device_greedy(l, tokens[0], &pick, ifn_cancel_at_poll, &poll) ||
         pick != expected[0] || !poll.calls || ifn_nano_history_reset(&l->history))
@@ -371,6 +382,11 @@ static int ifn_trial(ifn_nano_device_lane *l, ifn_capture_target *t, const uint3
             l->history.position != pos + 1)
             return 1;
     }
+#ifdef IFN_PARITY_CONTROL
+    if (l->parity[0].launches != (count + 1) / 2 + 3 || l->parity[1].launches != count / 2)
+        return 1;
+    puts("parity replay fault, reset, cancellation and retry passed");
+#endif
     puts("device greedy matched all full-row selections");
 #endif
     puts("cancel, retry, context bound, reset and prefill/decode exact");
@@ -481,6 +497,11 @@ int main(int argc, char **argv) {
             failed = ifn_cross_trial(&lane, t, output, argv + 4);
 #endif
     }
+#ifdef IFN_PARITY_CONTROL
+    if (ifn_nano_device_close(&lane) || lane.parity[0].exec || lane.parity[1].exec ||
+        lane.parity[0].graph || lane.parity[1].graph)
+        return 1;
+#endif
     if (ifn_nano_device_close(&lane) || ifn_nano_device_close(&lane))
         return 1;
     if (s && b.stream_destroy(b.context, s))

@@ -41,8 +41,13 @@ static int ifn_probe(ifn_device_backend &b, ifn_fault *d, cudaStream_t s) {
     for (auto p : locations) {
         if (reset(p))
             return 1;
+#ifdef IFN_GDP_FUSE_CONTROL
+        ifn_cuda::ifn_gdp_update<<<24, 256, 0, s>>>(&d->w, &d->x, &d->current, &d->next,
+                                                     &d->flag, nullptr, &d->result);
+#else
         ifn_cuda::ifn_gdp_convolve<<<132, 128, 0, s>>>(&d->w, &d->x, &d->current, &d->next,
                                                        &d->flag, &d->result);
+#endif
         if (cudaGetLastError() != cudaSuccess ||
             check(&d->next.history[0][0], 3 * 16896, p != nullptr))
             return 1;
@@ -50,8 +55,13 @@ static int ifn_probe(ifn_device_backend &b, ifn_fault *d, cudaStream_t s) {
     for (int i : {-1, 0, 127}) {
         if (reset(i < 0 ? nullptr : &d->current.state[23][63][i]))
             return 1;
+#ifdef IFN_GDP_FUSE_CONTROL
+        ifn_cuda::ifn_gdp_update<<<24, 256, 0, s>>>(&d->w, &d->x, &d->current, &d->next,
+                                                     &d->flag, d->result.conv, &d->result);
+#else
         ifn_cuda::ifn_gdp_update<<<24, 64, 0, s>>>(&d->w, &d->x, &d->current, &d->next, &d->flag,
                                                    &d->result);
+#endif
         if (cudaGetLastError() != cudaSuccess ||
             check(&d->next.state[0][0][0], 24 * 64 * 128, i >= 0))
             return 1;

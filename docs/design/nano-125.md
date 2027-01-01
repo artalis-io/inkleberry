@@ -1,5 +1,8 @@
 # Nano-125 ordinary decode audit
 
+[Track A](#track-a-checkpoint) froze at **159.25 ordinary tok/s**
+on 1 January 2027 with the opt-in fixed-grid parity graphs.
+
 [Nano-150](#nano-150-checkpoint) reached **150.19 ordinary tok/s** on
 the experimental SM120a vector profile on 31 December 2026.
 
@@ -1326,3 +1329,239 @@ overlap only once for elapsed time.
 
 Independent acceptance remains blocked. The fifth vector prediction
 remains 1682. This checkpoint qualifies the measured RTX workload only.
+
+## A6a-1 · register staging
+
+On 31 December 2026, signed `d947073` on top of `5e883f7` used the
+[Nano-150](#nano-150-checkpoint) setup and verified frozen benchmark.
+Each of 256 threads holds 12 rounded entries across the ordered square
+fold. The square table still indexes the original columns. Scalar-aligned
+inputs use a fallback. Both single and paired kernels use 40 registers
+and 17,204 shared bytes instead of 29,492 bytes. No local or stack bytes
+were reported. All 64 single and paired cases and the offset check passed.
+Single medians before/trial/after were 6.815/5.138/6.813 µs and paired
+6.815/5.742/6.816 µs.
+
+Ordinary warm decode measured 150.236/155.741/150.125 tok/s. TTFT
+was 202.514/194.191/202.588 ms. The 36 forced positions, cancellation,
+failure atomicity, release retry, traffic contract and 4096/8064 retrieval
+through EOS (17/18 tokens) passed. Retain the opt-in trial. Independent
+acceptance remains open.
+
+The 180-step timeline averaged 6441.07 µs. Main alone 4305.54, route
+alone 229.16, both 1730.57 and idle 175.80. Exposed paired RMS fell
+263.60 → 174.49 µs and single RMS 259.87 → 164.39 µs. Grid-512
+MXFP8 alone fell 195.60 → 143.17 µs as overlap grew 113.43 → 172.70 µs.
+
+## A6a-2 · isolated fold trials
+
+Signed `42088a0` on the same guarded RTX. Long seed, eight columns
+and centered variance each matched the scalar FP32 fold on 3552 rows
+before rounding, including nonfinites and halfway cases. Every arm
+passed single, paired and offset checks and matched both row digests.
+Each entry below is the median of seven synchronized 512-call batches
+after warmup, µs per call. Controls use the A6a-1 register schedule.
+
+| Trial | Before | Trial | After |
+| --- | ---: | ---: | ---: |
+| 32-group span and 128-square seed, single | 5.1718 | 4.7253 | 5.1865 |
+| Same, paired | 5.6832 | 5.3795 | 5.6844 |
+| Eight-column groups, single | 5.1596 | 5.1398 | 5.1581 |
+| Same, paired | 5.7057 | 5.7038 | 5.6970 |
+| 768-column RMS | 4.0035 | 3.8071 | 4.0028 |
+| 3072-column centered variance | 17.9692 | 14.2386 | 17.9651 |
+
+Keep eight-column groups isolated. The paired median sits within the
+controls. Test the 16-column span and seed winner first.
+
+### Connected span and seed
+
+Signed `3feaab2` against `d947073` measured 155.815/156.294/155.873
+ordinary tok/s. TTFT 194.147/193.566/194.116 ms. The same 36 trace,
+lifecycle, failure, traffic and 4096/8064 retrieval checks passed.
+Mean profiled latency was 6428.32 µs across 180 steps. Exposed mixed
+RMS fell to 322.26 µs (165.93 paired and 156.33 single). Retain.
+
+## A6b · GDP prologue
+
+Signed `9329d69` separates the four unit vectors, decay and three beta
+gates onto lanes 0–7. The 16-column span control bracket measured
+156.276/156.359/156.222 tok/s and 193.577/193.451/193.594 ms TTFT.
+All 36 positions, lifecycle, traffic and both retrieval tests passed.
+Retain as a small change. Profiled median 6420.47 µs. A 19.738 ms
+interval raised the 180-step mean to 6495.15 µs (249.93 µs idle).
+GDP update alone fell 212.36 → 203.51 µs. Preserve the entire capture.
+
+### Head-local GDP fusion rejected
+
+Signed `8405f18` ran between two `9329d69` controls on the same
+SM120a host and Nano-150 workload. The opt-in kernel gathers 704
+channels per head, publishes convolution values only for an observer
+and retains both history and state finite checks. The independent
+fault fixture matched all 21 sticky scan controls. All 36 forced
+positions, greedy comparisons, cancellation, retry, callback and
+release checks passed. Traffic remained one four-byte D2H and one
+sync per decode step with no H2D or D2D. Device allocation stayed
+at 55,639,130,756 bytes.
+
+| Warm metric | Before | Fused | After |
+| --- | ---: | ---: | ---: |
+| Decode tok/s | 156.277 | 154.418 | 156.344 |
+| Decode SD | 0.032 | 0.045 | 0.048 |
+| Median TTFT ms | 193.527 | 196.274 | 193.497 |
+| Median total ms | 385.519 | 390.591 | 385.407 |
+| Inter-token p99 ms | 6.425 | 6.503 | 6.418 |
+
+The decode rate lost to both controls, adding 78.41 µs/token relative
+to their mean rate. Stop at the timing gate. No fused timeline or
+long retrieval was collected. The retained prologue timeline shows
+25.09 µs alone and 41.89 µs concurrent for convolution, 203.51 and
+313.26 µs for update. Both update images report 255 registers/thread.
+Fusion increases block size from 64 to 256, shared bytes from 36,372
+to 39,188 and leaves only two warps doing recurrence after convolution.
+These resource changes merit investigation but do not establish cause.
+Keep `9329d69` as the performance control. No graph trial started.
+
+### A4b two-parity replay stopped at attribution
+
+Signed `d98a7cd` enables the separate `gp-gr-` trial on the prologue
+control. The rejected GDP fusion stays disabled. On the RTX PRO 6000
+Blackwell Max-Q, CUDA 13.5 SM120a, ordinary Nano-150 workload, the
+six warm requests per run gave these medians and pooled p99 values.
+
+| Metric | Before 9329d69 | Replay | After 9329d69 |
+| --- | ---: | ---: | ---: |
+| Decode tok/s | 156.358 | 158.438 | 156.306 |
+| Decode SD | 0.025 | 0.037 | 0.035 |
+| TTFT ms | 193.517 | 193.648 | 193.541 |
+| Total ms | 385.400 | 383.022 | 385.506 |
+| Inter-token p99 ms | 6.430 | 6.354 | 6.423 |
+
+The trial patches 24 sparse kernel nodes before launch. The input
+kernel stages token and position in logit scratch. Prefill including
+the first selection stays eager. Replay polls before dispatch and
+before publication. Cancellation during a graph waits for the step
+fence. The 36 eager observer positions matched bytewise and both
+graphs reproduced the corresponding greedy IDs. This does not compare
+every graph intermediate. Poisoned GDP state, reset, cancellation,
+retry, close and executor checks passed. The owner reported
+55,639,130,756 device bytes, excluding driver graph overhead.
+Each decode had one 4-byte D2H and one sync, zero H2D and D2D.
+
+Nsight node tracing with `--cuda-graph-trace=node` exposed one context,
+eager streams 13/14 and graph IDs 2 and 5 on 15/16 and 17/18 respectively.
+Each graph had 105 launches with 406 and 330 distinct kernel nodes on
+its two streams. The existing `nano_timeline.py` two-stream check
+rejected the trace. Keep the original gate and retain `9329d69`.
+No 4096/8064 retrieval ran. Sparse transitions beyond the short
+workload remain unverified.
+
+Diagnostic only, using the existing selection marks and excluding
+request boundaries, sweep kernel, memset and copy start/end events
+across the 180 warm decode intervals. Mean 6429.52 µs comprised
+4370.88 µs singly active, 1835.99 µs overlapping and 222.65 µs idle.
+The largest singly active times were GDP input 1545.53 µs, vocabulary
+817.26 µs and MXFP8 writes 530.50 µs. This does not validate logical
+fork/join ordering. A separate graph profile would need to verify
+each launch and both dependency paths independently of physical stream
+assignment, and count the graph launch API once per replay.
+
+### A4b retained after graph attribution and retrieval
+
+Signed analyzer `1cebe3d` with `--graph` verified the saved node export
+for `d98a7cd`. Both alternating graphs ran 105 times. Each launch had
+24 sparse parameter updates and 28 routed sequences bounded by the
+paired read and consuming write. Physical streams swap logical roles
+between joins. The eager profile still rejects this export.
+
+Of 222.65 µs idle per warm step, 107.07 µs was inside the graph and
+115.59 µs outside. Parameter get/set APIs occupied 84.14 µs of the
+outside interval under node tracing. These measurements include
+profiler overhead and do not predict untraced parameter cost.
+Guarded exact retrieval passed at 4096 and 8064 tokens (17 and 18
+generated). Retain the opt-in A4b control at 158.44 tok/s for
+matched trials. Independent numerical acceptance remains open.
+
+### A5b isolated packed BF16 sweep, no promotion
+
+Signed `a27c743`, target `.build/nano-band-sweep`, CUDA 13.5 SM120a
+on the same guarded RTX. Three runs each measured 73 cases including
+surrounding controls. Each cell below is the median across runs of
+seven CUDA event samples, six repetitions per sample, in µs for 32
+launches plus reduction for vocabulary. Synthetic packed groups
+include one aligned raw exception per 32. GDP inputs cycle four
+matrices, outputs cycle 32, vocabulary spans 32 distinct 8192-row
+tiles. These timings exclude the connected decoder and graph overlap.
+
+| Shape | Before | One-row uint4 | Best multi-row | After |
+|---|---:|---:|---:|---:|
+| GDP 18528 × 3072 | 1768.133 | 1769.712 | 1780.971 | 1779.872 |
+| Vocabulary 262144 × 3072 | 844.203 | 844.992 | 845.365 | 844.000 |
+| GDP write 3072 × 1536 | 204.016 | 206.075 | 214.411 | 203.675 |
+
+The fastest multi-row cases used two rows per warp, scalar exception
+loads, full unrolling and 64/128/128 threads respectively. Four-row
+variants also lost. The fastest fused vocabulary pick (two rows,
+128 threads, unroll four, scalar) took 871.643 µs including the final
+reduction. Projection and residual comparisons were bitwise. Fused
+selection compared IDs against the split reduction. Separate zero-tie,
+nonfinite and sticky-status controls passed. No variant beat both
+controls. Stop before connected qualification and keep A4b unchanged.
+
+## Track A checkpoint
+
+1 January 2027. Freeze signed `d54cbf3` (A4b-2) as the experimental
+SM120a ordinary vector control. Use `NANO_FIXED_TRIAL` in
+`mk/qualification.mk` with the Nano-150 checkpoint, hardware and
+workload above. One RTX PRO 6000 Blackwell Max-Q, batch one, no
+speculation, no additional quantization. Compare to the same signed
+`d98a7cd` benchmark before and after the trial. One cold request and
+six warm requests per arm, 35 input tokens and 31 generated.
+
+| Warm metric | Before | A4b-2 | After |
+|---|---:|---:|---:|
+| Median decode tok/s | 158.390 | 159.252 | 158.450 |
+| Decode SD | 0.062 | 0.070 | 0.058 |
+| Median TTFT ms | 193.673 | 193.739 | 193.724 |
+| Median total ms | 383.078 | 382.124 | 383.074 |
+| Inter-token p50 ms | 6.311 | 6.282 | 6.310 |
+| Inter-token p95 ms | 6.335 | 6.308 | 6.342 |
+| Inter-token p99 ms | 6.354 | 6.313 | 6.346 |
+
+The measured improvement was 0.525% (32.97 µs/token) against the
+mean control rate. TTFT increased by 0.016–0.067 ms. One input
+kernel stages token, position, visible length and bitonic span in
+16 bytes of idle logit storage. Replay uses a fixed 256-block
+grid-stride indexer, a bounded comparator network using the
+attributed spark.cu ordering, and a device-selected attention
+path at the 128-key boundary. The two GDP banks, eager prefill,
+observer and full-logit paths retain their existing roles.
+
+Nsight Systems 2026.5.2 node tracing with `nano_timeline.py --graph
+--fixed` and the A4b schedule flags verified 210 launches across both
+parities, 5880 fork/join windows and zero kernel parameter get/set
+APIs. Warm mean over 180 intervals was 6314.97 µs. Main alone used
+4179.20 µs, routing alone 166.96 µs and overlap 1840.52 µs. Compared
+to the earlier A4b capture, inter-launch idle fell from 115.59 to
+22.68 µs and intra-graph idle from 107.07 to 105.61 µs. The traced
+84.14 µs of A4b parameter APIs overstates the unprofiled net saving.
+The trial also changes sparse execution, so it cannot isolate the
+cost of the host calls alone.
+
+The fixed grid matched eager attention outputs bitwise and CPU
+selection IDs on all 17 synthetic lengths through 8192. The connected
+run reproduced 36/36 eager observer traces and 36/36 graph greedy
+IDs. Cancellation, reset, invalid-state rejection, retry, callback
+stop and teardown passed. Each decode had zero H2D and D2D copies,
+one four-byte D2H and one sync. Reported allocation stayed at
+55,639,130,756 bytes excluding driver overhead. Exact retrieval
+passed at 4096 and 8064 (17 and 18 generated tokens). These gates
+establish regression equivalence for the sampled workload only.
+Independent numerical acceptance remains open.
+
+The private read-only snapshot `track-a-d54cbf3` includes the signed
+revision's source archive, binaries, build and run records, control,
+traces, timing, retrieval and profile. Verified 2633 source files and
+all nine external checkpoint hashes against Nano-150. Weights remain
+external. Signed 37-file manifest SHA-256
+`1f9b3218ad7b4c6a2798fe69fb3d2c1ca75581b2bd20a0422315d36889fd5d53`.
