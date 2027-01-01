@@ -436,20 +436,33 @@ static ifn_status ifn_nano_replay_step(ifn_nano_device_lane *l, uint32_t token,
     if (!p->exec) {
         if (ifn_checked_capture_begin(h->stream))
             return IFN_GPU_ERROR;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+        h->control = &l->work->control;
+        h->params = h->control->inputs;
+#else
         h->params = l->work->logits;
+#endif
         /* Never interrupt a capture between a fork and its join. No work
          * executes until dispatch, which has its own cancellation poll. */
         ifn_status status = ifn_nano_run_layers(l, token, NULL, NULL, NULL, NULL);
         if (!status)
             status = ifn_nano_readout(l, NULL, NULL, NULL);
         h->params = NULL;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+        h->control = NULL;
+#endif
         h->staged_rows = 0;
         if (ifn_checked_capture_end(p, h->stream, status != IFN_OK))
             return IFN_GPU_ERROR;
     }
     if (cancel && cancel(context))
         return IFN_CANCELLED;
-    if (ifn_checked_replay(p, l->work->logits, token, (unsigned)h->position, h->stream))
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    ifn_step_control *params = &l->work->control;
+#else
+    float *params = l->work->logits;
+#endif
+    if (ifn_checked_replay(p, params, token, (unsigned)h->position, h->stream))
         return IFN_GPU_ERROR;
     return ifn_nano_receive_pick(l);
 }

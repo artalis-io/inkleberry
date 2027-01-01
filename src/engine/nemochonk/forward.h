@@ -67,7 +67,14 @@ typedef struct {
     unsigned invalid;
 #endif
     float input[3072], update[3072], feed[3072], shortcut[3072], normalized[768], routed[3072];
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    union {
+        ifn_step_control control;
+        float logits[262144];
+    };
+#else
     float logits[262144];
+#endif
 #ifndef IFN_NANO_VECTOR_LAYOUT
     unsigned invalid;
 #endif

@@ -5,9 +5,16 @@
 namespace ifn_cuda {
 /* Logit scratch is dead until the final readout. Both integers are exactly
  * representable in FP32 and consumed before that overwrite. */
-static __global__ void ifn_step_inputs(float *params, unsigned token, unsigned position) {
+static __global__ void ifn_step_inputs(ifn_replay_inputs *params, unsigned token, unsigned position) {
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    params->inputs[0] = (float)token;
+    params->inputs[1] = (float)position;
+    params->visible = position + 1;
+    params->span = 1u << (32 - __clz(position));
+#else
     params[0] = (float)token;
     params[1] = (float)position;
+#endif
 }
 static __global__ void ifn_table_broadcast(const uint16_t *table, const float *params, float *out) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -16,6 +23,7 @@ static __global__ void ifn_table_broadcast(const uint16_t *table, const float *p
         out[j * 3072 + i] = x;
 }
 
+#ifndef IFN_FIXED_REPLAY_CONTROL
 static int ifn_sparse_nodes(ifn_ordered_replay *p, cudaGraph_t graph) {
     cudaGraphNode_t nodes[2048];
     size_t n = 0;
@@ -78,6 +86,7 @@ static int ifn_sparse_patch(ifn_ordered_replay *p, unsigned visible) {
     }
     return 0;
 }
+#endif
 } // namespace ifn_cuda
 
 extern "C" int ifn_checked_capture_begin(void *stream) {
@@ -87,8 +96,12 @@ extern "C" int ifn_checked_capture_end(ifn_ordered_replay *p, void *stream, int 
     cudaGraph_t graph = nullptr;
     auto err = cudaStreamEndCapture(static_cast<cudaStream_t>(stream), &graph);
     p->graph = graph;
-    if (err || !graph || discard || ifn_cuda::ifn_sparse_nodes(p, graph))
+    if (err || !graph || discard)
         return 1;
+#ifndef IFN_FIXED_REPLAY_CONTROL
+    if (ifn_cuda::ifn_sparse_nodes(p, graph))
+        return 1;
+#endif
     cudaGraphExec_t exec = nullptr;
     err = cudaGraphInstantiate(&exec, graph, 0);
     p->exec = exec;
@@ -99,11 +112,14 @@ extern "C" int ifn_checked_capture_embed(const uint16_t *table, const float *par
     ifn_cuda::ifn_table_broadcast<<<12, 256, 0, static_cast<cudaStream_t>(stream)>>>(table, params, rows);
     return cudaGetLastError();
 }
-extern "C" int ifn_checked_replay(ifn_ordered_replay *p, float *params, unsigned token,
+extern "C" int ifn_checked_replay(ifn_ordered_replay *p, ifn_replay_inputs *params, unsigned token,
                                   unsigned position, void *stream) {
-    if (!p || !p->exec || !params || !stream || token >= 262144 || position >= 8192 ||
-        ifn_cuda::ifn_sparse_patch(p, position + 1))
+    if (!p || !p->exec || !params || !stream || token >= 262144 || position >= 8192)
         return 1;
+#ifndef IFN_FIXED_REPLAY_CONTROL
+    if (ifn_cuda::ifn_sparse_patch(p, position + 1))
+        return 1;
+#endif
     auto s = static_cast<cudaStream_t>(stream);
     ifn_cuda::ifn_step_inputs<<<1, 1, 0, s>>>(params, token, position);
     if (cudaGetLastError() || cudaGraphLaunch(static_cast<cudaGraphExec_t>(p->exec), s))

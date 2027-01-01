@@ -140,7 +140,8 @@ def logical_routes(rows):
 
 class GraphProfile:
     """Nsight node-mode export for the seven fixed-field requests."""
-    def __init__(self, db):
+    def __init__(self, db, fixed=False):
+        self.fixed = fixed
         self.launches = set()
         self.updates = []
         for key, name, start, end in db.execute(
@@ -150,6 +151,8 @@ class GraphProfile:
                 self.launches.add(key)
             elif name.startswith(('cudaGraphExecKernelNodeSetParams_', 'cudaGraphKernelNodeGetParams_')):
                 self.updates.append((start, end, name.startswith('cudaGraphExec')))
+        if fixed and self.updates:
+            raise ValueError('fixed replay must have no kernel parameter APIs')
         if len(self.launches) != 210:
             raise ValueError('expected 210 graph launches')
         self.pairs = {}
@@ -192,7 +195,12 @@ class GraphProfile:
             prev = max(prev, b)
         start, stop = nodes[0][3:5]
         updates = [(a, b, setter) for a, b, setter in self.updates if begin <= a < start]
-        if sum(setter for _, _, setter in updates) != 24:
+        if self.fixed:
+            names = Counter(r[2] for r in nodes)
+            if (names['ifn_select_fixed'] != 8 or names['ifn_index_fixed'] != 8 or
+                    names['ifn_bitonic_indices'] or names['ifn_index_warp_scores']):
+                raise ValueError('unexpected fixed replay schedule')
+        elif sum(setter for _, _, setter in updates) != 24:
             raise ValueError('expected three sparse updates per attention layer')
         if step >= 31:
             self.totals['launch_api'] += stop-start
@@ -358,7 +366,9 @@ def mix_counts(calls, fused, dual=False):
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
             warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False, status_pick=False,
-            fused_gdp=False, graph=False):
+            fused_gdp=False, graph=False, fixed=False):
+    if fixed and not graph:
+        raise ValueError('fixed replay needs graph tracing')
     if graph and not (fork and status_pick and attention_write and band_write and softmax):
         raise ValueError('graph replay requires the concurrent status-pick profile')
     if fused_gdp and not (band_write and inline):
@@ -400,7 +410,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             'ORDER BY end')]
     if len(marks) != 7 * 31:
         raise ValueError('expected one cold and six warm requests')
-    replay = GraphProfile(db) if graph else None
+    replay = GraphProfile(db, fixed) if graph else None
     first = 0 if graph else 31
     rows = iter(activities(db, marks[first], marks[-1], fork, graph))
     current = next(rows, None)
@@ -432,7 +442,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             raise ValueError('unexpected attention value schedule')
         if band_write and not finite_counts(calls, inline, fused_gdp):
             raise ValueError('unexpected finite scan schedule')
-        if qkv and (calls['ifn_index_warp_scores'], calls['ifn_index_scores']) != (
+        if qkv and (calls['ifn_index_fixed' if fixed else 'ifn_index_warp_scores'], calls['ifn_index_scores']) != (
                 (8, 0) if warp_index else (0, 8)):
             raise ValueError('unexpected index scoring schedule')
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write, qkv, band_write, rounded)
@@ -663,6 +673,7 @@ if __name__ == '__main__':
     parser.add_argument('--fork', action='store_true', help='validate concurrent expert routing')
     parser.add_argument('--dual', action='store_true', help='require paired pre-mixer reads')
     parser.add_argument('--mix', action='store_true', help='require combined residual mix and RMS')
+    parser.add_argument('--fixed', action='store_true', help='require zero sparse kernel updates')
     parser.add_argument('--graph', action='store_true', help='verify two parity graphs in node mode')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('directory', nargs='?', type=Path)
@@ -675,6 +686,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick, fused_gdp=args.fused_gdp, graph=args.graph), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick, fused_gdp=args.fused_gdp, graph=args.graph, fixed=args.fixed), indent=2))
     else:
         parser.error('expected --check or a trace directory')

@@ -58,9 +58,19 @@ ifn_status ifn_nano_sparse_step(ifn_nano_device_history *h, size_t mixer, const 
     if (!(h->staged_rows & (1u << mixer)))
         return IFN_INVALID_ARGUMENT;
     const unsigned char *base = h->base;
-    if (ifn_checked_sparse((unsigned)h->position + 1, (const float *)(base + c->index.offset), iq,
-                           weights, (const float *)(base + c->keys.offset),
-                           (const float *)(base + c->values.offset), q, w, out, h->stream)) {
+    const float *index = (const float *)(base + c->index.offset);
+    const float *keys = (const float *)(base + c->keys.offset);
+    const float *values = (const float *)(base + c->values.offset);
+    int failed;
+#ifdef IFN_FIXED_REPLAY_CONTROL
+    if (h->control)
+        failed = ifn_checked_sparse_fixed(h->control, index, iq, weights, keys, values, q, w, out,
+                                          h->stream);
+    else
+#endif
+        failed = ifn_checked_sparse((unsigned)h->position + 1, index, iq, weights, keys, values, q,
+                                    w, out, h->stream);
+    if (failed) {
         h->ready = false;
         return IFN_GPU_ERROR;
     }

@@ -2,6 +2,12 @@
 #ifndef IFN_ORDERED_REPLAY_H
 #define IFN_ORDERED_REPLAY_H
 #include <stdint.h>
+#ifdef IFN_FIXED_REPLAY_CONTROL
+#include "core/ordered/sparse_types.h"
+typedef ifn_step_control ifn_replay_inputs;
+#else
+typedef float ifn_replay_inputs;
+#endif
 
 /* Original graph owns the node references. Release the executable first.
  * Exclusive owner, stable device spans, drained streams before disposal. */
@@ -18,8 +24,8 @@ int ifn_checked_capture_begin(void *stream);
 int ifn_checked_capture_end(ifn_ordered_replay *, void *stream, int discard);
 int ifn_checked_capture_embed(const uint16_t *table, const float *params, float *rows,
                               void *stream);
-int ifn_checked_replay(ifn_ordered_replay *, float *params, unsigned token, unsigned position,
-                       void *stream);
+int ifn_checked_replay(ifn_ordered_replay *, ifn_replay_inputs *params, unsigned token,
+                       unsigned position, void *stream);
 int ifn_checked_release_exec(void *);
 int ifn_checked_release_graph(void *);
 #ifdef __cplusplus
