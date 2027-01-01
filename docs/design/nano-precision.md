@@ -3845,3 +3845,30 @@ Private B3a trace digests (SHA-256):
 * five `b6f1ff88decc59d539479114857f9e70961efd6befdc2b822b730a025a7d76f2`
 * literal `25f47104fd8b460f4cca6a7c94a1eb952140258fbacbade3b0025fdc71d13d65`
 * turns `84cef6fbd02b26cfb2fcb518124fa5c513adfa83fe44d72eb5993751fa903f37`
+
+#### Track B experimental continuation criteria after B3a
+
+The initial stop above remains part of the record. The following
+criteria were chosen after inspecting the 36-position results, before
+the B3a task and timing runs. They guide experimental retention only.
+They provide no statistical guarantee or change to independent
+production acceptance.
+
+* Require no worse isolated FP64 mean or maximum error versus the
+  control and no more aggregate BF16 rounding misses on matched
+  inputs. Keep fault tests and individual absolute bounds.
+* On the same 36 mixed-reference positions require mean forward KL
+  at most 0.058 nats and maximum no higher than B1 (0.6904941568371222).
+  Require at least 29 greedy matches, with 29–31 the observed control
+  range. Report top-ten overlap and every lost decision. Keep all ties.
+* Use the unchanged 504-request panel and byte scoring. Require
+  at least 499 and no family below B1 (67 multilingual, 72 in each
+  other family). Require both exact typed retrieval runs through EOS.
+* Keep all lifecycle, fault, traffic, graph and matched speed gates.
+  A faster isolated operator alone cannot qualify a decoder.
+
+B3a passes the arithmetic and distribution screens above. B2 remains
+outside both KL limits. Pin 1096 only in the B3a lifecycle fixture
+from the full-logit and graph agreement at c3362cd. Its mismatch
+against mixed still counts. Repeat the five-position trace and
+require a byte match before running the new prefix consumer.
