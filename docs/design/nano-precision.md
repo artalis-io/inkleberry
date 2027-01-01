@@ -3470,3 +3470,24 @@ produced a completed wrong month. Seven discordant template cases
 do not establish superiority or noninferiority. The connected comparison
 still fails. This measures the selected profiles, not an independent
 full official capture or a fresh panel run of the indexed build.
+
+## B1 operator gate
+
+Use the separate opt-in profile `nano-device-tree-rms-trial-v1` and
+the Track A fixed replay and weight image. Keep the ordered vector
+control frozen at `d54cbf3`. The first experiment changes only FP32
+reduction order. Preserve BF16 boundaries, the prepared mixture,
+centered LayerNorm, epsilon and reciprocal square-root expression.
+
+Before any connected run, compare the actual tree operators to serial
+left-to-right FP32 and an independent FP64 calculation on identical
+inputs. For each shape separately require no increase in mean or maximum
+absolute sum error (including LayerNorm mean numerator and centered
+sum of squares separately), and no increase in the number of outputs
+missing the correctly rounded BF16 reference. Count per-row wins and
+losses rather than presuming any summation order always wins.
+Require exact zero and constant behavior, propagation of nonfinite and
+overflow faults, and agreement for both outputs of the paired kernel.
+Use 512 deterministic finite rows per shape plus separate edge cases.
+A failed operator gate stops B1 before connected quality and timing.
+The independent model acceptance and prior regression gates stay fixed.

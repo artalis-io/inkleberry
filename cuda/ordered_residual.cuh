@@ -271,10 +271,60 @@ static __device__ float ifn_rms_chunks(const float *x, unsigned width, float cen
 }
 #endif
 
+#ifdef IFN_TREE_RMS_CONTROL
+// B1 only. All callers use complete warps and consume the sum on thread zero.
+// A barrier after the warp reads protects scratch when LayerNorm calls twice.
+static __device__ __forceinline__ float ifn_tree_block_sum(float value) {
+    __shared__ float partial[32];
+    unsigned lane = threadIdx.x % 32;
+#pragma unroll
+    for (unsigned delta = 16; delta; delta >>= 1)
+        value = __fadd_rn(value, __shfl_down_sync(0xffffffffu, value, delta));
+    if (!lane)
+        partial[threadIdx.x / 32] = value;
+    __syncthreads();
+    if (threadIdx.x < 32) {
+        value = lane < blockDim.x / 32 ? partial[lane] : 0.0f;
+#pragma unroll
+        for (unsigned delta = 16; delta; delta >>= 1)
+            value = __fadd_rn(value, __shfl_down_sync(0xffffffffu, value, delta));
+    }
+    __syncthreads();
+    return value;
+}
+
+template <bool ifn_square>
+static __device__ __forceinline__ float ifn_tree_row(const float *x, unsigned width, float center) {
+    float sum = 0;
+    for (unsigned i = threadIdx.x * 4; i < width; i += blockDim.x * 4) {
+        if (width - i >= 4 && !(reinterpret_cast<uintptr_t>(x) % alignof(float4))) {
+            float4 a = *reinterpret_cast<const float4 *>(x + i);
+            float terms[] = {a.x, a.y, a.z, a.w};
+#pragma unroll
+            for (float v : terms) {
+                float d = __fsub_rn(v, center);
+                sum = __fadd_rn(sum, ifn_square ? __fmul_rn(d, d) : v);
+            }
+        } else {
+            for (unsigned j = i; j < min(i + 4, width); ++j) {
+                float d = __fsub_rn(x[j], center);
+                sum = __fadd_rn(sum, ifn_square ? __fmul_rn(d, d) : x[j]);
+            }
+        }
+    }
+    return ifn_tree_block_sum(sum);
+}
+#endif
+
 static __global__ void ifn_rms_row(const float *x, const uint16_t *gain, unsigned width,
                                    float epsilon, float *out) {
     __shared__ float inv;
-#ifdef IFN_RMS_WARP_CONTROL
+#ifdef IFN_TREE_RMS_CONTROL
+    float sum = ifn_tree_row<true>(x, width, 0);
+    if (!threadIdx.x)
+        inv = isfinite(sum) ? 1.0f / sqrtf(sum / (float)width + epsilon)
+                            : __uint_as_float(0x7fc00000u);
+#elif defined(IFN_RMS_WARP_CONTROL)
 #ifdef IFN_NORM_QUAD_CONTROL
     __shared__ float4 stage[3072 / 4];
     if (width <= 3072 && width % 64 == 0) {
@@ -427,7 +477,16 @@ static __device__ __forceinline__ void ifn_mix_rms_body(const float *rows, const
         mixed[k + 2] = ifn_row_round(v.z);
         mixed[k + 3] = ifn_row_round(v.w);
     }
+#ifdef IFN_TREE_RMS_CONTROL
+    static_assert(ifn_mix_threads == 256);
+    float local = 0;
+#pragma unroll
+    for (float x : mixed)
+        local = __fadd_rn(local, __fmul_rn(x, x));
+    float sum = ifn_tree_block_sum(local);
+#else
     float sum = ifn_rms_chunks<ifn_mix_group, true>(mixed, width);
+#endif
 #else
 #pragma unroll 4
     for (unsigned i = threadIdx.x; i < width; i += ifn_mix_threads) {
@@ -480,6 +539,16 @@ static __global__ void ifn_normalize_row(const float *x, const uint16_t *gain, c
     using ifn_norm_acc = float;
 #endif
     __shared__ ifn_norm_acc mean, inv;
+#ifdef IFN_TREE_RMS_CONTROL
+    float sum = ifn_tree_row<false>(x, width, 0);
+    if (!threadIdx.x)
+        mean = sum / (float)width;
+    __syncthreads();
+    float variance = ifn_tree_row<true>(x, width, mean);
+    if (!threadIdx.x)
+        inv = isfinite(variance) ? 1.0f / sqrtf(variance / (float)width + epsilon)
+                                 : __uint_as_float(0x7fc00000u);
+#else
 #ifdef IFN_NORM_QUAD_CONTROL
     __shared__ float4 stage[3072 / 4];
     if (width <= 3072 && width % 64 == 0) {
@@ -512,6 +581,7 @@ static __global__ void ifn_normalize_row(const float *x, const uint16_t *gain, c
         inv = isfinite(variance) ? 1 / sqrt(variance / (ifn_norm_acc)width + epsilon)
                                  : __uint_as_float(0x7fc00000u);
     }
+#endif
     __syncthreads();
     for (unsigned i = threadIdx.x; i < width; i += blockDim.x)
         out[i] =

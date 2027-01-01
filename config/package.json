@@ -327,6 +327,7 @@
     "test/nano_mx8_wave.cu",
     "test/nano_mx8_wave.cuh",
     "test/nano_rms_chunks.cu",
+    "test/nano_rms_tree.cu",
     "test/nano_argmax.c",
     "src/engine/ordered/argmax.h",
     "src/cuda/checked_argmax.cu",

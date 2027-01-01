@@ -24,7 +24,13 @@
     !defined(IFN_MX4_GROUP_CONTROL)
 #error "Incomplete vector diagnostic"
 #endif
-#ifdef IFN_MX8_GDP_CONTROL
+#ifdef IFN_TREE_RMS_CONTROL
+#if !defined(IFN_FIXED_REPLAY_CONTROL) || defined(IFN_MX8_HEAD_CONTROL) ||                         \
+    defined(IFN_MX8_GDP_CONTROL)
+#error "B1 requires the frozen Track A weight and replay profile"
+#endif
+#define IFN_NANO_DEVICE_PROFILE "nano-device-tree-rms-trial-v1"
+#elif defined(IFN_MX8_GDP_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-vector-mx8-gdp-trial-v1"
 #elif defined(IFN_MX8_HEAD_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-vector-mx8-head-trial-v1"
