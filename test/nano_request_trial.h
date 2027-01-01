@@ -2,6 +2,7 @@
 #ifndef IFN_NANO_REQUEST_TRIAL_H
 #define IFN_NANO_REQUEST_TRIAL_H
 #include "infer/nemochonk/request.h"
+#include "nano_prefix.h"
 #include <stdio.h>
 
 static uint32_t IFN_INFER_CALL ifn_collect(void *ctx, const ifn_infer_event_v1 *event) {
@@ -45,8 +46,8 @@ static int ifn_trial(ifn_infer_session *s, size_t count, bool cancel) {
               result.generated_tokens != (cancel ? 0u : 1u) ||
               result.finish_reason != expected_finish ||
               id != (cancel       ? -1
-                     : count == 1 ? 1468
-                                  : 1010) ||
+                     : count == 1 ? IFN_PREFIX_FIRST
+                                  : IFN_PREFIX_SECOND) ||
               ifn_nano_request_run(r, ifn_collect, &id, NULL) != IFN_INFER_INVALID_STATE;
     if (failed)
         fprintf(stderr, "input %zu cancel %d status %u finish %u id %d\n", count, (int)cancel,

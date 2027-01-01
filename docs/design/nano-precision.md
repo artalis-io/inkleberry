@@ -3470,3 +3470,291 @@ produced a completed wrong month. Seven discordant template cases
 do not establish superiority or noninferiority. The connected comparison
 still fails. This measures the selected profiles, not an independent
 full official capture or a fresh panel run of the indexed build.
+
+## B1 operator gate
+
+Use the separate opt-in profile `nano-device-tree-rms-trial-v1` and
+the Track A fixed replay and weight image. Keep the ordered vector
+control frozen at `d54cbf3`. The first experiment changes only FP32
+reduction order. Preserve BF16 boundaries, the prepared mixture,
+centered LayerNorm, epsilon and reciprocal square-root expression.
+
+Before any connected run, compare the actual tree operators to serial
+left-to-right FP32 and an independent FP64 calculation on identical
+inputs. For each shape separately require no increase in mean or maximum
+absolute sum error (including LayerNorm mean numerator and centered
+sum of squares separately), and no increase in the number of outputs
+missing the correctly rounded BF16 reference. Count per-row wins and
+losses rather than presuming any summation order always wins.
+Require exact zero and constant behavior, propagation of nonfinite and
+overflow faults, and agreement for both outputs of the paired kernel.
+Use 512 deterministic finite rows per shape plus separate edge cases.
+A failed operator gate stops B1 before connected quality and timing.
+The independent model acceptance and prior regression gates stay fixed.
+
+### B1 SM120a qualification
+
+Signed 69fb576, CUDA 13.5, RTX PRO 6000 Blackwell Max-Q. The isolated
+`nano-rms-tree` fixture passed all five shapes, both paired outputs
+and zero, constant, NaN, infinity and overflow controls. Each cell below
+shows serial FP32 / B1 against FP64. Errors are absolute before division
+by the row width. BF16 misses count final normalized elements per shape.
+
+| Shape and reduction | Mean error | Maximum error | BF16 misses |
+| --- | ---: | ---: | ---: |
+| RMS 768 squares | 0.0721373 / 0.00329087 | 0.198708 / 0.0110982 | 30 / 7 |
+| RMS 3072 squares | 1.17354 / 0.0122526 | 2.11932 / 0.0453817 | 367 / 10 |
+| LayerNorm 128 sum | 1.94055e-5 / 6.97706e-6 | 1.64881e-4 / 4.05516e-5 | — |
+| LayerNorm 128 centered squares | 0.00246785 / 0.000691970 | 0.0106725 / 0.00299936 | 8 / 6 |
+| LayerNorm 3072 sum | 0.000463556 / 5.74957e-5 | 0.00554806 / 0.000242252 | — |
+| LayerNorm 3072 centered squares | 1.03245 / 0.0125627 | 3.31714 / 0.0422526 | 793 / 127 |
+| Mixed RMS 3072 squares | 0.247650 / 0.00560054 | 0.525503 / 0.0193718 | 308 / 0 |
+
+B1 reduced the aggregate BF16 miss count from 1506 to 150. It still
+increased individual errors, including 89 of 512 LayerNorm 128 sums.
+The fixture measures operator arithmetic only.
+
+The connected `five` trace (SHA-256
+`4e787649d6d8351449743b7f8afdd4a5aa705c68d32e85eaf0191b3b8cc47924`)
+used forced inputs 1, 42, 17, 42, 2047. Eager and graph picks agreed
+within B1. The lane's cancellation and invalid-status checks passed.
+
+| Profile | Greedy IDs |
+| --- | --- |
+| Frozen Track A | 1468, 1010, 1032, 1010, 1682 |
+| Ordered | 1468, 1010, 1032, 1010, 3980 |
+| Independent mixed | 1468, 1104, 1032, 1266, 1050 |
+| B1 | 1035, 2142, 1032, 1010, 1050 |
+
+| Five-position comparison | Greedy | Top ten | Mean KL | Maximum KL |
+| --- | ---: | ---: | ---: | ---: |
+| B1 → Track A | 2/5 | 35/50 | 0.320186 | 1.098138 |
+| B1 → ordered | 2/5 | 39/50 | 0.181205 | 0.529315 |
+| B1 → mixed | 2/5 | 40/50 | 0.197260 | 0.449960 |
+| Track A → mixed | 2/5 | 39/50 | 0.355427 | 1.173575 |
+| Ordered → mixed | 2/5 | 41/50 | 0.210773 | 0.444655 |
+
+B1 gained the fifth mixed prediction and lost the first. Its first
+two predictions conflict with the fixed prefix expectations in
+`test/nano_callback.h` and `test/nano_request_trial.h`. The lane result
+alone does not establish a callback or state-management defect.
+Retain Track A and leave the existing expectations unchanged.
+
+### B1 prefix diagnosis after RTX interruption
+
+The host reboot interrupted `literal` before any trace bytes were saved.
+The completed `five` trace retained its digest. CPU replay using
+`nano_compare_device.fields` and `nano_logits.describe` found the first
+observed difference at position 0, layer 0, in three of 3072 input
+elements. The first was column 613 (Track A −1.2890625, B1 −1.28125).
+The first expert membership change at that position was at layer 14.
+These observations do not isolate the causal contribution of one element.
+
+| Forced position (zero-based) | Changed expert sets vs A | First changed layer | A → mixed KL | B1 → mixed KL |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 5 | 14 | 0.000243 | 0.000542 |
+| 1 | 25 | 7 | 1.173575 | 0.449960 |
+| 2 | 19 | 12 | 0.040692 | 0.026331 |
+| 3 | 27 | 7 | 0.298695 | 0.338942 |
+| 4 | 25 | 12 | 0.263931 | 0.170523 |
+
+At position 0 the mixed reference favored 1468 over 1035 by 0.071530.
+Track A favored 1468 by 0.059154 and B1 favored 1035 by 0.006144.
+At position 1 B1 favored 2142 over 1010 by 0.993804. The second
+prefix conflict therefore cannot be dismissed as another close top-two
+decision. The first two raw prefixes already conflict with the fixed
+request controls. No executor failure was observed directly.
+
+Both task consumers compiled at 68c7e91 on Linux SM120a. At this point
+the remaining checks were pending. The subsequent connected run below
+uses the scoped lifecycle fixture.
+
+### B1 first-row rounding and lifecycle controls
+
+CPU replay verified all 60861 tensor locations on pinned revision
+`001e8a39c5a0559a4da5683056bcc5547f0a2a18`. For token 1, use
+`nano_connected.reader`, tile the embedding into three streams and
+apply `mix` with the layer 0 attention reader logits. On this fixed
+mixed row, serial `norm` and an independent NumPy reconstruction of
+the B1 thread, warp and block sums reproduced every captured element
+of their respective first inputs. For B1 each of 256 threads sums
+three four-element groups spaced 1024 columns apart in FP32. Reduce
+within warps at strides 16 through 1, then combine the eight partials
+at strides 4, 2 and 1.
+
+For the reference, use FP64 `math.fsum` of the mixed squares, divide
+by 3072 and add the FP32 epsilon promoted to FP64. Divide the product
+of mixed input and attention gain by the square root, then round
+directly to nearest-even BF16 at the local spacing. Track A missed
+three values and B1 missed zero.
+
+| Column | FP64 | Track A | B1 and nearest BF16 |
+| ---: | ---: | ---: | ---: |
+| 613 | −1.2851548292962969 | −1.2890625 | −1.28125 |
+| 1533 | −0.1606443536620371 | −0.1611328125 | −0.16015625 |
+| 2179 | −0.6425774146481484 | −0.64453125 | −0.640625 |
+
+This isolates the accuracy of the first normalization. Attributing the
+final prediction flip to those three differences would require a
+controlled substitution through the remaining decoder.
+
+The completed five-position lane agreed across full-row and graph
+picks, including reset and retry. Signed f3d1e29 pins 1035, 2142 and
+1050 at lengths 1, 2 and 5 for B1 request and chat tests. Track A
+keeps 1468, 1010 and 1682. These are lifecycle controls only. Task
+scoring and independent model acceptance remain unchanged.
+
+On Linux CUDA 13.5 SM120a, f3d1e29 built both task consumers and
+executors plus B1 lane, chat and benchmark. Recompiling the Track A
+chat and executor translation units with identical flags before and
+after the fixture change produced byte-identical host objects. The
+separately built complete chat binaries differed, including generated
+CUDA internal symbol names. The frozen control remains d54cbf3.
+
+### B1 connected qualification on RTX PRO 6000 Blackwell Max-Q
+
+Signed f3d1e29, driver 620.70.10, CUDA 13.5 SM120a, single reserved device, ordinary
+greedy decoding without speculation. Repeated `five` after reboot
+matched all 184004640 bytes. The three teacher-forced runs passed
+full-row versus graph greedy selection at 36/36 positions, cancellation,
+reset, retry, fault rejection and prefill/decode checks. The B1 executor
+passed callback stop, cancellation, repeat and release retry.
+
+Use `test/nano_logits.py` on the same 5 + 5 + 26 forced positions,
+weight each position once and compute KL from the left distribution
+to the right in nats. The frozen vector control is d54cbf3.
+
+| Comparison | Greedy / 36 | Top ten / 360 | Mean KL | Maximum KL |
+| --- | ---: | ---: | ---: | ---: |
+| B1 → Track A | 30 | 323 | 0.063588 | 1.098138 |
+| B1 → ordered | 30 | 327 | 0.047896 | 0.529315 |
+| B1 → mixed | 30 | 323 | 0.054822 | 0.690494 |
+| Track A → mixed | 29 | 323 | 0.082169 | 1.173575 |
+| Ordered → mixed | 31 | 321 | 0.057660 | 0.564043 |
+
+B1 versus mixed matched 2/5, 5/5 and 23/26 respectively. Its mean
+KL on `literal` rose from Track A's 0.004463 to 0.007379 despite
+identical greedy picks. Ordered retained the best mixed greedy
+agreement and lowest maximum KL. Independent acceptance remains open.
+
+Private B1 trace digests (SHA-256):
+
+* five `4e787649d6d8351449743b7f8afdd4a5aa705c68d32e85eaf0191b3b8cc47924`
+* literal `45e89d5d056740840b827321ce2da725112fc65df8a4a68ea07b2f9691a56ea4`
+* turns `6095f73150ab7bfbce73a3bec3b57ba016025dd459d100d386695d74fa1b40e4`
+
+#### Paired synthetic requests
+
+Ran `test/nano_tasks.py --run` twice on the fixed 504 requests.
+Fresh Track A reproduced the earlier vector records byte for byte.
+Compared both with the archived ordered records via `--compare`.
+All misses were multilingual. The other six families scored 72/72
+each on all profiles.
+
+| Profile | Exact | Incomplete | Multilingual misses |
+| --- | ---: | ---: | --- |
+| Track A | 499 | 3 | 00, 04, 28, 41, 64 |
+| B1 | 499 | 4 | 00, 17, 28, 52, 64 |
+| Ordered | 500 | 2 | 00, 45, 57, 63 |
+
+Track A and B1 both passed 497. B1 recovered 04 and 41 but returned
+incomplete responses on 17 and 52 where Track A passed. B1 and ordered
+both passed 496. The tied total with Track A does not establish
+request-level equivalence or general quality. No scoring rules changed.
+
+* Track A records `ecbbb5a48a04cae18f4f33cf3dbc48746f3c3570916f72cc2dce2a862939d16a`
+* B1 records `1f482b7dc5236a49b4de4ba25213dd4c831c365fddc417d8e1d0e76ed5209833`
+* Ordered records `f633fbd420513ad601c22bb5ebd644e99ba9fae66ff4e1ec77b7db38de49e8b5`
+
+#### Ordinary field timing and graph attribution
+
+The same 35-token field prompt produced the same 31 output IDs
+through EOS in both profiles (SHA-256
+`9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c`).
+Unprofiled medians exclude the first of seven requests per process.
+The Track A executable was the frozen d54cbf3 benchmark. Both profiles
+planned 55639130756 device bytes for this workload.
+
+| Run | Load s | Prepare s | TTFT ms | Total ms | Decode tok/s | Warm SD tok/s | Inter-token p50 / p95 / p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Track A before | 154.72 | 3.08 | 193.47 | 381.71 | 159.382 | 0.074 | 6.273 / 6.296 / 6.311 |
+| B1 | 151.88 | 3.05 | 186.75 | 367.21 | 166.225 | 0.035 | 6.015 / 6.030 / 6.041 |
+| Track A after | 151.76 | 3.10 | 193.52 | 381.87 | 159.287 | 0.089 | 6.282 / 6.303 / 6.311 |
+
+The existing timing gate passed against both controls (+4.29% and
++4.36%). The separate `tree-status-pick` run matched the frozen traffic
+contract. Each of 30 decode steps used one four-byte D2H copy and
+one host synchronization, with zero H2D and D2D. Through first token
+the respective totals were 140 bytes, 35 copies and 35 syncs.
+
+`test/nano_timeline.py --graph --fixed` checked 210 launches across
+both parity stream pairs and 5880 logical fork/join windows. No graph
+parameter updates. The 180 warm steps averaged 6.078 ms, median
+6.069 ms. The archived Track A profile averaged 6.315 ms. This separate
+profile comparison is descriptive and includes tracing overhead.
+
+| Mean per token, µs | Frozen A | B1 |
+| --- | ---: | ---: |
+| Main only | 4179.20 | 3949.85 |
+| Route only | 166.96 | 53.29 |
+| Both streams | 1840.52 | 1947.21 |
+| Inter-launch idle | 22.68 | 26.92 |
+| Intra-graph idle | 105.61 | 100.88 |
+
+Exposed time across the four normalization kernels fell from 327.19
+to 226.28 µs. The schedule also shifted. For example, the QKV triplet
+ran mostly concurrently in B1. Concurrent times below count each
+participating operation, so adding them double-counts overlap.
+
+| Operation (grid where relevant) | A alone µs | A concurrent µs | B1 alone µs | B1 concurrent µs |
+| --- | ---: | ---: | ---: | ---: |
+| `main/ifn_band_gemv/4632` | 1545.49 | 291.17 | 1545.58 | 291.2 |
+| `main/ifn_band_gemv/2048` | 817.28 | 0.0 | 819.41 | 0.0 |
+| `main/ifn_mxfp8_write/384` | 530.44 | 0.0 | 532.75 | 0.0 |
+| `main/ifn_head_softmax` | 181.31 | 0.0 | 186.79 | 0.0 |
+| `main/ifn_gdp_update` | 171.49 | 329.29 | 174.22 | 333.99 |
+| `main/ifn_mix_rms_pair` | 163.23 | 0.0 | 121.82 | 0.0 |
+| `main/ifn_mxfp8_project_rows/1536` | 111.14 | 0.0 | 111.35 | 0.0 |
+| `main/ifn_mix_rms` | 142.36 | 174.95 | 98.53 | 190.76 |
+| `main/ifn_mxfp8_project_rows/512` | 125.5 | 202.56 | 96.56 | 227.12 |
+| `main/ifn_band_gemv/768` | 79.75 | 241.27 | 80.06 | 244.3 |
+| `main/ifn_dynamic_fp8` | 75.03 | 86.89 | 60.1 | 129.92 |
+| `main/ifn_select_fixed` | 35.51 | 0.0 | 37.42 | 0.0 |
+| `main/ifn_gdp_convolve` | 23.69 | 46.37 | 24.03 | 47.16 |
+| `main/ifn_index_fixed` | 14.67 | 0.0 | 14.86 | 0.0 |
+| `route/ifn_mx4_vector_rows/48` | 101.92 | 293.64 | 13.91 | 389.16 |
+| `main/ifn_sparse_groups` | 18.45 | 0.0 | 13.53 | 16.53 |
+| `route/ifn_spark_bf16_gemv/768` | 35.72 | 117.91 | 10.23 | 110.72 |
+| `route/ifn_mx4_vector_rows/64` | 4.8 | 455.99 | 9.88 | 458.78 |
+| `route/ifn_parallel_topk` | 8.68 | 247.98 | 9.02 | 242.7 |
+| `main/ifn_sparse_status` | 8.67 | 0.0 | 8.93 | 0.0 |
+| `main/ifn_normalize_row` | 10.75 | 290.41 | 4.86 | 147.32 |
+| `main/ifn_mxfp8_triplet/576` | 95.34 | 0.0 | 4.45 | 101.62 |
+| `route/ifn_capped_square` | 2.9 | 32.12 | 4.07 | 29.88 |
+| `main/fill` | 3.38 | 0.0 | 3.44 | 0.0 |
+| `main/ifn_argmax_parts` | 2.85 | 0.0 | 2.99 | 0.0 |
+| `route/ifn_ordered_weighted_sum` | 2.08 | 96.7 | 2.68 | 112.84 |
+| `route/ifn_spark_bf16_gemv/192` | 0.0 | 148.26 | 2.44 | 153.0 |
+| `main/ifn_spark_bf16_gemv/128` | 1.45 | 97.58 | 2.14 | 45.51 |
+| `main/ifn_mxfp8_project_rows/64` | 16.06 | 48.11 | 1.95 | 105.52 |
+| `main/ifn_argmax_finish` | 1.47 | 0.0 | 1.56 | 0.0 |
+| `main/ifn_table_broadcast` | 1.11 | 0.0 | 1.17 | 0.0 |
+| `route/ifn_rms_row` | 10.85 | 157.33 | 1.07 | 150.52 |
+| `main/ifn_step_inputs` | 0.53 | 0.0 | 0.54 | 0.0 |
+| `main/ifn_spark_bf16_gemv/4` | 1.87 | 31.94 | 0.41 | 66.29 |
+| `main/d2h/4` | 0.4 | 0.0 | 0.4 | 0.0 |
+| `route/ifn_spark_bf16_gemv/128` | 0.0 | 290.59 | 0.0 | 299.6 |
+
+#### Retrieval and disposition
+
+`test/nano_quality.py --recall-run` verified both prompt digests and
+exact typed answers through EOS at 4096 and 8064 input tokens. B1
+generated 18 tokens for each. Frozen A generated 17 and 18 respectively.
+After the final run the two devices returned to 2 and 26 MiB used,
+without compute processes, and all three reservation locks released.
+
+Keep B1 as an opt-in experimental profile. The speed and lifecycle
+checks passed on this card, with two newly incomplete requests and
+two recovered answers relative to A. Neither the aggregate task score
+nor the identical field digest qualifies B1 for production. Track A
+remains frozen. No B2 or B3 changes are included.

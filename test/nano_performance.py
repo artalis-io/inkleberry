@@ -33,11 +33,20 @@ TRAFFIC_CONTRACTS = {
 }
 
 
+TRAFFIC_CONTRACTS['tree-status-pick'] = TRAFFIC_CONTRACTS['status-pick']
+
+
+def contract_profile(name):
+    if name == 'tree-status-pick':
+        return 'nano-device-tree-rms-trial-v1'
+    return 'nano-device-vector-trial-v1'
+
+
 def report(rows, traffic, *, contract=None):
     mode = 'traffic' if traffic else 'ordinary'
     header, *samples, trailer = rows
     if contract is not None and (not traffic or contract not in TRAFFIC_CONTRACTS
-                                 or header['profile'] != 'nano-device-vector-trial-v1'):
+                                 or header['profile'] != contract_profile(contract)):
         raise ValueError('incompatible vector traffic contract')
     if (header['mode'] != mode or not header['profile'] or trailer != {'closed': True}
             or not all(positive(header[k]) for k in ('load_ns', 'prepare_ns', 'device_bytes'))
@@ -72,6 +81,7 @@ def report(rows, traffic, *, contract=None):
                                      'nano-device-mx4-vector-batch-v1', 'nano-device-mx8-vector-v1',
                                      'nano-device-vector-mx8-head-trial-v1',
                                      'nano-device-vector-mx8-gdp-trial-v1',
+                                     'nano-device-tree-rms-trial-v1',
                                      'nano-device-vector-trial-v1'):
                 if type(values[0]) is not int or values[0] != 0:
                     raise ValueError(f'unexpected resident upload in {key}')
@@ -305,7 +315,7 @@ def read_run(directory, *, contract=None):
 
 
 def check_contract(meter, name, first, decode):
-    header = dict(meter[0], profile='nano-device-vector-trial-v1')
+    header = dict(meter[0], profile=contract_profile(name))
     sample = dict(meter[1], through_first=first, decode=decode)
     report([header, sample, meter[2]], True, contract=name)
 
@@ -338,6 +348,7 @@ def check():
     rows = [head, dict(row, events_ns=[i*1_000_000 for i in range(1, 32)]),
             *(dict(row, sample=i) for i in range(1, 7)), dict(closed=True)]
     meter = [dict(head, mode='traffic'), dict(row, through_first=[1]*5, decode=[30]*5), rows[-1]]
+    check_contract(meter, 'tree-status-pick', [0, 140, 0, 35, 35], [0, 120, 0, 30, 30])
     check_contract(meter, 'status-pick', [0, 140, 0, 35, 35], [0, 120, 0, 30, 30])
     check_contract(meter, 'sparse-stage', [0, 144, 0, 36, 71], [0, 240, 0, 60, 90])
     data = summarize(rows, meter)

@@ -2,6 +2,7 @@
 #ifndef IFN_NANO_CALLBACK_H
 #define IFN_NANO_CALLBACK_H
 #include "infer/nemochonk/request.h"
+#include "nano_prefix.h"
 #include <stdio.h>
 
 typedef struct {
@@ -12,7 +13,7 @@ static uint32_t IFN_INFER_CALL ifn_callback_once(void *ctx, const ifn_infer_even
     ifn_callback_trial *trial = ctx;
     trial->calls++;
     if (event->kind != IFN_EVENT_TOKENS || event->sequence || event->token_count != 1 ||
-        !event->tokens || event->tokens[0] != 1468)
+        !event->tokens || event->tokens[0] != IFN_PREFIX_FIRST)
         trial->calls++;
     return trial->action;
 }
