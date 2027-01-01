@@ -342,6 +342,7 @@
     "cuda/ordered_route.cuh",
     "src/cuda/ordered_route.hpp",
     "test/nano_route_cuda.cu",
+    "cuda/route_merge.cuh",
     "cuda/weighted_rms.cuh",
     "test/nano_route_ops.cu",
     "cuda/ordered_expert.cuh",

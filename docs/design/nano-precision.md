@@ -3775,3 +3775,10 @@ each expert value, multiply and accumulate separately in expert order,
 then round the sum before using B1's 768-wide tree. Preserve rows and
 sum for observers. Probe both observer modes on zero, nonfinite,
 overflow and 64 deterministic finite cases in nano-route-ops.
+
+R2 independently selects ten experts per contiguous warp and merges
+the sixteen lists in warp zero. Equal FP32 ranks retain the earlier
+expert. The retained MIT kernel remains the control. Require identical
+IDs, ordered weights, scores, ranks and invalid status on finite inputs
+and matching rejection on nonfinite inputs and zero total. Include
+ties between warps, all winners in one warp and negative ranks.

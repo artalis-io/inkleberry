@@ -2,6 +2,8 @@
 /* Compare each route operator against the retained B1 kernels. */
 #include "engine/device_cuda.h"
 #include "weighted_rms.cuh"
+#include "spark_route.cuh"
+#include "route_merge.cuh"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -12,6 +14,8 @@ namespace ifn_cuda {
 struct ifn_route_case {
     float rows[7680], weights[10], sum[768], out[768];
     uint16_t gain[768];
+    float logits[512], bias[512];
+    ifn_route_work route;
 };
 
 template<class Launch>
@@ -86,6 +90,47 @@ static bool ifn_reduce_trial(ifn_route_case *d, cudaStream_t s, cudaEvent_t begi
     std::printf("weighted RMS 68 cases exact, observer on/off\n");
     return ifn_measure_route(s,begin,end,[&](bool fused) { launch(fused,false); });
 }
+
+static bool ifn_select_trial(ifn_route_case *d, cudaStream_t s, cudaEvent_t begin, cudaEvent_t end) {
+    auto h = std::make_unique<ifn_route_case>();
+    ifn_route_work ref = {}, actual = {};
+    auto launch = [&](bool merge) {
+        if (merge)
+            ifn_merge_topk<<<1,512,0,s>>>(d->logits,d->bias,3.16f,&d->route);
+        else
+            ifn_parallel_topk<<<1,256,0,s>>>(d->logits,d->bias,512,10,3.16f,&d->route);
+    };
+    auto evaluate = [&](ifn_route_work &result, bool merge) {
+        if (cudaMemcpyAsync(d,h.get(),sizeof *d,cudaMemcpyHostToDevice,s))
+            return false;
+        launch(merge);
+        return !cudaGetLastError() &&
+               !cudaMemcpyAsync(&result,&d->route,sizeof result,cudaMemcpyDeviceToHost,s) &&
+               !cudaStreamSynchronize(s);
+    };
+    unsigned state = 0x5480u;
+    for (unsigned rep=0; rep<72; ++rep) {
+        for (unsigned i=0; i<512; ++i) {
+            state = state*1664525u+1013904223u;
+            h->logits[i] = rep < 7 ? 0.f : float(int(state>>16)-32768)/4096;
+            h->bias[i] = rep < 7 ? -0.5f : float(int(state&255)-128)/256;
+            if (rep == 1) h->bias[i] = float(i%7)-9;
+            if (rep == 2) h->bias[i] = float(i/32);
+            if (rep == 3) h->logits[i] = -1000;
+            if (rep == 4 && i == 511) h->bias[i] = NAN;
+            if (rep == 5 && i == 0) h->logits[i] = INFINITY;
+            if (rep == 6 && i%32 == 31) h->bias[i] = -0.49999997f;
+            if (rep == 7) h->logits[i] = i%2 ? 1000 : -1000;
+        }
+        if (!evaluate(ref,false) || !evaluate(actual,true) ||
+            actual.invalid != ref.invalid || bool(actual.invalid) != (rep>=3 && rep<=5))
+            return false;
+        if (!ref.invalid && std::memcmp(&actual,&ref,sizeof ref))
+            return false;
+    }
+    std::printf("top ten 72 cases exact including bias ties and invalid inputs\n");
+    return ifn_measure_route(s,begin,end,launch);
+}
 } // namespace ifn_cuda
 
 int main() {
@@ -97,9 +142,17 @@ int main() {
     int failed = b.enter(b.context,0,&scope) || b.stream_create(b.context,&s) ||
                  b.allocate(b.context,&storage,sizeof(ifn_route_case)) ||
                  cudaEventCreate(&begin) || cudaEventCreate(&end);
-    if (!failed)
+    if (!failed) {
         failed = !ifn_reduce_trial(static_cast<ifn_route_case *>(storage),
                                    static_cast<cudaStream_t>(s),begin,end);
+        if (failed)
+            std::puts("weighted RMS failed");
+        if (!ifn_select_trial(static_cast<ifn_route_case *>(storage),
+                              static_cast<cudaStream_t>(s),begin,end)) {
+            std::puts("top ten failed");
+            failed = 1;
+        }
+    }
     if (s && b.sync(b.context,s)) failed=1;
     if (end && cudaEventDestroy(end)) failed=1;
     if (begin && cudaEventDestroy(begin)) failed=1;
