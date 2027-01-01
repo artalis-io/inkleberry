@@ -1,5 +1,8 @@
 # Nano-125 ordinary decode audit
 
+[Track A](#track-a-checkpoint) froze at **159.25 ordinary tok/s**
+on 1 January 2027 with the opt-in fixed-grid parity graphs.
+
 [Nano-150](#nano-150-checkpoint) reached **150.19 ordinary tok/s** on
 the experimental SM120a vector profile on 31 December 2026.
 
@@ -1504,3 +1507,61 @@ reduction. Projection and residual comparisons were bitwise. Fused
 selection compared IDs against the split reduction. Separate zero-tie,
 nonfinite and sticky-status controls passed. No variant beat both
 controls. Stop before connected qualification and keep A4b unchanged.
+
+## Track A checkpoint
+
+1 January 2027. Freeze signed `d54cbf3` (A4b-2) as the experimental
+SM120a ordinary vector control. Use `NANO_FIXED_TRIAL` in
+`mk/qualification.mk` with the Nano-150 checkpoint, hardware and
+workload above. One RTX PRO 6000 Blackwell Max-Q, batch one, no
+speculation, no additional quantization. Compare to the same signed
+`d98a7cd` benchmark before and after the trial. One cold request and
+six warm requests per arm, 35 input tokens and 31 generated.
+
+| Warm metric | Before | A4b-2 | After |
+|---|---:|---:|---:|
+| Median decode tok/s | 158.390 | 159.252 | 158.450 |
+| Decode SD | 0.062 | 0.070 | 0.058 |
+| Median TTFT ms | 193.673 | 193.739 | 193.724 |
+| Median total ms | 383.078 | 382.124 | 383.074 |
+| Inter-token p50 ms | 6.311 | 6.282 | 6.310 |
+| Inter-token p95 ms | 6.335 | 6.308 | 6.342 |
+| Inter-token p99 ms | 6.354 | 6.313 | 6.346 |
+
+The measured improvement was 0.525% (32.97 µs/token) against the
+mean control rate. TTFT increased by 0.016–0.067 ms. One input
+kernel stages token, position, visible length and bitonic span in
+16 bytes of idle logit storage. Replay uses a fixed 256-block
+grid-stride indexer, a bounded comparator network using the
+attributed spark.cu ordering, and a device-selected attention
+path at the 128-key boundary. The two GDP banks, eager prefill,
+observer and full-logit paths retain their existing roles.
+
+Nsight Systems 2026.5.2 node tracing with `nano_timeline.py --graph
+--fixed` and the A4b schedule flags verified 210 launches across both
+parities, 5880 fork/join windows and zero kernel parameter get/set
+APIs. Warm mean over 180 intervals was 6314.97 µs. Main alone used
+4179.20 µs, routing alone 166.96 µs and overlap 1840.52 µs. Compared
+to the earlier A4b capture, inter-launch idle fell from 115.59 to
+22.68 µs and intra-graph idle from 107.07 to 105.61 µs. The traced
+84.14 µs of A4b parameter APIs overstates the unprofiled net saving.
+The trial also changes sparse execution, so it cannot isolate the
+cost of the host calls alone.
+
+The fixed grid matched eager attention outputs bitwise and CPU
+selection IDs on all 17 synthetic lengths through 8192. The connected
+run reproduced 36/36 eager observer traces and 36/36 graph greedy
+IDs. Cancellation, reset, invalid-state rejection, retry, callback
+stop and teardown passed. Each decode had zero H2D and D2D copies,
+one four-byte D2H and one sync. Reported allocation stayed at
+55,639,130,756 bytes excluding driver overhead. Exact retrieval
+passed at 4096 and 8064 (17 and 18 generated tokens). These gates
+establish regression equivalence for the sampled workload only.
+Independent numerical acceptance remains open.
+
+The private read-only snapshot `track-a-d54cbf3` includes the signed
+revision's source archive, binaries, build and run records, control,
+traces, timing, retrieval and profile. Verified 2633 source files and
+all nine external checkpoint hashes against Nano-150. Weights remain
+external. Signed 37-file manifest SHA-256
+`1f9b3218ad7b4c6a2798fe69fb3d2c1ca75581b2bd20a0422315d36889fd5d53`.

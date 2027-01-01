@@ -9,8 +9,9 @@ and server expose no Nano provider or model selector.
 
 The [connected decoder](nano-port.md#m5-connected-device-control)
 runs ordinary greedy text through all 40 mixers. The
-[Nano-150 checkpoint](nano-125.md#nano-150-checkpoint) at `fcdf5cc`
-measured 150.19 tokens/s on one RTX PRO 6000 Blackwell Max-Q with
+[Track A checkpoint](nano-125.md#track-a-checkpoint) at `d54cbf3`
+measured 159.25 ordinary tokens/s with fixed-grid parity graphs
+on one RTX PRO 6000 Blackwell Max-Q with
 a 35-token prompt and 31 generated tokens. The vector profile
 reproduced its frozen traces at all 36 teacher-forced positions and
 passed the 4096- and 8064-token retrieval fixtures. These two examples
