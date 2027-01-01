@@ -401,6 +401,7 @@
     "src/infer/nemochonk/device_session.h",
     "src/infer/nemochonk/device_session.c",
     "test/nano_trace_controls.py",
+    "test/nano_prefix.h",
     "test/nano_request_trial.h",
     "test/nano_device_executor.c",
     "test/nano_trace_input.h",

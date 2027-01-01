@@ -10,6 +10,7 @@
 #endif
 #include "infer/nemochonk/chat_request.h"
 #include "infer/nemochonk/provider.h"
+#include "nano_prefix.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -520,16 +521,18 @@ static ifn_status ifn_prepare_chat(const ifn_infer_api_v1 *api, ifn_infer_sessio
         info.enabled_features != IFN_NANO_MODEL_FEATURES ||
         !ifn_infer_equal(info.resolved_execution_profile, s->profile))
         return IFN_FORMAT;
-    rc = ifn_raw_control(api, s, true, 1, 1468);
+    rc = ifn_raw_control(api, s, true, 1, IFN_PREFIX_FIRST);
     if (rc)
         return rc;
-    rc = ifn_raw_control(api, s, false, 1, 1468);
+    rc = ifn_raw_control(api, s, false, 1, IFN_PREFIX_FIRST);
     if (!rc)
         rc = ifn_literal_control(api, s);
 #ifdef IFN_NANO_DEVICE_CHAT
         /* Reproduce each private lane's decision after four-tap eviction. */
 #ifdef IFN_GDP_CARRY_CONTROL
     const int32_t fifth = 1096;
+#elif defined(IFN_TREE_RMS_CONTROL)
+    const int32_t fifth = IFN_PREFIX_FIFTH;
 #elif defined(IFN_NANO_VECTOR_TRIAL)
     /* Reproduce the joint vector trace before checking the typed answer.
      * This profile still disagrees with ordered and mixed references. */
