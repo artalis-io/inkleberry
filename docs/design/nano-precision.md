@@ -3872,3 +3872,44 @@ outside both KL limits. Pin 1096 only in the B3a lifecycle fixture
 from the full-logit and graph agreement at c3362cd. Its mismatch
 against mixed still counts. Repeat the five-position trace and
 require a byte match before running the new prefix consumer.
+
+#### B3a retained experimental result
+
+On the same RTX PRO 6000 Blackwell Max-Q, driver 620.70.10, NVCC
+13.5 SM120a, signed c2cd4e0 reproduced the c3362cd five-position
+trace byte for byte. The only test fixture delta was the B3a prefix.
+Executor cancellation, callback stop, repeat and release retry passed.
+
+Use the frozen panel manifest and compare records with f3d1e29.
+B3a scored 501/504 with 69/72 multilingual and 72/72 on every other
+family. B1 scored 499, ordered 500. Both B1 and B3a missed multilingual
+00 and 28. B3a recovered 17, 52 and 64 and newly missed 24. Cases
+24 and 28 were incomplete. Records SHA-256
+`31c4a9b8b6e3026422383d96bcc1ae3a547388167b98ad7dfe423b10a526fb98`.
+Both 4096 and 8064 typed retrieval prompts passed exactly through EOS,
+18 generated tokens each.
+
+Ordinary non-speculative field request, 35 input tokens and 31 outputs,
+one cold request followed by six warm samples per process. Report
+unprofiled warm medians.
+
+| Build | Decode tok/s | TTFT ms | Total ms |
+| --- | ---: | ---: | ---: |
+| B1 before | 166.208 | 186.745 | 367.254 |
+| B3a | 168.510 | 183.606 | 361.697 |
+| B1 after | 166.133 | 186.854 | 367.452 |
+
+All output digests matched. B3a inter-token p50/p95/p99 were
+5.934/5.964/5.968 ms. Device allocation stayed at 55,639,130,756 bytes.
+The attention-status-pick traffic check measured zero D2D, zero H2D,
+one four-byte D2H and one sync per decode. The node-level graph check
+verified 210 launches, 28 route windows per launch, two alternating
+stream pairs and zero parameter updates.
+
+For the 180 warm steps, profiled mean 6008.56 µs consisted of 3876.09
+main alone, 1952.80 overlapping, 54.92 routing alone, 23.48 between
+launches and 101.27 idle within graphs. Exposed attention dropped from
+186.79 in the archived B1 profile to 103.66 µs. Bracketed unprofiled
+latency improved by 83.55 µs. This qualifies the opt-in experiment
+under the revised criteria only. The fifth-token disagreement and
+independent model acceptance remain open.
