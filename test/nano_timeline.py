@@ -395,6 +395,9 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
         raise ValueError('unexpected fused feed profile')
     pick = pick or split
     timing = report(samples, False)
+    tree_attention = timing['profile'] == 'nano-device-tree-attention-trial-v1'
+    if tree_attention and not (softmax and inline and fixed and graph):
+        raise ValueError('tree attention requires the fixed graph profile')
     if timing['sha256'] != '9c17094e53fd3f0bca419b8b3d562c16dbc39eb2abe9c48dabc9330104adde6c':
         raise ValueError('unexpected field output')
     if pick:
@@ -438,7 +441,9 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             raise ValueError('unexpected feed curve schedule')
         if source and not source_counts(calls, stage):
             raise ValueError('unexpected activation staging schedule')
-        if inline and (calls['ifn_head_softmax'], calls['ifn_sparse_values']) != (8, 0 if softmax else 8):
+        heads = (calls['ifn_head_softmax'], calls['ifn_tree_attention'], calls['ifn_sparse_values'])
+        if inline and heads != (0 if tree_attention else 8, 8 if tree_attention else 0,
+                                0 if softmax else 8):
             raise ValueError('unexpected attention value schedule')
         if band_write and not finite_counts(calls, inline, fused_gdp):
             raise ValueError('unexpected finite scan schedule')

@@ -33,10 +33,13 @@ TRAFFIC_CONTRACTS = {
 }
 
 
+TRAFFIC_CONTRACTS['attention-status-pick'] = TRAFFIC_CONTRACTS['status-pick']
 TRAFFIC_CONTRACTS['tree-status-pick'] = TRAFFIC_CONTRACTS['status-pick']
 
 
 def contract_profile(name):
+    if name == 'attention-status-pick':
+        return 'nano-device-tree-attention-trial-v1'
     if name == 'tree-status-pick':
         return 'nano-device-tree-rms-trial-v1'
     return 'nano-device-vector-trial-v1'
@@ -82,6 +85,7 @@ def report(rows, traffic, *, contract=None):
                                      'nano-device-vector-mx8-head-trial-v1',
                                      'nano-device-vector-mx8-gdp-trial-v1',
                                      'nano-device-tree-rms-trial-v1',
+                                     'nano-device-tree-attention-trial-v1',
                                      'nano-device-vector-trial-v1'):
                 if type(values[0]) is not int or values[0] != 0:
                     raise ValueError(f'unexpected resident upload in {key}')

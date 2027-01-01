@@ -71,7 +71,11 @@ extern "C" int ifn_checked_sparse_fixed(const ifn_step_control *control, const f
     ifn_cuda::ifn_select_fixed<<<1, 256, 0, s>>>(control, work);
     if ((status = cudaGetLastError()) != cudaSuccess)
         return status;
+#ifdef IFN_TREE_ATTENTION_CONTROL
+    ifn_cuda::ifn_tree_attention<<<16, 256, 0, s>>>(keys, q, 0, work, values, out, control);
+#else
     ifn_cuda::ifn_head_softmax<32><<<16, 256, 0, s>>>(keys, q, 0, work, values, out, control);
+#endif
     return cudaGetLastError();
 }
 #endif

@@ -315,6 +315,8 @@
     "src/cuda/checked_bf16_band.cu",
     "src/engine/ordered/bf16_band.h",
     "test/nano_gdp_cuda.cu",
+    "cuda/sparse_tree.cuh",
+    "test/nano_sparse_tree.cu",
     "cuda/ordered_sparse.cuh",
     "src/cuda/ordered_sparse.hpp",
     "test/nano_sparse_cuda.cu",

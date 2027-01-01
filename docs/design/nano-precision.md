@@ -3778,3 +3778,23 @@ outputs and invalid flags on nonfinite query and value inputs. At
 medians than both adjacent B1 controls (32 warmup calls, nine samples
 of 32 calls). No indexer or full-model speed claim follows from this
 operator test. Stop before connection on any failed gate.
+
+#### B3a isolated result
+
+Signed 207a005 passed on SM120a RTX PRO 6000 Blackwell Max-Q with
+CUDA 13.5. Times in µs per 16-head call exclude selection. The last
+two columns compare maximum absolute output error against FP64.
+
+| Visible | B1 before | Tree | B1 after | B1 max | Tree max |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 35 | 13.136 | 7.694 | 13.078 | 9.748e-8 | 4.857e-8 |
+| 66 | 16.529 | 11.830 | 16.532 | 8.469e-8 | 3.811e-8 |
+| 4096 | 342.161 | 303.282 | 342.098 | 1.468e-7 | 1.666e-8 |
+| 8064 | 344.052 | 303.314 | 344.148 | 1.269e-7 | 2.128e-8 |
+
+Mean and maximum error improved at all ten nonzero fixtures. Zero,
+fault and fixed versus dynamic controls passed. Connect only this
+change as `nano-device-tree-attention-trial-v1` on B1. Keep ordered
+index scoring and ranked selection for both replay and eager execution.
+Use the same 36-position, paired panel, retrieval, lifecycle, graph
+and bracketed timing gates. Independent model acceptance remains open.

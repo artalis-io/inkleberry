@@ -3,6 +3,9 @@
 #ifndef IFN_CHECKED_ORDERED_SPARSE_HPP
 #define IFN_CHECKED_ORDERED_SPARSE_HPP
 #include "../../cuda/ordered_sparse.cuh"
+#ifdef IFN_TREE_ATTENTION_CONTROL
+#include "../../cuda/sparse_tree.cuh"
+#endif
 #ifdef IFN_INDEX_BITONIC_CONTROL
 #include "../../cuda/spark_select.cuh"
 #endif
@@ -41,7 +44,9 @@ static inline cudaError_t ifn_ordered_sparse(unsigned visible, const float *inde
     status = cudaGetLastError();
     if (status != cudaSuccess)
         return status;
-#ifdef IFN_SPARSE_FUSE_CONTROL
+#ifdef IFN_TREE_ATTENTION_CONTROL
+    ifn_tree_attention<<<16, 256, 0, s>>>(keys, q, count, work, values, out, nullptr);
+#elif defined(IFN_SPARSE_FUSE_CONTROL)
     if (count <= 128)
 #ifdef IFN_SPARSE_SHORT_CONTROL
         ifn_head_softmax<0><<<16, 256, 0, s>>>(keys, q, count, work, values, out);
