@@ -3758,3 +3758,23 @@ checks passed on this card, with two newly incomplete requests and
 two recovered answers relative to A. Neither the aggregate task score
 nor the identical field digest qualifies B1 for production. Track A
 remains frozen. No B2 or B3 changes are included.
+
+### B3a isolated attention gate
+
+Start from B1 at ab4ebd9. At fixed schedule the exposed 186.79 µs
+per token for eight attention calls bounds the gain from removing
+that kernel alone. Keep the existing ranked IDs, FP32 scratch,
+ordered exponential, FP32 division and surrounding rounding. Test
+the warp dot, block max and denominator and eight partial value sums
+together, separate from any index bypass or selection changes.
+
+Use `.build/nano-sparse-tree` with the UUID guard. Compare one zero
+case and ten deterministic causal windows against independent FP64
+softmax with normalized probability weights. At each length require
+output mean and maximum absolute errors no higher than B1 and retain
+the 5e-5 absolute bound. Require identical dynamic and fixed-control
+outputs and invalid flags on nonfinite query and value inputs. At
+35, 66, 4096 and 8064 visible positions require lower CUDA event
+medians than both adjacent B1 controls (32 warmup calls, nine samples
+of 32 calls). No indexer or full-model speed claim follows from this
+operator test. Stop before connection on any failed gate.
