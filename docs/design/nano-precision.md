@@ -3758,3 +3758,20 @@ checks passed on this card, with two newly incomplete requests and
 two recovered answers relative to A. Neither the aggregate task score
 nor the identical field digest qualifies B1 for production. Track A
 remains frozen. No B2 or B3 changes are included.
+
+### Exact route experiments on B1
+
+B1 exposed only 53.29 µs of routing alone per token. Its weighted sum
+and routed RMS accounted for 267.11 µs including overlap. The B2
+diagnostic exposed 131.18 µs for those two kernels. Measure each
+operator on its own first. Require exact agreement with B1, including
+observer-visible intermediates and failure handling, and lower median
+CUDA event time than both adjacent B1 controls. Warm up 256 calls,
+then measure nine batches of 256. Connected timings and matched traces
+are separate gates. Shorter kernel times cannot establish a decoder win.
+
+R1 combines ten weighted rows and RMS on one 128-thread block. Round
+each expert value, multiply and accumulate separately in expert order,
+then round the sum before using B1's 768-wide tree. Preserve rows and
+sum for observers. Probe both observer modes on zero, nonfinite,
+overflow and 64 deterministic finite cases in nano-route-ops.
