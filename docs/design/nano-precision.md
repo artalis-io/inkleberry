@@ -3539,3 +3539,32 @@ two predictions conflict with the fixed prefix expectations in
 `test/nano_callback.h` and `test/nano_request_trial.h`. The lane result
 alone does not establish a callback or state-management defect.
 Retain Track A and leave the existing expectations unchanged.
+
+### B1 prefix diagnosis after RTX interruption
+
+The host reboot interrupted `literal` before any trace bytes were saved.
+The completed `five` trace retained its digest. CPU replay using
+`nano_compare_device.fields` and `nano_logits.describe` found the first
+observed difference at position 0, layer 0, in three of 3072 input
+elements. The first was column 613 (Track A −1.2890625, B1 −1.28125).
+The first expert membership change at that position was at layer 14.
+These observations do not isolate the causal contribution of one element.
+
+| Forced position (zero-based) | Changed expert sets vs A | First changed layer | A → mixed KL | B1 → mixed KL |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 5 | 14 | 0.000243 | 0.000542 |
+| 1 | 25 | 7 | 1.173575 | 0.449960 |
+| 2 | 19 | 12 | 0.040692 | 0.026331 |
+| 3 | 27 | 7 | 0.298695 | 0.338942 |
+| 4 | 25 | 12 | 0.263931 | 0.170523 |
+
+At position 0 the mixed reference favored 1468 over 1035 by 0.071530.
+Track A favored 1468 by 0.059154 and B1 favored 1035 by 0.006144.
+At position 1 B1 favored 2142 over 1010 by 0.993804. The second
+prefix conflict therefore cannot be dismissed as another close top-two
+decision. The first two raw prefixes already conflict with the fixed
+request controls. No executor failure was observed directly.
+
+Both task consumers compiled at 68c7e91 on Linux SM120a. The remaining
+31 positions, executor, task panel, timing, graph traffic, retrieval
+and uninterrupted teardown are unverified. No B1 speed claim follows.
