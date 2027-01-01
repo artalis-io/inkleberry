@@ -3815,3 +3815,46 @@ trial. R1 and cumulative R1 + R2 in 087b9ff preserve the observer
 writes and use the B1 numerical profile. Select their graph schedules
 explicitly with --route r1 or --route r2 in nano_timeline.py. Require
 the same 28 complete dependency windows and exact B1 trace bytes.
+
+#### Connected exact routing on B1
+
+Signed 087b9ff with the 9e82e2b schedule checker. Same pinned model,
+SM120a host, CUDA 13.5 and 35-token field prompt as B1. Ordinary greedy
+graph decode through EOS, one cold and six warm samples per process.
+The shared middle control brackets both runs. R2 here includes R1.
+
+| Run | Warm median tokens/s | TTFT ms |
+| --- | ---: | ---: |
+| B1 before | 166.197 | 186.81 |
+| R1 | 165.684 | 185.94 |
+| B1 middle | 166.145 | 186.84 |
+| R1 + R2 | 169.405 | 182.95 |
+| B1 after | 166.235 | 186.86 |
+
+Reject R1 alone. Its isolated win coincided with less overlap in the
+decoder. Retain the combined trial only as an experimental B1 variant.
+It saved about 114 µs/token relative to the surrounding controls.
+The field digest and device bytes matched. All 36 teacher-forced rows
+matched the archived B1 bytes for five, literal and turns. Graph choices
+agreed with full logits. Partial cancellation, invalid route and greedy
+status, reset, retry, repeated execution, callback stop and release
+retry passed. Both typed retrieval cases (4096 and 8064) returned
+18 exact tokens through EOS. The 504-panel score was not remeasured.
+
+Nsight graph node accounting in µs/token over 180 warm steps follows.
+The B1 profile is archived, separate from the fresh timing brackets.
+
+| Build | Mean | Main alone | Both | Route alone | Between launches | Within graph idle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B1 | 6078.15 | 3949.85 | 1947.21 | 53.29 | 26.92 | 100.88 |
+| R1 | 6097.24 | 4011.09 | 1866.43 | 94.21 | 24.83 | 100.69 |
+| R1 + R2 | 5977.55 | 3967.32 | 1834.35 | 50.09 | 26.34 | 99.45 |
+
+Top ten took 143.89 µs in the combined profile versus 251.72 µs on
+B1, counting concurrent work. Only 8.83 and 9.02 µs respectively ran
+alone. The timing difference cannot be attributed to that one kernel.
+Both trials passed 210 launches with 28 dependency windows per launch,
+alternating stream pairs and zero graph parameter updates. The combined
+traffic gate confirmed no D2D or H2D, one four-byte D2H and one host
+sync per decode token. This does not establish independent numerical
+acceptance, B3a composition, production readiness or a B2 speedup.
