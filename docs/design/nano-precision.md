@@ -3798,3 +3798,50 @@ change as `nano-device-tree-attention-trial-v1` on B1. Keep ordered
 index scoring and ranked selection for both replay and eager execution.
 Use the same 36-position, paired panel, retrieval, lifecycle, graph
 and bracketed timing gates. Independent model acceptance remains open.
+
+#### B3a connected stop
+
+Signed c3362cd, CUDA 13.5 on RTX PRO 6000 Blackwell Max-Q. All 36
+graph decisions matched the B3a full-row greedy picks. Lane checks
+passed for prefill versus decode, context limit, cancellation, reset,
+fault rejection and retry. Compare distributions left to right with
+`test/nano_logits.py`, equally weighting positions.
+
+| Comparison | Greedy / 36 | Top ten / 360 | Mean KL | Maximum KL |
+| --- | ---: | ---: | ---: | ---: |
+| B3a → B1 | 35 | 340 | 0.004276 | 0.022464 |
+| B3a → Track A | 30 | 323 | 0.061554 | 1.019434 |
+| B3a → ordered | 30 | 325 | 0.048745 | 0.502446 |
+| B3a → mixed | 29 | 320 | 0.053908 | 0.690494 |
+| B1 → mixed | 30 | 323 | 0.054822 | 0.690494 |
+
+B3a lost one greedy match and three top-ten slots against mixed.
+The only changed greedy decision versus B1 was `five[4]`. B1 chose
+1050 over 1096 by 0.008259. B3a chose 1096 over 1050 by 0.030786.
+
+On `five[1]`, the first changed BF16 attention output (layer 5,
+channel 1250) did not change the projected update. The first changed
+update was at layer 30, with identical ranked IDs, query and selected
+keys and values. Channel 839 rounded to -0.006103515625 in B1 and
+-0.006134033203125 in B3a. FP64 softmax gave -0.006118779445598,
+favoring B3a locally. The projection differed in 39 components, the
+residual in six, and the first changed expert list followed at layer 34.
+This sequence does not establish a unique cause of the fifth pick.
+
+Across the three captures, restrict comparison to heads grouped by
+layer and position with identical query, selected IDs, keys and values
+for all heads. Compute FP64 normalized probabilities and weighted values
+from those captured inputs, then round directly to the nearest BF16
+spacing with ties to even. Of 585728 channels, 64 differed between
+profiles. B1 missed 52 reference rounds and B3a missed 48. This
+conditional arithmetic check cannot override the model-level regression.
+
+Retain B1. Stop before B3a executor, panel, retrieval, model speed,
+traffic and timeline measurements. Leave B1 prefix expectations
+unchanged. No bypass or radix selection enabled.
+
+Private B3a trace digests (SHA-256):
+
+* five `b6f1ff88decc59d539479114857f9e70961efd6befdc2b822b730a025a7d76f2`
+* literal `25f47104fd8b460f4cca6a7c94a1eb952140258fbacbade3b0025fdc71d13d65`
+* turns `84cef6fbd02b26cfb2fcb518124fa5c513adfa83fe44d72eb5993751fa903f37`
