@@ -127,6 +127,19 @@ extern "C" int ifn_checked_capped_square(float *x, unsigned width, float cap, vo
     return (int)ifn_cuda::ifn_ordered_capped_square(x, width, cap, s);
 }
 
+#ifdef IFN_WEIGHTED_RMS_CONTROL
+#include "../../cuda/weighted_rms.cuh"
+
+extern "C" int ifn_checked_weighted_rms(float *rows, const float *weights, float *sum,
+                                        const uint16_t *gain, float *out, void *s) {
+    if (!rows || !weights || !sum || !gain || !out || !s)
+        return (int)cudaErrorInvalidValue;
+    ifn_cuda::ifn_weighted_rms<<<1, 128, 0, static_cast<cudaStream_t>(s)>>>(
+        rows, weights, sum, gain, 1e-5f, out);
+    return (int)cudaGetLastError();
+}
+#endif
+
 extern "C" int ifn_checked_weighted_sum(float *rows, const float *weights, float *sum,
                                         unsigned width, unsigned count, void *s) {
     return (int)ifn_cuda::ifn_ordered_reduce(rows, weights, sum, width, count, s);
