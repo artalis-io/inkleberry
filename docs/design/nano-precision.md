@@ -3568,3 +3568,45 @@ request controls. No executor failure was observed directly.
 Both task consumers compiled at 68c7e91 on Linux SM120a. The remaining
 31 positions, executor, task panel, timing, graph traffic, retrieval
 and uninterrupted teardown are unverified. No B1 speed claim follows.
+
+### B1 first-row rounding and lifecycle controls
+
+CPU replay verified all 60861 tensor locations on pinned revision
+`001e8a39c5a0559a4da5683056bcc5547f0a2a18`. For token 1, use
+`nano_connected.reader`, tile the embedding into three streams and
+apply `mix` with the layer 0 attention reader logits. On this fixed
+mixed row, serial `norm` and an independent NumPy reconstruction of
+the B1 thread, warp and block sums reproduced every captured element
+of their respective first inputs. For B1 each of 256 threads sums
+three four-element groups spaced 1024 columns apart in FP32. Reduce
+within warps at strides 16 through 1, then combine the eight partials
+at strides 4, 2 and 1.
+
+For the reference, use FP64 `math.fsum` of the mixed squares, divide
+by 3072 and add the FP32 epsilon promoted to FP64. Divide the product
+of mixed input and attention gain by the square root, then round
+directly to nearest-even BF16 at the local spacing. Track A missed
+three values and B1 missed zero.
+
+| Column | FP64 | Track A | B1 and nearest BF16 |
+| ---: | ---: | ---: | ---: |
+| 613 | −1.2851548292962969 | −1.2890625 | −1.28125 |
+| 1533 | −0.1606443536620371 | −0.1611328125 | −0.16015625 |
+| 2179 | −0.6425774146481484 | −0.64453125 | −0.640625 |
+
+This isolates the accuracy of the first normalization. Attributing the
+final prediction flip to those three differences would require a
+controlled substitution through the remaining decoder.
+
+The completed five-position lane agreed across full-row and graph
+picks, including reset and retry. Signed f3d1e29 pins 1035, 2142 and
+1050 at lengths 1, 2 and 5 for B1 request and chat tests. Track A
+keeps 1468, 1010 and 1682. These are lifecycle controls only. Task
+scoring and independent model acceptance remain unchanged.
+
+On Linux CUDA 13.5 SM120a, f3d1e29 built both task consumers and
+executors plus B1 lane, chat and benchmark. Recompiling the Track A
+chat and executor translation units with identical flags before and
+after the fixture change produced byte-identical host objects. The
+separately built complete chat binaries differed, including generated
+CUDA internal symbol names. The frozen control remains d54cbf3.
