@@ -3792,3 +3792,26 @@ against adjacent raw controls (0). Keep other roles in the rotation.
 The fixture reserves worst-case space on both sides. Logical payload
 savings including index entries for 5441, 8861 and 4933 exceptions
 are 20635520, 30863744 and 31366528 bytes per step respectively.
+
+#### Routing isolation on RTX
+
+Signed 2478470, SM120a, CUDA 13.5, RTX PRO 6000 Blackwell Max-Q.
+Both R1 observer modes matched across 68 cases. R2 matched across
+72 cases. CUDA event medians in microseconds follow.
+
+| Trial | Before | Trial | After |
+| --- | ---: | ---: | ---: |
+| R1 weighted sum and normalization | 5.6810 | 3.5174 | 5.6816 |
+| R2 stable top ten | 7.2055 | 4.6013 | 7.2049 |
+| R3 gate | 397.010 | 462.474 | 397.008 |
+| R3 down | 397.008 | 452.562 | 396.964 |
+| R3 up | 396.964 | 388.064 | 396.964 |
+| R3 all | 396.964 | 501.474 | 396.964 |
+
+All 84 matrices matched on four inputs and rejected short capacity.
+Reject gate, down and combined packing. Up alone saves 8.90 µs per
+rotation in isolation. Leave it unconnected pending a separate storage
+trial. R1 and cumulative R1 + R2 in 087b9ff preserve the observer
+writes and use the B1 numerical profile. Select their graph schedules
+explicitly with --route r1 or --route r2 in nano_timeline.py. Require
+the same 28 complete dependency windows and exact B1 trace bytes.
