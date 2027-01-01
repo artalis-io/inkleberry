@@ -344,6 +344,7 @@
     "test/nano_route_cuda.cu",
     "cuda/route_merge.cuh",
     "cuda/weighted_rms.cuh",
+    "test/nano_route_band.cu",
     "test/nano_route_ops.cu",
     "cuda/ordered_expert.cuh",
     "src/cuda/ordered_expert.hpp",

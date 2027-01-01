@@ -3782,3 +3782,13 @@ expert. The retained MIT kernel remains the control. Require identical
 IDs, ordered weights, scores, ranks and invalid status on finite inputs
 and matching rejection on nonfinite inputs and zero total. Include
 ties between warps, all winners in one warp and negative ranks.
+
+R3 rotates all 28 gate/down/up triples from the pinned checkpoint.
+Count raw exceptions per matrix. Require rejection one word short,
+verified packing at exact capacity, and bitwise agreement on four
+inputs for each projection. Time 16 rotations per sample with nine
+samples after warmup. Compare gate (1), down (2), up (4) and all (7)
+against adjacent raw controls (0). Keep other roles in the rotation.
+The fixture reserves worst-case space on both sides. Logical payload
+savings including index entries for 5441, 8861 and 4933 exceptions
+are 20635520, 30863744 and 31366528 bytes per step respectively.
