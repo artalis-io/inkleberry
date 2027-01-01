@@ -3491,3 +3491,51 @@ overflow faults, and agreement for both outputs of the paired kernel.
 Use 512 deterministic finite rows per shape plus separate edge cases.
 A failed operator gate stops B1 before connected quality and timing.
 The independent model acceptance and prior regression gates stay fixed.
+
+### B1 SM120a qualification
+
+Signed 69fb576, CUDA 13.5, RTX PRO 6000 Blackwell Max-Q. The isolated
+`nano-rms-tree` fixture passed all five shapes, both paired outputs
+and zero, constant, NaN, infinity and overflow controls. Each cell below
+shows serial FP32 / B1 against FP64. Errors are absolute before division
+by the row width. BF16 misses count final normalized elements per shape.
+
+| Shape and reduction | Mean error | Maximum error | BF16 misses |
+| --- | ---: | ---: | ---: |
+| RMS 768 squares | 0.0721373 / 0.00329087 | 0.198708 / 0.0110982 | 30 / 7 |
+| RMS 3072 squares | 1.17354 / 0.0122526 | 2.11932 / 0.0453817 | 367 / 10 |
+| LayerNorm 128 sum | 1.94055e-5 / 6.97706e-6 | 1.64881e-4 / 4.05516e-5 | — |
+| LayerNorm 128 centered squares | 0.00246785 / 0.000691970 | 0.0106725 / 0.00299936 | 8 / 6 |
+| LayerNorm 3072 sum | 0.000463556 / 5.74957e-5 | 0.00554806 / 0.000242252 | — |
+| LayerNorm 3072 centered squares | 1.03245 / 0.0125627 | 3.31714 / 0.0422526 | 793 / 127 |
+| Mixed RMS 3072 squares | 0.247650 / 0.00560054 | 0.525503 / 0.0193718 | 308 / 0 |
+
+B1 reduced the aggregate BF16 miss count from 1506 to 150. It still
+increased individual errors, including 89 of 512 LayerNorm 128 sums.
+The fixture measures operator arithmetic only.
+
+The connected `five` trace (SHA-256
+`4e787649d6d8351449743b7f8afdd4a5aa705c68d32e85eaf0191b3b8cc47924`)
+used forced inputs 1, 42, 17, 42, 2047. Eager and graph picks agreed
+within B1. The lane's cancellation and invalid-status checks passed.
+
+| Profile | Greedy IDs |
+| --- | --- |
+| Frozen Track A | 1468, 1010, 1032, 1010, 1682 |
+| Ordered | 1468, 1010, 1032, 1010, 3980 |
+| Independent mixed | 1468, 1104, 1032, 1266, 1050 |
+| B1 | 1035, 2142, 1032, 1010, 1050 |
+
+| Five-position comparison | Greedy | Top ten | Mean KL | Maximum KL |
+| --- | ---: | ---: | ---: | ---: |
+| B1 → Track A | 2/5 | 35/50 | 0.320186 | 1.098138 |
+| B1 → ordered | 2/5 | 39/50 | 0.181205 | 0.529315 |
+| B1 → mixed | 2/5 | 40/50 | 0.197260 | 0.449960 |
+| Track A → mixed | 2/5 | 39/50 | 0.355427 | 1.173575 |
+| Ordered → mixed | 2/5 | 41/50 | 0.210773 | 0.444655 |
+
+B1 gained the fifth mixed prediction and lost the first. Its first
+two predictions conflict with the fixed prefix expectations in
+`test/nano_callback.h` and `test/nano_request_trial.h`. The lane result
+alone does not establish a callback or state-management defect.
+Retain Track A and leave the existing expectations unchanged.
