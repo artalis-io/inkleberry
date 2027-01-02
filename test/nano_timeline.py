@@ -43,14 +43,18 @@ ROUTE = ('ifn_spark_bf16_gemv/128', 'ifn_parallel_topk', 'ifn_spark_bf16_gemv/19
          'ifn_ordered_weighted_sum', 'ifn_rms_row', 'ifn_spark_bf16_gemv/768')
 
 
-def fork_step(begin, end, rows, layers=28, exposure=None, attention_write=False, band_write=False):
+ROUTE_R1 = ROUTE[:6] + ('ifn_weighted_rms', ROUTE[-1])
+ROUTE_R2 = (ROUTE[0], 'ifn_merge_topk') + ROUTE_R1[2:]
+
+
+def fork_step(begin, end, rows, layers=28, exposure=None, attention_write=False, band_write=False, schedule=ROUTE):
     """Check the two streams independently and count intersecting GPU time once."""
     primary, = {r[-1] for r in rows if r[2] == 'ifn_mix_rms_pair'}
     streams = {r[-1] for r in rows}
     route, = streams - {primary}
     main = [r for r in rows if r[-1] == primary]
     side = [r for r in rows if r[-1] == route]
-    if tuple(r[2] for r in side) != ROUTE * layers:
+    if tuple(r[2] for r in side) != schedule * layers:
         raise ValueError('unexpected routed stream')
     # The first writer publishes mixer output. The second consumes routed output.
     windows = []
@@ -77,7 +81,7 @@ def fork_step(begin, end, rows, layers=28, exposure=None, attention_write=False,
     if writes or len(windows) != layers or sparse_writes != (8 if attention_write else 0):
         raise ValueError('missing writer or paired read')
     for i, (ready, consume) in enumerate(windows):
-        if side[i*len(ROUTE)][0] < ready or side[(i+1)*len(ROUTE)-1][1] > consume:
+        if side[i*len(schedule)][0] < ready or side[(i+1)*len(schedule)-1][1] > consume:
             raise ValueError('routed work outside dependency window')
 
     busy = Counter()
@@ -123,16 +127,16 @@ def fork_step(begin, end, rows, layers=28, exposure=None, attention_write=False,
     return busy, calls, host
 
 
-def logical_routes(rows):
+def logical_routes(rows, schedule=ROUTE):
     """Physical streams change roles at joins. Anchor each route at its unique top-k."""
     side = set()
     for stream in {r[5] for r in rows}:
         ids = [i for i, r in enumerate(rows) if r[5] == stream]
         for j, i in enumerate(ids):
-            if rows[i][2] != 'ifn_parallel_topk':
+            if rows[i][2] != schedule[1]:
                 continue
-            group = ids[j-1:j-1+len(ROUTE)]
-            if tuple(rows[k][2] for k in group) != ROUTE or side.intersection(group):
+            group = ids[j-1:j-1+len(schedule)]
+            if tuple(rows[k][2] for k in group) != schedule or side.intersection(group):
                 raise ValueError('broken physical route')
             side.update(group)
     return [(*r[:5], int(i in side)) for i, r in enumerate(rows)]
@@ -140,7 +144,8 @@ def logical_routes(rows):
 
 class GraphProfile:
     """Nsight node-mode export for the seven fixed-field requests."""
-    def __init__(self, db, fixed=False):
+    def __init__(self, db, fixed=False, schedule=ROUTE):
+        self.schedule = schedule
         self.fixed = fixed
         self.launches = set()
         self.updates = []
@@ -206,7 +211,7 @@ class GraphProfile:
             self.totals['launch_api'] += stop-start
             self.totals['parameter_api'] += sum(b-a for a, b, _ in updates)
             self.totals['parameter_idle'] += sum(max(0, min(b, rows[0][0])-a) for a, b, _ in updates)
-        return logical_routes(rows)
+        return logical_routes(rows, self.schedule)
 
     def finish(self, steps, total):
         a, b = self.pairs.values()
@@ -352,21 +357,26 @@ def finite_counts(calls, inline, fused_gdp=False):
             and calls['ifn_gdp_update'] == 32)
 
 
-def mix_counts(calls, fused, dual=False):
+def mix_counts(calls, fused, dual=False, weighted=False):
+    if calls.get('ifn_weighted_rms', 0) != (28 if weighted else 0):
+        return False
     if calls.get('ifn_mix_rms_pair', 0) != (28 if dual else 0):
         return False
     if dual and not fused:
         return False
     if not fused:
         return not calls.get('ifn_mix_rms')
-    return (calls.get('ifn_mix_rms') == (45 if dual else 101) and calls.get('ifn_rms_row') == 28
+    return (calls.get('ifn_mix_rms') == (45 if dual else 101) and calls.get('ifn_rms_row', 0) == (0 if weighted else 28)
             and not calls.get('ifn_mix_rows'))
 
 
 def analyze(db, samples, pick=False, split=False, pair=False, four=False, project=0, mix=False, short=False,
             observe=None, dual=False, fork=False, write=False, attention_write=False, qkv=False,
             warp_index=False, band_write=False, inline=False, softmax=False, source=False, curve=False, rounded=False, stage=False, status_pick=False,
-            fused_gdp=False, graph=False, fixed=False):
+            fused_gdp=False, graph=False, fixed=False, route='base'):
+    schedule = {'base': ROUTE, 'r1': ROUTE_R1, 'r2': ROUTE_R2}[route]
+    if route != 'base' and not (fixed and fork and mix and dual):
+        raise ValueError('route trials require fixed replay with paired mixed reads')
     if fixed and not graph:
         raise ValueError('fixed replay needs graph tracing')
     if graph and not (fork and status_pick and attention_write and band_write and softmax):
@@ -413,7 +423,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
             'ORDER BY end')]
     if len(marks) != 7 * 31:
         raise ValueError('expected one cold and six warm requests')
-    replay = GraphProfile(db, fixed) if graph else None
+    replay = GraphProfile(db, fixed, schedule) if graph else None
     first = 0 if graph else 31
     rows = iter(activities(db, marks[first], marks[-1], fork, graph))
     current = next(rows, None)
@@ -433,9 +443,9 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
         if graph:
             window = replay.window(begin, end, window, i)
             if i < 31:
-                fork_step(begin, end, window, attention_write=True, band_write=True)
+                fork_step(begin, end, window, attention_write=True, band_write=True, schedule=schedule)
                 continue
-        elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure, attention_write=attention_write, band_write=band_write) if fork
+        elapsed, calls, host = (fork_step(begin, end, window, exposure=exposure, attention_write=attention_write, band_write=band_write, schedule=schedule) if fork
                                 else step(begin, end, window))
         if source and calls['ifn_curve_square'] != (0 if curve else 32):
             raise ValueError('unexpected feed curve schedule')
@@ -451,7 +461,7 @@ def analyze(db, samples, pick=False, split=False, pair=False, four=False, projec
                 (8, 0) if warp_index else (0, 8)):
             raise ValueError('unexpected index scoring schedule')
         if (not expert_counts(calls, pair, four) or not projection_counts(calls, project, write, attention_write, qkv, band_write, rounded)
-                or not mix_counts(calls, mix, dual) or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick - status_pick
+                or not mix_counts(calls, mix, dual, route != 'base') or calls['d2h/1048576'] != 1 - pick or calls['d2h/4'] != 1 + pick - status_pick
                 or not selection_counts(calls, pick, split) or not band_counts(calls, short)
                 or (counts is not None and counts != calls)):
             raise ValueError('unexpected decode schedule')
@@ -482,6 +492,17 @@ def check():
     main = [(0, 2, 'ifn_mix_rms_pair', 0, 1, 0), (3, 10, 'ifn_write_rows', 1, 2, 0),
             (20, 21, 'ifn_write_rows', 2, 3, 0)]
     side = [(2+i*2, 4+i*2, k, 1, 2, 1) for i, k in enumerate(ROUTE)]
+    for schedule in (ROUTE_R1, ROUTE_R2):
+        fused = [(2+i*2, 4+i*2, k, 1, 2, 1) for i, k in enumerate(schedule)]
+        window = sorted(main+fused)
+        fork_step(0, 21, logical_routes(window, schedule), 1, schedule=schedule)
+        for other in (ROUTE, ROUTE_R1, ROUTE_R2):
+            if other != schedule:
+                try:
+                    fork_step(0, 21, logical_routes(window, other), 1, schedule=other)
+                except ValueError:
+                    continue
+                raise AssertionError('wrong route accepted')
     solo, shared = Counter(), Counter()
     rotated = sorted([(*r[:5], 15-r[5]) for r in main+side])
     if logical_routes(rotated) != sorted(main+side):
@@ -678,6 +699,7 @@ if __name__ == '__main__':
     parser.add_argument('--fork', action='store_true', help='validate concurrent expert routing')
     parser.add_argument('--dual', action='store_true', help='require paired pre-mixer reads')
     parser.add_argument('--mix', action='store_true', help='require combined residual mix and RMS')
+    parser.add_argument('--route', choices=('base', 'r1', 'r2'), default='base')
     parser.add_argument('--fixed', action='store_true', help='require zero sparse kernel updates')
     parser.add_argument('--graph', action='store_true', help='verify two parity graphs in node mode')
     parser.add_argument('--check', action='store_true')
@@ -691,6 +713,6 @@ if __name__ == '__main__':
             print(json.dumps(analyze(db, load(args.directory, 'ordinary'), args.pick, args.split,
                                      args.pair, args.four, args.project, args.mix, args.short, dual=args.dual,
                                      fork=args.fork, write=args.write, attention_write=args.attention_write,
-                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick, fused_gdp=args.fused_gdp, graph=args.graph, fixed=args.fixed), indent=2))
+                                     qkv=args.qkv, warp_index=args.warp_index, band_write=args.band_write, inline=args.inline, softmax=args.softmax, source=args.source, curve=args.curve, rounded=args.rounded, stage=args.stage, status_pick=args.status_pick, fused_gdp=args.fused_gdp, graph=args.graph, fixed=args.fixed, route=args.route), indent=2))
     else:
         parser.error('expected --check or a trace directory')

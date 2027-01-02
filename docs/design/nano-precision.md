@@ -3913,3 +3913,103 @@ launches and 101.27 idle within graphs. Exposed attention dropped from
 latency improved by 83.55 µs. This qualifies the opt-in experiment
 under the revised criteria only. The fifth-token disagreement and
 independent model acceptance remain open.
+
+### Exact route experiments on B1
+
+B1 exposed only 53.29 µs of routing alone per token. Its weighted sum
+and routed RMS accounted for 267.11 µs including overlap. The B2
+diagnostic exposed 131.18 µs for those two kernels. Measure each
+operator on its own first. Require exact agreement with B1, including
+observer-visible intermediates and failure handling, and lower median
+CUDA event time than both adjacent B1 controls. Warm up 256 calls,
+then measure nine batches of 256. Connected timings and matched traces
+are separate gates. Shorter kernel times cannot establish a decoder win.
+
+R1 combines ten weighted rows and RMS on one 128-thread block. Round
+each expert value, multiply and accumulate separately in expert order,
+then round the sum before using B1's 768-wide tree. Preserve rows and
+sum for observers. Probe both observer modes on zero, nonfinite,
+overflow and 64 deterministic finite cases in nano-route-ops.
+
+R2 independently selects ten experts per contiguous warp and merges
+the sixteen lists in warp zero. Equal FP32 ranks retain the earlier
+expert. The retained MIT kernel remains the control. Require identical
+IDs, ordered weights, scores, ranks and invalid status on finite inputs
+and matching rejection on nonfinite inputs and zero total. Include
+ties between warps, all winners in one warp and negative ranks.
+
+R3 rotates all 28 gate/down/up triples from the pinned checkpoint.
+Count raw exceptions per matrix. Require rejection one word short,
+verified packing at exact capacity, and bitwise agreement on four
+inputs for each projection. Time 16 rotations per sample with nine
+samples after warmup. Compare gate (1), down (2), up (4) and all (7)
+against adjacent raw controls (0). Keep other roles in the rotation.
+The fixture reserves worst-case space on both sides. Logical payload
+savings including index entries for 5441, 8861 and 4933 exceptions
+are 20635520, 30863744 and 31366528 bytes per step respectively.
+
+#### Routing isolation on RTX
+
+Signed 2478470, SM120a, CUDA 13.5, RTX PRO 6000 Blackwell Max-Q.
+Both R1 observer modes matched across 68 cases. R2 matched across
+72 cases. CUDA event medians in microseconds follow.
+
+| Trial | Before | Trial | After |
+| --- | ---: | ---: | ---: |
+| R1 weighted sum and normalization | 5.6810 | 3.5174 | 5.6816 |
+| R2 stable top ten | 7.2055 | 4.6013 | 7.2049 |
+| R3 gate | 397.010 | 462.474 | 397.008 |
+| R3 down | 397.008 | 452.562 | 396.964 |
+| R3 up | 396.964 | 388.064 | 396.964 |
+| R3 all | 396.964 | 501.474 | 396.964 |
+
+All 84 matrices matched on four inputs and rejected short capacity.
+Reject gate, down and combined packing. Up alone saves 8.90 µs per
+rotation in isolation. Leave it unconnected pending a separate storage
+trial. R1 and cumulative R1 + R2 in 087b9ff preserve the observer
+writes and use the B1 numerical profile. Select their graph schedules
+explicitly with --route r1 or --route r2 in nano_timeline.py. Require
+the same 28 complete dependency windows and exact B1 trace bytes.
+
+#### Connected exact routing on B1
+
+Signed 087b9ff with the 9e82e2b schedule checker. Same pinned model,
+SM120a host, CUDA 13.5 and 35-token field prompt as B1. Ordinary greedy
+graph decode through EOS, one cold and six warm samples per process.
+The shared middle control brackets both runs. R2 here includes R1.
+
+| Run | Warm median tokens/s | TTFT ms |
+| --- | ---: | ---: |
+| B1 before | 166.197 | 186.81 |
+| R1 | 165.684 | 185.94 |
+| B1 middle | 166.145 | 186.84 |
+| R1 + R2 | 169.405 | 182.95 |
+| B1 after | 166.235 | 186.86 |
+
+Reject R1 alone. Its isolated win coincided with less overlap in the
+decoder. Retain the combined trial only as an experimental B1 variant.
+It saved about 114 µs/token relative to the surrounding controls.
+The field digest and device bytes matched. All 36 teacher-forced rows
+matched the archived B1 bytes for five, literal and turns. Graph choices
+agreed with full logits. Partial cancellation, invalid route and greedy
+status, reset, retry, repeated execution, callback stop and release
+retry passed. Both typed retrieval cases (4096 and 8064) returned
+18 exact tokens through EOS. The 504-panel score was not remeasured.
+
+Nsight graph node accounting in µs/token over 180 warm steps follows.
+The B1 profile is archived, separate from the fresh timing brackets.
+
+| Build | Mean | Main alone | Both | Route alone | Between launches | Within graph idle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B1 | 6078.15 | 3949.85 | 1947.21 | 53.29 | 26.92 | 100.88 |
+| R1 | 6097.24 | 4011.09 | 1866.43 | 94.21 | 24.83 | 100.69 |
+| R1 + R2 | 5977.55 | 3967.32 | 1834.35 | 50.09 | 26.34 | 99.45 |
+
+Top ten took 143.89 µs in the combined profile versus 251.72 µs on
+B1, counting concurrent work. Only 8.83 and 9.02 µs respectively ran
+alone. The timing difference cannot be attributed to that one kernel.
+Both trials passed 210 launches with 28 dependency windows per launch,
+alternating stream pairs and zero graph parameter updates. The combined
+traffic gate confirmed no D2D or H2D, one four-byte D2H and one host
+sync per decode token. This does not establish independent numerical
+acceptance, B3a composition, production readiness or a B2 speedup.

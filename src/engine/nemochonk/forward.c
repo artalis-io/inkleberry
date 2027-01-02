@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Artalis */
 #include "forward.h"
 #include "engine/ordered/checked.h"
+#include "engine/ordered/experts.h"
 #include "engine/ordered/residual.h"
 
 static ifn_status ifn_nano_device_recur(ifn_nano_device_history *h, const ifn_nano_block *b,
@@ -89,8 +90,14 @@ static ifn_status ifn_nano_device_shortcut(ifn_nano_device_history *h,
         return status;
     size_t bytes = 3072u * 768 * sizeof(uint16_t);
 #ifdef IFN_NANO_RESIDENT_ROUTE
-    if (ifn_checked_rms(d->experts.sum, source->norm, 768, 1e-5f, d->normalized, s) ||
-        ifn_checked_bf16_project(source->up, bytes, d->normalized, 768, d->routed, 3072, s))
+#ifdef IFN_WEIGHTED_RMS_CONTROL
+    if (ifn_checked_weighted_rms(d->experts.rows, d->experts.work.weights, d->experts.sum,
+                                 source->norm, d->normalized, s))
+#else
+    if (ifn_checked_rms(d->experts.sum, source->norm, 768, 1e-5f, d->normalized, s))
+#endif
+        return IFN_GPU_ERROR;
+    if (ifn_checked_bf16_project(source->up, bytes, d->normalized, 768, d->routed, 3072, s))
         return IFN_GPU_ERROR;
 #else
     if (mem->copy(mem->context, d->residual.row, r->norm, 768 * sizeof(uint16_t), IFN_COPY_H2D,

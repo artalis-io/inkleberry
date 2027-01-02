@@ -44,6 +44,10 @@ int ifn_checked_mxfp4_indexed(const ifn_mxfp4_bank *, const ifn_route_work *, un
                               void *stream);
 #endif
 int ifn_checked_capped_square(float *, unsigned, float, void *);
+#ifdef IFN_WEIGHTED_RMS_CONTROL
+/* Ten consecutive 768-wide rows. Publish both rounded rows and sum for observers. */
+int ifn_checked_weighted_rms(float *, const float *, float *, const uint16_t *, float *, void *);
+#endif
 int ifn_checked_weighted_sum(float *, const float *, float *, unsigned, unsigned, void *);
 #ifdef __cplusplus
 }
