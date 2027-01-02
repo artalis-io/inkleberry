@@ -4013,3 +4013,46 @@ alternating stream pairs and zero graph parameter updates. The combined
 traffic gate confirmed no D2D or H2D, one four-byte D2H and one host
 sync per decode token. This does not establish independent numerical
 acceptance, B3a composition, production readiness or a B2 speedup.
+
+### Combined B3a attention and exact routing
+
+Signed fa72103 combines B3a with R1 and R2. The opt-in
+`NANO_COMBINED_TRIAL` targets use B3a's numerical profile and the
+`--route r2` fixed graph schedule. The B1 routing trial and B3a
+remain independently selectable. B2 and radix are excluded.
+Independent numerical acceptance remains open. Production packages
+and serving defaults are unchanged.
+
+Run on the pinned Nano preview on rtx-85b4, one RTX PRO 6000
+Blackwell Max-Q, NVCC 13.5 SM120a, ordinary greedy graph execution.
+Use the same 35-token field request through EOS, 31 outputs,
+one cold request and six warm samples per process. Report unprofiled
+warm medians in run order.
+
+| Build | Decode tok/s | TTFT ms | Total ms |
+| --- | ---: | ---: | ---: |
+| B3a before | 168.296 | 183.79 | 362.06 |
+| R1 + R2 before | 169.383 | 182.97 | 360.11 |
+| Combined | 171.603 | 179.49 | 354.29 |
+| R1 + R2 after | 169.371 | 182.98 | 360.13 |
+| B3a after | 168.327 | 183.75 | 361.98 |
+
+The combined inter-token p50/p95/p99 were 5.830/5.854/5.862 ms.
+The field output digest matched all controls. Device usage remained
+55,639,130,756 bytes. Decode used zero H2D and D2D, one four-byte
+D2H and one sync per token. The Nsight node trace validated 210 graph
+launches with two stream pairs, 28 route windows per launch and no
+parameter updates. The mean over 180 warm steps was 5907.88 µs,
+including 3892.80 main alone, 1837.17 overlapping, 51.54 route alone,
+26.36 between launches and 100.01 idle within graphs. Exposed
+attention was 103.46 µs versus 184.92 in the archived routing profile.
+
+All 36 logits rows matched the c3362cd B3a records byte for byte.
+Graph winners matched full logits. The prior B3a comparison to mixed
+therefore applies to these positions (29/36 greedy, 320/360 top ten,
+0.053908 mean and 0.690494 maximum KL). The fifth-token disagreement
+remains. All 504 task records matched B3a, including the same three
+multilingual misses and two incomplete answers. Score 501/504.
+Both typed retrieval cases (4096 and 8064) passed through EOS with
+18 tokens each. Cancellation, invalid route and greedy status,
+reset, repeat, callback stop and release retry passed.
