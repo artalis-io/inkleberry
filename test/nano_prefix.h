@@ -8,7 +8,12 @@
 #if !defined(IFN_NANO_VECTOR_TRIAL) || !defined(IFN_FIXED_REPLAY_CONTROL)
 #error "B1 prefix controls require the fixed vector replay build"
 #endif
+#ifdef IFN_TREE_ATTENTION_CONTROL
+/* B3a lifecycle only. Keep the independent fifth-position miss in the score. */
+enum { IFN_PREFIX_FIRST = 1035, IFN_PREFIX_SECOND = 2142, IFN_PREFIX_FIFTH = 1096 };
+#else
 enum { IFN_PREFIX_FIRST = 1035, IFN_PREFIX_SECOND = 2142, IFN_PREFIX_FIFTH = 1050 };
+#endif
 #else
 enum { IFN_PREFIX_FIRST = 1468, IFN_PREFIX_SECOND = 1010 };
 #endif

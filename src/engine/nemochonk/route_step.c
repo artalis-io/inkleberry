@@ -235,7 +235,9 @@ ifn_status ifn_nano_route_step(const ifn_device_backend *b, void *s,
             return status;
     }
 #endif
+#ifndef IFN_WEIGHTED_RMS_CONTROL
     if (ifn_checked_weighted_sum(d->rows, d->work.weights, d->sum, 768, 10, s))
         return IFN_GPU_ERROR;
+#endif
     return IFN_OK;
 }

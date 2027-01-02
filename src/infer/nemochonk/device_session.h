@@ -29,7 +29,11 @@
     defined(IFN_MX8_GDP_CONTROL)
 #error "B1 requires the frozen Track A weight and replay profile"
 #endif
+#ifdef IFN_TREE_ATTENTION_CONTROL
+#define IFN_NANO_DEVICE_PROFILE "nano-device-tree-attention-trial-v1"
+#else
 #define IFN_NANO_DEVICE_PROFILE "nano-device-tree-rms-trial-v1"
+#endif
 #elif defined(IFN_MX8_GDP_CONTROL)
 #define IFN_NANO_DEVICE_PROFILE "nano-device-vector-mx8-gdp-trial-v1"
 #elif defined(IFN_MX8_HEAD_CONTROL)

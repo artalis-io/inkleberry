@@ -3758,3 +3758,301 @@ checks passed on this card, with two newly incomplete requests and
 two recovered answers relative to A. Neither the aggregate task score
 nor the identical field digest qualifies B1 for production. Track A
 remains frozen. No B2 or B3 changes are included.
+
+### B3a isolated attention gate
+
+Start from B1 at ab4ebd9. At fixed schedule the exposed 186.79 µs
+per token for eight attention calls bounds the gain from removing
+that kernel alone. Keep the existing ranked IDs, FP32 scratch,
+ordered exponential, FP32 division and surrounding rounding. Test
+the warp dot, block max and denominator and eight partial value sums
+together, separate from any index bypass or selection changes.
+
+Use `.build/nano-sparse-tree` with the UUID guard. Compare one zero
+case and ten deterministic causal windows against independent FP64
+softmax with normalized probability weights. At each length require
+output mean and maximum absolute errors no higher than B1 and retain
+the 5e-5 absolute bound. Require identical dynamic and fixed-control
+outputs and invalid flags on nonfinite query and value inputs. At
+35, 66, 4096 and 8064 visible positions require lower CUDA event
+medians than both adjacent B1 controls (32 warmup calls, nine samples
+of 32 calls). No indexer or full-model speed claim follows from this
+operator test. Stop before connection on any failed gate.
+
+#### B3a isolated result
+
+Signed 207a005 passed on SM120a RTX PRO 6000 Blackwell Max-Q with
+CUDA 13.5. Times in µs per 16-head call exclude selection. The last
+two columns compare maximum absolute output error against FP64.
+
+| Visible | B1 before | Tree | B1 after | B1 max | Tree max |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 35 | 13.136 | 7.694 | 13.078 | 9.748e-8 | 4.857e-8 |
+| 66 | 16.529 | 11.830 | 16.532 | 8.469e-8 | 3.811e-8 |
+| 4096 | 342.161 | 303.282 | 342.098 | 1.468e-7 | 1.666e-8 |
+| 8064 | 344.052 | 303.314 | 344.148 | 1.269e-7 | 2.128e-8 |
+
+Mean and maximum error improved at all ten nonzero fixtures. Zero,
+fault and fixed versus dynamic controls passed. Connect only this
+change as `nano-device-tree-attention-trial-v1` on B1. Keep ordered
+index scoring and ranked selection for both replay and eager execution.
+Use the same 36-position, paired panel, retrieval, lifecycle, graph
+and bracketed timing gates. Independent model acceptance remains open.
+
+#### B3a connected stop
+
+Signed c3362cd, CUDA 13.5 on RTX PRO 6000 Blackwell Max-Q. All 36
+graph decisions matched the B3a full-row greedy picks. Lane checks
+passed for prefill versus decode, context limit, cancellation, reset,
+fault rejection and retry. Compare distributions left to right with
+`test/nano_logits.py`, equally weighting positions.
+
+| Comparison | Greedy / 36 | Top ten / 360 | Mean KL | Maximum KL |
+| --- | ---: | ---: | ---: | ---: |
+| B3a → B1 | 35 | 340 | 0.004276 | 0.022464 |
+| B3a → Track A | 30 | 323 | 0.061554 | 1.019434 |
+| B3a → ordered | 30 | 325 | 0.048745 | 0.502446 |
+| B3a → mixed | 29 | 320 | 0.053908 | 0.690494 |
+| B1 → mixed | 30 | 323 | 0.054822 | 0.690494 |
+
+B3a lost one greedy match and three top-ten slots against mixed.
+The only changed greedy decision versus B1 was `five[4]`. B1 chose
+1050 over 1096 by 0.008259. B3a chose 1096 over 1050 by 0.030786.
+
+On `five[1]`, the first changed BF16 attention output (layer 5,
+channel 1250) did not change the projected update. The first changed
+update was at layer 30, with identical ranked IDs, query and selected
+keys and values. Channel 839 rounded to -0.006103515625 in B1 and
+-0.006134033203125 in B3a. FP64 softmax gave -0.006118779445598,
+favoring B3a locally. The projection differed in 39 components, the
+residual in six, and the first changed expert list followed at layer 34.
+This sequence does not establish a unique cause of the fifth pick.
+
+Across the three captures, restrict comparison to heads grouped by
+layer and position with identical query, selected IDs, keys and values
+for all heads. Compute FP64 normalized probabilities and weighted values
+from those captured inputs, then round directly to the nearest BF16
+spacing with ties to even. Of 585728 channels, 64 differed between
+profiles. B1 missed 52 reference rounds and B3a missed 48. This
+conditional arithmetic check cannot override the model-level regression.
+
+Retain B1. Stop before B3a executor, panel, retrieval, model speed,
+traffic and timeline measurements. Leave B1 prefix expectations
+unchanged. No bypass or radix selection enabled.
+
+Private B3a trace digests (SHA-256):
+
+* five `b6f1ff88decc59d539479114857f9e70961efd6befdc2b822b730a025a7d76f2`
+* literal `25f47104fd8b460f4cca6a7c94a1eb952140258fbacbade3b0025fdc71d13d65`
+* turns `84cef6fbd02b26cfb2fcb518124fa5c513adfa83fe44d72eb5993751fa903f37`
+
+#### Track B experimental continuation criteria after B3a
+
+The initial stop above remains part of the record. The following
+criteria were chosen after inspecting the 36-position results, before
+the B3a task and timing runs. They guide experimental retention only.
+They provide no statistical guarantee or change to independent
+production acceptance.
+
+* Require no worse isolated FP64 mean or maximum error versus the
+  control and no more aggregate BF16 rounding misses on matched
+  inputs. Keep fault tests and individual absolute bounds.
+* On the same 36 mixed-reference positions require mean forward KL
+  at most 0.058 nats and maximum no higher than B1 (0.6904941568371222).
+  Require at least 29 greedy matches, with 29–31 the observed control
+  range. Report top-ten overlap and every lost decision. Keep all ties.
+* Use the unchanged 504-request panel and byte scoring. Require
+  at least 499 and no family below B1 (67 multilingual, 72 in each
+  other family). Require both exact typed retrieval runs through EOS.
+* Keep all lifecycle, fault, traffic, graph and matched speed gates.
+  A faster isolated operator alone cannot qualify a decoder.
+
+B3a passes the arithmetic and distribution screens above. B2 remains
+outside both KL limits. Pin 1096 only in the B3a lifecycle fixture
+from the full-logit and graph agreement at c3362cd. Its mismatch
+against mixed still counts. Repeat the five-position trace and
+require a byte match before running the new prefix consumer.
+
+#### B3a retained experimental result
+
+On the same RTX PRO 6000 Blackwell Max-Q, driver 620.70.10, NVCC
+13.5 SM120a, signed c2cd4e0 reproduced the c3362cd five-position
+trace byte for byte. The only test fixture delta was the B3a prefix.
+Executor cancellation, callback stop, repeat and release retry passed.
+
+Use the frozen panel manifest and compare records with f3d1e29.
+B3a scored 501/504 with 69/72 multilingual and 72/72 on every other
+family. B1 scored 499, ordered 500. Both B1 and B3a missed multilingual
+00 and 28. B3a recovered 17, 52 and 64 and newly missed 24. Cases
+24 and 28 were incomplete. Records SHA-256
+`31c4a9b8b6e3026422383d96bcc1ae3a547388167b98ad7dfe423b10a526fb98`.
+Both 4096 and 8064 typed retrieval prompts passed exactly through EOS,
+18 generated tokens each.
+
+Ordinary non-speculative field request, 35 input tokens and 31 outputs,
+one cold request followed by six warm samples per process. Report
+unprofiled warm medians.
+
+| Build | Decode tok/s | TTFT ms | Total ms |
+| --- | ---: | ---: | ---: |
+| B1 before | 166.208 | 186.745 | 367.254 |
+| B3a | 168.510 | 183.606 | 361.697 |
+| B1 after | 166.133 | 186.854 | 367.452 |
+
+All output digests matched. B3a inter-token p50/p95/p99 were
+5.934/5.964/5.968 ms. Device allocation stayed at 55,639,130,756 bytes.
+The attention-status-pick traffic check measured zero D2D, zero H2D,
+one four-byte D2H and one sync per decode. The node-level graph check
+verified 210 launches, 28 route windows per launch, two alternating
+stream pairs and zero parameter updates.
+
+For the 180 warm steps, profiled mean 6008.56 µs consisted of 3876.09
+main alone, 1952.80 overlapping, 54.92 routing alone, 23.48 between
+launches and 101.27 idle within graphs. Exposed attention dropped from
+186.79 in the archived B1 profile to 103.66 µs. Bracketed unprofiled
+latency improved by 83.55 µs. This qualifies the opt-in experiment
+under the revised criteria only. The fifth-token disagreement and
+independent model acceptance remain open.
+
+### Exact route experiments on B1
+
+B1 exposed only 53.29 µs of routing alone per token. Its weighted sum
+and routed RMS accounted for 267.11 µs including overlap. The B2
+diagnostic exposed 131.18 µs for those two kernels. Measure each
+operator on its own first. Require exact agreement with B1, including
+observer-visible intermediates and failure handling, and lower median
+CUDA event time than both adjacent B1 controls. Warm up 256 calls,
+then measure nine batches of 256. Connected timings and matched traces
+are separate gates. Shorter kernel times cannot establish a decoder win.
+
+R1 combines ten weighted rows and RMS on one 128-thread block. Round
+each expert value, multiply and accumulate separately in expert order,
+then round the sum before using B1's 768-wide tree. Preserve rows and
+sum for observers. Probe both observer modes on zero, nonfinite,
+overflow and 64 deterministic finite cases in nano-route-ops.
+
+R2 independently selects ten experts per contiguous warp and merges
+the sixteen lists in warp zero. Equal FP32 ranks retain the earlier
+expert. The retained MIT kernel remains the control. Require identical
+IDs, ordered weights, scores, ranks and invalid status on finite inputs
+and matching rejection on nonfinite inputs and zero total. Include
+ties between warps, all winners in one warp and negative ranks.
+
+R3 rotates all 28 gate/down/up triples from the pinned checkpoint.
+Count raw exceptions per matrix. Require rejection one word short,
+verified packing at exact capacity, and bitwise agreement on four
+inputs for each projection. Time 16 rotations per sample with nine
+samples after warmup. Compare gate (1), down (2), up (4) and all (7)
+against adjacent raw controls (0). Keep other roles in the rotation.
+The fixture reserves worst-case space on both sides. Logical payload
+savings including index entries for 5441, 8861 and 4933 exceptions
+are 20635520, 30863744 and 31366528 bytes per step respectively.
+
+#### Routing isolation on RTX
+
+Signed 2478470, SM120a, CUDA 13.5, RTX PRO 6000 Blackwell Max-Q.
+Both R1 observer modes matched across 68 cases. R2 matched across
+72 cases. CUDA event medians in microseconds follow.
+
+| Trial | Before | Trial | After |
+| --- | ---: | ---: | ---: |
+| R1 weighted sum and normalization | 5.6810 | 3.5174 | 5.6816 |
+| R2 stable top ten | 7.2055 | 4.6013 | 7.2049 |
+| R3 gate | 397.010 | 462.474 | 397.008 |
+| R3 down | 397.008 | 452.562 | 396.964 |
+| R3 up | 396.964 | 388.064 | 396.964 |
+| R3 all | 396.964 | 501.474 | 396.964 |
+
+All 84 matrices matched on four inputs and rejected short capacity.
+Reject gate, down and combined packing. Up alone saves 8.90 µs per
+rotation in isolation. Leave it unconnected pending a separate storage
+trial. R1 and cumulative R1 + R2 in 087b9ff preserve the observer
+writes and use the B1 numerical profile. Select their graph schedules
+explicitly with --route r1 or --route r2 in nano_timeline.py. Require
+the same 28 complete dependency windows and exact B1 trace bytes.
+
+#### Connected exact routing on B1
+
+Signed 087b9ff with the 9e82e2b schedule checker. Same pinned model,
+SM120a host, CUDA 13.5 and 35-token field prompt as B1. Ordinary greedy
+graph decode through EOS, one cold and six warm samples per process.
+The shared middle control brackets both runs. R2 here includes R1.
+
+| Run | Warm median tokens/s | TTFT ms |
+| --- | ---: | ---: |
+| B1 before | 166.197 | 186.81 |
+| R1 | 165.684 | 185.94 |
+| B1 middle | 166.145 | 186.84 |
+| R1 + R2 | 169.405 | 182.95 |
+| B1 after | 166.235 | 186.86 |
+
+Reject R1 alone. Its isolated win coincided with less overlap in the
+decoder. Retain the combined trial only as an experimental B1 variant.
+It saved about 114 µs/token relative to the surrounding controls.
+The field digest and device bytes matched. All 36 teacher-forced rows
+matched the archived B1 bytes for five, literal and turns. Graph choices
+agreed with full logits. Partial cancellation, invalid route and greedy
+status, reset, retry, repeated execution, callback stop and release
+retry passed. Both typed retrieval cases (4096 and 8064) returned
+18 exact tokens through EOS. The 504-panel score was not remeasured.
+
+Nsight graph node accounting in µs/token over 180 warm steps follows.
+The B1 profile is archived, separate from the fresh timing brackets.
+
+| Build | Mean | Main alone | Both | Route alone | Between launches | Within graph idle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B1 | 6078.15 | 3949.85 | 1947.21 | 53.29 | 26.92 | 100.88 |
+| R1 | 6097.24 | 4011.09 | 1866.43 | 94.21 | 24.83 | 100.69 |
+| R1 + R2 | 5977.55 | 3967.32 | 1834.35 | 50.09 | 26.34 | 99.45 |
+
+Top ten took 143.89 µs in the combined profile versus 251.72 µs on
+B1, counting concurrent work. Only 8.83 and 9.02 µs respectively ran
+alone. The timing difference cannot be attributed to that one kernel.
+Both trials passed 210 launches with 28 dependency windows per launch,
+alternating stream pairs and zero graph parameter updates. The combined
+traffic gate confirmed no D2D or H2D, one four-byte D2H and one host
+sync per decode token. This does not establish independent numerical
+acceptance, B3a composition, production readiness or a B2 speedup.
+
+### Combined B3a attention and exact routing
+
+Signed fa72103 combines B3a with R1 and R2. The opt-in
+`NANO_COMBINED_TRIAL` targets use B3a's numerical profile and the
+`--route r2` fixed graph schedule. The B1 routing trial and B3a
+remain independently selectable. B2 and radix are excluded.
+Independent numerical acceptance remains open. Production packages
+and serving defaults are unchanged.
+
+Run on the pinned Nano preview on rtx-85b4, one RTX PRO 6000
+Blackwell Max-Q, NVCC 13.5 SM120a, ordinary greedy graph execution.
+Use the same 35-token field request through EOS, 31 outputs,
+one cold request and six warm samples per process. Report unprofiled
+warm medians in run order.
+
+| Build | Decode tok/s | TTFT ms | Total ms |
+| --- | ---: | ---: | ---: |
+| B3a before | 168.296 | 183.79 | 362.06 |
+| R1 + R2 before | 169.383 | 182.97 | 360.11 |
+| Combined | 171.603 | 179.49 | 354.29 |
+| R1 + R2 after | 169.371 | 182.98 | 360.13 |
+| B3a after | 168.327 | 183.75 | 361.98 |
+
+The combined inter-token p50/p95/p99 were 5.830/5.854/5.862 ms.
+The field output digest matched all controls. Device usage remained
+55,639,130,756 bytes. Decode used zero H2D and D2D, one four-byte
+D2H and one sync per token. The Nsight node trace validated 210 graph
+launches with two stream pairs, 28 route windows per launch and no
+parameter updates. The mean over 180 warm steps was 5907.88 µs,
+including 3892.80 main alone, 1837.17 overlapping, 51.54 route alone,
+26.36 between launches and 100.01 idle within graphs. Exposed
+attention was 103.46 µs versus 184.92 in the archived routing profile.
+
+All 36 logits rows matched the c3362cd B3a records byte for byte.
+Graph winners matched full logits. The prior B3a comparison to mixed
+therefore applies to these positions (29/36 greedy, 320/360 top ten,
+0.053908 mean and 0.690494 maximum KL). The fifth-token disagreement
+remains. All 504 task records matched B3a, including the same three
+multilingual misses and two incomplete answers. Score 501/504.
+Both typed retrieval cases (4096 and 8064) passed through EOS with
+18 tokens each. Cancellation, invalid route and greedy status,
+reset, repeat, callback stop and release retry passed.
